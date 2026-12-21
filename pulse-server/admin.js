@@ -71,7 +71,7 @@ const actionNames = new Map([
   ['edit','编辑机器'], ['node.edit','编辑机器'], ['node_edit','编辑机器'], ['node_sort','调整机器排序'], ['batch_publish','批量发布机器'], ['batch_unpublish','批量下架机器'], ['batch_group','批量修改分组'], ['publish','发布机器'], ['node.publish','发布机器'], ['node_publish','发布机器'],
   ['unpublish','下架机器'], ['node.unpublish','下架机器'], ['node_unpublish','下架机器'], ['revoke','撤销凭据'], ['node.revoke','撤销凭据'], ['node_revoke','撤销凭据'],
   ['enrollment','生成注册令牌'], ['node.enrollment','生成注册令牌'], ['node_enrollment','生成注册令牌'], ['enroll','Agent 注册'], ['agent_enrolled','Agent 已注册'], ['auto_renew','自动续费顺延'], ['delete','删除机器'], ['bgp_trigger','触发 BGP 刷新'], ['report_bgp','查询 BGP 快照'], ['report_ipquality','更新 IP 质量报告'], ['report_trace','导入回程路由'], ['target_create','新增测速点'], ['target_edit','编辑测速点'], ['target_delete','删除测速点'], ['node_custom_targets','调整机器自定义延迟任务'], ['node_overview_latency','设置概览延迟展示'], ['cn_latency_display_save','更新全国三网延迟'], ['intl_latency_config_save','切换国际节点延迟'], ['target_sync_zstatic','同步 Zstatic 全国三网'], ['target_sync_intl','同步国际端点'], ['speedtest_trigger','触发单线程测速'], ['speed_config_save','保存测速配置'], ['ipquality_trigger','触发 IP 质量检测'], ['ipquality_config_save','保存 IP 质量配置'], ['benchmark_trigger','触发硬件基准跑分'], ['route_trigger','触发路由追踪'], ['route_config_save','保存路由配置'], ['block_trigger','触发 IP 封锁检测'], ['block_config_save','保存封锁检测配置'], ['task_schedule','创建定时预约任务'], ['task_cancel','取消定时预约任务'], ['scheduled_ipquality_dispatch','定时下发 IP 质量检测'], ['scheduled_speedtest_dispatch','定时下发单线程测速'], ['scheduled_route_dispatch','定时下发路由追踪'], ['scheduled_block_dispatch','定时下发 IP 封锁检测'],
-  ['alert_config_save','保存告警配置'], ['backup_config_save','保存备份策略'], ['backup_create','创建本地快照'], ['backup_delete','删除本地快照'], ['backup_export_db','导出数据库热备'], ['backup_export_config','导出 JSON 配置包'],
+  ['alert_config_save','保存告警配置'], ['backup_config_save','保存备份策略'], ['report_interval_save','修改上报间隔'], ['backup_create','创建本地快照'], ['backup_delete','删除本地快照'], ['backup_export_db','导出数据库热备'], ['backup_export_config','导出 JSON 配置包'],
   ['mcp_token_create','创建 MCP 密钥'], ['mcp_token_update','更新 MCP 密钥'], ['mcp_token_revoke','吊销 MCP 密钥'], ['mcp_auth_failed','MCP 鉴权失败'], ['mcp_tool_write','MCP 运维编排'], ['mcp_ssh_exec','MCP 节点 SSH'], ['mcp_ssh_blocked','拦截高危 SSH']
 ]);
 const fields = ['name', 'location', 'provider', 'group_name', 'specs', 'price'];
@@ -5650,7 +5650,7 @@ function applyIpqConfigData(cfg){
 }
 async function saveIpqConfig(triggerAll, btn){
   await busy(btn,async()=>{
-    const interval=Number($('ipq-cfg-interval')?.value??86400);
+    const interval=Number($('ipq-cfg-interval')?.value??604800);
     const keys={};
     for(const k of IPQ_KEYS){
       const v=($('ipq-key-'+k)?.value||'').trim();
@@ -5676,13 +5676,13 @@ for(const k of IPQ_KEYS)$('ipq-key-'+k)?.addEventListener('input',e=>{
   if(e.target.value.trim()&&ui.ipqClearKeys.delete(k))renderIpqKeyStatus();
 });
 
-const speedCfgState={provinces:[],carriers:['电信','联通','移动'],selected:new Set(),max:18,interval:86400,enabled:true};
+const speedCfgState={provinces:[],carriers:['电信','联通','移动'],selected:new Set(),max:18,interval:604800,enabled:true};
 function applySpeedConfigData(res){
   speedCfgState.provinces=Array.isArray(res.provinces)?res.provinces:[];
   speedCfgState.carriers=Array.isArray(res.carriers)&&res.carriers.length?res.carriers:['电信','联通','移动'];
   speedCfgState.max=Number(res.max_targets)||18;
   speedCfgState.selected=new Set(Array.isArray(res.config?.targets)?res.config.targets:[]);
-  speedCfgState.interval=typeof res.config?.interval==='number'?res.config.interval:86400;
+  speedCfgState.interval=typeof res.config?.interval==='number'?res.config.interval:604800;
   speedCfgState.enabled=res.config?.enabled!==false;
   const sel=$('speed-cfg-interval');
   if(sel)sel.value=String(speedCfgState.interval);
@@ -5740,7 +5740,7 @@ document.querySelectorAll('[data-speed-preset]').forEach(btn=>btn.addEventListen
 async function saveSpeedConfig(triggerAll, btn){
   if(triggerAll&&!speedCfgState.selected.size){tell('请先勾选至少 1 个要立即测速的省份运营商。',true);return;}
   await busy(btn,async()=>{
-    const interval=Number($('speed-cfg-interval')?.value??86400);
+    const interval=Number($('speed-cfg-interval')?.value??604800);
     const res=await api('/api/admin/speed/config',{body:{targets:[...speedCfgState.selected],interval,enabled:true,trigger_all:triggerAll}});
     if(res.config)speedCfgState.selected=new Set(res.config.targets);
     renderSpeedCfgGrid();
@@ -8575,12 +8575,22 @@ async function loadFluxAudit() {
 $('flux-audit-search').addEventListener('input', renderFluxAudit);
 $('flux-audit-cat').addEventListener('change', renderFluxAudit);
 
+$('report-interval').addEventListener('change', e => busy(e.target, async () => {
+  const sel = e.target;
+  try {
+    const res = await api('/api/admin/report-interval', { body: { interval: Number(sel.value) } });
+    sel.dataset.saved = String(res.interval);
+    tell(`已改为每 ${res.interval} 秒上报一次。`);
+  } catch (err) { sel.value = sel.dataset.saved || '3'; throw err; }
+}));
+
 async function loadSystemView() {
   const run = ++ui.systemRun;
   await Promise.all([
     api('/api/admin/alerts').then(data => { if (run === ui.systemRun) renderSystemAlerts(data); }),
     api('/api/admin/backups').then(data => { if (run === ui.systemRun) renderSystemBackups(data); }),
     api('/api/admin/branding').then(data => { if (run === ui.systemRun && data.branding) renderBranding(data.branding); }),
+    api('/api/admin/report-interval').then(data => { if (run === ui.systemRun) { const sel = $('report-interval'); sel.value = sel.dataset.saved = String(data.interval); } }),
     ...(ui.fluxEnabled ? [loadFluxAlerts()] : []),
   ]);
 }

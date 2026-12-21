@@ -332,9 +332,9 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(b['tx_total_bytes'], 2)
         self.assertEqual(b['memory_used_bytes'], 0)
         self.assertIsNone(b['root_disk_total_bytes'])
-        self.assertEqual(agent.SPEED_INTERVAL, 86400)
+        self.assertEqual(agent.SPEED_INTERVAL, 604800)
         self.assertEqual(agent.TRACE_INTERVAL, 86400)
-        self.assertEqual(agent.BGP_INTERVAL, 21600)
+        self.assertEqual(agent.BGP_INTERVAL, 86400)
         self.assertEqual(agent.BLOCK_INTERVAL, 21600)
 
 

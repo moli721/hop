@@ -165,6 +165,21 @@ def validate_site_branding(body: object, current: dict[str, object]) -> dict[str
     return out
 
 
+def load_report_interval(c: sqlite3.Connection) -> int:
+    """Seconds between two reports from each machine (Komari's default is 3)."""
+    row = c.execute("SELECT value FROM app_settings WHERE key='report_interval'").fetchone()
+    value = int(row[0]) if row and str(row[0]).isdigit() else REPORT_INTERVAL_DEFAULT
+    return value if value in REPORT_INTERVAL_CHOICES else REPORT_INTERVAL_DEFAULT
+
+
+def save_report_interval(c: sqlite3.Connection, seconds: int) -> None:
+    c.execute(
+        "INSERT INTO app_settings(key,value) VALUES('report_interval',?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (str(seconds),),
+    )
+
+
 def save_site_branding(c: sqlite3.Connection, cfg: dict[str, object]) -> None:
     """Persist public site branding in app_settings."""
     c.execute(
@@ -411,6 +426,8 @@ SCRYPT_R = 8
 SCRYPT_P = 1
 SCRYPT_DKLEN = 32
 ONLINE_SECONDS = 95
+REPORT_INTERVAL_DEFAULT = 3
+REPORT_INTERVAL_CHOICES = (1, 2, 3, 5, 10, 30, 60)
 REGISTER_SECONDS = 900
 PEER_PROBE_CACHE_SECONDS = 90
 PEER_PROBE_FAIL_CACHE_SECONDS = 20
@@ -1774,10 +1791,10 @@ class PulseServer(ThreadingHTTPServer):
         intl_cfg=load_intl_latency_config(c)
         ota_row=c.execute("SELECT value FROM app_settings WHERE key='agent.ota_global_trigger'").fetchone()
         global_ota_ts=int(ota_row['value']) if (ota_row and str(ota_row['value']).isdigit()) else 0
-        return targets, scfg, icfg, rcfg, bcfg, cn_cfg, intl_cfg, global_ota_ts
+        return targets, scfg, icfg, rcfg, bcfg, cn_cfg, intl_cfg, global_ota_ts, load_report_interval(c)
 
     def _heartbeat_config(self, row, quota, settings):
-        targets, scfg, icfg, rcfg, bcfg, cn_cfg, intl_cfg, global_ota_ts = settings
+        targets, scfg, icfg, rcfg, bcfg, cn_cfg, intl_cfg, global_ota_ts, report_iv = settings
         node_tests_cfg = parse_tests_config(row['tests_config_json'])
         is_quota_exhausted = bool(quota and quota['exhausted'])
         now_ts = int(time.time())
@@ -1808,8 +1825,8 @@ class PulseServer(ThreadingHTTPServer):
             any_lat_on = False
             speed_cfg={'enabled':False,'interval':scfg['interval'],'duration':SPEED_DURATION,'trigger_at':0,'last_run_at':node_last_runs['speedtest'],'stagger_sec':stagger_sec,'targets':[]}
             ipq_cfg={'enabled':False,'interval':icfg['interval'],'trigger_at':0,'last_run_at':node_last_runs['ipquality'],'stagger_sec':stagger_sec,'keys':{}}
-            bench_cfg={'enabled':False,'interval':86400,'trigger_at':0,'last_run_at':node_last_runs['benchmark'],'stagger_sec':stagger_sec,'include_geekbench':False}
-            bgp_cfg={'enabled':False,'interval':21600,'trigger_at':0,'last_run_at':node_last_runs['bgp'],'stagger_sec':stagger_sec}
+            bench_cfg={'enabled':False,'interval':0 if node_last_runs['benchmark'] else 604800,'trigger_at':0,'last_run_at':node_last_runs['benchmark'],'stagger_sec':stagger_sec,'include_geekbench':False}
+            bgp_cfg={'enabled':False,'interval':86400,'trigger_at':0,'last_run_at':node_last_runs['bgp'],'stagger_sec':stagger_sec}
             route_cfg={
                 'enabled':False,'interval':int(rcfg['interval']),'initial_delay':int(rcfg['initial_delay']),
                 'include_outbound':bool(rcfg['include_outbound']),'protocols':list(rcfg['protocols']),
@@ -1875,7 +1892,8 @@ class PulseServer(ThreadingHTTPServer):
             }
             bench_cfg={
                 'enabled': is_https and bench_on,
-                'interval': 86400,
+                # Hardware rarely changes: benchmark once after the machine joins, then only on request.
+                'interval': 0 if node_last_runs['benchmark'] else 604800,
                 'trigger_at': int(b_trig.get('trigger_at',0)) if bench_on else 0,
                 'last_run_at': node_last_runs['benchmark'],
                 'stagger_sec': stagger_sec,
@@ -1883,7 +1901,7 @@ class PulseServer(ThreadingHTTPServer):
             }
             bgp_cfg={
                 'enabled': is_https and bgp_on,
-                'interval': 21600,
+                'interval': 86400,
                 'trigger_at': bgp_trigger_at if bgp_on else 0,
                 'last_run_at': node_last_runs['bgp'],
                 'stagger_sec': stagger_sec,
@@ -1942,7 +1960,7 @@ class PulseServer(ThreadingHTTPServer):
                         cur_ft['status'] = 'dispatched'
         canonical = json.dumps(hb_reply, sort_keys=True, separators=(',', ':')).encode('utf-8')
         return dict(config=hb_reply, rev=hashlib.sha256(canonical).hexdigest()[:16],
-                    hb_interval=5 if is_quota_exhausted else 1, allow_peer=any_lat_on)
+                    hb_interval=max(5, report_iv) if is_quota_exhausted else report_iv, allow_peer=any_lat_on)
 
     def settings_changed(self):
         with self.live_lock:
@@ -6526,6 +6544,18 @@ class Handler(BaseHTTPRequestHandler):
                 if not res['ok']:
                     raise Problem(502, str(res.get('error') or '测试通知发送失败'))
                 return self.reply(200,{'ok':True,'results':res['results'],'logs':logs})
+            if method=='GET' and path=='/api/admin/report-interval':
+                with self.server.connection() as c:
+                    return self.reply(200,{'interval':load_report_interval(c),'choices':list(REPORT_INTERVAL_CHOICES)})
+            if method=='POST' and path=='/api/admin/report-interval':
+                seconds=self.body(1024).get('interval')
+                if type(seconds) is not int or seconds not in REPORT_INTERVAL_CHOICES: raise Problem(400,'上报间隔无效')
+                with self.server.connection() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    save_report_interval(c, seconds)
+                    audit(c,'report_interval_save',detail=f'{seconds} 秒')
+                self.server.settings_changed()
+                return self.reply(200,{'ok':True,'interval':seconds})
             if method=='GET' and path=='/api/admin/branding':
                 with self.server.connection() as c:
                     b_site=load_site_branding(c)

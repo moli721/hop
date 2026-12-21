@@ -24,6 +24,7 @@ Hop is a modified version of [kukumi1/pulse-observatory](https://github.com/kuku
 - **The monitor page is the home page.** Four cards at the top give the overall picture; open "累计流量" (total traffic) or "每月费用" (monthly cost) to see each machine.
 - **The public pages and the admin live at one address.** The admin is at `/admin`, reached through the arrow at the top right of the public pages; signing out returns to them.
 - **International latency can be switched on per machine.**
+- **Lighter default schedule.** Machines report every 3 seconds by default (like Komari, adjustable in the admin); automatic speed tests and IP quality checks run weekly, BGP daily, and the benchmark runs once when a machine joins and afterwards only on request.
 - **The forwarding and node pages share the same look.** They come from [FluxLite](https://github.com/kukumi1/fluxlite), another program by the original author, which is packed into the same container. Their features are unchanged.
 
 ## Screenshots
@@ -103,7 +104,7 @@ All data is in the `pulse-data` folder and survives upgrades.
 
 | Feature | What it does |
 | --- | --- |
-| **Live monitoring** | CPU, memory, disk and upload/download refreshed every second; the monitor page has detailed, standard, mini and list layouts |
+| **Live monitoring** | CPU, memory, disk and upload/download refreshed every 3 seconds by default (adjustable from 1 to 60 seconds in the admin); the monitor page has detailed, standard, mini and list layouts |
 | **Machine detail** | Overview, specs, latency, speed tests, outbound and return routes, BGP, IP quality, benchmarks |
 | **Latency checks** | Latency from Chinese provinces on all three carriers, international latency (per machine), and your own targets |
 | **Speed tests and routes** | Carrier speed tests from chosen provinces; hop-by-hop routes in both directions that recognise CN2 GIA, 9929, CMIN2 and similar lines |

@@ -386,7 +386,7 @@
       </section>
       <section id="view-targets" class="view" aria-labelledby="page-title" hidden>
         <section class="panel ipq-cfg-panel panel-collapsible is-collapsed" data-collapse-panel="ipq">
-          <div class="panel-head"><div class="panel-head-title" data-panel-toggle="ipq"><h2>IP 质量检测</h2><p class="muted" id="ipq-cfg-hint">Key 都可不填，不填时使用免 Key 的公开数据源。</p></div><div class="head-actions"><select id="ipq-cfg-interval" class="btn" aria-label="IP 质量检测周期"><option value="86400">每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="259200">每 3 天</option><option value="604800">每 7 天</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="ipquality" title="手动选择机器立即检测，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>选机 / 定时</span><span class="sched-badge" id="sched-badge-ipquality" hidden>0</span></button><button id="ipq-cfg-save" class="btn" type="button">保存 Key</button><button id="ipq-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发检测">保存并立即检测</button><button type="button" class="btn panel-toggle-btn" data-panel-toggle="ipq" aria-expanded="false" aria-controls="panel-body-ipq"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button></div></div>
+          <div class="panel-head"><div class="panel-head-title" data-panel-toggle="ipq"><h2>IP 质量检测</h2><p class="muted" id="ipq-cfg-hint">Key 都可不填，不填时使用免 Key 的公开数据源。</p></div><div class="head-actions"><select id="ipq-cfg-interval" class="btn" aria-label="IP 质量检测周期"><option value="604800" selected>每 7 天</option><option value="259200">每 3 天</option><option value="86400">每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="ipquality" title="手动选择机器立即检测，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>选机 / 定时</span><span class="sched-badge" id="sched-badge-ipquality" hidden>0</span></button><button id="ipq-cfg-save" class="btn" type="button">保存 Key</button><button id="ipq-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发检测">保存并立即检测</button><button type="button" class="btn panel-toggle-btn" data-panel-toggle="ipq" aria-expanded="false" aria-controls="panel-body-ipq"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button></div></div>
           <div class="panel-body" id="panel-body-ipq" hidden>
             <div class="ipq-key-grid">
               <label class="field"><span>AbuseIPDB Key <small id="ipq-st-abuseipdb" class="muted">（免费 1,000 次/天）</small></span><div class="key-row"><input id="ipq-key-abuseipdb" type="password" maxlength="160" autocomplete="off" placeholder="留空保持不变，填入新 Key 覆盖"><button type="button" class="btn small" data-clear-ipq-key="abuseipdb">清除</button></div></label>
@@ -396,7 +396,7 @@
           </div>
         </section>
         <section class="panel speed-cfg-panel panel-collapsible is-collapsed" data-collapse-panel="speed">
-          <div class="panel-head"><div class="panel-head-title" data-panel-toggle="speed"><h2>单线程测速配置</h2><p class="muted" id="speed-cfg-count" aria-live="polite">自由选择全国 31 省 × 三网全球网测公开测速点（默认不选，勾选后按周期测速，最多 18 个）。</p></div><div class="head-actions"><select id="speed-cfg-interval" class="btn" aria-label="定时测速周期"><option value="86400" selected>每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="speedtest" title="手动选择机器立即测速，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>选机 / 定时</span><span class="sched-badge" id="sched-badge-speedtest" hidden>0</span></button><button id="speed-cfg-save" class="btn" type="button">保存配置</button><button id="speed-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发测速">保存并立即测速</button><button type="button" class="btn panel-toggle-btn" data-panel-toggle="speed" aria-expanded="false" aria-controls="panel-body-speed"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button></div></div>
+          <div class="panel-head"><div class="panel-head-title" data-panel-toggle="speed"><h2>单线程测速配置</h2><p class="muted" id="speed-cfg-count" aria-live="polite">自由选择全国 31 省 × 三网全球网测公开测速点（默认不选，勾选后按周期测速，最多 18 个）。</p></div><div class="head-actions"><select id="speed-cfg-interval" class="btn" aria-label="定时测速周期"><option value="604800" selected>每 7 天</option><option value="86400">每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="speedtest" title="手动选择机器立即测速，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>选机 / 定时</span><span class="sched-badge" id="sched-badge-speedtest" hidden>0</span></button><button id="speed-cfg-save" class="btn" type="button">保存配置</button><button id="speed-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发测速">保存并立即测速</button><button type="button" class="btn panel-toggle-btn" data-panel-toggle="speed" aria-expanded="false" aria-controls="panel-body-speed"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button></div></div>
           <div class="panel-body" id="panel-body-speed" hidden>
             <div class="speed-cfg-bar"><button type="button" class="btn small" data-speed-preset="clear">清空</button></div>
             <div id="speed-cfg-grid" class="speed-cfg-grid"></div>
@@ -546,6 +546,17 @@
         </section>
       </section>
       <section id="view-system" class="view sys-view" aria-labelledby="page-title" hidden>
+        <section class="panel sys-card report-iv-card" aria-label="机器上报间隔">
+          <div class="panel-head">
+            <div class="panel-head-title">
+              <h2>机器上报间隔</h2>
+              <p class="muted">间隔越短，页面刷新越及时，机器用的流量也越多。</p>
+            </div>
+            <div class="head-actions">
+              <select id="report-interval" class="btn" aria-label="机器上报间隔"><option value="1">每 1 秒</option><option value="2">每 2 秒</option><option value="3">每 3 秒（默认）</option><option value="5">每 5 秒</option><option value="10">每 10 秒</option><option value="30">每 30 秒</option><option value="60">每 60 秒</option></select>
+            </div>
+          </div>
+        </section>
         <section class="panel sys-card panel-collapsible" aria-label="探针被动告警通知" data-collapse-panel="sys_alert">
           <div class="panel-head">
             <div class="panel-head-title" data-panel-toggle="sys_alert">
@@ -1249,7 +1260,7 @@
     <form id="report-form" class="modal-form">
       <div class="modal-body report-body">
         <label class="field"><span>来源</span><select id="report-kind"><option value="bgp">BGP · RIPEstat / RIS</option><option value="trace">回程路由 · MTR / 逐跳 JSON</option></select></label>
-        <label class="field" id="bgp-input"><span>节点公网 IPv4 或 IPv6（Agent 已每 6 小时自动双栈采集，此处仅用于手工补充指定前缀）</span><input id="report-address" maxlength="64" autocomplete="off"></label>
+        <label class="field" id="bgp-input"><span>节点公网 IPv4 或 IPv6（Agent 已每天自动双栈采集，此处仅用于手工补充指定前缀）</span><input id="report-address" maxlength="64" autocomplete="off"></label>
         <div id="trace-input" hidden>
           <label class="field"><span>对应国内测速点</span><select id="trace-target"></select></label>
           <label class="field"><span>协议</span><select id="trace-protocol"><option value="tcp">TCP</option><option value="icmp">ICMP</option></select></label>

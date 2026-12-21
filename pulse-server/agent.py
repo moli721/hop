@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 import warnings
 
-VERSION = "2.13.0"
+VERSION = "2.13.1"
 INTERVAL = 1
 RETRY_MIN_DELAY = 2
 PROBE_INTERVAL = 300
@@ -48,13 +48,13 @@ OBS_RETRANSMIT_MS = 1000.0
 TRACE_INTERVAL = 86400
 TRACE_STARTUP_DELAY = 600
 GEO_INTERVAL = 21600
-SPEED_INTERVAL = 86400
+SPEED_INTERVAL = 604800
 SPEED_STARTUP_DELAY = 45
-IPQ_INTERVAL = 86400
+IPQ_INTERVAL = 604800
 IPQ_STARTUP_DELAY = 65
-BENCH_INTERVAL = 86400
+BENCH_INTERVAL = 604800
 BENCH_STARTUP_DELAY = 110
-BGP_INTERVAL = 21600
+BGP_INTERVAL = 86400
 BGP_STARTUP_DELAY = 85
 BLOCK_INTERVAL = 21600
 BLOCK_STARTUP_DELAY = 95
@@ -2173,7 +2173,7 @@ class SpeedtestRunner:
             return
         interval = cfg.get('interval', SPEED_INTERVAL)
         manual_only = interval == 0
-        if not manual_only and (type(interval) is not int or not 1800 <= interval <= 86400):
+        if not manual_only and (type(interval) is not int or not 1800 <= interval <= 604800):
             interval = SPEED_INTERVAL
         duration = cfg.get('duration', 10)
         if type(duration) is not int or not 3 <= duration <= 15:

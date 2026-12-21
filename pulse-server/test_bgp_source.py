@@ -209,7 +209,7 @@ class TestSource(unittest.TestCase):
                 atok = enrolled['token']
                 _, _, hb = call('/api/agent/heartbeat', {'hostname': 'h1', 'agent_version': '2.2.0'}, {'Authorization': f'Bearer {atok}'})
                 self.assertTrue(hb['bgp_config']['enabled'])
-                self.assertEqual(hb['bgp_config']['interval'], 21600)
+                self.assertEqual(hb['bgp_config']['interval'], 86400)
 
                 call(f'/api/admin/nodes/{nid}/publish', {'published': True}, {'Cookie': cookie})
                 _, _, trig = call(f'/api/admin/nodes/{nid}/bgp/trigger', {}, {'Cookie': cookie})

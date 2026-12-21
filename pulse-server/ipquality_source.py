@@ -88,7 +88,7 @@ _IPV4_RE = re.compile(r'\d{1,3}(?:\.\d{1,3}){3}')
 _URL_RE = re.compile(r'https?://|://', re.I)
 _SAFE_LABEL_RE = re.compile(r"^[\w .,&()+'’/\-·]+$")
 IPQ_API_KEY_NAMES = ('abuseipdb', 'ip2location', 'ipapi_is')
-DEFAULT_IPQ_INTERVAL = 86400
+DEFAULT_IPQ_INTERVAL = 604800
 IPQ_SETTINGS_KEY = 'ipquality_config'
 
 

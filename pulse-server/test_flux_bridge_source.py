@@ -851,10 +851,10 @@ class FluxBridgeTests(unittest.TestCase):
             self.assertIn('agent_upgrade', hb_old)
             self.assertNotIn('forward_enroll', hb_old)
 
-            # Upgraded 2.13.0 agent heartbeat immediately receives forward_enroll
+            # Upgraded agent (latest version) heartbeat immediately receives forward_enroll
             hb_new = self.agent_post(
                 '/api/agent/heartbeat',
-                {'hostname': 'miaomiao-2', 'os': 'Debian 13', 'agent_version': '2.13.0', 'uptime_seconds': 123},
+                {'hostname': 'miaomiao-2', 'os': 'Debian 13', 'agent_version': '2.13.1', 'uptime_seconds': 123},
                 bearer=atok,
             )
             self.assertNotIn('agent_upgrade', hb_new)

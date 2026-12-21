@@ -128,7 +128,7 @@ class TrafficDeltaTests(unittest.TestCase):
 
 class TrafficQuotaAndTestControlTests(unittest.TestCase):
     def test_24h_defaults_and_legacy_21600_migration(self) -> None:
-        self.assertEqual(speed_catalog.SPEED_INTERVAL, 86400)
+        self.assertEqual(speed_catalog.SPEED_INTERVAL, 604800)
         self.assertEqual(server.DEFAULT_ROUTE_CONFIG['interval'], 86400)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -275,9 +275,9 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                         self.assertEqual([t['category'] for t in hb1['targets']], ['custom'])
                         for cfg_key in ('speed_config', 'route_config', 'ipquality_config', 'bgp_config', 'block_config', 'benchmark_config'):
                             self.assertFalse(hb1[cfg_key]['enabled'], cfg_key)
-                        self.assertEqual(hb1['speed_config']['interval'], 86400)
+                        self.assertEqual(hb1['speed_config']['interval'], 604800)
                         self.assertEqual(hb1['route_config']['interval'], 86400)
-                        self.assertEqual(hb1['bgp_config']['interval'], 21600)
+                        self.assertEqual(hb1['bgp_config']['interval'], 86400)
                         self.assertEqual(hb1['block_config']['interval'], 21600)
 
                         # Public /api/nodes must hide expires_at while admin shows it

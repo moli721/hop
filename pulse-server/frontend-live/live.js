@@ -1846,7 +1846,7 @@ function renderBenchCard(nodeId){
    id:'bench-sb',title:'Sysbench CPU',tone:'emerald',defaultHi:1000,
    main:sb?`${benchFmtNum(sb.multi,1)} /s`:'未采集',
    sub:sb?`单核 ${benchFmtNum(sb.single,1)} /s · 质数运算`:'单核 / 多核 CPU 算力',
-   emptyText:'暂未采集，等待每日自动基准测试',
+   emptyText:'暂未采集',
    pick:s=>!!s.sysbench,
    series:[
     {label:'多核',color:'#10b981',dotCls:'ld-emerald',value:s=>s.sysbench?.multi,fmt:v=>`${benchFmtNum(v,1)} /s`},
@@ -1857,7 +1857,7 @@ function renderBenchCard(nodeId){
    id:'bench-mem',title:'内存带宽（读 / 写）',tone:'violet',defaultHi:20000,
    main:mem?`读 ${benchFmtNum(mem.read_mibs,0)} MiB/s`:'未采集',
    sub:mem?`写 ${benchFmtNum(mem.write_mibs,0)} MiB/s · 速度测试`:'内存顺序读写带宽',
-   emptyText:'暂未采集，等待每日自动基准测试',
+   emptyText:'暂未采集',
    pick:s=>!!s.memory,
    series:[
     {label:'读',color:'#8b5cf6',dotCls:'ld-violet',value:s=>s.memory?.read_mibs,fmt:v=>`${benchFmtNum(v,1)} MiB/s`},
@@ -1868,7 +1868,7 @@ function renderBenchCard(nodeId){
    id:'bench-disk',title:'磁盘随机读写（IO 速度）',tone:'orange',wide:true,defaultHi:200,
    main:dk?`读写 ${benchFmtNum(dk[tk],dec)} ${unit}`:'未采集',
    sub:dk?`读 ${benchFmtNum(dk[rk],dec)} · 写 ${benchFmtNum(dk[wk],dec)} ${unit}`:`fio ${curBlk} 50% 混合随机读写`,
-   emptyText:'暂未采集，等待每日自动基准测试',
+   emptyText:'暂未采集',
    pick:s=>!!s.disk?.[curBlk],
    series:[
     {label:'读写',color:'#10b981',dotCls:'ld-emerald',value:s=>s.disk?.[curBlk]?.[tk],fmt:v=>`${benchFmtNum(v,dec)} ${unit}`},

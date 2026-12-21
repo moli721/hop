@@ -159,9 +159,9 @@ SPEED_DIRECTIONS = frozenset(('return', 'outbound'))
 SPEED_FAMILIES = frozenset(('ipv4', 'ipv6'))
 SPEED_STATUSES = frozenset(('ok', 'failed'))
 SPEED_MAX_ROUNDS = 24
-SPEED_INTERVAL = 86400
+SPEED_INTERVAL = 604800
 SPEED_DURATION = 10
-SPEED_RETENTION_SECONDS = 14 * 86400
+SPEED_RETENTION_SECONDS = 90 * 86400
 MAX_SELECTED_SPEED_TARGETS = 18
 SPEED_CONFIG_SETTING_KEY = 'speed.config'
 
@@ -217,7 +217,7 @@ def load_speed_config(conn) -> dict:
             names.append(n)
     names.sort(key=lambda n: SPEED_TARGET_ORDER.get(n, 999))
     interval = raw.get('interval', SPEED_INTERVAL)
-    if type(interval) is not int or not (interval == 0 or 1800 <= interval <= 86400):
+    if type(interval) is not int or not (interval == 0 or 1800 <= interval <= 604800):
         interval = SPEED_INTERVAL
     enabled = bool(raw.get('enabled', True))
     return {
@@ -244,8 +244,8 @@ def validate_speed_config(body: dict) -> dict:
             cleaned.append(name)
     cleaned.sort(key=lambda n: SPEED_TARGET_ORDER.get(n, 999))
     interval = body.get('interval', SPEED_INTERVAL)
-    if type(interval) is not int or not (interval == 0 or 1800 <= interval <= 86400):
-        raise ValueError('定时测速周期无效（仅支持 0 手动或 1800–86400 秒）')
+    if type(interval) is not int or not (interval == 0 or 1800 <= interval <= 604800):
+        raise ValueError('定时测速周期无效（仅支持 0 手动或 1800–604800 秒）')
     enabled = bool(body.get('enabled', True))
     return {
         'enabled': enabled,

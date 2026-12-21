@@ -145,13 +145,13 @@ class RealtimeTests(unittest.TestCase):
         nid, token = self.enroll()
         first = self.seed(token)
         self.assertIn('targets', first)
-        self.assertEqual(first['hb_interval'], 1)
+        self.assertEqual(first['hb_interval'], 3)
         self.assert_revision(first)
         self.now += 1
         with self.request(HEARTBEAT, {**sample(1), 'config_rev': first['rev']}, token) as response:
             raw = response.read()
         self.assertLess(len(raw), 80)
-        self.assertEqual(json.loads(raw), {'ok': True, 'rev': first['rev'], 'hb_interval': 1})
+        self.assertEqual(json.loads(raw), {'ok': True, 'rev': first['rev'], 'hb_interval': 3})
 
         tid = self.target(nid)
         changed = self.api(HEARTBEAT, {'config_rev': first['rev']}, token)
@@ -180,7 +180,7 @@ class RealtimeTests(unittest.TestCase):
         self.assertIn('targets', retry)
         full = self.seed(token)
         slim = self.api(HEARTBEAT, {'config_rev': full['rev']}, token)
-        self.assertEqual(slim, {'ok': True, 'rev': full['rev'], 'hb_interval': 1})
+        self.assertEqual(slim, {'ok': True, 'rev': full['rev'], 'hb_interval': 3})
         row = self.api('/api/admin/nodes', token=self.admin)['nodes'][0]
         self.assertEqual((row['hostname'], row['os'], row['agent_version']), ('secret-host', 'Linux Test', '2.11.0'))
         self.api(HEARTBEAT, {'hostname': ''}, token)
@@ -218,7 +218,7 @@ class RealtimeTests(unittest.TestCase):
             with patch.object(self.srv, 'connection', wraps=self.srv.connection) as db:
                 ack = self.api(HEARTBEAT, {**sample(n), 'config_rev': rev}, token)
                 db.assert_not_called()
-            self.assertEqual(ack, {'ok': True, 'rev': rev, 'hb_interval': 1})
+            self.assertEqual(ack, {'ok': True, 'rev': rev, 'hb_interval': 3})
             for path in ('/api/nodes/live', '/api/nodes', '/api/admin/nodes'):
                 with self.subTest(second=n, path=path):
                     key = self.admin if path == '/api/admin/nodes' else None
@@ -249,7 +249,7 @@ class RealtimeTests(unittest.TestCase):
             self.now += 1
             reply = self.api(HEARTBEAT, {**sample(n), 'config_rev': rev}, token)
             self.assert_persisted(nid, persisted)
-            self.assertEqual(reply['hb_interval'], 5 if n == 7 else 1)
+            self.assertEqual(reply['hb_interval'], 5 if n == 7 else 3)
         self.assertEqual(reply['targets'], [])
         self.assertNotEqual(reply['rev'], rev)
 
@@ -316,7 +316,7 @@ class RealtimeTests(unittest.TestCase):
                 self.assertNotEqual(reply['rev'], rev)
                 rev = reply['rev']
             else:
-                self.assertEqual(reply, {'ok': True, 'rev': rev, 'hb_interval': 1})
+                self.assertEqual(reply, {'ok': True, 'rev': rev, 'hb_interval': 3})
             self.assert_persisted(nid, (1, 1, 3, 3, 5)[n - 1])
         with self.srv.connection() as c:
             for table in ('heartbeats', 'telemetry_history'):
