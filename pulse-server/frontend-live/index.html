@@ -4,15 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>心率跳动 · VPS 网络观测</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=heart1" sizes="16x16 32x32 48x48">
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=heart1" sizes="any">
+  <title>Hop · VPS 网络观测</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=hop1" sizes="16x16 32x32 48x48">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=hop1" sizes="any">
   <script src="/assets/theme.js"></script>
   <link rel="stylesheet" href="/assets/app.css">
   <link rel="stylesheet" href="/assets/list-upgrade.css">
   <link rel="stylesheet" href="/assets/live.css">
   <link rel="stylesheet" href="/assets/live-monitor.css">
   <link rel="stylesheet" href="/assets/live-compare.css">
+  <link rel="stylesheet" href="/assets/design-system.css">
   <script src="/assets/flag-assets.js" defer></script>
   <script src="/assets/world-land.js" defer></script>
   <script src="/assets/live-observations.js" defer></script>
@@ -22,32 +23,12 @@
 </head>
 <body>
   <header class="topbar"><div class="topin">
-    <a class="logo" href="#probe">
-      <svg class="logo-heart" aria-hidden="true" width="30" height="30" viewBox="0 0 64 64">
-        <defs>
-          <linearGradient id="heart-ruby" x1="12" y1="5" x2="48" y2="56" gradientUnits="userSpaceOnUse">
-            <stop stop-color="#FF4D6D"/>
-            <stop offset=".38" stop-color="#FF2E55"/>
-            <stop offset=".75" stop-color="#E3093C"/>
-            <stop offset="1" stop-color="#C81038"/>
-          </linearGradient>
-          <linearGradient id="heart-gloss" x2="0" y2="1">
-            <stop stop-color="#FFFFFF" stop-opacity=".48"/>
-            <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-          </linearGradient>
-        </defs>
-        <path fill="url(#heart-ruby)" d="M32 13C21-3 2 5 2 21.5 2 37 19 51 29.5 59a4 4 0 0 0 5 0C45 51 62 37 62 21.5 62 5 43-3 32 13Z"/>
-        <path fill="#9B002B" fill-opacity=".26" d="M3 28c6 13 19 22 29 28 10-6 23-15 29-28-4 13-18 25-26.5 31a4 4 0 0 1-5 0C21 53 7 41 3 28Z"/>
-        <path fill="url(#heart-gloss)" d="M5 24C4 7 20 1 32 16 44 1 60 7 59 24Q32 33 5 24Z"/>
-        <path fill="none" stroke="#FFFFFF" stroke-opacity=".84" stroke-width="3" stroke-linecap="round" d="M10 19c.8-4 4-7 8-7.5"/>
-        <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path stroke="#AE0733" stroke-width="7" d="M3.5 34h13l4.5-6 5 8 6-17 6 26 5-11h17.5"/>
-          <path stroke="#FFFFFF" stroke-width="4.5" d="M3.5 34h13l4.5-6 5 8 6-17 6 26 5-11h17.5"/>
-        </g>
-      </svg>
-      <span>心率跳动</span>
+    <a class="logo" href="#probe" aria-label="Hop">
+      <svg class="logo-mark" aria-hidden="true" viewBox="-172.507 -14.24 122.362 142.147" width="22.4" height="26"><path fill="currentColor" d="M-172.507 13.291L-135.798 13.291L-135.798 37.764L-86.854 37.764L-86.854 65.295L-135.798 65.295L-135.798 114.24L-172.507 114.24Z"/><path fill="#6bce66" d="M-86.854 -14.24L-50.145 -14.24L-50.145 86.709L-86.854 86.709Z"/></svg>
+      <svg class="logo-word" aria-hidden="true" viewBox="12.355 -14.24 344.04 142.147" width="62.9" height="26"><path fill="currentColor" d="M260.901 127.907L260.901 23.256L282.703 23.256L284.884 35.32L286.047 35.32Q291.86 27.616 299.637 24.564Q307.413 21.512 316.134 21.512Q327.907 21.512 336.991 25.872Q346.076 30.233 351.235 39.099Q356.395 47.965 356.395 61.628Q356.395 75.291 351.235 84.23Q346.076 93.169 337.137 97.456Q328.198 101.744 316.86 101.744Q311.773 101.744 306.541 100.654Q301.308 99.564 296.73 97.166Q292.151 94.767 288.953 90.988L287.791 90.988L287.791 127.907ZM12.355 100L12.355 0L41.86 0L41.86 37.209L101.89 37.209L101.89 0L131.395 0L131.395 100L101.89 100L101.89 61.047L41.86 61.047L41.86 100ZM197.529 101.744Q182.267 101.744 170.93 97.311Q159.593 92.878 153.27 83.939Q146.948 75 146.948 61.628Q146.948 48.11 153.27 39.244Q159.593 30.378 170.93 25.945Q182.267 21.512 197.529 21.512Q212.936 21.512 224.273 25.945Q235.61 30.378 241.86 39.244Q248.11 48.11 248.11 61.628Q248.11 75 241.86 83.939Q235.61 92.878 224.273 97.311Q212.936 101.744 197.529 101.744ZM197.529 83.576Q205.233 83.576 210.32 80.959Q215.407 78.343 217.951 73.765Q220.494 69.186 220.494 63.081L220.494 60.174Q220.494 54.07 217.951 49.491Q215.407 44.913 210.32 42.369Q205.233 39.826 197.529 39.826Q189.971 39.826 184.884 42.369Q179.797 44.913 177.253 49.491Q174.709 54.07 174.709 60.174L174.709 63.081Q174.709 69.186 177.253 73.765Q179.797 78.343 184.884 80.959Q189.971 83.576 197.529 83.576ZM308.576 81.686Q315.407 81.686 319.985 79.288Q324.564 76.89 326.89 72.602Q329.215 68.314 329.215 62.936L329.215 60.465Q329.215 54.797 326.89 50.509Q324.564 46.221 319.913 43.895Q315.262 41.57 308.43 41.57Q301.599 41.57 296.948 44.041Q292.297 46.512 289.971 50.872Q287.645 55.233 287.645 61.192L287.645 62.064Q287.645 66.424 288.953 70.058Q290.262 73.692 292.878 76.235Q295.494 78.779 299.419 80.233Q303.343 81.686 308.576 81.686Z"/></svg>
+      <span class="logo-name">Hop</span>
     </a>
-    <nav class="nav live-nav" aria-label="主导航"><a href="#probe" data-live-nav="probe">探针</a><a href="#monitor" data-live-nav="monitor">监控</a><a href="#compare" data-live-nav="compare">对比</a><a href="#network" data-live-nav="network">组网</a></nav>
+    <nav class="nav live-nav" aria-label="主导航"><a href="#probe" data-live-nav="probe"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5-6 5 12 2.5-6H21"/></svg><span>探针</span></a><a href="#monitor" data-live-nav="monitor"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M8 20h8M12 16v4"/></svg><span>监控</span></a><a href="#compare" data-live-nav="compare"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M17 4v16M3 8h8M13 16h8"/></svg><span>对比</span></a><a href="#network" data-live-nav="network"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5l3 8.5M16 7.5l-3 8.5M8.5 6h7"/></svg><span>组网</span></a></nav>
     <div class="topright">
       <div class="live-theme-switch" role="group" aria-label="切换外观主题">
         <button type="button" class="live-theme-btn" data-live-theme="light" aria-pressed="false" title="浅色模式" aria-label="浅色模式"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
@@ -57,7 +38,7 @@
     </div>
   </div></header>
   <main class="wrap live-wrap" id="live-app"><p class="muted" role="status">正在读取已发布机器…</p></main>
-  <footer class="live-footer wrap"><span>心率跳动 · 已发布机器</span><span>心跳状态与网络可达性是不同指标</span></footer>
+  <footer class="live-footer wrap"><span>Hop · 已发布机器</span><span>心跳状态与网络可达性是不同指标</span></footer>
   <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
   <noscript>启用 JavaScript 后即可读取节点和使用筛选。</noscript>
 </body>

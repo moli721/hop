@@ -11,7 +11,7 @@ a{color:inherit}h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,2.4vw,28px);font-wei
 .side-top{padding:2px 6px 14px;border-bottom:1px solid #edf1ef}
 .brand{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:780;white-space:nowrap}
 .brand-symbols{position:absolute}
-.brand-icon{display:inline-flex;flex:none}
+.brand-icon{display:inline-flex;flex:none;color:var(--ink)}
 .brand-copy{display:flex;flex-direction:column;min-width:0;line-height:1.15}
 .brand-name{font-size:17.5px;font-weight:800;letter-spacing:-.025em;color:var(--ink)}
 .brand-sub{margin-top:2px;font-size:11px;font-weight:500;color:#7b8a83;letter-spacing:.01em}

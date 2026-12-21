@@ -1,0 +1,114 @@
+/* Design system for the public pages.
+   Surfaces step from page to card to fill, and a control always sits one step off what holds it.
+   No shadows on resting surfaces, no borders on cards. Black marks the current choice and the data,
+   the one green marks what is alive, amber and red appear only when something is wrong. */
+:root{
+ --ds-page:#f1f1ef;--ds-card:#fff;--ds-tonal:#e8e8e6;--ds-fill:#efefed;--ds-fill-2:#e4e5e2;
+ --ds-ink:#131311;--ds-ink-2:#5b5e5a;--ds-ink-3:#91948f;
+ --ds-line:#e9e9e6;--ds-line-2:#f2f2f0;
+ --ds-on:#1b1c1a;--ds-on-ink:#fff;
+ --ds-accent:#6bce66;--ds-accent-ink:#10240f;
+ --ds-accent-2:color-mix(in srgb,var(--ds-accent) 42%,var(--ds-card));
+ --ds-data:#3a3c39;--ds-data-2:#c3c7c1;--ds-data-3:#7c827a;
+ --ds-warn:#b86e00;--ds-warn-fill:#f2a43a;--ds-warn-soft:#fbf0dc;
+ --ds-bad:#d2382f;--ds-bad-soft:#fbe6e4;
+ --ds-pop:0 16px 40px rgba(20,22,19,.12),0 2px 6px rgba(20,22,19,.06);
+ --ds-r-card:24px;--ds-r-inner:16px;--ds-r-sm:8px;--ds-r-pill:999px;
+ --ds-gap:12px;--ds-pad:28px;--ds-h:40px;--ds-h-sm:32px;
+ --ds-ctl:var(--ds-card);
+ --ds-font:"Inter","Segoe UI",system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+}
+:root[data-theme="dark"]{
+ --ds-page:#0f100f;--ds-card:#1a1b19;--ds-tonal:#222321;--ds-fill:#262725;--ds-fill-2:#30312f;
+ --ds-ink:#f1f1ee;--ds-ink-2:#a7aaa5;--ds-ink-3:#6c6f6a;
+ --ds-line:#2b2c2a;--ds-line-2:#232422;
+ --ds-on:#f1f1ee;--ds-on-ink:#131311;
+ --ds-data:#d8dad5;--ds-data-2:#454844;--ds-data-3:#8d9289;
+ --ds-warn:#f4b04c;--ds-warn-fill:#f2a43a;--ds-warn-soft:rgba(242,164,58,.14);
+ --ds-bad:#ff6d62;--ds-bad-soft:rgba(255,109,98,.14);
+ --ds-pop:0 16px 40px rgba(0,0,0,.5),0 0 0 1px #2b2c2a;
+}
+
+/* Page */
+:root[data-theme] body{background:var(--ds-page);color:var(--ds-ink)}
+#live-app{--mono:var(--ds-font)}
+:root[data-theme] .topbar{background:color-mix(in srgb,var(--ds-page) 88%,transparent);border-bottom:0}
+.topbar .topin{padding-top:14px;padding-bottom:14px}
+.topbar .logo{color:var(--ds-ink)}
+.topbar .logo-name{font-size:17px;font-weight:650;letter-spacing:-.01em}
+:root[data-theme] .live-nav{gap:2px;margin-left:18px;padding:4px;border-radius:var(--ds-r-pill);background:var(--ds-card)}
+:root[data-theme] .live-nav a{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 16px;border-radius:var(--ds-r-pill);background:none;box-shadow:none;color:var(--ds-ink-2);font-size:14px;font-weight:500}
+:root[data-theme] .live-nav a svg{flex:none;opacity:.85}
+:root[data-theme] .live-nav a:hover{background:var(--ds-fill);color:var(--ds-ink)}
+:root[data-theme] .live-nav a.on{background:var(--ds-accent);color:var(--ds-accent-ink);font-weight:600;box-shadow:none}
+:root[data-theme] .live-nav a.on svg{opacity:1}
+:root[data-theme] .live-theme-switch{gap:2px;padding:4px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-card);box-shadow:none}
+:root[data-theme] .live-theme-btn{width:32px;height:32px;border-radius:50%;color:var(--ds-ink-3);background:none;box-shadow:none}
+:root[data-theme] .live-theme-btn:hover{color:var(--ds-ink);background:var(--ds-fill)}
+:root[data-theme] .live-theme-btn.on{color:var(--ds-ink);background:var(--ds-fill);box-shadow:none}
+:root[data-theme] .live-footer{color:var(--ds-ink-3);border-top-color:var(--ds-line)}
+:root[data-theme] #live-app ::selection{background:color-mix(in srgb,var(--ds-accent) 35%,transparent);color:inherit}
+#live-app :focus-visible{outline:2px solid var(--ds-ink);outline-offset:2px}
+
+/* Cards */
+#live-app .lu-directory.card,#live-app .km-top-card,#live-app .km-card{--ds-ctl:var(--ds-fill);background:var(--ds-card);border:0;border-radius:var(--ds-r-card);box-shadow:none;color:var(--ds-ink)}
+
+/* Segmented control: a pill track one step off its container, the choice in black */
+#live-app .seg,#live-app .km-fam-seg,#live-app .km-layout-seg{display:inline-flex;align-items:center;gap:2px;height:var(--ds-h);padding:4px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-ctl);box-shadow:none}
+#live-app .seg button,#live-app .home-prov-more,#live-app .km-fam-seg button,#live-app .km-lay-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--ds-h-sm);min-width:0;padding:0 14px;border:0;border-radius:var(--ds-r-pill);background:none;box-shadow:none;color:var(--ds-ink-2);font-size:13.5px;font-weight:500;cursor:pointer}
+#live-app .seg button:hover:not(.on),#live-app .home-prov-more:hover:not(.on),#live-app .km-fam-seg button:hover:not(.on),#live-app .km-lay-btn:hover:not(.on){background:none;color:var(--ds-ink)}
+#live-app .seg button.on,#live-app .home-prov-more.on,#live-app .km-fam-seg button.on,#live-app .km-lay-btn.on{background:var(--ds-on);color:var(--ds-on-ink);font-weight:600;box-shadow:none}
+#live-app .seg .home-dd-wrap{display:inline-flex}
+
+/* Buttons */
+#live-app .home-ctl-btn,#live-app .km-ctl-btn{display:inline-flex;align-items:center;gap:6px;height:var(--ds-h);padding:0 16px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-ctl);box-shadow:none;color:var(--ds-ink);font-size:13.5px;font-weight:500}
+#live-app .home-ctl-btn:hover,#live-app .home-ctl-btn.is-open,#live-app .km-ctl-btn:hover,#live-app .km-ctl-btn.is-open{background:var(--ds-fill-2);color:var(--ds-ink)}
+#live-app .home-ctl-btn.has-active,#live-app .km-ctl-btn.is-active{background:var(--ds-ctl);box-shadow:inset 0 0 0 1.5px var(--ds-ink);color:var(--ds-ink)}
+#live-app .home-ctl-btn em{background:var(--ds-on);color:var(--ds-on-ink)}
+#live-app .home-icon-btn{width:30px;height:30px;border:0;border-radius:50%;background:none;color:var(--ds-ink-3)}
+#live-app .home-icon-btn:hover{background:var(--ds-fill);color:var(--ds-ink)}
+#live-app .btn{border-radius:var(--ds-r-pill);box-shadow:none}
+#live-app .lu-pick.btn{height:30px;padding:0 14px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-fill);color:var(--ds-ink);font-size:12.5px;font-weight:500}
+#live-app .lu-pick.btn:hover{background:var(--ds-fill-2);color:var(--ds-ink)}
+#live-app .lu-pick.btn.is-picked{background:none;box-shadow:inset 0 0 0 1px var(--ds-line),inset 0 0 0 1px var(--ds-ink-3);color:var(--ds-ink-2)}
+
+/* Chips */
+#live-app .lqb-chip,#live-app .km-flag-chip{display:inline-flex;align-items:center;gap:6px;height:var(--ds-h-sm);padding:0 12px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-fill);box-shadow:none;color:var(--ds-ink);font-size:13px;font-weight:500}
+#live-app .lqb-chip:hover,#live-app .km-flag-chip:hover{background:var(--ds-fill-2);color:var(--ds-ink)}
+#live-app .lqb-chip.on,#live-app .km-flag-chip.on{background:var(--ds-on);color:var(--ds-on-ink);font-weight:600}
+#live-app .lqb-chip small,#live-app .km-flag-chip em{font-size:12px;font-style:normal;font-weight:500;color:var(--ds-ink-3);background:none}
+#live-app .lqb-chip.on small,#live-app .km-flag-chip.on em{color:inherit;opacity:.65}
+#live-app .lqb-sep{background:var(--ds-line)}
+
+/* Search */
+#live-app .lu-search,#live-app .km-search{display:flex;align-items:center;gap:8px;height:var(--ds-h);padding:0 16px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-ctl);box-shadow:none;color:var(--ds-ink-3)}
+#live-app .lu-search:focus-within,#live-app .km-search:focus-within{outline:0;box-shadow:inset 0 0 0 1.5px var(--ds-ink)}
+#live-app .lu-search input,#live-app .km-search input{flex:1;min-width:0;height:100%;padding:0;border:0;outline:0;background:none;box-shadow:none;color:var(--ds-ink);font-size:13.5px}
+#live-app .lu-search input::placeholder,#live-app .km-search input::placeholder{color:var(--ds-ink-3)}
+
+/* Popovers: the only floating layer, so the only shadow */
+#live-app .home-pop,#live-app .km-pop,#live-app .ov-prov-pop{background:var(--ds-card);border:0;border-radius:var(--ds-r-inner);box-shadow:var(--ds-pop);color:var(--ds-ink)}
+#live-app .hp-chip,#live-app .km-pchip,#live-app .ov-pg-btn{border:0;border-radius:var(--ds-r-pill);background:var(--ds-fill);color:var(--ds-ink);box-shadow:none}
+#live-app .hp-chip:hover,#live-app .km-pchip:hover,#live-app .ov-pg-btn:hover{background:var(--ds-fill-2);color:var(--ds-ink)}
+#live-app .hp-chip.on,#live-app .km-pchip.on,#live-app .ov-pg-btn.on,#live-app .home-prov-pop .ov-pg-btn.on{background:var(--ds-on);color:var(--ds-on-ink);font-weight:600}
+#live-app .hp-row{border-radius:10px;color:var(--ds-ink-2)}
+#live-app .hp-row:hover{background:var(--ds-fill);color:var(--ds-ink)}
+#live-app .hp-row.on{background:var(--ds-fill);color:var(--ds-ink);font-weight:600}
+#live-app .hp-head,#live-app .km-pop-head,#live-app .ov-pg-title{color:var(--ds-ink-3)}
+#live-app .hp-meta-tag,#live-app .km-dir-btn,#live-app .hp-dir-btn,#live-app .hp-reset{border:0;border-radius:var(--ds-r-pill);background:var(--ds-fill);color:var(--ds-ink-2)}
+
+/* Tags */
+#live-app .km-tag,#live-app .live-route-tag,#live-app .lc-route-pill,#live-app .lc-meta-pill,#live-app .km-price-pill{display:inline-flex;align-items:center;padding:2px 8px;border:0;border-radius:var(--ds-r-sm);background:var(--ds-fill);box-shadow:none;color:var(--ds-ink-2);font-family:inherit;font-size:12px;font-weight:500}
+#live-app .live-route-tag.is-premium,#live-app .live-route-tag.is-quality,#live-app .lc-route-pill.is-premium,#live-app .lc-route-pill.is-quality,#live-app .km-price-pill{color:var(--ds-ink)}
+#live-app .live-route-tag:hover,#live-app .lc-route-pill:hover{background:var(--ds-fill-2);color:var(--ds-ink);transform:none;filter:none}
+#live-app .lc-route-pill.is-empty{background:none;color:var(--ds-ink-3)}
+#live-app .live-off-tag,#live-app .km-top-tag.tone-bad{display:inline-flex;align-items:center;padding:2px 9px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-bad-soft);color:var(--ds-bad);font-size:12px;font-weight:600}
+#live-app .live-exp-pill,#live-app .live-exp-pill.is-perm,#live-app .live-blk-pill.is-ok,#live-app .live-blk-pill.is-muted{border:0;background:var(--ds-fill);color:var(--ds-ink-2)}
+#live-app .live-exp-pill.is-soon,#live-app .live-exp-pill.is-over,#live-app .live-blk-pill.is-warn,#live-app .live-blk-pill.is-bad{border:0;background:var(--ds-warn-soft);color:var(--ds-warn)}
+
+/* Table */
+#live-app .lu-table .tbl th,#live-app .tbl th{height:44px;padding-top:0;padding-bottom:0;background:none;border-radius:0;border-bottom:1px solid var(--ds-line);color:var(--ds-ink-2);font-size:13px;font-weight:500;letter-spacing:0;text-transform:none}
+#live-app .tbl td{height:60px;border-bottom:1px solid var(--ds-line-2);color:var(--ds-ink);font-size:14px}
+#live-app .tbl tbody tr:last-child td{border-bottom:0}
+#live-app .tbl tr:hover td{background:color-mix(in srgb,var(--ds-fill) 55%,transparent)}
+#live-app .live-flag{border-radius:3px;border-color:var(--ds-line)}

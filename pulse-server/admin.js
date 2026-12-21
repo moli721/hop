@@ -2976,7 +2976,7 @@ function showFluxView() {
   const tab = ui.view.slice(3);
   const nodeId = tab === 'console' ? pendingConsoleFluxNodeId : null;
   if (!frame.hasAttribute('src')) {
-    frame.src = '/fl/?embed=1&brand=' + encodeURIComponent('心率跳动 · CONTROL PANEL') + '&theme=' + encodeURIComponent(PulseTheme.getTheme()) + '&tab=' + encodeURIComponent(tab) + (nodeId ? '&node=' + nodeId : '');
+    frame.src = '/fl/?embed=1&brand=' + encodeURIComponent('Hop · CONTROL PANEL') + '&theme=' + encodeURIComponent(PulseTheme.getTheme()) + '&tab=' + encodeURIComponent(tab) + (nodeId ? '&node=' + nodeId : '');
   } else {
     postFlux({ type: 'pulse:navigate', tab, nodeId: nodeId || undefined });
   }
@@ -7121,7 +7121,7 @@ function renderAccount() {
 function renderBranding(branding) {
   if (!branding || typeof branding !== 'object') return;
   ui.branding = branding;
-  if ($('brand-site-name')) $('brand-site-name').value = text(branding.site_name) || '心率跳动';
+  if ($('brand-site-name')) $('brand-site-name').value = text(branding.site_name) || 'Hop';
   if ($('brand-deck-enabled')) $('brand-deck-enabled').checked = branding.deck_enabled !== false;
   if ($('brand-deck-title')) $('brand-deck-title').value = text(branding.deck_title) || '实时脉冲';
   if ($('brand-deck-tag1')) $('brand-deck-tag1').value = text(branding.deck_tag1) || '自建节点';

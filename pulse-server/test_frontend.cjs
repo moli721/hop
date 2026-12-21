@@ -48,7 +48,7 @@ async function main(){
    assert.equal(await ev('document.title'),title);
    assert(await ev("!document.title.includes('库米') && !document.body.textContent.includes('库米') && !document.title.includes('折线')"));
    for(const file of ['favicon.svg','favicon.ico']){
-    const href='/'+file+'?v=heart1';
+    const href='/'+file+'?v=hop1';
     assert(await ev(`!!document.querySelector('link[rel="icon"][href="${href}"]')`),href);
     const response=await fetch(origin+href);
     assert.equal(response.status,200,href);
@@ -90,9 +90,9 @@ async function main(){
   await until(()=>ev("!document.querySelector('#login-error').hidden && document.querySelector('#login-error').textContent.includes('错误')"));
   await ev(`document.querySelector('#login-username').value='admin';document.querySelector('#login-password').value=${JSON.stringify(key)};document.querySelector('#login-form').requestSubmit()`);
   await until(()=>ev("document.querySelector('#app-shell')?.hidden===false && document.querySelector('#side-user-name')?.textContent==='admin'"));
-  await checkBrand('心率跳动 · 机器管理');
+  await checkBrand('Hop · 机器管理');
   assert(await ev(`['#login-view','#boot','#app-shell'].every(root=>document.querySelector(root+' .brand-icon svg')) &&
-   ['#login-view','#app-shell'].every(root=>document.querySelector(root+' .brand-name')?.textContent.trim()==='心率跳动')`));
+   ['#login-view','#app-shell'].every(root=>document.querySelector(root+' .brand-name')?.textContent.trim()==='Hop')`));
   await until(()=>ev("document.querySelectorAll('#ov-kpi-grid .ov-kpi').length===4 && !!document.querySelector('#ov-load-chart svg') && !!document.querySelector('#ov-bw-chart svg') && !!document.querySelector('#ov-traffic-list .ov-tr-item') && !!document.querySelector('#ov-region-box svg') && document.querySelectorAll('#view-overview [style]').length===0"));
   await until(()=>ev("ui.sseConnected===true && adminStream?.readyState===EventSource.OPEN && new URL(adminStream.url).pathname==='/api/admin/stream' && document.querySelector('#ov-live-label').textContent==='1s 实时流'"));
   await checkLive('admin overview SSE',()=>api('/api/agent/heartbeat',{metrics:{
@@ -623,8 +623,8 @@ async function main(){
   assert(await ev("document.documentElement.dataset.theme==='light' && localStorage.getItem('pulse.theme')==='light' && document.querySelector('[data-live-theme=light]').classList.contains('on')"));
   await ev("document.querySelector('[data-live-theme=auto]').click()");
   assert(await ev("document.documentElement.dataset.themePref==='auto'"));
-  await checkBrand('心率跳动 · VPS 网络观测');
-  assert(await ev("!!document.querySelector('.logo svg.logo-heart') && document.querySelector('.logo span').textContent==='心率跳动' && document.querySelector('.live-footer').textContent.includes('心率跳动 · 已发布机器') && !document.body.textContent.includes('折线')"));
+  await checkBrand('Hop · VPS 网络观测');
+  assert(await ev("!!document.querySelector('.logo svg.logo-mark') && !!document.querySelector('.logo svg.logo-word') && document.querySelector('.logo').getAttribute('aria-label')==='Hop' && document.querySelector('.live-footer').textContent.includes('Hop · 已发布机器') && !document.body.textContent.includes('折线')"));
   assert(await ev("document.querySelectorAll('a[href*=\"/admin\"]').length===0 && !document.body.textContent.includes('真实观测') && !document.body.textContent.includes('线上目录') && !document.body.textContent.includes('前往后台管理') && !document.body.textContent.includes('机器管理')"));
   // Verify home custom latency scope pill & jump into node detail custom Ping chart
   assert(await ev("!!document.querySelector('[data-setting=scope][data-value=自定义]')"));
@@ -658,114 +658,98 @@ async function main(){
   assert(await ev("document.querySelectorAll('#live-block-card [style]').length===0 && !document.querySelector('#live-block-card').textContent.includes('198.51.100.88') && !document.querySelector('#live-block-card').textContent.includes('44321') && !document.querySelector('#live-block-card').textContent.includes('2001:db8::66')"));
   await navigate('/');
   await until(()=>ev("document.querySelector('[data-row-id]')?.textContent.includes('18.4 ms')"));
-  assert(await ev("document.querySelectorAll('#live-kpi-strip .kpi-card').length===4 && document.querySelectorAll('#live-kpi-strip [style]').length===0 && document.querySelector('[data-kpi-card=online] .kpi-pop').textContent.includes('前 5 最忙机器') && document.querySelector('[data-kpi-card=traffic] .kpi-pop').textContent.includes('前 5 流量排行') && document.querySelector('[data-kpi-card=traffic] .kpi-pop').textContent.includes('现场测试 VPS')"));
+  assert(await ev("!document.querySelector('#live-kpi-strip,.kpi-card,.probe-deck') && !!document.querySelector('.gr #gr-state') && document.querySelectorAll('.gr [style]').length===0"),'Probe page shows the summary panel instead of the overview cards');
   await ev("location.hash='probe'");
   await until(()=>ev(publicStreamOpen+" && !loading && location.hash==='#probe' && !!document.querySelector('tr [data-lat-cell=cu]')"));
   const checkProbeLayout=async width=>{
    const layout=await ev(`(()=>{
-    const deck=document.querySelector('.probe-deck'),box=deck.getBoundingClientRect();
-    const map=document.querySelector('.dmap-card').getBoundingClientRect();
-    const badge=deck.querySelector('.pdeck-stream').getBoundingClientRect();
-    const clipped=[...deck.querySelectorAll('.pdeck-art > *')].filter(el=>{
+    const panel=document.querySelector('.gr');
+    const main=panel.querySelector('.gr-main').getBoundingClientRect(),side=panel.querySelector('.gr-status').getBoundingClientRect();
+    const stage=panel.querySelector('.dmap-stage').getBoundingClientRect();
+    const clipped=[...panel.querySelectorAll('.dmap-pin:not(.is-quiet) .dmap-tag')].filter(el=>{
      const rect=el.getBoundingClientRect();
-     return rect.left<box.left || rect.right>box.right || rect.bottom>box.bottom;
-    }).map(el=>el.getAttribute('class'));
+     return rect.left<stage.left-1 || rect.right>stage.right+1 || rect.top<stage.top-1 || rect.bottom>stage.bottom+1;
+    }).map(el=>el.textContent);
     return {
-     viewport:innerWidth,overflow:document.documentElement.scrollWidth>innerWidth || deck.scrollWidth>deck.clientWidth,
-     clear:badge.left>deck.querySelector('.pdeck-lamp').getBoundingClientRect().right &&
-      badge.bottom<deck.querySelector('.pdeck-glove').getBoundingClientRect().top && badge.top>=box.top,
-     clipped,aligned:innerWidth>1040?Math.abs(box.height-map.height)<1 && box.right<map.left:box.bottom<map.top,
+     viewport:innerWidth,overflow:document.documentElement.scrollWidth>innerWidth || panel.scrollWidth>panel.clientWidth,
+     clipped,aligned:innerWidth>900?main.right<=side.left+1:main.bottom<=side.top+1,
      styles:document.querySelectorAll('#live-app [style],.lu-directory [style]').length,
      forbidden:/折线|真实观测|线上目录|前往后台管理|机器管理|到期时间|近7天/.test(document.body.textContent) ||
       !!document.querySelector('a[href*="/admin"]')
     };
    })()`);
-   assert.deepEqual(layout,{viewport:width,overflow:false,clear:true,clipped:[],aligned:true,styles:0,forbidden:false});
+   assert.deepEqual(layout,{viewport:width,overflow:false,clipped:[],aligned:true,styles:0,forbidden:false});
   };
-  for(const width of [320,375,430,768,1040,1041,1280,1920,1440]){
+  for(const width of [320,375,430,640,641,768,900,901,1280,1920,1440]){
    await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
    await checkProbeLayout(width);
   }
   assert(await ev(`(()=>{
-   const deck=document.querySelector('.probe-deck');
-   return ['实时脉冲','自建节点','网络探针','仅供参考'].every(label=>deck.textContent.includes(label)) &&
-    !deck.querySelector('[data-pick-country],.pdeck-dot') && deck.querySelector('.pdeck-stream.is-live .pdeck-rate')?.textContent==='1s 心跳' &&
-    !!deck.querySelector('.pdeck-stream .pdeck-heart') && !!deck.querySelector('.pdeck-stream .pdeck-ecg') &&
-    deck.querySelector('.pdeck-size').textContent==='1 台小鸡' && deck.querySelector('.pdeck-places').textContent==='1 国 1 地' &&
-    deck.querySelector('.pdeck-online').textContent==='1/1 在线' && deck.querySelector('.pdeck-fast').textContent==='最快 18ms ↗';
-  })()`),'Probe stickers and live counts');
+   const panel=document.querySelector('.gr');
+   return ['实时脉冲','自建节点','网络探针','仅供参考'].every(label=>document.querySelector('.gr-head').textContent.includes(label)) &&
+    !panel.querySelector('[data-pick-country]') && document.querySelector('#gr-count').textContent==='1 台 · 1 国 1 地' &&
+    document.querySelector('#gr-state .gr-big b')?.textContent==='1/1' &&
+    document.querySelector('#gr-state .gr-note')?.textContent.includes('一切正常') &&
+    document.querySelector('#probe-fastest em')?.textContent==='18 ms';
+  })()`),'Probe panel heading, live counts and fastest node');
   assert(await ev(`(()=>{
-   const badge=document.querySelector('.pdeck-stream'),label=badge.querySelector('.pdeck-rate');
-   try{
-    setStreamActive(false);
-    if(badge.classList.contains('is-live') || label.textContent!=='自动同步')return false;
-   }finally{setStreamActive(true);}
-   return badge===document.querySelector('.pdeck-stream.is-live') && label.textContent==='1s 心跳';
-  })()`),'Stream fallback and recovery preserve the heartbeat badge');
+   const state=document.querySelector('#gr-state'),count=document.querySelector('#gr-count');
+   try{setStreamActive(false);}finally{setStreamActive(true);}
+   return state===document.querySelector('#gr-state') && count===document.querySelector('#gr-count') && count.textContent==='1 台 · 1 国 1 地';
+  })()`),'Stream fallback and recovery keep the panel in place');
   assert(await ev(`(()=>{
    const saved={nodes:state.nodes,scope:state.scope,site:state.site,family:state.family,window:state.window};
-   const deck=document.querySelector('.probe-deck'),link=deck.querySelector('.pdeck-fast');
+   const link=document.querySelector('#probe-fastest'),ms=()=>link.querySelector('em')?.textContent;
    const node=(id,ms)=>({id,name:'N'+id,status:'online',location:'US',
     network_summary:{cn:{四川:{电信:{ipv4:{all:{last_ms:ms},peak:{median_ms:201}}}}},
      intl:{EU:{ipv6:{median_ms:121}}},custom:[{target_id:5,last_ms:32}]}});
    try{
     link.focus({preventScroll:true});
     Object.assign(state,{nodes:[node(1,43.2),node(2,112.8)],scope:'国内',site:'四川',family:'IPv4',window:'全天'});
-    patchProbeDeck();
-    if(link.textContent!=='最快 43ms ↗'||link.hash!=='#node/1'||deck.querySelector('.pdeck-size').textContent!=='2 台小鸡')return false;
-    state.nodes[0].status='offline';patchProbeDeck();
-    if(link.hash!=='#node/2'||link.textContent!=='最快 113ms ↗'||deck.querySelector('.pdeck-online').textContent!=='1/2 在线')return false;
-    state.window='晚高峰';patchProbeDeck();
-    if(link.textContent!=='最快 201ms ↗')return false;
-    state.window='全天';state.family='IPv6';patchProbeDeck();
-    if(link.textContent!=='随缘测速'||link.hasAttribute('href')||document.activeElement!==link)return false;
-    state.scope='国际';patchProbeDeck();
-    if(link.textContent!=='最快 121ms ↗')return false;
+    patchProbePanel();
+    if(ms()!=='43 ms'||!link.textContent.startsWith('四川电信最快')||link.hash!=='#node/1'||!document.querySelector('#gr-count').textContent.startsWith('2 台'))return false;
+    state.nodes[0].status='offline';patchProbePanel();
+    if(link.hash!=='#node/2'||ms()!=='113 ms')return false;
+    state.window='晚高峰';patchProbePanel();
+    if(ms()!=='201 ms')return false;
+    state.window='全天';state.family='IPv6';patchProbePanel();
+    if(link.textContent!=='暂无测速数据'||link.hasAttribute('href')||document.activeElement!==link)return false;
+    state.scope='国际';patchProbePanel();
+    if(ms()!=='121 ms'||!link.textContent.startsWith('到EU最快'))return false;
     state.nodes[1].last_live_latency={intl:{EU:{ipv6:{last_ms:62,loss:3}}}};
-    patchProbeDeck();
-    if(link.textContent!=='最快 62ms ↗')return false;
-    state.scope='自定义';patchProbeDeck();
-    return link.textContent==='最快 32ms ↗' && document.activeElement===link;
-   }finally{Object.assign(state,saved);patchProbeDeck();}
+    patchProbePanel();
+    if(ms()!=='62 ms')return false;
+    state.scope='自定义';patchProbePanel();
+    return ms()==='32 ms' && document.activeElement===link;
+   }finally{Object.assign(state,saved);patchProbePanel();}
   })()`),'Fastest online node, sample windows, unmeasured fallback and focus');
 
-  await ev(`window.__deckRef=document.querySelector('.pdeck-fast');
-   window.__sizeRef=document.querySelector('.pdeck-size');
+  await ev(`window.__deckRef=document.querySelector('#probe-fastest');
+   window.__sizeRef=document.querySelector('#gr-count');
    window.__probeRow=document.querySelector('tr[data-row-id]');
    window.__deckRef.focus({preventScroll:true});
    publicStream.dispatchEvent(new MessageEvent('live',{data:JSON.stringify({nodes:[{id:${id},status:'offline'}]})}))`);
-  assert(await ev("document.querySelector('.pdeck-online').textContent==='0/1 在线' && document.activeElement===__deckRef && !__deckRef.hasAttribute('href')"));
+  assert(await ev("__deckRef.textContent==='暂无测速数据' && document.activeElement===__deckRef && !__deckRef.hasAttribute('href')"));
   await checkLive('probe bandwidth + latency SSE',()=>Promise.all([
    api('/api/agent/heartbeat',{metrics:{cpu_percent:42.5,cpu_steal_percent:0.4,cpu_iowait_percent:1.2,memory_used_bytes:500,memory_total_bytes:2000,rx_bytes_per_second:512000,tx_bytes_per_second:256000}},token),
    api('/api/agent/observations',{latencies:[{target_id:cuTarget.id,family:'ipv4',status:'ok',rtt_ms:12.7,measured_at:Math.floor(Date.now()/1000)}]},token)
-  ]),`document.querySelector('[data-kpi-card=cpu] .kpi-val')?.textContent.includes('42.5%') &&
-   document.querySelector('[data-kpi-card=traffic] .kpi-val')?.textContent.includes('500K/s') &&
-   document.querySelector('[data-kpi-card=traffic] .kpi-val')?.textContent.includes('250K/s') &&
+  ]),`document.querySelector('#gr-rate')?.textContent.includes('250 KB/s') &&
+   document.querySelector('#gr-rate')?.textContent.includes('500 KB/s') &&
    document.querySelector('[data-lat-cell=cu]')?.textContent.includes('12.7 ms') &&
-   document.querySelector('.pdeck-online').textContent==='1/1 在线' && __deckRef.textContent==='最快 13ms ↗'`,['live','latency']);
-  await until(()=>ev("document.querySelector('#dmap-meta-txt')?.textContent.includes('250 KB/s')"));
-  assert(await ev(`__deckRef===document.querySelector('.pdeck-fast') && __deckRef.hash==='#node/${id}' &&
-   __sizeRef===document.querySelector('.pdeck-size') && __sizeRef.textContent==='1 台小鸡' &&
+   __deckRef.querySelector('em')?.textContent==='13 ms'`,['live','latency']);
+  assert(await ev(`__deckRef===document.querySelector('#probe-fastest') && __deckRef.hash==='#node/${id}' &&
+   __sizeRef===document.querySelector('#gr-count') && __sizeRef.textContent==='1 台 · 1 国 1 地' &&
    __probeRow===document.querySelector('tr[data-row-id]') && document.activeElement===__deckRef`),'SSE must preserve the link, focus, count and row');
   await checkProbeLayout(1440);
   await ev('__deckRef.click()');
   await until(()=>ev(`location.hash==='#node/${id}' && !!document.querySelector('[data-detail-tab]')`));
   await ev("location.hash='probe'");
-  await until(()=>ev("!!document.querySelector('.pdeck-fast[href]')"));
-  // Mobile touch viewport (390x844): inline accordion KPI ranking without occluding sibling cards, tap-to-switch & tap-self-to-collapse
+  await until(()=>ev("!!document.querySelector('#probe-fastest[href]')"));
+  // Mobile touch viewport (390x844): panel stacks above the map without overflow
   await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:3,mobile:true});
   await call('Emulation.setTouchEmulationEnabled',{enabled:true});
   await checkProbeLayout(390);
-  assert(await ev("getComputedStyle(document.querySelector('[data-kpi-card=online] .kpi-pop')).display==='none'"));
-  await ev("document.querySelector('[data-kpi-card=online] .kpi-head').click()");
-  await until(()=>ev("document.querySelector('[data-kpi-card=online]').classList.contains('is-open') && getComputedStyle(document.querySelector('[data-kpi-card=online] .kpi-pop')).display==='block'"));
-  assert(await ev("(()=>{const p=document.querySelector('[data-kpi-card=online] .kpi-pop').getBoundingClientRect(),c=document.querySelector('[data-kpi-card=cpu]').getBoundingClientRect();return getComputedStyle(document.querySelector('[data-kpi-card=online] .kpi-pop')).position==='static' && p.bottom<=c.top+1;})()"), 'Mobile KPI ranking must expand inline without covering sibling cards');
-  await ev("document.querySelector('[data-kpi-card=cpu] .kpi-head').click()");
-  await until(()=>ev("!document.querySelector('[data-kpi-card=online]').classList.contains('is-open') && document.querySelector('[data-kpi-card=cpu]').classList.contains('is-open') && getComputedStyle(document.querySelector('[data-kpi-card=online] .kpi-pop')).display==='none'"));
-  await ev("document.querySelector('[data-kpi-card=cpu] [data-kpi-switch=mem]').click()");
-  await until(()=>ev("!document.querySelector('[data-kpi-card=cpu]').classList.contains('is-open') && document.querySelector('[data-kpi-card=mem]').classList.contains('is-open')"));
-  await ev("document.querySelector('[data-kpi-card=mem] .kpi-head').click()");
-  await until(()=>ev("!document.querySelector('[data-kpi-card=mem]').classList.contains('is-open') && getComputedStyle(document.querySelector('[data-kpi-card=mem] .kpi-pop')).display==='none' && document.querySelectorAll('#live-kpi-strip [style]').length===0"));
+  assert(await ev("(()=>{const r=document.querySelector('#probe-fastest').getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight;})()"),'Mobile fastest node must be on the first screen');
   await call('Emulation.setTouchEmulationEnabled',{enabled:false});
   await call('Emulation.clearDeviceMetricsOverride');
   assert(await ev("!!document.querySelector('#live-globe') && !document.querySelector('[href*=\"/demo\"]') && !document.querySelector('.live-table thead').textContent.includes('最近心跳') && !document.querySelector('.live-table thead').textContent.includes('IPv6 配置') && document.querySelectorAll('.lu-directory select').length===0 && state.sort==='default' && !!document.querySelector('.live-quick-bar [data-pick-country=\"country:us\"]')"));
@@ -1429,11 +1413,11 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await ev("document.querySelector('[data-pick-view=table]').click()");
   await until(()=>ev("!!document.querySelector('.lu-table')"));
   await call('Emulation.clearDeviceMetricsOverride');
-  await until(()=>ev(publicStreamOpen+" && !loading && document.querySelector('.pdeck-size')?.textContent==='2 台小鸡'"));
-  await ev("window.__sizeRef=document.querySelector('.pdeck-size');window.__deckRef=document.querySelector('.pdeck-fast[href]');__deckRef.focus({preventScroll:true})");
+  await until(()=>ev(publicStreamOpen+" && !loading && document.querySelector('#gr-count')?.textContent.startsWith('2 台')"));
+  await ev("window.__sizeRef=document.querySelector('#gr-count');window.__deckRef=document.querySelector('#probe-fastest[href]');__deckRef.focus({preventScroll:true})");
   await api(`/api/admin/nodes/${id2}/publish`,{published:false});
-  await until(()=>ev("document.querySelector('.pdeck-size')?.textContent==='1 台小鸡'"));
-  assert(await ev("__sizeRef.isConnected && document.activeElement===__deckRef"),'Membership changes must preserve the sticker elements and focus');
+  await until(()=>ev("document.querySelector('#gr-count')?.textContent.startsWith('1 台')"));
+  assert(await ev("__sizeRef.isConnected && document.activeElement?.id==='probe-fastest'"),'Membership changes must preserve the panel elements and focus');
   await api(node+'/publish',{published:false});
   await navigate('/');
   await until(()=>ev("document.querySelector('#live-app')?.textContent.includes('暂未发布机器')"));

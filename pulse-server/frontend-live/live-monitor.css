@@ -196,47 +196,6 @@
   flex-wrap: wrap;
 }
 
-.km-region-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-  padding: 4px;
-  border-radius: 999px;
-  background: var(--km-card-bg);
-  border: 1px solid var(--km-card-border);
-  box-shadow: var(--km-card-shadow);
-}
-
-.km-rtab {
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--km-ink-soft);
-  padding: 5px 13px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 650;
-  cursor: pointer;
-  transition: background 0.14s, color 0.14s, border-color 0.14s;
-}
-
-.km-rtab:hover {
-  color: var(--km-ink);
-  background: var(--km-sub-bg);
-}
-
-.km-rtab.on {
-  background: var(--km-sub-bg);
-  border-color: var(--km-card-border);
-  color: var(--km-ink);
-  font-weight: 750;
-}
-:root[data-theme="dark"] .km-rtab.on {
-  background: #1d232f;
-  border-color: #2f3a4c;
-  color: #ffffff;
-}
-
 .km-actions {
   display: flex;
   align-items: center;
@@ -603,6 +562,17 @@
 
 .km-ctitle:hover strong {
   color: var(--km-price-ink);
+}
+
+.km-off-slot {
+  display: inline-flex;
+  flex: none;
+}
+.km-off-slot:empty {
+  display: none;
+}
+.km-chead-main .km-off-slot {
+  margin-right: auto;
 }
 
 .km-copts {
@@ -1223,6 +1193,9 @@
   font-size: 13.5px;
   font-weight: 800;
   white-space: nowrap;
+  max-width: 13em;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .km-tnode-link:hover strong {
   color: var(--km-price-ink);
@@ -1353,10 +1326,6 @@
 
 /* Mobile Responsive Refinements */
 @media (max-width: 680px) {
-  .km-region-tabs {
-    width: 100%;
-    border-radius: 13px;
-  }
   .km-actions {
     position: relative;
     width: 100%;
@@ -1409,3 +1378,115 @@
     box-shadow: 2px 0 6px rgba(0, 0, 0, 0.06);
   }
 }
+
+/* Monitor page on the design system (design-system.css): one ink for data, green for alive,
+   amber and red only past a threshold; numbers share the text face. */
+#live-app .km-page{--km-seg-off:var(--ds-fill-2);--km-pbar-empty:var(--ds-fill-2)}
+#live-app .km-page .km-table-card{--ds-ctl:var(--ds-fill);background:var(--ds-card);border:0;border-radius:var(--ds-r-card);box-shadow:none}
+/* Summary cards */
+#live-app .km-page .km-top-grid{gap:var(--ds-gap)}
+#live-app .km-page .km-top-card{padding:24px 26px}
+#live-app .km-page .km-top-card:hover{transform:none;box-shadow:none}
+#live-app .km-page .km-top-head{font-size:14px;font-weight:600;color:var(--ds-ink)}
+#live-app .km-page .km-top-ico{color:var(--ds-ink-3)}
+#live-app .km-page .km-top-val{margin-top:10px;font-family:var(--ds-font);white-space:nowrap;color:var(--ds-ink)}
+#live-app .km-page .km-top-val strong,#live-app .km-page .km-top-val.is-amber strong{font-family:inherit;font-size:clamp(30px,2.8vw,40px);font-weight:500;letter-spacing:-.035em;color:var(--ds-ink)}
+#live-app .km-page .km-top-val small{margin-left:4px;font-family:inherit;font-size:18px;font-weight:500;letter-spacing:0;color:var(--ds-ink-2)}
+#live-app .km-page .km-top-sub{font-family:inherit;font-size:13px;color:var(--ds-ink-2)}
+#live-app .km-page .km-top-state{padding:2px 9px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-fill);color:var(--ds-ink-2);font-size:12px;font-weight:500}
+#live-app .km-page .km-top-state.tone-warn{background:var(--ds-warn-soft);color:var(--ds-warn)}
+#live-app .km-page .km-top-seg{fill:var(--ds-fill-2)}
+#live-app .km-page .km-top-seg.is-on{fill:var(--ds-accent)}
+#live-app .km-page .km-top-seg.is-off{fill:var(--ds-bad)}
+/* Toolbar: pills on the page, chips and search inside a card */
+#live-app .km-page .km-toolbar{--ds-ctl:var(--ds-card);padding:0;border:0;background:none;box-shadow:none}
+#live-app .km-page .km-actions{gap:8px}
+#live-app .km-page .km-country-strip{--ds-ctl:var(--ds-fill);display:grid;grid-template-columns:minmax(0,1fr) 280px;align-items:start;gap:12px 16px;padding:18px 22px;border:0;border-radius:var(--ds-r-card);background:var(--ds-card);box-shadow:none}
+#live-app .km-page .km-flag-list{gap:8px}
+/* Node cards */
+#live-app .km-page .km-grid{gap:var(--ds-gap)}
+#live-app .km-page .km-card{padding:22px}
+#live-app .km-page .km-card:hover{transform:none;box-shadow:none}
+#live-app .km-page .km-ctitle strong{font-size:15px;font-weight:600;letter-spacing:0;color:var(--ds-ink)}
+#live-app .km-page .km-ctitle:hover strong{text-decoration:underline;text-underline-offset:3px}
+#live-app .km-page .km-ico-link{border:0;background:none;color:var(--ds-ink-3)}
+#live-app .km-page .km-ico-link:hover{background:var(--ds-fill);color:var(--ds-ink)}
+#live-app .km-page .km-st-ring{border:0;background:none;box-shadow:none}
+#live-app .km-page .km-st-ring i,#live-app .km-page .km-st-dot{background:var(--ds-ink-3);box-shadow:none}
+#live-app .km-page .km-st-ring.is-online i,#live-app .km-page .km-st-dot.is-online{background:var(--ds-accent)}
+#live-app .km-page .km-st-ring.is-offline i,#live-app .km-page .km-st-dot.is-offline{background:var(--ds-bad)}
+#live-app .km-page .km-hw-dot{display:none}
+#live-app .km-page .km-hw-lbl{font-size:12.5px;font-weight:500;color:var(--ds-ink-2)}
+#live-app .km-page .km-hw-top b{font-family:inherit;font-size:13.5px;font-weight:600;color:var(--ds-ink)}
+#live-app .km-page .km-hw-sub{font-family:inherit;font-size:11.5px;color:var(--ds-ink-3)}
+#live-app .km-page .km-seg{fill:var(--ds-fill-2)}
+#live-app .km-page .km-seg.is-on{fill:var(--ds-accent)}
+#live-app .km-page .km-seg.is-on.tone-muted{fill:var(--ds-fill-2)}
+#live-app .km-page .km-seg.is-on.tone-alert{fill:var(--ds-bad)}
+#live-app .km-page .km-net-hero,#live-app .km-page .km-quota,#live-app .km-page .km-pulse-stack,#live-app .km-page .km-cfoot,#live-app .km-page .km-std-net{border-color:var(--ds-line-2)}
+#live-app .km-page .km-dir,#live-app .km-page .km-dir.is-up,#live-app .km-page .km-dir.is-dn,#live-app .km-page .km-std-col span{font-size:12.5px;font-weight:500;color:var(--ds-ink-2)}
+#live-app .km-page .km-rate-num{font-family:inherit;font-size:20px;font-weight:500;letter-spacing:-.02em;color:var(--ds-ink)}
+#live-app .km-page .km-rate-num small{margin-left:2px;font-size:12px;font-weight:500;color:var(--ds-ink-2)}
+#live-app .km-page .km-std-col b{font-family:inherit;color:var(--ds-ink)}
+#live-app .km-page .km-fdot{fill:var(--ds-fill-2)}
+#live-app .km-page .km-fdot.is-on,#live-app .km-page .km-fdot.is-on.is-up{fill:var(--ds-data-3)}
+#live-app .km-page .km-fdot.is-on.is-dn{fill:var(--ds-data)}
+#live-app .km-page .km-flow-row em{font-style:normal;color:var(--ds-ink-3)}
+#live-app .km-page .km-tot-lbl,#live-app .km-page .km-tot-lbl.is-up,#live-app .km-page .km-tot-lbl.is-dn{font-size:12.5px;color:var(--ds-ink-2)}
+#live-app .km-page .km-tot-line b{font-family:inherit;font-weight:600;color:var(--ds-ink)}
+#live-app .km-page .km-quota-l,#live-app .km-page .km-quota-r,#live-app .km-page .km-quota-sub,#live-app .km-page .km-quota-rstack,#live-app .km-page .km-quota-rstack span{font-family:inherit;color:var(--ds-ink-2)}
+#live-app .km-page .km-quota-rstack small{font-family:inherit;color:var(--ds-ink-3)}
+#live-app .km-page .km-pline-name{font-size:12.5px;font-weight:500;color:var(--ds-ink-2)}
+#live-app .km-page .km-pline-ms b{font-family:inherit;font-weight:600;color:var(--ds-ink)}
+#live-app .km-page .km-pline-ms small{color:var(--ds-ink-3)}
+#live-app .km-page .km-pline-loss.tone-warn{color:var(--ds-warn)}
+#live-app .km-page .km-pline-ms.tone-warn b{color:var(--ds-warn)}
+#live-app .km-page .km-pline-ms.tone-bad b,#live-app .km-page .km-pline-loss.tone-bad{color:var(--ds-bad)}
+#live-app .km-page .km-pline-ms.tone-muted b{color:var(--ds-ink-3)}
+#live-app .km-page .km-pline-loss{font-family:inherit;color:var(--ds-ink-3)}
+#live-app .km-page .km-pline.is-clickable:hover{background:var(--ds-fill)}
+#live-app .km-page .km-pbar.is-empty{fill:var(--ds-fill-2)}
+/* Same scale as the summary cards: green is healthy, pale green a little slower, amber slow, red failing. */
+#live-app .km-page .km-pbar.is-good{fill:var(--ds-accent)}
+#live-app .km-page .km-pbar.is-fair{fill:var(--ds-accent-2)}
+#live-app .km-page .km-pbar.is-warn{fill:var(--ds-warn-fill)}
+#live-app .km-page .km-pbar.is-bad{fill:var(--ds-bad)}
+#live-app .km-page .km-up-meta{color:var(--ds-ink-2)}
+#live-app .km-page .km-up-meta b,#live-app .km-page .km-up-meta b.tone-info{font-family:inherit;color:var(--ds-ink)}
+#live-app .km-page .km-detail-jump{color:var(--ds-ink-2)}
+#live-app .km-page .km-detail-jump:hover{color:var(--ds-ink)}
+#live-app .km-page .km-cfoot-tags .km-tag{display:none}
+#live-app .km-page .km-nov6-box{border:0;border-radius:var(--ds-r-inner);background:var(--ds-fill);color:var(--ds-ink-2)}
+#live-app .km-page .km-nov6-badge{background:var(--ds-card);color:var(--ds-ink-2)}
+#live-app .km-page .km-nov6-btn{border:0;border-radius:var(--ds-r-pill);background:var(--ds-on);color:var(--ds-on-ink)}
+#live-app .km-page .km-search{width:100%}
+@media(max-width:900px){#live-app .km-page .km-country-strip{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){
+ #live-app .km-page .km-top-card{padding:18px}
+ #live-app .km-page .km-top-val strong,#live-app .km-page .km-top-val.is-amber strong{font-size:26px}
+ #live-app .km-page .km-top-val small{font-size:13px}
+ #live-app .km-page .km-top-foot{flex-wrap:wrap;gap:6px}
+ #live-app .km-page .km-top-sub{white-space:normal;overflow:visible}
+}
+/* Mini and list views: the same rule as the cards. Latency and uptime read in ink; only a failing
+   line turns red, only real packet loss turns amber. */
+#live-app .km-page .km-mini-net .is-up,#live-app .km-page .km-mini-net .is-dn,#live-app .km-page .km-mini-net-row span{color:var(--ds-ink-2)}
+#live-app .km-page .km-mini-net b{font-family:inherit;font-weight:600;color:var(--ds-ink)}
+#live-app .km-page .km-mp-top span{color:var(--ds-ink-2)}
+#live-app .km-page .km-mp-top b,#live-app .km-page .km-tnet-box b{font-family:inherit;font-weight:600;color:var(--ds-ink)}
+#live-app .km-page .km-mp-top b.tone-muted,#live-app .km-page .km-tnet-box b.tone-muted{color:var(--ds-ink-3)}
+#live-app .km-page .km-mp-top b.tone-warn,#live-app .km-page .km-tnet-box b.tone-warn{color:var(--ds-warn)}
+#live-app .km-page .km-mp-top b.tone-bad,#live-app .km-page .km-tnet-box b.tone-bad{color:var(--ds-bad)}
+#live-app .km-page .km-td-up b,#live-app .km-page .km-td-up b.tone-info{font-family:inherit;font-weight:600;color:var(--ds-ink)}
+#live-app .km-page .km-tbl-qpct{color:var(--ds-ink-2)}
+#live-app .km-page .km-tbl-qpct.tone-bad{color:var(--ds-bad)}
+#live-app .km-page .km-os-ico,#live-app .km-page .km-os-ico[class*="is-"]{color:var(--ds-ink-3)}
+#live-app .km-page .km-td-os,#live-app .km-page .km-os-cell{color:var(--ds-ink-2)}
+#live-app .km-page .km-table th{height:44px;padding:0 12px;font-size:12.5px;font-weight:500;color:var(--ds-ink-2);border-bottom:1px solid var(--ds-line)}
+#live-app .km-page .km-table th.km-th-node,#live-app .km-page .km-td-node{padding-left:24px!important}
+#live-app .km-page .km-trow td{padding:14px 12px;border-bottom:1px solid var(--ds-line-2)}
+#live-app .km-page .km-trow:last-child td{border-bottom:0}
+#live-app .km-page .km-trow:hover td{background:var(--ds-fill)}
+#live-app .km-page .km-td-rate .is-up,#live-app .km-page .km-td-rate .is-dn{color:var(--ds-ink)}
+#live-app .km-page .km-td-traffic{color:var(--ds-ink-2)}
+#live-app .km-page .km-td-rate b,#live-app .km-page .km-td-traffic b{font-family:inherit;font-weight:600;color:var(--ds-ink)}

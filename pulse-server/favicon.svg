@@ -1,22 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <linearGradient id="heart-ruby" x1="12" y1="5" x2="48" y2="56" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FF4D6D"/>
-      <stop offset=".38" stop-color="#FF2E55"/>
-      <stop offset=".75" stop-color="#E3093C"/>
-      <stop offset="1" stop-color="#C81038"/>
-    </linearGradient>
-    <linearGradient id="heart-gloss" x2="0" y2="1">
-      <stop stop-color="#FFFFFF" stop-opacity=".48"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-    </linearGradient>
-  </defs>
-  <path fill="url(#heart-ruby)" d="M32 13C21-3 2 5 2 21.5 2 37 19 51 29.5 59a4 4 0 0 0 5 0C45 51 62 37 62 21.5 62 5 43-3 32 13Z"/>
-  <path fill="#9B002B" fill-opacity=".26" d="M3 28c6 13 19 22 29 28 10-6 23-15 29-28-4 13-18 25-26.5 31a4 4 0 0 1-5 0C21 53 7 41 3 28Z"/>
-  <path fill="url(#heart-gloss)" d="M5 24C4 7 20 1 32 16 44 1 60 7 59 24Q32 33 5 24Z"/>
-  <path fill="none" stroke="#FFFFFF" stroke-opacity=".84" stroke-width="3" stroke-linecap="round" d="M10 19c.8-4 4-7 8-7.5"/>
-  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <path stroke="#AE0733" stroke-width="7" d="M3.5 34h13l4.5-6 5 8 6-17 6 26 5-11h17.5"/>
-    <path stroke="#FFFFFF" stroke-width="4.5" d="M3.5 34h13l4.5-6 5 8 6-17 6 26 5-11h17.5"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <style>.k{fill:#131311}@media (prefers-color-scheme:dark){.k{fill:#f1f1ef}}</style>
+  <path class="k" d="M1 4h4v3h6v3H5v5H1z"/>
+  <path fill="#6bce66" d="M11 1h4v11h-4z"/>
 </svg>

@@ -87,7 +87,7 @@ function shortHash(filePath) {
 try {
   const assetsDir = path.join(temp, 'assets');
   fs.mkdirSync(assetsDir);
-  for (const file of ['theme.js', 'live.js', 'live-observations.js', 'live-monitor.js', 'live.css', 'live-monitor.css', 'live-compare.js', 'live-compare.css']) {
+  for (const file of ['theme.js', 'live.js', 'live-observations.js', 'live-monitor.js', 'live.css', 'live-monitor.css', 'live-compare.js', 'live-compare.css', 'design-system.css']) {
     emitAsset(local, assetsDir, file);
   }
   for (const file of ['app.css', 'responsive.css', 'list-upgrade.css', 'route-board.css', 'route-world.css', 'globe.css', 'flag-assets.js', 'globe-land.js', 'world-land.js', 'province-map.js']) {

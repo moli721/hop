@@ -372,7 +372,7 @@ def _render_telegram_html(title: str, lines: list[str], *, public_url: str = '')
             out.append(html.escape(line))
     if public_url.startswith('https://'):
         safe_url = html.escape(public_url.rstrip('/') + '/')
-        out.append(f'<a href="{safe_url}">打开心率跳动公开面板</a>')
+        out.append(f'<a href="{safe_url}">打开 Hop 公开面板</a>')
     return '\n'.join(out)[:3900]
 
 
@@ -654,9 +654,9 @@ class AlertDispatcher:
         has_wh = bool(wh.get('enabled') and wh.get('url'))
         if not has_tg and not has_wh:
             return {'ok': False, 'error': '请先填写并启用 Telegram Bot 或 Webhook 参数', 'results': []}
-        title = '🔔 心率跳动 · 测试告警通知'
+        title = '🔔 Hop · 测试告警通知'
         lines = [
-            '这是一条来自心率跳动监控控制台的测试通知，说明告警通道配置正常。',
+            '这是一条来自 Hop 监控控制台的测试通知，说明告警通道配置正常。',
             f'集群状态：在线 {online_count} / {node_count} 台',
             f'发送时间：{_format_local_ts(ts)}',
         ]

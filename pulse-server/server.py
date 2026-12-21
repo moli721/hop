@@ -34,7 +34,7 @@ from backups import (
 
 
 DEFAULT_SITE_BRANDING: dict[str, object] = {
-    'site_name': '心率跳动',
+    'site_name': 'Hop',
     'deck_enabled': True,
     'deck_title': '实时脉冲',
     'deck_tag1': '自建节点',
@@ -7216,7 +7216,7 @@ def main(argv: list[str] | None = None):
             if ns.as_json:
                 print(json.dumps({'username': uname, 'password': plain, 'created': plain is not None}, ensure_ascii=False))
             elif plain is not None:
-                _print_credentials_box('心率跳动 · 首次安装已自动创建管理员账号', uname, plain)
+                _print_credentials_box('Hop · 首次安装已自动创建管理员账号', uname, plain)
             else:
                 print(f'管理员账号已存在（{uname}），未修改密码。如需重置请运行：python3 {ROOT / "server.py"} reset-password')
             return
@@ -7227,7 +7227,7 @@ def main(argv: list[str] | None = None):
         if ns.as_json:
             print(json.dumps({'username': uname, 'password': plain, 'created': created}, ensure_ascii=False))
         else:
-            title = '心率跳动 · 已创建管理员账号' if created else '心率跳动 · 管理员密码已重置（所有旧会话已注销）'
+            title = 'Hop · 已创建管理员账号' if created else 'Hop · 管理员密码已重置（所有旧会话已注销）'
             _print_credentials_box(title, uname, plain)
         return
     if cmd in ('issue-enrollment', 'flux-reconcile'):
@@ -7296,7 +7296,7 @@ def main(argv: list[str] | None = None):
     with PulseServer((host,port), db, None, url, admin_url=admin_url, admin_username=init_user, admin_password=init_pass) as server:
         if server.initial_credentials:
             u, p = server.initial_credentials
-            _print_credentials_box('心率跳动 · 首次启动已自动生成管理员账号', u, p, server.admin_url + ('/' if server._admin_url else '/admin'))
+            _print_credentials_box('Hop · 首次启动已自动生成管理员账号', u, p, server.admin_url + ('/' if server._admin_url else '/admin'))
         server.start_warmup()
         server.start_maintenance()
         print(f'Pulse listening on {host}:{server.server_port}',flush=True)

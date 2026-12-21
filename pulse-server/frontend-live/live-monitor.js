@@ -82,7 +82,7 @@
   }
 
   function fmtUptime(sec, status) {
-    if (status === 'offline') return '离线';
+    if (status === 'offline') return '—';
     if (typeof sec !== 'number' || !Number.isFinite(sec) || sec < 0) return status === 'online' ? '在线' : '待上报';
     const days = Math.floor(sec / 86400);
     if (days >= 1) return `${days}天`;
@@ -642,11 +642,6 @@
       : (cnProvs.length > 1 ? `已选 (${Math.min(3, cnPairs.length)})` : (site || '选择省份'));
     const fam = ctx.state.family || 'IPv4';
 
-    const regionTabs = `<div class="km-region-tabs" role="tablist" aria-label="按地区快速筛选">
-      <button type="button" class="km-rtab${!km.regionFilter ? ' on' : ''}" data-km-region="">全部</button>
-      ${regions.map(r => `<button type="button" class="km-rtab${km.regionFilter === r.code ? ' on' : ''}" data-km-region="${esc(r.code)}" title="${esc(`${r.label} (${r.count} 台)`)}">${esc(r.code)}</button>`).join('')}
-    </div>`;
-
     const resetTop = tempSite
       ? `<div class="spd-pop-top"><button type="button" class="ov-pg-btn spd-all-btn" data-km-pick-prov="">${cnPairs.length ? '★ 恢复后台默认展示' : '× 收起临时省份'}</button></div>`
       : '';
@@ -679,11 +674,12 @@
 
     const layoutSwitch = `<div class="km-layout-seg" role="group" aria-label="切换看板布局">${layouts.map(([key, lbl, tip, svgBody]) => `<button type="button" class="km-lay-btn${km.layout === key ? ' on' : ''}" data-km-layout="${key}" aria-pressed="${km.layout === key}" title="${esc(tip)}"><svg viewBox="0 0 18 18" width="14" height="14" fill="currentColor" aria-hidden="true">${svgBody}</svg><span>${lbl}</span></button>`).join('')}</div>`;
 
-    const flagChips = regions.map(r => `<button type="button" class="km-flag-chip${km.regionFilter === r.code ? ' on' : ''}" data-km-region-toggle="${esc(r.code)}" title="${esc(`筛选 ${r.label}`)}">${ctx.flag(r.sample)}<span>${esc(r.code)}</span><em>${r.count}</em></button>`).join('');
+    const flagChips = regions.length
+      ? `<button type="button" class="km-flag-chip${!km.regionFilter ? ' on' : ''}" data-km-region=""><span>全部</span><em>${nodes.length}</em></button>${regions.map(r => `<button type="button" class="km-flag-chip${km.regionFilter === r.code ? ' on' : ''}" data-km-region="${esc(r.code)}" title="${esc(`筛选 ${r.label}`)}">${ctx.flag(r.sample)}<span>${esc(r.label)}</span><em>${r.count}</em></button>`).join('')}`
+      : '';
 
     return `<div class="km-toolbar">
       <div class="km-bar-top">
-        ${regionTabs}
         <div class="km-actions">
           ${customBtn}
           ${anyCn ? `<div class="km-dd-wrap">
@@ -779,6 +775,10 @@
     }).join('')}</div>`;
   }
 
+  function offlineTag(n, ctx) {
+    return n.status === 'offline' ? `<span class="live-off-tag">${esc(ctx.offlineLabel(n))}</span>` : '';
+  }
+
   function renderCardHeader(n, ctx, extraBadges = '') {
     const href = `#node/${n.id}`;
     const perfHref = `#node/${n.id}/perf`;
@@ -786,7 +786,8 @@
     const stTip = n.status === 'online' ? '在线运行中' : n.status === 'offline' ? '节点离线' : '等待心跳';
     return `<div class="km-chead">
       <div class="km-chead-main">
-        <a class="km-ctitle" href="${href}">${ctx.flag(n)}<strong>${esc(n.name)}</strong></a>
+        <a class="km-ctitle" href="${href}" title="${esc(n.name)}">${ctx.flag(n)}<strong>${esc(n.name)}</strong></a>
+        <span class="km-off-slot" data-km-slot="offline">${offlineTag(n, ctx)}</span>
         <div class="km-copts">
           <a class="km-ico-link" href="${perfHref}" title="查看性能与历史负载趋势" aria-label="性能趋势"><svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3v12h13"/><polyline points="5 11.5 8 8.2 10.8 10.2 14.5 5.5"/></svg></a>
           <span class="km-st-ring ${stCls}" data-km-slot="status-ring" title="${stTip}" aria-label="${stTip}"><i></i></span>
@@ -797,17 +798,18 @@
   }
 
   function renderHw2x2(n, withSpecs = false, dotCount = 18) {
-    const m = n.metrics || {};
+    const live = n.status !== 'offline';
+    const m = live ? (n.metrics || {}) : {};
     const cpuPct = Number.isFinite(m.cpu_percent) ? m.cpu_percent : null;
     const memPct = pctOf(m.memory_used_bytes, m.memory_total_bytes);
     const diskPct = pctOf(m.root_disk_used_bytes, m.root_disk_total_bytes);
     const loadVal = Number.isFinite(m.load_1) ? m.load_1 : null;
-    const loadPct = nodeLoadPct(n);
+    const loadPct = live ? nodeLoadPct(n) : null;
 
     const coresSub = withSpecs ? `<small class="km-hw-sub">${n.hardware?.vcpu ? `${n.hardware.vcpu} 核` : (n.os || '—')}</small>` : '';
-    const memSub = withSpecs ? `<small class="km-hw-sub">${esc(fmtCapPair(m.memory_used_bytes, m.memory_total_bytes))}</small>` : '';
-    const diskSub = withSpecs ? `<small class="km-hw-sub">${esc(fmtCapPair(m.root_disk_used_bytes, m.root_disk_total_bytes))}</small>` : '';
-    const loadSub = withSpecs ? `<small class="km-hw-sub">${n.os ? esc(n.os) : '1m 平均负载'}</small>` : '';
+    const memSub = withSpecs ? `<small class="km-hw-sub">${esc(live ? fmtCapPair(m.memory_used_bytes, m.memory_total_bytes) : '—')}</small>` : '';
+    const diskSub = withSpecs ? `<small class="km-hw-sub">${esc(live ? fmtCapPair(m.root_disk_used_bytes, m.root_disk_total_bytes) : '—')}</small>` : '';
+    const loadSub = withSpecs ? '<small class="km-hw-sub">1 分钟平均</small>' : '';
     const dec = withSpecs ? 2 : 1;
 
     return `<div class="km-hw-grid${withSpecs ? ' has-specs' : ''}" data-km-slot="hw">
@@ -966,12 +968,12 @@
   function renderListRow(n, ctx) {
     const regTag = shortRegionTag(n, ctx);
     const priceTag = cleanPriceTag(n.price);
-    const m = n.metrics || {};
+    const m = n.status === 'offline' ? {} : (n.metrics || {});
     const cpuPct = Number.isFinite(m.cpu_percent) ? m.cpu_percent : null;
     const memPct = pctOf(m.memory_used_bytes, m.memory_total_bytes);
     const diskPct = pctOf(m.root_disk_used_bytes, m.root_disk_total_bytes);
     const loadVal = Number.isFinite(m.load_1) ? m.load_1 : null;
-    const loadPct = nodeLoadPct(n);
+    const loadPct = n.status === 'offline' ? null : nodeLoadPct(n);
     const txRate = n.status === 'online' && Number.isFinite(m.tx_bytes_per_second) ? m.tx_bytes_per_second : 0;
     const rxRate = n.status === 'online' && Number.isFinite(m.rx_bytes_per_second) ? m.rx_bytes_per_second : 0;
     const nt = nodeTotals(n);
@@ -988,8 +990,8 @@
 
     return `<tr class="km-trow${n.status === 'offline' ? ' is-offline' : ''}" data-km-node="${n.id}">
       <td class="km-td-node">
-        <a class="km-tnode-link" href="#node/${n.id}">
-          <div class="km-tnode-top"><i class="km-st-dot ${stCls}" data-km-slot="status-dot"></i>${ctx.flag(n)}<strong>${esc(n.name)}</strong></div>
+        <a class="km-tnode-link" href="#node/${n.id}" title="${esc(n.name)}">
+          <div class="km-tnode-top"><i class="km-st-dot ${stCls}" data-km-slot="status-dot"></i>${ctx.flag(n)}<strong>${esc(n.name)}</strong><span class="km-off-slot" data-km-slot="offline">${offlineTag(n, ctx)}</span></div>
           <div class="km-tnode-tags">${priceTag ? `<span class="km-price-pill">${esc(priceTag)}</span>` : ''}<span class="km-tag">${esc(regTag)}</span></div>
         </a>
       </td>
@@ -1119,7 +1121,6 @@
           btn.hasAttribute('data-km-menu') ||
           btn.hasAttribute('data-km-layout') ||
           btn.hasAttribute('data-km-region') ||
-          btn.hasAttribute('data-km-region-toggle') ||
           btn.hasAttribute('data-km-pick-prov') ||
           btn.hasAttribute('data-km-family') ||
           btn.hasAttribute('data-km-cycle-custom') ||
@@ -1155,13 +1156,6 @@
     }
     if (btn.hasAttribute('data-km-region')) {
       km.regionFilter = btn.dataset.kmRegion || '';
-      km.openMenu = '';
-      callbacks.rerender();
-      return true;
-    }
-    if (btn.hasAttribute('data-km-region-toggle')) {
-      const code = btn.dataset.kmRegionToggle || '';
-      km.regionFilter = km.regionFilter === code ? '' : code;
       km.openMenu = '';
       callbacks.rerender();
       return true;

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Pulse Observatory (心率跳动) — Unified All-in-One Container Entrypoint
+# Pulse Observatory (Hop) — Unified All-in-One Container Entrypoint
 # Runs both Pulse Server and the built-in forwarding engine under non-root UID 10001.
 set -eu
 

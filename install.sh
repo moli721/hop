@@ -1,5 +1,5 @@
 #!/bin/sh
-# Pulse Observatory (心率跳动) — One-line Linux Host Installer / Upgrader / Uninstaller
+# Pulse Observatory (Hop) — One-line Linux Host Installer / Upgrader / Uninstaller
 # Repository: https://github.com/kukumi1/pulse-observatory
 # License: Apache-2.0
 set -eu
@@ -27,7 +27,7 @@ fail() { printf '\033[1;31m[ERROR]\033[0m %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
-Pulse Observatory (心率跳动) One-Line Installer
+Pulse Observatory (Hop) One-Line Installer
 
 Usage:
   curl -fsSL https://raw.githubusercontent.com/kukumi1/pulse-observatory/main/install.sh | sudo sh

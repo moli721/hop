@@ -5,35 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <meta name="referrer" content="no-referrer">
-  <title>心率跳动 · 机器管理</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=heart1" sizes="16x16 32x32 48x48">
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=heart1" sizes="any">
+  <title>Hop · 机器管理</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=hop1" sizes="16x16 32x32 48x48">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=hop1" sizes="any">
   <link rel="stylesheet" href="/admin.css">
   <script src="/admin.js" defer></script>
 </head>
 <body>
   <svg class="brand-symbols" width="0" height="0" aria-hidden="true">
     <defs>
-      <linearGradient id="heart-ruby" x1="12" y1="5" x2="48" y2="56" gradientUnits="userSpaceOnUse">
-        <stop stop-color="#FF4D6D"/>
-        <stop offset=".38" stop-color="#FF2E55"/>
-        <stop offset=".75" stop-color="#E3093C"/>
-        <stop offset="1" stop-color="#C81038"/>
-      </linearGradient>
-      <linearGradient id="heart-gloss" x2="0" y2="1">
-        <stop stop-color="#FFFFFF" stop-opacity=".48"/>
-        <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-      </linearGradient>
-      <g id="brand-heart">
-        <path fill="url(#heart-ruby)" d="M32 13C21-3 2 5 2 21.5 2 37 19 51 29.5 59a4 4 0 0 0 5 0C45 51 62 37 62 21.5 62 5 43-3 32 13Z"/>
-        <path fill="#9B002B" fill-opacity=".26" d="M3 28c6 13 19 22 29 28 10-6 23-15 29-28-4 13-18 25-26.5 31a4 4 0 0 1-5 0C21 53 7 41 3 28Z"/>
-        <path fill="url(#heart-gloss)" d="M5 24C4 7 20 1 32 16 44 1 60 7 59 24Q32 33 5 24Z"/>
-        <path fill="none" stroke="#FFFFFF" stroke-opacity=".84" stroke-width="3" stroke-linecap="round" d="M10 19c.8-4 4-7 8-7.5"/>
-        <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path stroke="#AE0733" stroke-width="7" d="M3.5 34h13l4.5-6 5 8 6-17 6 26 5-11h17.5"/>
-          <path stroke="#FFFFFF" stroke-width="4.5" d="M3.5 34h13l4.5-6 5 8 6-17 6 26 5-11h17.5"/>
-        </g>
-      </g>
+      <g id="brand-mark" transform="scale(.64)"><path fill="currentColor" d="M10 26H34V42H66V60H34V92H10Z"/><path fill="#6bce66" d="M66 8H90V74H66Z"/></g>
     </defs>
   </svg>
   <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
@@ -49,10 +30,10 @@
         <div class="login-brand">
           <div class="brand">
             <span class="brand-icon" aria-hidden="true">
-              <svg viewBox="0 0 64 64" width="34" height="34"><use href="#brand-heart"/></svg>
+              <svg viewBox="0 0 64 64" width="34" height="34"><use href="#brand-mark"/></svg>
             </span>
             <div class="brand-copy">
-              <span class="brand-name">心率跳动</span>
+              <span class="brand-name">Hop</span>
               <span class="brand-sub">Observatory Console</span>
             </div>
           </div>
@@ -102,16 +83,16 @@
       <p class="login-footnote">首次安装默认账号为 <code>admin</code>，初始随机密码见服务端首次启动日志。</p>
     </div>
   </main>
-  <div id="boot" class="boot" role="status"><span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 64 64" width="34" height="34"><use href="#brand-heart"/></svg></span> 正在检查会话…</div>
+  <div id="boot" class="boot" role="status"><span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 64 64" width="34" height="34"><use href="#brand-mark"/></svg></span> 正在检查会话…</div>
   <div id="app-shell" class="layout" hidden>
     <aside class="sidebar" aria-label="管理导航">
       <div class="side-top">
         <div class="brand">
           <span class="brand-icon" aria-hidden="true">
-            <svg viewBox="0 0 64 64" width="34" height="34"><use href="#brand-heart"/></svg>
+            <svg viewBox="0 0 64 64" width="34" height="34"><use href="#brand-mark"/></svg>
           </span>
           <div class="brand-copy">
-            <span class="brand-name">心率跳动</span>
+            <span class="brand-name">Hop</span>
             <span class="brand-sub">控制台 · Control Panel</span>
           </div>
         </div>
@@ -219,7 +200,7 @@
       </div>
     </aside>
     <main class="workspace" id="workspace">
-      <header class="page-head"><div><p class="eyebrow">心率跳动 · CONTROL PANEL</p><h1 id="page-title" tabindex="-1">概览</h1><p id="page-subtitle" class="muted">全站机器实时负载、集群带宽、流量排行与地区分布。</p></div><div class="head-actions"><button id="refresh" class="btn" type="button">刷新</button><button id="new-node" class="btn primary" type="button"><span aria-hidden="true">＋</span> 新增机器</button></div></header>
+      <header class="page-head"><div><p class="eyebrow">Hop · CONTROL PANEL</p><h1 id="page-title" tabindex="-1">概览</h1><p id="page-subtitle" class="muted">全站机器实时负载、集群带宽、流量排行与地区分布。</p></div><div class="head-actions"><button id="refresh" class="btn" type="button">刷新</button><button id="new-node" class="btn primary" type="button"><span aria-hidden="true">＋</span> 新增机器</button></div></header>
       <section id="view-overview" class="view ov-view" aria-labelledby="page-title">
         <div class="ov-topbar">
           <div id="ov-group-bar" class="ov-group-bar" role="group" aria-label="按分组筛选概览"></div>
@@ -1124,7 +1105,7 @@
             <form id="acc-branding-form" class="acc-form">
               <label class="field">
                 <span>站点名称</span>
-                <input id="brand-site-name" name="site_name" type="text" required maxlength="24" placeholder="心率跳动" autocomplete="off">
+                <input id="brand-site-name" name="site_name" type="text" required maxlength="24" placeholder="Hop" autocomplete="off">
               </label>
               <label class="blk-sw"><input id="brand-deck-enabled" name="deck_enabled" type="checkbox" checked><span>在公开首页顶部展示插画展牌横幅</span></label>
               <div class="sys-cfg-grid">
