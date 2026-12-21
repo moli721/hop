@@ -207,7 +207,7 @@ function comparePopover(){
  </div>`;
 }
 function compareLabel(count){
- return `${count>=5?'管理已选':'＋ 添加节点'}${count?` (${count}/5)`:''} <span class="cmp-caret" aria-hidden="true">▾</span>`;
+ return `${count>=5?'管理已选':'＋ 添加节点'} <span class="cmp-caret" aria-hidden="true">▾</span>`;
 }
 const compareClear='<button type="button" class="btn" id="clear-compare">清空</button>';
 const compareNodes=()=>state.compare.map(ctx.nodeById).filter(Boolean);
@@ -306,7 +306,7 @@ function deckBody(ns){
   ${ns.map((n,i)=>`<span class="cmp-chip cmp-slot-${i}">${swatch(i)}${live(n,'dot')}${ctx.flag(n)}
    <span class="cmp-chip-info"><a class="cmp-chip-name" href="#node/${n.id}">${esc(n.name)}</a><small>${esc(ctx.displayLocation(n))}${n.price?' · '+esc(ctx.liveText(n.price)):''}</small></span>
    <button type="button" class="cmp-chip-x" data-compare="${n.id}" aria-label="移除 ${esc(n.name)}">×</button></span>`).join('')}
-  ${ns.length<5?`<button type="button" class="cmp-chip-add" data-cmp-open>＋ 继续添加 (${5-ns.length})</button>`:''}
+  ${ns.length<5?`<button type="button" class="cmp-chip-add" data-cmp-open>＋ 继续添加</button>`:''}
  </div>${anyCompareCn(ns)?scopeBar(ns):''}`;
 }
 function render(){
@@ -314,11 +314,10 @@ function render(){
  selectScope(ns);
  queueMicrotask(()=>{if(active('cmp-body'))hydrate();});
  const rows=hasCn?ns.map(stats):[];
- return `<div class="nhead live-detail-head"><a href="#probe" class="muted">← 返回探针</a><h1>节点对比</h1></div>
+ return `<div class="nhead live-detail-head"><h1>节点对比</h1></div>
  <div class="cmp-page">
   <section class="card live-card cmp-card cmp-deck-card">
    <div class="card-h cmp-card-head">
-    <div class="cmp-head-title"><h3>对比节点</h3><span class="cmp-count-badge">${count} / 5</span><small>同一测速点、运营商与时间窗口下的真实横向评测</small></div>
     <div class="cmp-head-actions">
      ${hasCn?`${segment('family','地址族',families)}${segment('range','时间窗口',ranges)}`:''}
      <div class="cmp-dd-wrap">
@@ -368,7 +367,6 @@ function patchSelection(refreshDirectory=false){
  for(const id of ui.hidden)if(!state.compare.includes(id))ui.hidden.delete(id);
  if(!count)ui.manualScope=false;
  selectScope(ns);
- document.querySelector('.cmp-count-badge').textContent=`${count} / 5`;
  toggle.classList.toggle('pri',!count);
  toggle.innerHTML=compareLabel(count);
  const clear=$('clear-compare');
@@ -473,7 +471,7 @@ function statCard(rows){
   ${verdict}
   <div class="cmp-stat-scroll"><table class="cmp-stat-tbl">
    <thead><tr>${['节点','平均','中位','P95','抖动','丢包','最新'].map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
-   <tbody>${rows.map(r=>`<tr><th scope="row">${swatch(r.i)}${esc(r.n.name)}${r===winner?'<span class="cmp-win-badge">最低延迟</span>':''}</th>
+   <tbody>${rows.map(r=>`<tr><th scope="row">${swatch(r.i)}${esc(r.n.name)}</th>
     ${r.loading?'<td>…</td>'.repeat(6):r.noV6?'<td colspan="6" class="cmp-muted">无公网 IPv6</td>':`<td>${ms(r.avg)}</td><td>${ms(r.median)}</td><td>${ms(r.p95)}</td><td>${ms(r.jitter)}</td>
     <td class="${r.loss>=1?'is-loss':''}">${pct(r.loss)}</td><td>${live(r.n,'lat-last')}</td>`}</tr>`).join('')}</tbody>
   </table></div>
@@ -545,7 +543,7 @@ function chartCard(rows){
   svg.push(`<text class="cmp-chart-message" x="${(left+right)/2}" y="${(top+bottom)/2}" text-anchor="middle">${message}</text>`);
  }
  return `<section class="card live-card cmp-chart-card">
-  <div class="cmp-section-head"><div><h3>延迟趋势</h3><small>${esc(ui.prov)}${esc(ui.carrier)} · 多节点同轴叠加对比（悬停查看同一时刻读数）</small></div>
+  <div class="cmp-section-head"><div><h3>延迟趋势</h3><small>${esc(ui.prov)}${esc(ui.carrier)}</small></div>
    <div class="cmp-tools">${failed?'<button type="button" class="btn sm" data-cmp-retry>重新加载</button>':''}
     ${segment('metric','趋势指标',{latency:'延迟',loss:'丢包率'})}
     <button type="button" class="btn sm ${ui.smooth?'on':''}" data-cmp-smooth aria-pressed="${ui.smooth}">削峰平滑</button>

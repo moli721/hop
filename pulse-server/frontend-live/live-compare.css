@@ -48,11 +48,8 @@
   align-items:center;
   gap:8px;
 }
-.cmp-head-title{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:2px 10px}
-.cmp-head-title small{grid-column:1/-1}
-.cmp-head-title h3,.cmp-section-head h3{margin:0;font-size:17px;line-height:1.45;letter-spacing:-.01em}
-.cmp-head-title small,.cmp-section-head small{display:block;color:var(--live-muted);font-size:12px}
-.cmp-count-badge{justify-self:start;border-radius:99px;background:var(--green-l);color:var(--green-d);padding:4px 9px;font:650 12px var(--mono);white-space:nowrap}
+.cmp-section-head h3{margin:0;font-size:17px;line-height:1.45;letter-spacing:-.01em}
+.cmp-section-head small{display:block;color:var(--live-muted);font-size:12px}
 .cmp-head-actions{margin-left:auto}
 .cmp-tabs,.cmp-seg{display:inline-flex;align-items:center;flex-wrap:wrap;max-width:100%;gap:2px;padding:3px;border-radius:11px;background:var(--live-tint)}
 .cmp-tabs button,.seg.tight.cmp-seg>button,.seg.tight.cmp-seg [data-cmp-prov-toggle]{
@@ -179,7 +176,6 @@
 .cmp-stat-tbl tr:last-child>*{border-bottom:0}
 .cmp-stat-tbl .cmp-sw{margin-right:7px}
 .cmp-stat-tbl .is-loss{color:var(--cmp-danger);font-weight:650}
-.cmp-win-badge{display:inline-block;margin-left:8px;background:var(--green-l);color:var(--green-d);padding:2px 7px;border-radius:6px;font-size:11px;white-space:nowrap}
 
 /* Trend chart, tooltip and series legend */
 .cmp-chart-wrap{position:relative;min-width:0}
@@ -349,7 +345,7 @@
 }
 @media(max-width:420px){
   .cmp-page{--cmp-pad:11px}
-  .cmp-head-title h3,.cmp-section-head h3{font-size:16px}
+  .cmp-section-head h3{font-size:16px}
   .cmp-head-actions{justify-content:space-between}
   .cmp-head-actions .cmp-seg:has([data-cmp-range]){width:100%;order:1}
   .cmp-head-actions .cmp-seg:has([data-cmp-range]) button{flex:1}

@@ -884,7 +884,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await ev("document.querySelector('[data-detail-tab=延迟]').click()");
   await until(()=>ev("document.getElementById('live-obs-pane')?.textContent.includes('FAC-TW') && !!document.querySelector('[data-obs-lat-source=cn]')"));
   await ev("document.querySelector('[data-obs-lat-source=cn]').click()");
-  await until(()=>ev("document.getElementById('live-obs-pane')?.textContent.includes('18.4 ms') && !!document.querySelector('.obs-cnmap svg .obs-prov.has-data')"));
+  await until(()=>ev("document.querySelector('#live-obs-pane .mon-tbl')?.textContent.includes('18.4ms') && !!document.querySelector('.obs-cnmap svg .obs-prov.has-data')"));
   await ev("document.querySelector('[data-detail-tab=测速]').click()");
   await until(()=>ev("document.getElementById('live-obs-pane')?.textContent.includes('单线程测速') && document.getElementById('live-obs-pane')?.textContent.includes('27.9') && document.getElementById('live-obs-pane')?.textContent.includes('3,342') && document.querySelectorAll('.spd-svg rect').length>=10"));
   await ev("document.querySelector('[data-obs-speed-dir=outbound]').click()");
@@ -1103,13 +1103,13 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   assert(await ev(`${unfocusedPicker} && state.compare.length===2 && document.querySelectorAll('.cmp-picked-bar .cmp-chip').length===2 &&
    document.querySelectorAll('#cmp-pop-list [aria-selected=true]').length===2 && document.querySelectorAll('.cmp-matrix-tbl thead th').length===3 &&
    document.querySelector('.cmp-matrix-tbl thead').textContent.includes('现场测试 VPS') && document.querySelector('.cmp-matrix-tbl thead').textContent.includes('SG-Landing') &&
-   document.querySelector('.cmp-count-badge').textContent.includes('2 / 5') && document.querySelector('#cmp-pop-stat').textContent.includes('2 / 5') &&
-   document.querySelector('#cmp-add-toggle').textContent.includes('2/5') && !document.querySelector('#live-app').textContent.includes('到期')`),'Both columns must appear immediately with the picker still open');
+   document.querySelector('#cmp-pop-stat').textContent.includes('2 / 5') && !document.querySelector('.cmp-count-badge') &&
+   !document.querySelector('#cmp-add-toggle').textContent.includes('2') && !document.querySelector('#live-app').textContent.includes('到期')`),'Both columns must appear immediately with the picker still open');
   assert(await ev(`['.cmp-deck-card','.cmp-stat-card','.cmp-chart-card','.cmp-matrix-card',
    '[data-cmp-family=ipv4][aria-pressed=true]','[data-cmp-range="24h"][aria-pressed=true]',
    '[data-cmp-prov-toggle]','[data-cmp-carrier=电信][aria-pressed=true]'].every(s=>document.querySelector(s))`));
   assert.deepEqual(await ev("[...document.querySelectorAll('[data-cmp-range]')].map(b=>b.dataset.cmpRange)"),['live','4h','24h','7d','30d']);
-  await until(()=>ev(`document.querySelector('.cmp-stat-tbl .cmp-win-badge') &&
+  await until(()=>ev(`document.querySelector('.cmp-verdict')?.textContent.includes('中位延迟最低') &&
    document.querySelector('.cmp-matrix-tbl')?.textContent.includes('1,450') &&
    document.querySelectorAll('.cmp-spd-svg').length>=2 && document.querySelector('[data-cmp-fold=aws]') &&
    document.querySelector('.cmp-matrix-tbl').textContent.includes('52.5 ms')`));
@@ -1134,7 +1134,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
    'Each speed reading must have ten distinct tracks and bars');
   assert(await ev(`document.querySelector('.cmp-verdict').textContent.includes('现场测试 VPS') &&
    document.querySelector('.cmp-verdict').textContent.includes('20.0 ms') &&
-   document.querySelector('.cmp-stat-tbl .cmp-win-badge').closest('tr').textContent.includes('现场测试 VPS') &&
+   !document.querySelector('.cmp-win-badge') &&
    document.querySelector('.cmp-stat-tbl .is-loss').textContent.includes('25')`),'Expected a 20 ms lead and a 25% loss warning');
   assert(await ev(`(()=>{
    const matrix=document.querySelector('.cmp-matrix-tbl'),rows=[...matrix.rows];
@@ -1335,19 +1335,25 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await ev("document.querySelector('[data-live-nav=monitor]').click()");
   await until(()=>ev("location.hash==='#monitor' && document.querySelectorAll('#km-top-summary .km-top-card').length===4 && document.querySelectorAll('[data-km-node]').length===2"));
   assert.deepEqual(await ev(`[...document.querySelectorAll('[data-km-node="${id}"] .km-pline-name')].map(el=>el.textContent)`),['FAC-TW','FAC-TW-v6']);
-  assert(await ev("document.querySelector('[data-km-top=online]').textContent.includes('2/ 2') && document.querySelector('[data-km-top=asset]').textContent.includes('¥') && document.querySelector('#km-board-body').textContent.includes('0.48') && document.querySelector('#km-board-body').textContent.includes('500 GB') && document.querySelector('#km-board-body').textContent.includes('剩余 ∞') && document.querySelector('#km-board-body').textContent.includes('14天') && document.querySelectorAll('.km-card.is-detail .km-pulses .km-pbar').length>=64 && document.querySelectorAll('#live-app [style]').length===0"));
+  assert(await ev("document.querySelector('[data-km-top=online]').textContent.includes('2/ 2') && document.querySelector('[data-km-top=asset]').textContent.includes('¥') && document.querySelector('#km-board-body').textContent.includes('0.48') && document.querySelector('#km-board-body').textContent.includes('500 GB') && document.querySelector('#km-board-body').textContent.includes('不限流量') && document.querySelector('#km-board-body').textContent.includes('14天') && document.querySelectorAll('.km-card.is-detail .km-pulses .km-pbar').length>=64 && document.querySelectorAll('#live-app [style]').length===0"));
   assert(await ev("!document.querySelector('#live-app').textContent.includes('6.12.113') && !document.querySelector('#live-app').textContent.includes('secret-host') && !document.querySelector('#live-app').textContent.includes('到期')"));
-  // Switch across all 4 Komari layouts: standard -> mini -> list -> detail
-  await ev("document.querySelector('[data-km-layout=standard]').click()");
+  // Switch across all 4 Komari layouts from the 视图 menu: standard -> mini -> list -> detail
+  const pickMonitorView=async attr=>{
+   await ev("document.querySelector('[data-km-menu=view]').click()");
+   await until(()=>ev(`!!document.querySelector('.km-view-pop [${attr}]')`));
+   await ev(`document.querySelector('.km-view-pop [${attr}]').click()`);
+   await until(()=>ev("!document.querySelector('.km-view-pop')"));
+  };
+  await pickMonitorView('data-km-layout=standard');
   await until(()=>ev("document.querySelectorAll('.km-card.is-standard').length===2 && document.querySelectorAll('#live-app [style]').length===0"));
-  await ev("document.querySelector('[data-km-layout=mini]').click()");
+  await pickMonitorView('data-km-layout=mini');
   await until(()=>ev("document.querySelectorAll('.km-card.is-mini').length===2 && document.querySelector('.km-card.is-mini .km-mini-pulses')?.textContent.includes('延迟') && document.querySelector('.km-card.is-mini .km-mini-pulses')?.textContent.includes('丢包') && document.querySelectorAll('#live-app [style]').length===0"));
-  await ev("document.querySelector('[data-km-layout=list]').click()");
+  await pickMonitorView('data-km-layout=list');
   await until(()=>ev("document.querySelectorAll('.km-table tbody tr.km-trow').length===2 && !!document.querySelector('.km-os-ico.is-debian') && !!document.querySelector('.km-os-ico.is-ubuntu') && document.querySelector('.km-table').textContent.includes('Debian 13') && document.querySelector('.km-table').textContent.includes('Ubuntu 24.04') && !document.querySelector('.km-table').textContent.includes('到期') && document.querySelectorAll('#live-app [style]').length===0"));
-  await ev("document.querySelector('[data-km-layout=detail]').click()");
+  await pickMonitorView('data-km-layout=detail');
   await until(()=>ev("document.querySelectorAll('.km-card.is-detail').length===2"));
   // Force CN pulses mode & switch to non-inline province '江苏' to verify on-demand /api/nodes/pulses fetch
-  await ev("if(window.LiveMonitor.state.customMode!=='cn')document.querySelector('[data-km-cycle-custom]').click()");
+  await pickMonitorView('data-km-custom-mode=cn');
   await until(()=>ev("window.LiveMonitor.state.customMode==='cn'"));
   await ev("document.querySelector('[data-km-menu=prov]').click()");
   await until(()=>ev("!!document.querySelector('[data-km-pick-prov=江苏]')"));

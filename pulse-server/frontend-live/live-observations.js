@@ -85,6 +85,7 @@ const obs={
   smooth:false,       // 削峰平滑
   connectGaps:false,  // 断点连线
   showExtrema:true,   // 极值标记
+  chartOptsOpen:false, // 图表选项 popover
   zoom:{start:0,end:1},
   sliderDrag:null,
   lastRenderCtx:null, // {nodeId, activeSeries, allScopeSeries, nowTs, winSec}
@@ -754,7 +755,7 @@ function medianStep(times){
   return d[Math.floor(d.length/2)];
 }
 
-function buildMainChartSvg(activeSeries,allScopeSeries,nowTs,winSec,emptyMsg='所选地区与运营商在此时间窗口内暂无有效延迟样本，等待 Agent 定时上报。'){
+function buildMainChartSvg(activeSeries,allScopeSeries,nowTs,winSec,emptyMsg='这段时间没有数据。'){
   const metric=obs.latMetric==='loss'?'loss':'latency';
   const fullEnd=nowTs, fullStart=nowTs-winSec;
   const z=clampZoom(obs.zoom);
@@ -1158,12 +1159,12 @@ function chinaMapCard(provinceMap){
   const midVal=validVals.length?validVals[Math.floor(validVals.length/2)]:null;
   const summaryText=ranked.length
     ?`已覆盖 ${ranked.length} / 31 省${minItem?` · 最低 ${minItem.sortMs.toFixed(1)} ms（${minItem.name}）`:''}${midVal!==null?` · 全国中位 ${midVal.toFixed(1)} ms`:''}`
-    :'仅对已接入实测端点的省份按中位延迟着色；点击有数据的省份可切换上方曲线';
+    :'';
   const rankRows=ranked.length
     ?ranked.map(r=>`<tr class="obs-rank-row ${obs.latRegion===r.name?'is-sel':''} has-data" data-obs-pick-prov="${esc(r.name)}"><td><b>${esc(r.name)}</b></td><td>${fmtShortMs(r.ct)}</td><td>${fmtShortMs(r.cu)}</td><td>${fmtShortMs(r.cm)}</td></tr>`).join('')
-    :'<tr><td colspan="4" class="muted">等待 31 省三网端点完成首轮采样…</td></tr>';
+    :`<tr><td colspan="4" class="muted">${NO_DATA_YET}</td></tr>`;
   const legend=[['≤50ms','cn-l1'],['≤100ms','cn-l2'],['≤150ms','cn-l3'],['≤200ms','cn-l4'],['≤250ms','cn-l5'],['>250ms','cn-l6'],['未接入','cn-l7']].map(([t,cls])=>`<span><i class="${cls}"></i>${t}</span>`).join('');
-  return `<section class="card live-card"><div class="card-h"><div><h3>全国延迟地图</h3><div class="live-bgp-sub">${esc(summaryText)}</div></div><div class="right flex">${carrierSw}${winSw}</div></div><div class="obs-cnmap-grid"><div class="obs-cnmap" id="obs-cnmap-stage"><svg viewBox="0 0 680 510" role="img" aria-label="全国各省实测延迟地图">${paths}</svg><div class="obs-cnmap-tip" id="obs-cnmap-tip" role="status"></div><div class="obs-cnmap-legend">${legend}</div></div><div class="obs-rank-wrap"><div class="obs-rank-head"><span>全国各省明细（${win==='peak'?'晚高峰':'全天'} · 点击切换省份）</span><span>${ranked.length} 省</span></div><div class="obs-rank-scroll"><table class="tbl live-table obs-rank-tbl"><thead><tr><th>省份</th><th>电信</th><th>联通</th><th>移动</th></tr></thead><tbody>${rankRows}</tbody></table></div></div></div></section>`;
+  return `<section class="card live-card obs-cnmap-card"><div class="card-h"><div><h3>全国延迟地图</h3>${summaryText?`<div class="live-bgp-sub">${esc(summaryText)}</div>`:''}</div><div class="right flex">${carrierSw}${winSw}</div></div><div class="obs-cnmap-grid"><div class="obs-cnmap" id="obs-cnmap-stage"><svg viewBox="0 0 680 510" role="img" aria-label="全国各省实测延迟地图">${paths}</svg><div class="obs-cnmap-tip" id="obs-cnmap-tip" role="status"></div><div class="obs-cnmap-legend">${legend}</div></div><div class="obs-rank-wrap"><div class="obs-rank-head"><span>全国各省明细（${win==='peak'?'晚高峰':'全天'} · 点击切换省份）</span><span>${ranked.length} 省</span></div><div class="obs-rank-scroll"><table class="tbl live-table obs-rank-tbl"><thead><tr><th>省份</th><th>电信</th><th>联通</th><th>移动</th></tr></thead><tbody>${rankRows}</tbody></table></div></div></div></section>`;
 }
 
 function renderMatrixDropdown(mode,regions,cnList){
@@ -1209,7 +1210,7 @@ function renderMatrixDropdown(mode,regions,cnList){
   }).join('');
 
   const resetTop=mode==='base'&&obs.tempLatProv
-    ?`<div class="spd-pop-top"><button type="button" class="ov-pg-btn spd-all-btn" data-obs-select-prov="">${obs.cnDisplayPairs.length?'★ 恢复后台默认展示':'× 清除临时省份选择'}</button></div>`
+    ?`<div class="spd-pop-top"><button type="button" class="ov-pg-btn spd-all-btn" data-obs-select-prov="">${obs.cnDisplayPairs.length?'恢复默认省份':'清除选择'}</button></div>`
     :'';
   return `<div class="mtx-pop ${mode==='pin'?'is-pin':''}" role="dialog" aria-label="${mode==='base'?'选择基准省份':'添加跨省对比'}">${resetTop}<div class="mtx-head"><span></span><span>电信</span><span>联通</span><span>移动</span></div><div class="mtx-body">${sections}</div></div>`;
 }
@@ -1232,6 +1233,23 @@ function resolveLatencyMode(hasCustom,node=null){
   return 'cn';
 }
 
+/* Metric switch stays in view; the four drawing options live in one popover (live.js toggles them,
+   the open state is handled at the bottom of this file). */
+function renderChartTools(){
+  const metric=`<div class="seg tight mon-metric-seg" role="group" aria-label="指标">${[['latency','延迟'],['loss','丢包率']].map(([k,lb])=>`<button type="button" data-obs-lat-metric="${k}" class="${obs.latMetric===k?'on':''}" aria-pressed="${obs.latMetric===k}">${lb}</button>`).join('')}</div>`;
+  const opt=(key,label)=>`<button type="button" class="rt-proto-opt mon-opt-row${obs[key]?' on':''}" data-obs-toggle-opt="${key}" aria-pressed="${obs[key]}"><span>${label}</span><b aria-hidden="true">${obs[key]?'✓':''}</b></button>`;
+  const pop=obs.chartOptsOpen
+    ?`<div class="rt-proto-pop mon-opts-pop" role="dialog" aria-label="图表选项">${opt('smooth','削峰平滑')}${opt('connectGaps','断点连线')}${opt('showExtrema','极值标记')}<div class="mon-opt-y"><span>纵轴</span><div class="seg tight" role="group" aria-label="纵轴">${Y_MODES.map(m=>`<button type="button" data-obs-ymode-set="${m.value}" class="${obs.yMode===m.value?'on':''}" aria-pressed="${obs.yMode===m.value}">${m.label}</button>`).join('')}</div></div></div>`
+    :'';
+  return `<div class="mon-tools" role="group" aria-label="图表设置">${metric}<div class="mon-dd-box mon-opts-box"><button type="button" class="mon-tool-btn${obs.chartOptsOpen?' is-open':''}" data-obs-chart-opts aria-expanded="${obs.chartOptsOpen}">图表选项 <span class="mon-caret" aria-hidden="true">▾</span></button>${pop}</div></div>`;
+}
+
+const NOT_ENABLED='这台机器没有开启这项检测。';
+const NO_DATA_YET='还没有数据，首次采集完成后显示。';
+const unavailable=(title,extra='')=>`<div class="live-unavailable"><h3>${esc(title)}</h3>${extra}</div>`;
+const loadFailed=what=>`<div class="live-unavailable is-error"><h3>${esc(what)}没有加载出来</h3><button type="button" class="btn sm" data-obs-retry>重试</button></div>`;
+const noIpv6=attr=>`<div class="live-unavailable is-nov6"><h3>这台机器没有公网 IPv6</h3><button type="button" class="nov6-switch-btn is-lg" ${attr}="ipv4">切换到 IPv4</button></div>`;
+
 function renderCustomLatencyBox(nodeId,customCount,cnEnabled=false){
   const key=latKey(nodeId,obs.latRange,'ipv4','custom');
   const entry=obs.latencyCache.get(key);
@@ -1239,12 +1257,12 @@ function renderCustomLatencyBox(nodeId,customCount,cnEnabled=false){
     ?`<div class="seg tight mon-src-seg" role="tablist" aria-label="延迟数据视角"><button type="button" role="tab" aria-selected="true" data-obs-lat-source="custom" class="on">自定义任务${customCount?` (${customCount})`:''}</button><button type="button" role="tab" aria-selected="false" data-obs-lat-source="cn">国内三网</button></div>`
     :'';
   const rangeBar=`<div class="mon-range-tabs" role="tablist" aria-label="监测时间窗口">${LAT_RANGE_TABS.map(([k,l])=>`<button type="button" role="tab" aria-selected="${obs.latRange===k}" data-obs-lat-range="${k}" class="${obs.latRange===k?'on':''}">${l}</button>`).join('')}</div>`;
-  if(!entry||(entry.loading&&!entry.data))return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div><div class="mon-top-ctl"><span class="mon-proto-pill">TCP / ICMP</span></div></div>${rangeBar}<p class="muted">正在读取自定义延迟任务数据…</p></section>`;
-  if(entry.error)return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div></div>${rangeBar}<p class="live-error">${esc(entry.error)}</p></section>`;
+  if(!entry||(entry.loading&&!entry.data))return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div></div>${rangeBar}<p class="muted">正在读取…</p></section>`;
+  if(entry.error)return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div></div>${rangeBar}${loadFailed('延迟数据')}</section>`;
   const data=entry.data||{};
   const list=Array.isArray(data.custom_targets)?data.custom_targets:[];
   if(!list.length){
-    return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div></div>${rangeBar}<div class="live-unavailable"><span>⌁</span><h3>暂无自定义延迟任务</h3><p>该机器当前未分配自定义探测目标，可切换至「国内三网」查看三网延迟。</p></div></section>`;
+    return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div></div>${rangeBar}${unavailable(NOT_ENABLED)}</section>`;
   }
 
   const allScopeSeries=[];
@@ -1271,20 +1289,12 @@ function renderCustomLatencyBox(nodeId,customCount,cnEnabled=false){
   });
 
   const allHidden=activeSeries.length===0;
-  const curYMeta=Y_MODES.find(m=>m.value===obs.yMode)||Y_MODES[0];
-  const protos=[...new Set(allScopeSeries.map(s=>s.protocol))].join(' / ')||'TCP';
-  const topCtl=`<div class="mon-top-ctl"><span class="mon-proto-pill">${esc(protos)}</span><button type="button" class="mon-tool-btn" data-obs-custom-toggle-all="${allHidden?'show':'hide'}">${allHidden?'全部显示':'隐藏全部'}</button></div>`;
-  const chartTools=`<div class="mon-tools" role="group" aria-label="图表视图设置"><div class="seg tight mon-metric-seg" role="group" aria-label="指标">${[['latency','延迟'],['loss','丢包率']].map(([k,lb])=>`<button type="button" data-obs-lat-metric="${k}" class="${obs.latMetric===k?'on':''}" aria-pressed="${obs.latMetric===k}">${lb}</button>`).join('')}</div><button type="button" class="mon-tool-btn ${obs.smooth?'on':''}" data-obs-toggle-opt="smooth" title="对单点孤立尖刺做中值削峰并轻度平滑曲线（悬停与表格仍保留真实原值）">削峰平滑 <b>${obs.smooth?'开':'关'}</b></button><button type="button" class="mon-tool-btn ${obs.connectGaps?'on':''}" data-obs-toggle-opt="connectGaps" title="用细虚线跨接偶发失败缺口">断点连线 <b>${obs.connectGaps?'开':'关'}</b></button><button type="button" class="mon-tool-btn on" data-obs-ymode-cycle title="${esc(curYMeta.tip)}">纵轴 <b>${curYMeta.label}</b></button><button type="button" class="mon-tool-btn ${obs.showExtrema?'on':''}" data-obs-toggle-opt="showExtrema" title="标出每条曲线在当前视口内的最高与最低极值">极值标记 <b>${obs.showExtrema?'开':'关'}</b></button></div>`;
+  const topCtl=`<div class="mon-top-ctl"><button type="button" class="mon-tool-btn" data-obs-custom-toggle-all="${allHidden?'show':'hide'}">${allHidden?'全部显示':'隐藏全部'}</button></div>`;
+  const chartTools=renderChartTools();
 
   const chipsHtml=allScopeSeries.map(s=>{
-    const st=s.stats||{};
-    const msVal=typeof st.last_ms==='number'?st.last_ms:st.median_ms;
-    const msTxt=typeof msVal==='number'
-      ?`<b class="mon-chip-ms ${latTone(msVal)}">${msVal.toFixed(1)} ms</b>`
-      :(typeof st.fail_rate==='number'?'<b class="mon-chip-ms bad">不可达</b>':'<b class="mon-chip-ms muted">待测</b>');
-    const lossTxt=typeof st.fail_rate==='number'?`<b class="mon-chip-loss ${lossTone(st.fail_rate)}">${st.fail_rate.toFixed(1)}%</b>`:'';
     const tip=`${s.label} · ${s.protocol} · ${s.family} · 每 ${s.intervalSec} 秒`;
-    return `<button type="button" class="mon-chip is-custom ${s.cls} ${s.hidden?'off':'on'}" data-obs-custom-toggle="${s.id}" aria-pressed="${!s.hidden}" title="${esc(tip)}"><i class="mon-sw ${s.sw}"></i><span>${esc(s.label)}</span>${msTxt}${lossTxt}</button>`;
+    return `<button type="button" class="mon-chip is-custom ${s.cls} ${s.hidden?'off':'on'}" data-obs-custom-toggle="${s.id}" aria-pressed="${!s.hidden}" title="${esc(tip)}"><i class="mon-sw ${s.sw}"></i><span>${esc(s.label)}</span></button>`;
   }).join('');
 
   const nowTs=data.now||Math.floor(Date.now()/1000);
@@ -1292,8 +1302,8 @@ function renderCustomLatencyBox(nodeId,customCount,cnEnabled=false){
   obs.lastRenderCtx={nodeId,activeSeries,allScopeSeries,nowTs,winSec};
 
   const emptyChartMsg=allHidden
-    ?'当前已隐藏全部自定义任务曲线，点击上方任务胶囊或「全部显示」即可恢复。'
-    :'自定义任务在此时间窗口内暂无有效样本，等待节点按周期上报。';
+    ?'已隐藏全部曲线，点上方名称或「全部显示」恢复。'
+    :'这段时间没有数据。';
   const mainChartHtml=buildMainChartSvg(activeSeries,allScopeSeries,nowTs,winSec,emptyChartMsg);
   const thumbSvg=buildThumbnailSvg(activeSeries,nowTs,winSec);
   const sliderHtml=thumbSvg
@@ -1304,10 +1314,10 @@ function renderCustomLatencyBox(nodeId,customCount,cnEnabled=false){
     const st=s.stats||{};
     const failCls=typeof st.fail_rate==='number'&&st.fail_rate>=1?'obs-fail-high':'';
     const avgVal=st.avg_ms??st.median_ms;
-    return `<tr class="mon-stat-row" data-mon-row-key="${esc(s.key)}"><td class="mon-td-name"><i class="mon-sw ${s.sw}"></i><span>${esc(s.label)}</span><em class="mon-proto-mini">${esc(s.protocol)} · ${esc(s.family)}</em></td><td class="mon-td-pulse">${pulseStripSvg(s.points,nowTs,winSec)}</td><td class="mon-num">${fmtShortMs(avgVal)}</td><td class="mon-num">${fmtShortMs(st.jitter_ms)}</td><td class="mon-num ${failCls}">${fmtPct(st.fail_rate)}</td><td class="mon-num">${fmtShortMs(st.last_ms)}</td></tr>`;
+    return `<tr class="mon-stat-row" data-mon-row-key="${esc(s.key)}"><td class="mon-td-name"><i class="mon-sw ${s.sw}"></i><span>${esc(s.label)}</span></td><td class="mon-td-pulse">${pulseStripSvg(s.points,nowTs,winSec)}</td><td class="mon-num">${fmtShortMs(avgVal)}</td><td class="mon-num">${fmtShortMs(st.jitter_ms)}</td><td class="mon-num ${failCls}">${fmtPct(st.fail_rate)}</td><td class="mon-num">${fmtShortMs(st.last_ms)}</td></tr>`;
   }).join('');
 
-  return `<section class="card live-card mon-card mon-custom-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}<div class="mon-controls"><div class="mon-series-bar">${chartTools}</div><div class="mon-custom-chips">${chipsHtml}</div></div><div class="mon-chart-wrap" id="mon-chart-wrap">${mainChartHtml}</div>${sliderHtml}<div class="mon-tbl-wrap"><table class="mon-tbl"><thead><tr><th>目标</th><th>质量 / 丢包</th><th class="mon-num">Avg</th><th class="mon-num">Jitter</th><th class="mon-num">Loss</th><th class="mon-num">Last</th></tr></thead><tbody>${tableRows}</tbody></table></div></section>`;
+  return `<section class="card live-card mon-card mon-custom-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}<div class="mon-controls"><div class="mon-series-bar">${chartTools}</div><div class="mon-custom-chips">${chipsHtml}</div></div><div class="mon-chart-wrap" id="mon-chart-wrap">${mainChartHtml}</div>${sliderHtml}<div class="mon-tbl-wrap"><table class="mon-tbl"><thead><tr><th>目标</th><th>质量 / 丢包</th><th class="mon-num">平均</th><th class="mon-num">抖动</th><th class="mon-num">丢包</th><th class="mon-num">最新</th></tr></thead><tbody>${tableRows}</tbody></table></div></section>`;
 }
 
 function renderCnLatencyBox(nodeId,hasCustom=false,customCount=0,lacksIpv6=false,node=null){
@@ -1315,7 +1325,7 @@ function renderCnLatencyBox(nodeId,hasCustom=false,customCount=0,lacksIpv6=false
   const cnEnabled=isNodeCnEnabled(node);
   const mode=resolveLatencyMode(hasCustom,node);
   if(mode==='none'){
-    return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3></div></div><div class="live-unavailable"><span>⌁</span><h3>未配置延迟检测任务</h3><p>该机器当前未启用自定义延迟任务或全国三网延迟检测，可在管理后台「延迟任务」页面按需勾选开启。</p></div></section>`;
+    return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3></div></div>${unavailable(NOT_ENABLED)}</section>`;
   }
   if(mode==='custom'){
     return renderCustomLatencyBox(nodeId,customCount,cnEnabled);
@@ -1323,18 +1333,18 @@ function renderCnLatencyBox(nodeId,hasCustom=false,customCount=0,lacksIpv6=false
   const key=latKey(nodeId,obs.latRange,obs.latFamily,'cn');
   const entry=obs.latencyCache.get(key);
   const srcTabs=hasCustom?`<div class="seg tight mon-src-seg" role="tablist" aria-label="延迟数据视角"><button type="button" role="tab" aria-selected="false" data-obs-lat-source="custom">自定义任务${customCount?` (${customCount})`:''}</button><button type="button" role="tab" aria-selected="true" data-obs-lat-source="cn" class="on">国内三网</button></div>`:'';
-  const topCtl=`<div class="mon-top-ctl"><span class="mon-proto-pill">TCP</span><div class="seg tight" role="group" aria-label="地址族">${['ipv4','ipv6'].map(f=>`<button type="button" data-obs-lat-family="${f}" class="${obs.latFamily===f?'on':''}" aria-pressed="${obs.latFamily===f}">${f.toUpperCase()}</button>`).join('')}</div></div>`;
+  const topCtl=`<div class="mon-top-ctl"><div class="seg tight" role="group" aria-label="地址族">${['ipv4','ipv6'].map(f=>`<button type="button" data-obs-lat-family="${f}" class="${obs.latFamily===f?'on':''}" aria-pressed="${obs.latFamily===f}">${f.toUpperCase()}</button>`).join('')}</div></div>`;
   const rangeBar=`<div class="mon-range-tabs" role="tablist" aria-label="监测时间窗口">${LAT_RANGE_TABS.map(([k,l])=>`<button type="button" role="tab" aria-selected="${obs.latRange===k}" data-obs-lat-range="${k}" class="${obs.latRange===k?'on':''}">${l}</button>`).join('')}</div>`;
-  if(!entry||(entry.loading&&!entry.data))return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}<p class="muted">正在读取国内三网观测数据…</p></section>`;
-  if(entry.error)return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}<p class="live-error">${esc(entry.error)}</p></section>`;
+  if(!entry||(entry.loading&&!entry.data))return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}<p class="muted">正在读取…</p></section>`;
+  if(entry.error)return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}${loadFailed('延迟数据')}</section>`;
   const data=entry.data||{};
   const cnList=Array.isArray(data.cn_targets)?data.cn_targets:[];
   const anyCnSample=cnList.some(t=>Array.isArray(t.points)&&t.points.some(p=>p.status==='ok'&&typeof p.rtt_ms==='number'));
   if(!cnList.length||(obs.latFamily==='ipv6'&&lacksIpv6&&!anyCnSample)){
     if(obs.latFamily==='ipv6'&&lacksIpv6){
-      return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}<div class="live-unavailable is-nov6"><span>⌁</span><h3>该节点无公网 IPv6 出口</h3><p>当前机器为纯 IPv4 节点（或 IPv6 公网路由不可达），仅采集 IPv4 三网延迟数据。</p><button type="button" class="nov6-switch-btn is-lg" data-obs-lat-family="ipv4">切换至 IPv4 查看</button></div></section>`;
+      return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}${noIpv6('data-obs-lat-family')}</section>`;
     }
-    return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}<div class="live-unavailable"><span>⌁</span><h3>暂无国内三网观测数据</h3><p>该节点暂未收录全国三网 TCP 延迟采样，等待定时采集更新。</p></div></section>${chinaMapCard(data.province_map||{})}`;
+    return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}${unavailable(NO_DATA_YET)}</section>${chinaMapCard(data.province_map||{})}`;
   }
   const regions=[...new Set(cnList.map(t=>t.region).filter(Boolean))];
   const tempProv=obs.tempLatProv&&regions.includes(obs.tempLatProv)?obs.tempLatProv:'';
@@ -1346,7 +1356,7 @@ function renderCnLatencyBox(nodeId,hasCustom=false,customCount=0,lacksIpv6=false
   if(!tempProv&&!checkedPairs.length){
     obs.latRegion='';
     const provTrigger=`<div class="mon-dd-box"><button type="button" class="mon-prov-pill ${obs.provMenuOpen?'is-open':''}" data-obs-prov-toggle aria-expanded="${obs.provMenuOpen}"><span class="mon-pin-ico" aria-hidden="true">⌖</span><span>选择省份</span><span class="mon-caret" aria-hidden="true">▾</span></button>${obs.provMenuOpen?renderMatrixDropdown('base',regions,cnList):''}</div>`;
-    return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}<div class="mon-controls"><div class="mon-series-bar"><div class="mon-series-row">${provTrigger}</div></div></div><div class="live-unavailable"><span>⌖</span><h3>未勾选默认展示省份</h3><p>点击上方「选择省份」或点击下方全国地图中的任意省份，即可临时查看后台自动采集的三网延迟曲线。</p></div></section>${chinaMapCard(data.province_map||{})}`;
+    return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}<div class="mon-controls"><div class="mon-series-bar"><div class="mon-series-row">${provTrigger}</div></div></div>${unavailable('选一个省份查看三网延迟')}</section>${chinaMapCard(data.province_map||{})}`;
   }
 
   // Case 2: Multi-item / custom-subset checked in admin (no visitor single-province temp override)
@@ -1396,33 +1406,24 @@ function renderCnLatencyBox(nodeId,hasCustom=false,customCount=0,lacksIpv6=false
       activeSeries.push(sObj);
     });
 
-    const carrierChips=allScopeSeries.filter(s=>checkedKeys.has(s.key)).map(s=>{
-      const st=s.stats||{};
-      const lastTxt=typeof st.last_ms==='number'?`<b class="mon-chip-ms ${latTone(st.last_ms)}">${st.last_ms.toFixed(1)} ms</b>`:'';
-      const lossTxt=typeof st.fail_rate==='number'?`<b class="mon-chip-loss ${lossTone(st.fail_rate)}">${st.fail_rate.toFixed(1)}%</b>`:'';
-      return `<button type="button" class="mon-chip is-custom ${s.cls||''} ${s.hidden?'off':'on'}" data-obs-cn-toggle="${esc(s.key)}" aria-pressed="${!s.hidden}"><i class="mon-sw ${s.sw}"></i><span>${esc(s.label)}</span>${lastTxt}${lossTxt}</button>`;
-    }).join('');
+    const carrierChips=allScopeSeries.filter(s=>checkedKeys.has(s.key)).map(s=>`<button type="button" class="mon-chip is-custom ${s.cls||''} ${s.hidden?'off':'on'}" data-obs-cn-toggle="${esc(s.key)}" aria-pressed="${!s.hidden}"><i class="mon-sw ${s.sw}"></i><span>${esc(s.label)}</span></button>`).join('');
 
     const atLimit=obs.pinned.length>=MAX_PINNED;
     const pinTrigger=`<div class="mon-dd-box"><button type="button" class="mon-pin-btn ${obs.pinMenuOpen?'is-open':''}" data-obs-pin-toggle ${atLimit?'disabled':''} aria-expanded="${obs.pinMenuOpen}">＋ 对比</button>${atLimit?'<span class="mon-pin-limit">最多钉 3 条，先移除一条</span>':''}${obs.pinMenuOpen&&!atLimit?renderMatrixDropdown('pin',regions,cnList):''}</div>`;
     const pinnedRow=obs.pinned.length
       ?`<div class="mon-pinned-row">${obs.pinned.map((p,i)=>{
         const pal=PIN_PALETTE[i%PIN_PALETTE.length];
-        const pst=cnList.find(x=>x.region===p.region&&x.carrier===p.carrier)?.stats||{};
-        const pLast=typeof pst.last_ms==='number'?`<b class="mon-chip-ms ${latTone(pst.last_ms)}">${pst.last_ms.toFixed(1)} ms</b>`:'';
-        const pLoss=typeof pst.fail_rate==='number'?`<b class="mon-chip-loss ${lossTone(pst.fail_rate)}">${pst.fail_rate.toFixed(1)}%</b>`:'';
-        return `<button type="button" class="mon-chip on is-pinned" data-obs-pin-remove="${i}"><i class="mon-sw ${pal.sw}"></i><span>${esc(p.region)} ${esc(p.carrier)}</span>${pLast}${pLoss}<em aria-hidden="true">×</em></button>`;
+        return `<button type="button" class="mon-chip on is-pinned" data-obs-pin-remove="${i}" aria-label="移除 ${esc(p.region)} ${esc(p.carrier)}"><i class="mon-sw ${pal.sw}"></i><span>${esc(p.region)} ${esc(p.carrier)}</span><em aria-hidden="true">×</em></button>`;
       }).join('')}</div>`
       :'';
-    const curYMeta=Y_MODES.find(m=>m.value===obs.yMode)||Y_MODES[0];
-    const chartTools=`<div class="mon-tools" role="group" aria-label="图表视图设置"><div class="seg tight mon-metric-seg" role="group" aria-label="指标">${[['latency','延迟'],['loss','丢包率']].map(([k,lb])=>`<button type="button" data-obs-lat-metric="${k}" class="${obs.latMetric===k?'on':''}" aria-pressed="${obs.latMetric===k}">${lb}</button>`).join('')}</div><button type="button" class="mon-tool-btn ${obs.smooth?'on':''}" data-obs-toggle-opt="smooth" title="对单点孤立尖刺做中值削峰并轻度平滑曲线（悬停与表格仍保留真实原值）">削峰平滑 <b>${obs.smooth?'开':'关'}</b></button><button type="button" class="mon-tool-btn ${obs.connectGaps?'on':''}" data-obs-toggle-opt="connectGaps" title="用细虚线跨接偶发失败缺口">断点连线 <b>${obs.connectGaps?'开':'关'}</b></button><button type="button" class="mon-tool-btn on" data-obs-ymode-cycle title="${esc(curYMeta.tip)}">纵轴 <b>${curYMeta.label}</b></button><button type="button" class="mon-tool-btn ${obs.showExtrema?'on':''}" data-obs-toggle-opt="showExtrema" title="标出每条曲线在当前视口内的最高与最低极值">极值标记 <b>${obs.showExtrema?'开':'关'}</b></button></div>`;
+    const chartTools=renderChartTools();
 
     const nowTs=data.now||Math.floor(Date.now()/1000);
     const winSec=data.window_seconds||({'1h':3600,live:7200,'4h':14400,'6h':21600,'24h':86400,'7d':604800,'30d':2592000}[obs.latRange]||14400);
     obs.lastRenderCtx={nodeId,activeSeries,allScopeSeries,nowTs,winSec};
     const cnEmptyMsg=(obs.latFamily==='ipv6'&&!anyCnSample)
-      ?{html:`<div class="mon-chart-empty is-nov6"><p>当前节点在此窗口内无可用 IPv6 延迟样本（可能未配置公网 IPv6）。</p><button type="button" class="nov6-switch-btn" data-obs-lat-family="ipv4">切换至 IPv4 查看</button></div>`}
-      :(activeSeries.length===0?'当前已隐藏全部已选曲线，点击上方运营商胶囊即可恢复。':undefined);
+      ?{html:`<div class="mon-chart-empty is-nov6"><p>这段时间没有 IPv6 数据。</p><button type="button" class="nov6-switch-btn" data-obs-lat-family="ipv4">切换到 IPv4</button></div>`}
+      :(activeSeries.length===0?'已隐藏全部曲线，点上方名称恢复。':undefined);
     const mainChartHtml=buildMainChartSvg(activeSeries,allScopeSeries,nowTs,winSec,cnEmptyMsg);
     const thumbSvg=buildThumbnailSvg(activeSeries,nowTs,winSec);
     const sliderHtml=thumbSvg
@@ -1435,7 +1436,7 @@ function renderCnLatencyBox(nodeId,hasCustom=false,customCount=0,lacksIpv6=false
       const avgVal=st.avg_ms??st.median_ms;
       return `<tr class="mon-stat-row" data-mon-row-key="${esc(s.key)}"><td class="mon-td-name"><i class="mon-sw ${s.sw}"></i><span>${esc(s.label)}</span></td><td class="mon-td-pulse">${pulseStripSvg(s.points,nowTs,winSec)}</td><td class="mon-num">${fmtShortMs(avgVal)}</td><td class="mon-num">${fmtShortMs(st.jitter_ms)}</td><td class="mon-num ${failCls}">${fmtPct(st.fail_rate)}</td><td class="mon-num">${fmtShortMs(st.last_ms)}</td></tr>`;
     }).join('');
-    return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}<div class="mon-controls"><div class="mon-series-bar"><div class="mon-series-row">${provTrigger}${pinTrigger}</div>${chartTools}</div><div class="mon-custom-chips">${carrierChips}</div>${pinnedRow}</div><div class="mon-chart-wrap" id="mon-chart-wrap">${mainChartHtml}</div>${sliderHtml}<div class="mon-tbl-wrap"><table class="mon-tbl"><thead><tr><th>目标</th><th>质量 / 丢包</th><th class="mon-num">Avg</th><th class="mon-num">Jitter</th><th class="mon-num">Loss</th><th class="mon-num">Last</th></tr></thead><tbody>${tableRows}</tbody></table></div></section>${chinaMapCard(data.province_map||{})}`;
+    return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}<div class="mon-controls"><div class="mon-series-bar"><div class="mon-series-row">${provTrigger}${pinTrigger}</div>${chartTools}</div><div class="mon-custom-chips">${carrierChips}</div>${pinnedRow}</div><div class="mon-chart-wrap" id="mon-chart-wrap">${mainChartHtml}</div>${sliderHtml}<div class="mon-tbl-wrap"><table class="mon-tbl"><thead><tr><th>目标</th><th>质量 / 丢包</th><th class="mon-num">平均</th><th class="mon-num">抖动</th><th class="mon-num">丢包</th><th class="mon-num">最新</th></tr></thead><tbody>${tableRows}</tbody></table></div></section>${chinaMapCard(data.province_map||{})}`;
   }
 
   // Case 3: Single province (either single province checked in admin like 江苏, or visitor temp-picked a province)
@@ -1450,10 +1451,7 @@ function renderCnLatencyBox(nodeId,hasCustom=false,customCount=0,lacksIpv6=false
     const has=!!tgt;
     const on=obs.latCarriers.has(c);
     const meta=CARRIER_META[c]||CARRIER_META['电信'];
-    const st=tgt?.stats||{};
-    const lastTxt=typeof st.last_ms==='number'?`<b class="mon-chip-ms ${latTone(st.last_ms)}">${st.last_ms.toFixed(1)} ms</b>`:'';
-    const lossTxt=typeof st.fail_rate==='number'?`<b class="mon-chip-loss ${lossTone(st.fail_rate)}">${st.fail_rate.toFixed(1)}%</b>`:'';
-    return `<button type="button" class="mon-chip ${on?'on':'off'}" data-obs-toggle-carrier="${c}" ${has?'':'disabled'}><i class="mon-sw ${meta.sw}"></i><span>${c}</span>${lastTxt}${lossTxt}<em aria-hidden="true">${on?'×':'+'}</em></button>`;
+    return `<button type="button" class="mon-chip ${on?'on':'off'}" data-obs-toggle-carrier="${c}" aria-pressed="${on}" ${has?'':'disabled'}><i class="mon-sw ${meta.sw}"></i><span>${c}</span></button>`;
   }).join('');
 
   const atLimit=obs.pinned.length>=MAX_PINNED;
@@ -1462,16 +1460,11 @@ function renderCnLatencyBox(nodeId,hasCustom=false,customCount=0,lacksIpv6=false
   const pinnedRow=obs.pinned.length
     ?`<div class="mon-pinned-row">${obs.pinned.map((p,i)=>{
       const pal=PIN_PALETTE[i%PIN_PALETTE.length];
-      const pst=cnList.find(x=>x.region===p.region&&x.carrier===p.carrier)?.stats||{};
-      const pLast=typeof pst.last_ms==='number'?`<b class="mon-chip-ms ${latTone(pst.last_ms)}">${pst.last_ms.toFixed(1)} ms</b>`:'';
-      const pLoss=typeof pst.fail_rate==='number'?`<b class="mon-chip-loss ${lossTone(pst.fail_rate)}">${pst.fail_rate.toFixed(1)}%</b>`:'';
-      return `<button type="button" class="mon-chip on is-pinned" data-obs-pin-remove="${i}"><i class="mon-sw ${pal.sw}"></i><span>${esc(p.region)} ${esc(p.carrier)}</span>${pLast}${pLoss}<em aria-hidden="true">×</em></button>`;
+      return `<button type="button" class="mon-chip on is-pinned" data-obs-pin-remove="${i}" aria-label="移除 ${esc(p.region)} ${esc(p.carrier)}"><i class="mon-sw ${pal.sw}"></i><span>${esc(p.region)} ${esc(p.carrier)}</span><em aria-hidden="true">×</em></button>`;
     }).join('')}</div>`
     :'';
 
-  const curYMeta=Y_MODES.find(m=>m.value===obs.yMode)||Y_MODES[0];
-  // Match LuminaPlus toolbar order: 削峰平滑 | 断点连线 | 纵轴 (全局/从0起/自适应) | 极值标记
-  const chartTools=`<div class="mon-tools" role="group" aria-label="图表视图设置"><div class="seg tight mon-metric-seg" role="group" aria-label="指标">${[['latency','延迟'],['loss','丢包率']].map(([k,lb])=>`<button type="button" data-obs-lat-metric="${k}" class="${obs.latMetric===k?'on':''}" aria-pressed="${obs.latMetric===k}">${lb}</button>`).join('')}</div><button type="button" class="mon-tool-btn ${obs.smooth?'on':''}" data-obs-toggle-opt="smooth" title="对单点孤立尖刺做中值削峰并轻度平滑曲线（悬停与表格仍保留真实原值）">削峰平滑 <b>${obs.smooth?'开':'关'}</b></button><button type="button" class="mon-tool-btn ${obs.connectGaps?'on':''}" data-obs-toggle-opt="connectGaps" title="用细虚线跨接偶发失败缺口">断点连线 <b>${obs.connectGaps?'开':'关'}</b></button><button type="button" class="mon-tool-btn on" data-obs-ymode-cycle title="${esc(curYMeta.tip)}">纵轴 <b>${curYMeta.label}</b></button><button type="button" class="mon-tool-btn ${obs.showExtrema?'on':''}" data-obs-toggle-opt="showExtrema" title="标出每条曲线在当前视口内的最高与最低极值">极值标记 <b>${obs.showExtrema?'开':'关'}</b></button></div>`;
+  const chartTools=renderChartTools();
 
   // All scope series (used by 'global' Y-axis: includes hidden carriers of current region + pinned)
   const allScopeSeries=[];
@@ -1514,7 +1507,7 @@ function renderCnLatencyBox(nodeId,hasCustom=false,customCount=0,lacksIpv6=false
   obs.lastRenderCtx={nodeId,activeSeries,allScopeSeries,nowTs,winSec};
 
   const cnEmptyMsg=(obs.latFamily==='ipv6'&&!anyCnSample)
-    ?{html:`<div class="mon-chart-empty is-nov6"><p>当前节点在此窗口内无可用 IPv6 延迟样本（可能未配置公网 IPv6）。</p><button type="button" class="nov6-switch-btn" data-obs-lat-family="ipv4">切换至 IPv4 查看</button></div>`}
+    ?{html:`<div class="mon-chart-empty is-nov6"><p>这段时间没有 IPv6 数据。</p><button type="button" class="nov6-switch-btn" data-obs-lat-family="ipv4">切换到 IPv4</button></div>`}
     :undefined;
   const mainChartHtml=buildMainChartSvg(activeSeries,allScopeSeries,nowTs,winSec,cnEmptyMsg);
   const thumbSvg=buildThumbnailSvg(activeSeries,nowTs,winSec);
@@ -1529,15 +1522,15 @@ function renderCnLatencyBox(nodeId,hasCustom=false,customCount=0,lacksIpv6=false
     return `<tr class="mon-stat-row" data-mon-row-key="${esc(s.key)}"><td class="mon-td-name"><i class="mon-sw ${s.sw}"></i><span>${esc(s.label)}</span></td><td class="mon-td-pulse">${pulseStripSvg(s.points,nowTs,winSec)}</td><td class="mon-num">${fmtShortMs(avgVal)}</td><td class="mon-num">${fmtShortMs(st.jitter_ms)}</td><td class="mon-num ${failCls}">${fmtPct(st.fail_rate)}</td><td class="mon-num">${fmtShortMs(st.last_ms)}</td></tr>`;
   }).join('');
 
-  return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}<div class="mon-controls"><div class="mon-series-bar"><div class="mon-series-row">${provTrigger}${carrierChips}${pinTrigger}</div>${chartTools}</div>${pinnedRow}</div><div class="mon-chart-wrap" id="mon-chart-wrap">${mainChartHtml}</div>${sliderHtml}<div class="mon-tbl-wrap"><table class="mon-tbl"><thead><tr><th>目标</th><th>质量 / 丢包</th><th class="mon-num">Avg</th><th class="mon-num">Jitter</th><th class="mon-num">Loss</th><th class="mon-num">Last</th></tr></thead><tbody>${tableRows}</tbody></table></div></section>${chinaMapCard(data.province_map||{})}`;
+  return `<section class="card live-card mon-card"><div class="mon-head"><div class="mon-head-l"><h3>持续监测</h3>${srcTabs}</div>${topCtl}</div>${rangeBar}<div class="mon-controls"><div class="mon-series-bar"><div class="mon-series-row">${provTrigger}${carrierChips}${pinTrigger}</div>${chartTools}</div>${pinnedRow}</div><div class="mon-chart-wrap" id="mon-chart-wrap">${mainChartHtml}</div>${sliderHtml}<div class="mon-tbl-wrap"><table class="mon-tbl"><thead><tr><th>目标</th><th>质量 / 丢包</th><th class="mon-num">平均</th><th class="mon-num">抖动</th><th class="mon-num">丢包</th><th class="mon-num">最新</th></tr></thead><tbody>${tableRows}</tbody></table></div></section>${chinaMapCard(data.province_map||{})}`;
 }
 
 function renderIntlBox(nodeId,lacksIpv6=false){
   const key=latKey(nodeId,'24h',obs.intlFamily,'intl');
   const entry=obs.latencyCache.get(key);
   const famCtl=`<div class="seg tight">${['ipv4','ipv6'].map(f=>`<button type="button" data-obs-intl-family="${f}" class="${obs.intlFamily===f?'on':''}">${f.toUpperCase()}</button>`).join('')}</div>`;
-  if(!entry||(entry.loading&&!entry.data))return `<section class="card live-card intl-shell"><div class="intl-head"><div><h3>国际延迟</h3><div class="intl-updated">正在读取国际观测…</div></div><div class="right">${famCtl}</div></div></section>`;
-  if(entry.error)return `<section class="card live-card intl-shell"><div class="intl-head"><div><h3>国际延迟</h3></div><div class="right">${famCtl}</div></div><p class="live-error">${esc(entry.error)}</p></section>`;
+  if(!entry||(entry.loading&&!entry.data))return `<section class="card live-card intl-shell"><div class="intl-head"><div><h3>国际延迟</h3><div class="intl-updated">正在读取…</div></div><div class="right">${famCtl}</div></div></section>`;
+  if(entry.error)return `<section class="card live-card intl-shell"><div class="intl-head"><div><h3>国际延迟</h3></div><div class="right">${famCtl}</div></div>${loadFailed('国际延迟')}</section>`;
   const groups=entry.data?.intl_groups||{};
   const groupKeys=Object.keys(groups);
   const orderedTabs=['AWS','网站','CDN','Telegram','IDC','运营商'].filter(g=>groupKeys.includes(g));
@@ -1545,9 +1538,9 @@ function renderIntlBox(nodeId,lacksIpv6=false){
   const anyIntlSample=Object.values(groups).some(arr=>Array.isArray(arr)&&arr.some(it=>(Array.isArray(it.points)&&it.points.some(p=>p.status==='ok'))||typeof it.stats?.median_ms==='number'));
   if(!orderedTabs.length||(obs.intlFamily==='ipv6'&&lacksIpv6&&!anyIntlSample)){
     if(obs.intlFamily==='ipv6'&&lacksIpv6){
-      return `<section class="card live-card intl-shell"><div class="intl-head"><div><h3>国际延迟</h3></div><div class="right">${famCtl}</div></div><div class="live-unavailable is-nov6"><span>⌁</span><h3>该节点无公网 IPv6 出口</h3><p>当前机器为纯 IPv4 节点（或 IPv6 公网路由不可达），仅支持 IPv4 国际延迟观测。</p><button type="button" class="nov6-switch-btn is-lg" data-obs-intl-family="ipv4">切换至 IPv4 查看</button></div></section>`;
+      return `<section class="card live-card intl-shell"><div class="intl-head"><div><h3>国际延迟</h3></div><div class="right">${famCtl}</div></div>${noIpv6('data-obs-intl-family')}</section>`;
     }
-    return `<section class="card live-card intl-shell"><div class="intl-head"><div><h3>国际延迟</h3></div><div class="right">${famCtl}</div></div><div class="live-unavailable"><span>⌁</span><h3>暂无国际观测数据</h3><p>该节点暂未收录 AWS、网站与 CDN 国际延迟采样，等待定时采集更新。</p></div></section>`;
+    return `<section class="card live-card intl-shell"><div class="intl-head"><div><h3>国际延迟</h3></div><div class="right">${famCtl}</div></div>${unavailable(NO_DATA_YET)}</section>`;
   }
   if(!orderedTabs.includes(obs.intlGroup))obs.intlGroup=orderedTabs[0];
   const curItems=groups[obs.intlGroup]||[];
@@ -1619,7 +1612,7 @@ function renderIntlBox(nodeId,lacksIpv6=false){
 
   const tabsHtml=`<div class="intl-tabs" role="tablist">${orderedTabs.map(g=>`<button type="button" role="tab" aria-selected="${obs.intlGroup===g}" data-obs-intl-group="${esc(g)}" class="${obs.intlGroup===g?'on':''}">${esc(g)}</button>`).join('')}</div>`;
   const roundBar=`<div class="intl-round-bar"><button type="button" class="intl-round-latest ${offset===0?'on':''}" data-obs-intl-round="latest" ${offset===0?'disabled':''}>本轮</button><button type="button" class="intl-round-nav" data-obs-intl-round="prev" ${offset>=totalRounds-1?'disabled':''} aria-label="上一轮">‹</button><span class="intl-round-time">${esc(fmtMdHm(roundTs||latestAt))}</span><button type="button" class="intl-round-nav" data-obs-intl-round="next" ${offset<=0?'disabled':''} aria-label="下一轮">›</button><span class="intl-round-count">第 ${curRound} / ${totalRounds} 轮</span></div>`;
-  const updatedText=latestAt?`更新于 ${fmtMdHm(latestAt)}`:`等待 Agent 采集（${obs.intlFamily.toUpperCase()}）`;
+  const updatedText=latestAt?`更新于 ${fmtMdHm(latestAt)}`:NO_DATA_YET;
   return `<section class="card live-card intl-shell"><div class="intl-head"><div><h3>国际延迟</h3><div class="intl-updated">${esc(updatedText)}</div></div><div class="right">${famCtl}</div></div>${tabsHtml}${roundBar}${sections}</section>`;
 }
 
@@ -1689,7 +1682,7 @@ function renderSpeedProvPop(activeRegion,availRegions){
     }).join('');
     return `<div class="ov-pg-sec"><div class="ov-pg-title">${esc(grp)}</div><div class="ov-pg-grid">${btns}</div></div>`;
   }).join('');
-  return `<div class="ov-prov-pop spd-prov-pop" role="dialog" aria-label="筛选测速地区">${allBtn}${groups}<div class="spd-pop-hint">灰色省份当前未纳入单线程测速范围，仅展示已开启采样的测速点</div></div>`;
+  return `<div class="ov-prov-pop spd-prov-pop" role="dialog" aria-label="筛选测速地区">${allBtn}${groups}</div>`;
 }
 
 function renderSpeedBox(nodeId){
@@ -1697,17 +1690,17 @@ function renderSpeedBox(nodeId){
   const entry=obs.speedCache.get(key);
   const dirTabs=`<div class="intl-tabs spd-tabs" role="tablist">${[['return','回程'],['outbound','去程']].map(([k,l])=>`<button type="button" role="tab" aria-selected="${obs.speedDir===k}" data-obs-speed-dir="${k}" class="${obs.speedDir===k?'on':''}">${l}</button>`).join('')}</div>`;
   if(!entry||(entry.loading&&!entry.data)){
-    return `<section class="card live-card spd-shell"><div class="intl-head"><div><h3>单线程测速</h3><div class="intl-updated">正在读取测速数据…</div></div></div>${dirTabs}</section>`;
+    return `<section class="card live-card spd-shell"><div class="intl-head"><div><h3>单线程测速</h3><div class="intl-updated">正在读取…</div></div></div>${dirTabs}</section>`;
   }
   if(entry.error){
-    return `<section class="card live-card spd-shell"><div class="intl-head"><div><h3>单线程测速</h3></div></div>${dirTabs}<p class="live-error">${esc(entry.error)}</p></section>`;
+    return `<section class="card live-card spd-shell"><div class="intl-head"><div><h3>单线程测速</h3></div></div>${dirTabs}${loadFailed('测速数据')}</section>`;
   }
   const data=entry.data||{};
   const rounds=Array.isArray(data.rounds)?data.rounds:[];
-  const updatedText=data.updated_at?`更新于 ${fmtMdHm(data.updated_at)}`:'等待 Agent 按后台已选测速点执行单线程测速';
   if(!rounds.length){
-    return `<section class="card live-card spd-shell"><div class="intl-head"><div><h3>单线程测速</h3><div class="intl-updated">${esc(updatedText)}</div></div></div>${dirTabs}<div class="live-unavailable"><span>⌁</span><h3>暂无单线程测速记录</h3><p>暂未采集单线程回程（上传）与去程（下载）测速记录；在后台「质量检测 → 单线程测速配置」勾选省份后，节点将按周期自动更新。</p></div></section>`;
+    return `<section class="card live-card spd-shell"><div class="intl-head"><div><h3>单线程测速</h3></div></div>${dirTabs}${unavailable(NOT_ENABLED)}</section>`;
   }
+  const updatedText=data.updated_at?`更新于 ${fmtMdHm(data.updated_at)}`:'';
   const totalRounds=rounds.length;
   if(obs.speedRoundOffset>=totalRounds)obs.speedRoundOffset=totalRounds-1;
   if(obs.speedRoundOffset<0)obs.speedRoundOffset=0;
@@ -1777,9 +1770,9 @@ function renderSpeedBox(nodeId){
 
   const roundBar=`<div class="intl-round-bar"><button type="button" class="intl-round-latest ${offset===0?'on':''}" data-obs-speed-round="latest" ${offset===0?'disabled':''}>本轮测速</button><button type="button" class="intl-round-nav" data-obs-speed-round="prev" ${offset>=totalRounds-1?'disabled':''} aria-label="上一轮">‹</button><span class="intl-round-time">${esc(fmtMdHm(curRoundObj.round_at||curRoundObj.measured_at))}</span><button type="button" class="intl-round-nav" data-obs-speed-round="next" ${offset<=0?'disabled':''} aria-label="下一轮">›</button><span class="intl-round-count">第 ${curRoundNo} / ${totalRounds} 轮</span></div>`;
   const thead=isReturn
-    ?`<thead><tr><th>目标</th><th>每秒速度</th><th class="spd-num">平均 Mbps</th><th class="spd-num">最大 Mbps</th><th class="spd-num">TCP RTT ms</th><th class="spd-num">重传 pkt</th></tr></thead>`
-    :`<thead><tr><th>目标</th><th>每秒速度</th><th class="spd-num">平均 Mbps</th><th class="spd-num">最大 Mbps</th><th class="spd-num">TCP RTT ms</th></tr></thead>`;
-  return `<section class="card live-card spd-shell"><div class="intl-head"><div><h3>单线程测速</h3><div class="intl-updated">${esc(updatedText)}</div></div>${headRight}</div>${dirTabs}${roundBar}<div class="live-scroll"><table class="spd-tbl">${thead}<tbody>${rowsHtml}</tbody></table></div></section>`;
+    ?`<thead><tr><th>目标</th><th>每秒速度</th><th class="spd-num">平均 Mbps</th><th class="spd-num">最大 Mbps</th><th class="spd-num">延迟 ms</th><th class="spd-num">重传包数</th></tr></thead>`
+    :`<thead><tr><th>目标</th><th>每秒速度</th><th class="spd-num">平均 Mbps</th><th class="spd-num">最大 Mbps</th><th class="spd-num">延迟 ms</th></tr></thead>`;
+  return `<section class="card live-card spd-shell"><div class="intl-head"><div><h3>单线程测速</h3>${updatedText?`<div class="intl-updated">${esc(updatedText)}</div>`:''}</div>${headRight}</div>${dirTabs}${roundBar}<div class="live-scroll"><table class="spd-tbl">${thead}<tbody>${rowsHtml}</tbody></table></div></section>`;
 }
 
 function foldHopsByAsn(hops){
@@ -1913,7 +1906,7 @@ function renderRouteChangesCard(changes,nodeId){
     obs.routeChangesExpanded=false;
   }
   if(!changes||!changes.length){
-    return `<section class="card live-card rc-card"><div class="intl-head"><div><h3>线路变化记录</h3></div></div><p class="rc-empty">持续监测中，暂未观测到路由线路或海外承运商变化。</p></section>`;
+    return `<section class="card live-card rc-card"><div class="intl-head"><div><h3>线路变化记录</h3></div></div><p class="rc-empty">最近没有线路变化。</p></section>`;
   }
   const LIMIT=5;
   const total=changes.length;
@@ -1949,16 +1942,13 @@ function renderRoutesBox(nodeId){
   const dirLabel=obs.routeDir==='outbound'?'去程路由':'回程路由';
   const dirCtl=`<div class="seg tight">${[['return','回程'],['outbound','去程']].map(([k,l])=>`<button type="button" data-obs-route-dir="${k}" class="${obs.routeDir===k?'on':''}">${l}</button>`).join('')}</div>`;
   const modeTabs=`<div class="intl-tabs spd-tabs rt-mode-tabs" role="tablist">${[['hop','逐跳'],['asn','按 AS 折叠']].map(([k,l])=>`<button type="button" role="tab" aria-selected="${obs.routeMode===k}" data-obs-route-mode="${k}" class="${obs.routeMode===k?'on':''}">${l}</button>`).join('')}</div>`;
-  if(!entry||(entry.loading&&!entry.routes))return `<section class="card live-card rt-shell"><div class="rt-head"><div class="rt-head-l"><h3>${dirLabel}</h3>${dirCtl}</div></div>${modeTabs}<p class="muted">正在读取路由观测记录…</p></section>`;
-  if(entry.error)return `<section class="card live-card rt-shell"><div class="rt-head"><div class="rt-head-l"><h3>${dirLabel}</h3>${dirCtl}</div></div>${modeTabs}<p class="live-error">${esc(entry.error)}</p></section>`;
+  if(!entry||(entry.loading&&!entry.routes))return `<section class="card live-card rt-shell"><div class="rt-head"><div class="rt-head-l"><h3>${dirLabel}</h3>${dirCtl}</div></div>${modeTabs}<p class="muted">正在读取…</p></section>`;
+  if(entry.error)return `<section class="card live-card rt-shell"><div class="rt-head"><div class="rt-head-l"><h3>${dirLabel}</h3>${dirCtl}</div></div>${modeTabs}${loadFailed('路由数据')}</section>`;
   const all=entry.routes||[];
   const changes=entry.changes||[];
   const dirPool=all.filter(r=>(r.direction||'return')===obs.routeDir);
   if(!dirPool.length){
-    const emptyDesc=obs.routeDir==='outbound'
-      ?'在管理台「质量检测 → 回程与去程路由追踪配置」勾选该机器与覆盖省份后，Agent 将按设定周期通过 Globalping 免费中国三网公共探针采集国内到本机的真实去程 MTR（逐跳与本机 IP 均在本地脱敏，绝不暴露）。'
-      :'在管理台「质量检测 → 回程与去程路由追踪配置」勾选该机器与覆盖省份后，节点将按设定周期自动采集回程路由并在此展示（公开页面默认遮蔽逐跳 IP）。';
-    return `<section class="card live-card rt-shell"><div class="rt-head"><div class="rt-head-l"><h3>${dirLabel}</h3>${dirCtl}</div></div>${modeTabs}<div class="live-unavailable"><span>⌁</span><h3>暂无${dirLabel}记录</h3><p>${emptyDesc}</p></div></section>${renderRouteChangesCard(changes,nodeId)}`;
+    return `<section class="card live-card rt-shell"><div class="rt-head"><div class="rt-head-l"><h3>${dirLabel}</h3>${dirCtl}</div></div>${modeTabs}${unavailable(NOT_ENABLED)}</section>${renderRouteChangesCard(changes,nodeId)}`;
   }
 
   // Combo selector: default to TCP · IPv4 for both return and outbound when available
@@ -1994,7 +1984,7 @@ function renderRoutesBox(nodeId){
   regRoutes.sort((a,b)=>(carrierOrder[a.carrier]??9)-(carrierOrder[b.carrier]??9));
   if(!obs.routeCarrier||!regRoutes.some(r=>r.carrier===obs.routeCarrier))obs.routeCarrier=regRoutes[0]?.carrier||'';
   const current=regRoutes.find(r=>r.carrier===obs.routeCarrier)||regRoutes[0];
-  const fallbackNote=current&&current.protocol!==obs.routeProto?`（当前省暂无 ${obs.routeProto.toUpperCase()}，已自动展示 ${current.protocol.toUpperCase()}）`:'';
+  const fallbackNote=current&&current.protocol!==obs.routeProto?` · 本省没有 ${obs.routeProto.toUpperCase()} 结果，显示 ${current.protocol.toUpperCase()}`:'';
 
   const protoMenu=obs.routeProtoMenuOpen?`<div class="rt-proto-pop" role="menu">${combos.map(([pr,fm])=>{
     const key=`${pr}:${fm}`, has=availCombos.has(key);
@@ -2033,9 +2023,7 @@ function renderRoutesBox(nodeId){
   }).join('');
   const chain=routeChainSummary(current.hops||[]);
 
-  const srcNote=(obs.routeDir==='outbound'
-    ?`Globalping 公共探针 · ${current.protocol.toUpperCase()} · ${fmtMdHm(current.measured_at)} · 位置数据 IP 地理库 · 本机所在网段已遮蔽`
-    :`逐跳追踪 · ${current.protocol.toUpperCase()} ${current.protocol==='tcp'&&current.port?'端口 '+current.port+' · ':''}${fmtMdHm(current.measured_at)} · 位置与运营商来自 IP 库 · 同一跳多路由器为 ECMP · 本机所在网段已遮蔽`)+fallbackNote;
+  const srcNote=`测于 ${fmtMdHm(current.measured_at)}${fallbackNote}`;
 
   return `<section class="card live-card rt-shell"><div class="rt-head"><div class="rt-head-l"><h3>${dirLabel}</h3>${dirCtl}</div>${protoDd}</div>${modeTabs}<div class="obs-toolbar rt-toolbar">${provDd}<div class="obs-route-pills">${pills}</div></div>${chain}<div class="rt-meta">${esc(srcNote)}</div><div class="live-scroll"><table class="tbl live-table obs-mtr-tbl rt-hop-tbl"><thead><tr><th>跳</th><th>IP / 主机名</th><th>ASN · 网络</th><th>位置 · 运营商</th><th>丢包</th><th class="rt-mscell">延迟</th></tr></thead><tbody>${rows}</tbody></table></div></section>${renderRouteChangesCard(changes,nodeId)}`;
 }
@@ -2204,7 +2192,7 @@ function renderNetworkView(ctx){
         ?'<strong class="muted-ms is-probing">测量中…</strong>'
         :ev.nodes.length&&chain.origin&&chain.carrier
           ?'<strong class="muted-ms">尚缺分段</strong>'
-          :'<strong class="muted-ms">等待配置</strong>';
+          :'<strong class="muted-ms is-hint">选起点和终点后显示总延迟</strong>';
     const peakLine=ev.peakTotal!==null?`<div class="chain-peak">晚高峰 ${ev.peakTotal.toFixed(1)}ms</div>`:'';
     const availDest=ctx.nodes.filter(n=>!chain.hops.includes(n.id));
     const curDest=availDest.find(n=>String(n.id)===String(chain.dest))||ev.dest||null;
@@ -2247,9 +2235,9 @@ function renderNetworkView(ctx){
     const destBtn=`<div class="net-dd-box net-dd-full"><button type="button" class="net-dd-btn net-dd-dest-btn ${curDest?'has-val':''} ${openDest?'is-open':''}" ${isAct?'id="net-dest"':''} data-net-menu-toggle="dest:${chain.id}" data-avail-count="${availDest.length}" aria-expanded="${openDest}" aria-label="选择落地终点"><span class="net-dd-txt">${curDest?`${ctx.flag(curDest)}<span>${esc(curDest.name)}</span><small class="muted">· ${esc(curDest.location||'未标地区')}</small>`:'＋ 选择终点（落地机）'}</span><span class="net-dd-caret" aria-hidden="true">▾</span></button>${destPop}</div>`;
     const reprobeBtn=ev.nodes.length>=2?`<button type="button" class="btn sm" data-reprobe-chain="${chain.id}" ${ev.hasProbing?'disabled':''} title="重新实时测量此链路的机器间延迟">${ev.hasProbing?'测量中…':'重测'}</button>`:'';
 
-    return `<section class="card live-card chain-card ${isAct?'is-active':''} ${hasOpen?'has-menu':''}" data-select-chain="${chain.id}"><div class="chain-head"><div>${obs.chains.length>1?`<span class="chain-tag">链 ${idx+1}</span>`:''}${headVal}${peakLine}</div><div class="flex">${reprobeBtn}${obs.chains.length>1?`<button type="button" class="btn sm" data-remove-chain="${chain.id}">移除</button>`:''}<button type="button" class="btn sm" data-clear-chain="${chain.id}">清空</button></div></div><div class="chain-timeline"><div class="chain-stop is-origin"><span class="stop-dot origin"></span><div class="stop-origin-pick">${origBtn}${carBtn}</div></div>${hopRows}${destBlock}</div><div class="chain-foot"><button type="button" class="chain-add-btn" data-chain-pick="${chain.id}">⊕ 添加中转机器</button>${destBtn}</div></section>`;
+    return `<section class="card live-card chain-card ${isAct?'is-active':''} ${hasOpen?'has-menu':''}" data-select-chain="${chain.id}"><div class="chain-head"><div>${obs.chains.length>1?`<span class="chain-tag">链 ${idx+1}</span>`:''}${headVal}${peakLine}</div><div class="flex">${reprobeBtn}${obs.chains.length>1?`<button type="button" class="btn sm" data-remove-chain="${chain.id}">移除</button>`:''}${chain.origin||chain.carrier||chain.hops.length||chain.dest?`<button type="button" class="btn sm" data-clear-chain="${chain.id}">清空</button>`:''}</div></div><div class="chain-timeline"><div class="chain-stop is-origin"><span class="stop-dot origin"></span><div class="stop-origin-pick">${origBtn}${carBtn}</div></div>${hopRows}${destBlock}</div><div class="chain-foot"><button type="button" class="chain-add-btn" data-chain-pick="${chain.id}">⊕ 添加中转机器</button>${destBtn}</div></section>`;
   }).join('');
-  return `<div class="nhead live-detail-head"><a href="#probe" class="muted">← 返回探针</a><h1>中转组网计算器</h1><p class="muted">把几台真实机器串起来，自动实时探测机器间延迟（90 秒缓存，ICMP 优先并支持 TCP 自动回退）；缺测分段如实标明，不估算总值。</p></div><div class="net-v2-grid"><div class="net-v2-left">${cards}${obs.chains.length<3?'<button type="button" class="chain-compare-add" id="net-add-chain">＋ 再算一条对比</button>':''}</div><div class="net-v2-right">${renderChainMap(evaluated,ctx)}</div></div><dialog class="live-dialog" id="relay-dialog"><div class="between"><h3>添加中转机器</h3><button class="btn sm" type="button" id="relay-close">关闭</button></div><input id="relay-search" class="field" placeholder="搜索机器或地区" aria-label="搜索中转机器"><div id="relay-items"></div><div class="between"><small class="muted" id="relay-count"></small><button type="button" class="btn pri" id="relay-apply">确认选择</button></div></dialog>`;
+  return `<div class="nhead live-detail-head"><h1>中转组网计算器</h1><p class="muted">把几台机器串起来，算出整条线路的延迟。</p></div><div class="net-v2-grid"><div class="net-v2-left">${cards}${obs.chains.length<3?'<button type="button" class="chain-compare-add" id="net-add-chain">＋ 再算一条对比</button>':''}</div><div class="net-v2-right">${renderChainMap(evaluated,ctx)}</div></div><dialog class="live-dialog" id="relay-dialog"><div class="between"><h3>添加中转机器</h3><button class="btn sm" type="button" id="relay-close">关闭</button></div><input id="relay-search" class="field" placeholder="搜索机器或地区" aria-label="搜索中转机器"><div id="relay-items"></div><div class="between"><small class="muted" id="relay-count"></small><button type="button" class="btn pri" id="relay-apply">确认选择</button></div></dialog>`;
 }
 
 function pruneDeletedNodes(validIds){
@@ -2350,8 +2338,7 @@ function renderOverviewCustomMenu(node,view){
     const ms=typeof c.last_ms==='number'?c.last_ms:c.median_ms;
     const msTxt=typeof ms==='number'&&Number.isFinite(ms)?`${Math.round(ms)} ms`:(typeof c.fail_rate==='number'?'不可达':'待测');
     const fam=(c.family||'ipv4').toUpperCase();
-    const proto=(c.protocol||'tcp').toUpperCase();
-    return `<button type="button" class="ov-custom-opt${on?' on':''}" data-ov-pick-custom="${node.id}:${c.target_id}"><span class="ov-custom-opt-l"><i class="mon-sw ${pal.sw}" aria-hidden="true"></i><b>${esc(c.name)}</b><em class="ov-lat-proto${fam==='IPV6'?' is-v6':''}">${esc(proto)} · ${esc(fam)}</em></span><span class="ov-custom-opt-r">${esc(msTxt)}</span></button>`;
+    return `<button type="button" class="ov-custom-opt${on?' on':''}" data-ov-pick-custom="${node.id}:${c.target_id}"><span class="ov-custom-opt-l"><i class="mon-sw ${pal.sw}" aria-hidden="true"></i><b>${esc(c.name)}</b>${fam==='IPV6'?'<em class="ov-lat-proto is-v6">IPv6</em>':''}</span><span class="ov-custom-opt-r">${esc(msTxt)}</span></button>`;
   }).join('');
   const allRow=view.customList.length>1
     ?`<button type="button" class="ov-custom-opt is-all${allOn?' on':''}" data-ov-pick-custom="${node.id}:all"><span class="ov-custom-opt-l"><b>全部自定义</b><small class="muted">最多展示 6 项</small></span><span class="ov-custom-opt-r">${view.customList.length} 项</span></button>`
@@ -2362,7 +2349,7 @@ function renderOverviewCustomMenu(node,view){
 function renderOverviewProvGrid(activeSite,availRegions){
   const avail=new Set(availRegions);
   const resetTop=obs.tempOvProv
-    ?`<div class="spd-pop-top"><button type="button" class="ov-pg-btn spd-all-btn" data-ov-pick-prov="">${obs.cnDisplayPairs.length?'★ 恢复后台默认展示':'× 收起临时省份'}</button></div>`
+    ?`<div class="spd-pop-top"><button type="button" class="ov-pg-btn spd-all-btn" data-ov-pick-prov="">${obs.cnDisplayPairs.length?'恢复默认省份':'清除选择'}</button></div>`
     :'';
   const groups=REGION_GROUPS.map(([gName,provs])=>{
     const items=provs.filter(p=>!avail.size||avail.has(p));
@@ -2396,7 +2383,6 @@ function renderOverviewLatencyCard(node,site,family,win){
       const avgMs=st.avg_ms??st.median_ms??c.median_ms??null;
       const jitMs=st.jitter_ms??null;
       const lossHigh=typeof fr==='number'&&fr>=1;
-      const proto=(det?.protocol||c.protocol||'tcp').toUpperCase();
       const fam=(det?.family||c.family||'ipv4').toUpperCase();
       const extraMeta=wide&&(typeof avgMs==='number'||typeof jitMs==='number')
         ?`<span class="ov-lat-extra">${typeof avgMs==='number'?`24h 均 ${Math.round(avgMs)} ms`:''}${typeof avgMs==='number'&&typeof jitMs==='number'?' · ':''}${typeof jitMs==='number'?`抖动 ${jitMs.toFixed(1)} ms`:''}</span>`
@@ -2405,12 +2391,12 @@ function renderOverviewLatencyCard(node,site,family,win){
       const msHtml=ms!==null&&Number.isFinite(ms)
         ?`<div class="ov-lat-val ${lossHigh?'is-loss':''}"><b>${Math.round(ms)}</b><span>ms</span>${extraMeta}</div>`
         :(hasSamples
-          ?`<div class="ov-lat-val is-loss is-fail"><b>×</b><span>不可达</span>${wide&&proto==='TCP'?'<span class="ov-lat-extra">目标端口未开放或超时（测机器间延迟建议改用 ICMP）</span>':''}</div>`
-          :`<div class="ov-lat-val is-na"><b>—</b><span>待采集</span></div>`);
+          ?`<div class="ov-lat-val is-loss is-fail"><b>×</b><span>不可达</span></div>`
+          :`<div class="ov-lat-val is-na"><b>—</b></div>`);
       const lossHtml=typeof fr==='number'
         ?`<div class="ov-lat-loss ${lossHigh?'is-loss':''}">丢包 ${fr.toFixed(1)}%${wide?' · 最近 24 小时':''}</div>`
-        :`<div class="ov-lat-loss">${entry?.loading?'曲线读取中…':'等待探针按周期上报'}</div>`;
-      return `<div class="ov-lat-col is-custom"><div class="ov-lat-car"><i class="mon-sw ${pal.sw}" aria-hidden="true"></i><span class="ov-lat-cname">${esc(c.name)}</span><span class="ov-lat-proto">${esc(proto)}</span><span class="ov-lat-proto${fam==='IPV6'?' is-v6':''}">${esc(fam)}</span></div>${msHtml}${sparklineSvg(det?.points||[],{color:pal.color,wide,gid:`${node.id}-${c.target_id}`})}${lossHtml}</div>`;
+        :`<div class="ov-lat-loss">${entry?.loading?'正在读取…':'还没有数据'}</div>`;
+      return `<div class="ov-lat-col is-custom"><div class="ov-lat-car"><i class="mon-sw ${pal.sw}" aria-hidden="true"></i><span class="ov-lat-cname">${esc(c.name)}</span>${fam==='IPV6'?'<span class="ov-lat-proto is-v6">IPv6</span>':''}</div>${msHtml}${sparklineSvg(det?.points||[],{color:pal.color,wide,gid:`${node.id}-${c.target_id}`})}${lossHtml}</div>`;
     }).join('');
     const ddLabel=view.picked.length===1?view.picked[0].name:(view.isAll?`全部自定义 (${view.picked.length})`:`已选 ${view.picked.length} 项`);
     const dd=`<div class="mon-dd-box"><button type="button" class="ov-prov-btn ${obs.ovCustomMenuOpen?'is-open':''}" data-ov-custom-toggle aria-expanded="${obs.ovCustomMenuOpen}"><span class="mon-pin-ico" aria-hidden="true">★</span><span>${esc(ddLabel)}</span><span class="mon-caret" aria-hidden="true">▾</span></button>${obs.ovCustomMenuOpen?renderOverviewCustomMenu(node,view):''}</div>`;
@@ -2447,7 +2433,7 @@ function renderOverviewLatencyCard(node,site,family,win){
 
   const nodeNoV6=isV6&&(node?.ipv6_egress===false||node?.ipv6_configured===false)&&!cnList.some(t=>typeof t.stats?.median_ms==='number');
   if(nodeNoV6){
-    return `<section class="card live-card ov-lat-card" id="ov-lat-card" data-ov-node="${node.id}" data-ov-mode="cn"><div class="ov-lat-head"><h3>延迟</h3><div class="ov-lat-right">${modeSeg}${famSeg}${dd}<button type="button" class="ov-more-btn" data-ov-jump-detail="cn" aria-label="查看完整延迟监测">›</button></div></div><div class="ov-nov6-banner"><span>该节点无公网 IPv6 出口（纯 IPv4 节点），国内三网仅支持 IPv4 观测。</span><button type="button" class="nov6-switch-btn" data-switch-global-v4>切换至 IPv4</button></div></section>`;
+    return `<section class="card live-card ov-lat-card" id="ov-lat-card" data-ov-node="${node.id}" data-ov-mode="cn"><div class="ov-lat-head"><h3>延迟</h3><div class="ov-lat-right">${modeSeg}${famSeg}${dd}<button type="button" class="ov-more-btn" data-ov-jump-detail="cn" aria-label="查看完整延迟监测">›</button></div></div><div class="ov-nov6-banner"><span>这台机器没有公网 IPv6</span><button type="button" class="nov6-switch-btn" data-switch-global-v4>切换到 IPv4</button></div></section>`;
   }
   const wide=activePairs.length===1;
   const gridCls=wide?' is-c1':activePairs.length===2?' is-c2':activePairs.length>3?' is-multi':'';
@@ -2466,14 +2452,46 @@ function renderOverviewLatencyCard(node,site,family,win){
       ?`<div class="ov-lat-val ${lossHigh?'is-loss':''}"><b>${Math.round(ms)}</b><span>ms</span></div>`
       :(hasSamples
         ?`<div class="ov-lat-val is-loss is-fail"><b>×</b><span>不可达</span></div>`
-        :`<div class="ov-lat-val is-na"><b>—</b><span>未采集</span></div>`);
+        :`<div class="ov-lat-val is-na"><b>—</b></div>`);
     const lossHtml=typeof fr==='number'
       ?`<div class="ov-lat-loss ${lossHigh?'is-loss':''}">丢包 ${fr.toFixed(1)}%</div>`
-      :`<div class="ov-lat-loss">暂无样本</div>`;
+      :`<div class="ov-lat-loss">还没有数据</div>`;
     return `<div class="ov-lat-col"><div class="ov-lat-car">${esc(colTitle)}${slot?.route_label?` <button type="button" class="ov-route-chip is-link" data-jump-route="${node.id}|${esc(pReg)}|${esc(c)}|${fam}" title="查看 ${esc(pReg+c)} 回程路由详情">${esc(slot.route_label)}</button>`:''}</div>${msHtml}${sparklineSvg(target?.points||[],{wide})}${lossHtml}</div>`;
   }).join('');
   return `<section class="card live-card ov-lat-card" id="ov-lat-card" data-ov-node="${node.id}" data-ov-mode="cn"><div class="ov-lat-head"><h3>延迟</h3><div class="ov-lat-right">${modeSeg}${famSeg}${dd}<button type="button" class="ov-more-btn" data-ov-jump-detail="cn" aria-label="查看完整延迟监测">›</button></div></div><div class="ov-lat-grid${gridCls}">${cols}</div></section>`;
 }
+
+/* Chart options popover: open state lives here because live.js only knows its own menus. This
+   listener is added before live.js's, so a click on an option inside keeps the popover open. */
+document.addEventListener('click',e=>{
+  const t=e.target.closest?.('button');
+  if(t?.hasAttribute('data-obs-chart-opts')){obs.chartOptsOpen=!obs.chartOptsOpen;window.fillObsPane?.();return;}
+  if(obs.chartOptsOpen&&!e.target.closest?.('.mon-opts-box')){obs.chartOptsOpen=false;window.fillObsPane?.();}
+  if(t?.hasAttribute('data-obs-retry')){window.fillObsPane?.(true);return;}
+  const undoAttr=t&&Object.keys(CHAIN_UNDO).find(a=>t.hasAttribute(a));
+  if(undoAttr&&typeof window.liveUndo==='function'){
+    // live.js applies the change in this same click; offer the copy taken before it back.
+    const before=JSON.stringify(obs.chains), active=obs.activeChain;
+    setTimeout(()=>{
+      if(JSON.stringify(obs.chains)===before)return;
+      window.liveUndo(CHAIN_UNDO[undoAttr],()=>{
+        obs.chains=JSON.parse(before);
+        obs.activeChain=active;
+        saveChains();
+        window.render?.();
+      });
+    },0);
+  }
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&obs.chartOptsOpen){obs.chartOptsOpen=false;window.fillObsPane?.();}
+});
+const CHAIN_UNDO={
+  'data-clear-chain':'已清空这条线路',
+  'data-remove-chain':'已移除这条线路',
+  'data-chain-del':'已移除中转机器',
+  'data-chain-clear-dest':'已移除终点',
+};
 
 window.LiveObs={
   latKey,unpackPoints,cutPeakValues,niceAxisTop,lossAxisTop,lossOf,quantile,
