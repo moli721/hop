@@ -65,7 +65,7 @@ const ui = {
   intlLatencyEnabled: false, intlTargetCount: 61, intlLatencyLoaded: false,
   blockOverview: null, blockRun: 0, blockFilter: 'all', blockDraftTargets: [], blockDetailNodeId: null, blockPollTimers: [],
   overviewData: null, overviewRun: 0, ovGroup: 'all', ovLoadMode: 'combined',
-  ovTrafficWin: 'today', ovTrafficManual: false, ovTimer: 0, ovBwModel: null, ovHovering: false,
+  ovTrafficWin: 'today', ovTrafficManual: false, ovRegionMore: false, ovTimer: 0, ovBwModel: null, ovHovering: false,
   ledgerData: null, ledgerRun: 0, ledgerDays: 90, ledgerSelected: 'all', ledgerSort: 'today', ledgerQuery: '',
   nodeSort: { mode: 'auto', by: 'group_region', dir: 'asc' }, nodeSortRun: 0, nodeDragId: null,
   latestAgentVersion: '', selectedNodes: new Set(), onlyOutdatedFilter: false, upgradeNodeIds: [], upgradeTab: 'system',
@@ -1286,6 +1286,8 @@ function updateSidebarStats() {
 // Region shares step through one neutral ramp (admin.css .ov-tone-0 … .ov-tone-5), dark to light.
 const OV_DONUT_TONES = 6;
 const ovTone = idx => 'ov-tone-' + (idx % OV_DONUT_TONES);
+// Empty overview cards say why and where to go: the group filter, or the first machine.
+const ovNoNodesText = () => ui.nodes.length ? '这个分组没有机器，切回「全部」查看' : '还没有机器，点右上角「新增机器」添加第一台';
 function ovFmtBytes(v) {
   if (!Number.isFinite(v) || v <= 0) return '0 B';
   const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
@@ -1322,23 +1324,24 @@ function ovNodeMemPct(n) {
   const u = n?.metrics?.memory_used_bytes, t = n?.metrics?.memory_total_bytes;
   return Number.isFinite(u) && Number.isFinite(t) && t > 0 ? Math.min(100, Math.max(0, (u / t) * 100)) : null;
 }
-function ovProgressSvg(pct, fillClass) {
-  const w = Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0)).toFixed(1);
-  const svg = svgEl('svg', { class: 'ov-kpi-bar', viewBox: '0 0 100 6', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
-  svg.append(svgEl('rect', { class: 'ov-kpi-bar-bg', x: 0, y: 0, width: 100, height: 6, rx: 3 }));
-  if (Number(w) > 0) svg.append(svgEl('rect', { class: fillClass, x: 0, y: 0, width: w, height: 6, rx: 3 }));
-  return svg;
-}
-function ovSplitProgressSvg(rx, tx) {
-  const svg = svgEl('svg', { class: 'ov-kpi-bar', viewBox: '0 0 100 6', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
-  svg.append(svgEl('rect', { class: 'ov-kpi-bar-bg', x: 0, y: 0, width: 100, height: 6, rx: 3 }));
-  const tot = (rx > 0 ? rx : 0) + (tx > 0 ? tx : 0);
-  if (tot > 0) {
-    const rw = Math.max(4, Math.min(96, (rx / tot) * 100));
-    svg.append(svgEl('rect', { class: 'ov-kpi-bar-vi', x: 0, y: 0, width: rw.toFixed(1), height: 6, rx: 3 }));
-    svg.append(svgEl('rect', { class: 'ov-kpi-bar-em', x: rw.toFixed(1), y: 0, width: (100 - rw).toFixed(1), height: 6, rx: 3 }));
+// Bars are sized in percent of their own width, so the rounded ends stay round at any width.
+function pctBar(cls, h, fills) {
+  const svg = svgEl('svg', { class: cls, 'aria-hidden': 'true' });
+  svg.append(svgEl('rect', { class: cls + '-bg', x: 0, y: 0, width: '100%', height: h, rx: h / 2 }));
+  for (const [x, w, fill] of fills) {
+    if (w > 0) svg.append(svgEl('rect', { class: fill, x: x.toFixed(1) + '%', y: 0, width: w.toFixed(1) + '%', height: h, rx: h / 2 }));
   }
   return svg;
+}
+function ovProgressSvg(pct, fillClass) {
+  const w = Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0));
+  return pctBar('ov-kpi-bar', 6, [[0, w, fillClass]]);
+}
+function ovSplitProgressSvg(rx, tx) {
+  const tot = (rx > 0 ? rx : 0) + (tx > 0 ? tx : 0);
+  if (!(tot > 0)) return pctBar('ov-kpi-bar', 6, []);
+  const rw = Math.max(4, Math.min(96, (rx / tot) * 100));
+  return pctBar('ov-kpi-bar', 6, [[0, rw - 0.6, 'ov-kpi-bar-vi'], [rw + 0.6, 100 - rw - 0.6, 'ov-kpi-bar-em']]);
 }
 function ovKpiIcon(kind) {
   const svg = svgEl('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
@@ -1765,7 +1768,6 @@ function nodeTotalTrafficPair(ts) {
 }
 function renderOverviewTrafficRank(list) {
   const box = $('ov-traffic-list');
-  const sub = $('ov-traffic-sub');
   const expBtn = $('ov-traffic-expand');
   if (!box) return;
   if (expBtn) expBtn.textContent = list.length ? `展开全部 (${list.length})` : '展开全部';
@@ -1782,7 +1784,6 @@ function renderOverviewTrafficRank(list) {
     btn.setAttribute('aria-pressed', String(on));
   });
   const winTxt = win === 'total' ? '历史总量' : '今日';
-  if (sub) sub.textContent = `${winTxt}消耗前 6 台机器（点击查看每日流量明细）`;
 
   const items = list.map(n => {
     const ts = n.traffic_summary || {};
@@ -1800,19 +1801,18 @@ function renderOverviewTrafficRank(list) {
 
   box.replaceChildren();
   if (!top.length) {
-    box.append(make('div', ui.loaded ? '当前分组暂无机器' : '正在加载流量排行…', 'ov-chart-empty'));
+    box.append(make('div', ui.loaded ? ovNoNodesText() : '正在加载流量排行…', 'ov-chart-empty'));
     return;
   }
   const frag = document.createDocumentFragment();
   top.forEach((it, idx) => {
     const val = useLive ? it.liveRate : it.total;
-    const sharePct = sumAll > 0 ? Math.round((it.total / sumAll) * 100) : 0;
     const barPct = val > 0 ? Math.max(4, Math.min(100, (val / maxRef) * 100)) : 0;
     const row = make('button', undefined, 'ov-tr-item');
     row.type = 'button';
     row.title = useLive
-      ? `${it.node.name} · 实时吞吐 ${ovFmtRate(it.liveRate)}（点击查看每日流量账本）`
-      : `${it.node.name} · ${winTxt} ↓ ${ovFmtBytes(it.rx)} · ↑ ${ovFmtBytes(it.tx)}（点击查看每日流量明细）`;
+      ? `${it.node.name} · 实时吞吐 ${ovFmtRate(it.liveRate)}`
+      : `${it.node.name} · ${winTxt} ↓ ${ovFmtBytes(it.rx)} · ↑ ${ovFmtBytes(it.tx)}`;
     const topLine = make('div', undefined, 'ov-tr-top');
     const left = make('div', undefined, 'ov-tr-left');
     left.append(make('span', String(idx + 1), 'ov-tr-rank'), buildFlagElement(it.node), make('span', it.node.name, 'ov-tr-name'));
@@ -1823,13 +1823,10 @@ function renderOverviewTrafficRank(list) {
     if (useLive) {
       right.append(make('strong', val > 0 ? ovFmtRate(val) : '0 B/s'), make('small', '实时'));
     } else {
-      right.append(make('strong', ovFmtBytes(it.total)), make('small', `(${sharePct}%)`));
+      right.append(make('strong', ovFmtBytes(it.total)));
     }
     topLine.append(left, right);
-    const bar = svgEl('svg', { class: 'ov-tr-bar', viewBox: '0 0 100 6', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
-    bar.append(svgEl('rect', { x: 0, y: 0, width: 100, height: 6, rx: 3, class: 'ov-tr-bar-bg' }));
-    if (barPct > 0) bar.append(svgEl('rect', { x: 0, y: 0, width: barPct.toFixed(1), height: 6, rx: 3, class: 'ov-tr-fill' }));
-    row.append(topLine, bar);
+    row.append(topLine, pctBar('ov-tr-bar', 6, [[0, barPct, 'ov-tr-fill']]));
     row.addEventListener('click', () => openTrafficLedger(it.node.id));
     frag.append(row);
   });
@@ -2025,10 +2022,7 @@ function renderTrafficLedger() {
     const totTd = make('td');
     const totWrap = make('div', undefined, 'ledger-day-tot');
     totWrap.append(make('strong', ovFmtBytes(tot)));
-    const bar = svgEl('svg', { class: 'ledger-day-bar', viewBox: '0 0 100 5', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
-    bar.append(svgEl('rect', { x: 0, y: 0, width: 100, height: 5, rx: 2.5, class: 'ledger-day-bar-bg' }));
-    if (pct > 0) bar.append(svgEl('rect', { x: 0, y: 0, width: pct.toFixed(1), height: 5, rx: 2.5, class: 'ledger-day-bar-fill' }));
-    totWrap.append(bar);
+    totWrap.append(pctBar('ledger-day-bar', 5, [[0, pct, 'ledger-day-bar-fill']]));
     totTd.append(totWrap);
     const rxTd = make('td', `↓ ${ovFmtBytes(rx)}`, 'ledger-num is-rx');
     const txTd = make('td', `↑ ${ovFmtBytes(tx)}`, 'ledger-num is-tx');
@@ -2052,7 +2046,7 @@ function renderOverviewRegions(list) {
   if (!box) return;
   box.replaceChildren();
   if (!list.length) {
-    box.append(make('div', ui.loaded ? '当前分组暂无机器地区信息' : '正在加载地区分布…', 'ov-chart-empty'));
+    box.append(make('div', ui.loaded ? ovNoNodesText() : '正在加载地区分布…', 'ov-chart-empty'));
     return;
   }
   const byCode = new Map();
@@ -2068,6 +2062,19 @@ function renderOverviewRegions(list) {
   }
   const entries = [...byCode.values()].sort((a, b) => b.total - a.total || b.online - a.online || a.code.localeCompare(b.code));
   const totalNodes = list.length;
+  // At most six slices, each its own tone: past six, the smaller regions share the last, lightest one.
+  const named = entries.length > OV_DONUT_TONES ? entries.slice(0, OV_DONUT_TONES - 1) : entries;
+  const rest = entries.length > OV_DONUT_TONES ? entries.slice(OV_DONUT_TONES - 1) : [];
+  const toggleRest = () => { ui.ovRegionMore = !ui.ovRegionMore; renderOverviewRegions(list); };
+  const slices = named.map((rec, idx) => ({ label: rec.label, total: rec.total, online: rec.online, tone: ovTone(idx), act: () => jumpRegion(rec) }));
+  if (rest.length) slices.push({
+    label: `其他 ${rest.length} 个地区`,
+    total: rest.reduce((s, r) => s + r.total, 0),
+    online: rest.reduce((s, r) => s + r.online, 0),
+    tone: ovTone(OV_DONUT_TONES - 1),
+    act: toggleRest
+  });
+  const offText = s => (s.total > s.online ? `${s.total - s.online} 台离线` : '');
 
   const donutWrap = make('div', undefined, 'ov-donut-wrap');
   const svg = svgEl('svg', { class: 'ov-donut-svg', viewBox: '0 0 188 188', role: 'img', 'aria-label': `共分布于 ${entries.length} 个地区` });
@@ -2091,59 +2098,71 @@ function renderOverviewRegions(list) {
     setView('nodes', true);
     renderNodes();
   };
-  if (entries.length === 1) {
-    const rec = entries[0];
-    const ring = svgEl('circle', { class: 'ov-donut-arc ' + ovTone(0), cx, cy, r, fill: 'none', 'stroke-width': sw });
-    ring.addEventListener('click', () => jumpRegion(rec));
+  const sliceTitle = s => [s.label, `${s.total} 台`, offText(s)].filter(Boolean).join(' · ');
+  if (slices.length === 1) {
+    const ring = svgEl('circle', { class: 'ov-donut-arc ' + slices[0].tone, cx, cy, r, 'stroke-width': sw });
+    const titleEl = svgEl('title');
+    titleEl.textContent = sliceTitle(slices[0]);
+    ring.append(titleEl);
+    ring.addEventListener('click', slices[0].act);
     svg.append(ring);
   } else {
     let curDeg = 0;
-    const gap = Math.min(2.6, 18 / entries.length);
-    entries.forEach((rec, idx) => {
-      const span = (rec.total / totalNodes) * 360;
+    const gap = 2.6;
+    for (const s of slices) {
+      const span = (s.total / totalNodes) * 360;
       const start = curDeg + gap / 2;
       const end = curDeg + span - gap / 2;
       curDeg += span;
-      if (end <= start) return;
+      if (end <= start) continue;
       const [x1, y1] = polar(start);
       const [x2, y2] = polar(end);
       const large = (end - start) > 180 ? 1 : 0;
       const p = svgEl('path', {
-        class: 'ov-donut-arc ' + ovTone(idx),
+        class: 'ov-donut-arc ' + s.tone,
         d: `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
-        fill: 'none',
-        'stroke-width': sw,
-        'stroke-linecap': 'butt'
+        'stroke-width': sw
       });
       const titleEl = svgEl('title');
-      titleEl.textContent = `${rec.label} (${rec.code}) · ${rec.online}/${rec.total} 在线 (${Math.round((rec.total / totalNodes) * 100)}%)`;
+      titleEl.textContent = sliceTitle(s);
       p.append(titleEl);
-      p.addEventListener('click', () => jumpRegion(rec));
+      p.addEventListener('click', s.act);
       svg.append(p);
-    });
+    }
   }
   const center = make('div', undefined, 'ov-donut-center');
   center.append(make('strong', String(entries.length)), make('span', '个地区'));
   donutWrap.append(svg, center);
 
-  const listEl = make('div', undefined, 'ov-region-list');
-  entries.forEach((rec, idx) => {
-    const pct = Math.round((rec.total / totalNodes) * 100);
-    const btn = make('button', undefined, 'ov-region-row');
+  const regionRow = (s, opts) => {
+    const btn = make('button', undefined, 'ov-region-row' + (opts.sub ? ' is-sub' : ''));
     btn.type = 'button';
-    btn.title = `查看 ${rec.label} 的 ${rec.total} 台机器`;
     const left = make('span', undefined, 'ov-region-l');
-    const swSvg = svgEl('svg', { class: 'ov-region-swatch', viewBox: '0 0 8 8', 'aria-hidden': 'true' });
-    swSvg.append(svgEl('circle', { class: ovTone(idx), cx: 4, cy: 4, r: 4 }));
-    const nameWrap = make('span', undefined, 'ov-region-name');
-    nameWrap.append(rec.code === 'UN' ? '未知' : rec.code, make('span', rec.code === 'UN' ? '' : rec.label, 'ov-region-code'));
-    left.append(swSvg, buildFlagElement(rec.sampleNode), nameWrap);
+    if (opts.tone) {
+      const swSvg = svgEl('svg', { class: 'ov-region-swatch', viewBox: '0 0 8 8', 'aria-hidden': 'true' });
+      swSvg.append(svgEl('circle', { class: opts.tone, cx: 4, cy: 4, r: 4 }));
+      left.append(swSvg);
+    }
+    if (opts.flagNode) left.append(buildFlagElement(opts.flagNode));
+    left.append(make('span', s.label, 'ov-region-name'));
     const right = make('span', undefined, 'ov-region-r');
-    right.append(make('strong', `${rec.online}/${rec.total}`), make('small', `${pct}%`));
+    const off = offText(s);
+    if (off) right.append(make('small', off));
+    right.append(make('strong', `${s.total} 台`));
+    if (opts.more) {
+      btn.setAttribute('aria-expanded', String(Boolean(ui.ovRegionMore)));
+      right.append(make('span', undefined, 'ov-region-chev'));
+    }
     btn.append(left, right);
-    btn.addEventListener('click', () => jumpRegion(rec));
-    listEl.append(btn);
-  });
+    btn.addEventListener('click', s.act);
+    return btn;
+  };
+  const listEl = make('div', undefined, 'ov-region-list');
+  named.forEach((rec, idx) => listEl.append(regionRow({ ...slices[idx] }, { tone: slices[idx].tone, flagNode: rec.sampleNode })));
+  if (rest.length) {
+    listEl.append(regionRow(slices[slices.length - 1], { tone: slices[slices.length - 1].tone, more: true }));
+    if (ui.ovRegionMore) for (const rec of rest) listEl.append(regionRow({ label: rec.label, total: rec.total, online: rec.online, act: () => jumpRegion(rec) }, { sub: true, flagNode: rec.sampleNode }));
+  }
   box.append(donutWrap, listEl);
 }
 function renderOverviewDashboard() {
