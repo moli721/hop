@@ -548,9 +548,9 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                     }, bearer=agent_tok2)
                     self.assertEqual(hb_idle['targets'], [])
 
-                    # Toggle international latency ON -> both nodes receive 61 intl targets; toggle OFF -> 0 intl targets
-                    intl_on = req('/api/admin/latency/intl-config', {'enabled': True})
-                    self.assertTrue(intl_on['enabled'])
+                    # Choose nid2 for international latency -> it receives the 61 intl targets; clearing the choice -> 0
+                    intl_on = req('/api/admin/latency/intl-config', {'node_ids': [nid2]})
+                    self.assertEqual(intl_on['node_ids'], [nid2])
                     hb_intl = req('/api/agent/heartbeat', {
                         'hostname': 'idle-node',
                         'os': 'Debian 13',
@@ -559,8 +559,10 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                         'ipv6_configured': False,
                     }, bearer=agent_tok2)
                     self.assertEqual(len([x for x in hb_intl['targets'] if x['category'] == 'intl']), 61)
-                    self.assertTrue(req('/api/nodes')['intl_enabled'])
-                    req('/api/admin/latency/intl-config', {'enabled': False})
+                    pub_intl = req('/api/nodes')
+                    self.assertTrue(pub_intl['intl_enabled'])
+                    self.assertEqual({n['id']: n['intl_enabled'] for n in pub_intl['nodes']}, {nid: False, nid2: True})
+                    req('/api/admin/latency/intl-config', {'node_ids': []})
                     self.assertFalse(req('/api/nodes')['intl_enabled'])
 
                     # Report 3 samples 5s apart within the same minute for Sichuan (5s buckets) AND Guangdong (60s silent bucket)
@@ -776,7 +778,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                     self.assertEqual(adm_n2['traffic_quota']['used_bytes'], target_61_01)
 
                     # 4. Enable a latency task, calibrate upward to 500 GB -> triggers pause; then calibrate downward to 12.5 GB -> resumes!
-                    req('/api/admin/latency/intl-config', {'enabled': True})
+                    req('/api/admin/latency/intl-config', {'node_ids': [nid]})
                     req(f'/api/admin/nodes/{nid}/edit', {
                         'name': 'JP-Pro-Node-Renamed',
                         'provider': 'ExampleCloud',

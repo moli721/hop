@@ -125,28 +125,17 @@
             <span class="nav-text">系统设置</span>
             <span id="nav-alert-dot" class="nav-dot-warn" title="近期有告警发送失败" hidden></span>
           </button>
-          <button type="button" data-view="account">
-            <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="8" r="4"/></svg></span>
-            <span class="nav-text">个人中心</span>
-            <span id="nav-account-dot" class="nav-dot-warn" title="建议修改首次随机密码" hidden></span>
-          </button>
         </nav>
-      </div>
-      <div class="side-pulse" id="side-pulse" aria-label="节点运行摘要">
-        <div class="side-pulse-head">
-          <span class="side-pulse-title"><i class="side-pulse-dot" id="side-pulse-dot" aria-hidden="true"></i>集群状态</span>
-          <span class="side-pulse-ratio" id="side-pulse-ratio">—</span>
-        </div>
-        <progress class="side-pulse-progress" id="side-pulse-bar" max="100" value="0" aria-hidden="true"></progress>
       </div>
       <div class="side-footer">
         <div class="side-account">
-          <button id="side-user-card" class="side-user-btn" type="button" title="前往个人中心">
+          <button id="side-user-card" class="side-user-btn" type="button" title="个人中心">
             <span id="side-avatar" class="side-avatar" aria-hidden="true">A</span>
             <span class="side-user-meta">
-              <strong id="side-user-name">admin</strong>
-              <small id="side-user-role">管理员</small>
+              <strong id="side-user-role">管理员</strong>
+              <small id="side-user-name">admin</small>
             </span>
+            <span id="nav-account-dot" class="nav-dot-warn" title="建议修改首次随机密码" hidden></span>
           </button>
           <button id="logout" class="side-logout-ico" type="button" title="退出登录" aria-label="退出登录">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
@@ -155,7 +144,7 @@
       </div>
     </aside>
     <main class="workspace" id="workspace">
-      <header class="page-head"><div><h1 id="page-title" tabindex="-1">概览</h1></div><div class="head-actions"><button id="refresh" class="btn" type="button">刷新</button><button id="new-node" class="btn primary" type="button"><span aria-hidden="true">＋</span> 新增机器</button></div></header>
+      <header class="page-head"><div><h1 id="page-title" tabindex="-1">概览</h1></div><div class="head-actions"><button id="refresh" class="btn" type="button">刷新</button><button id="new-node" class="btn primary" type="button"><span aria-hidden="true">＋</span> 新增机器</button><button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" aria-label="深色模式" title="切换浅色 / 深色"><svg class="i-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg><svg class="i-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button></div></header>
       <section id="view-overview" class="view ov-view" aria-labelledby="page-title">
         <div class="ov-topbar">
           <div id="ov-group-bar" class="ov-group-bar" role="group" aria-label="按分组筛选概览"></div>
@@ -375,11 +364,22 @@
               <p class="muted" id="intl-target-count" aria-live="polite"></p>
             </div>
             <div class="head-actions">
-              <button id="intl-latency-toggle" class="btn primary" type="button" aria-pressed="false">开启国际延迟检测</button>
               <button type="button" class="btn panel-toggle-btn" data-panel-toggle="intl_targets" aria-expanded="true" aria-controls="panel-body-intl_targets"><span>收起</span><i class="panel-chevron" aria-hidden="true"></i></button>
             </div>
           </div>
           <div class="panel-body" id="panel-body-intl_targets">
+            <div class="cn-nodes-box">
+              <div class="ct-nodes-head">
+                <span class="cn-sub-title">检测机器</span>
+                <div class="ct-nodes-btns">
+                  <button type="button" class="btn small" data-intl-node-pick="online">仅选在线</button>
+                  <button type="button" class="btn small" data-intl-node-pick="all">全选机器</button>
+                  <button type="button" class="btn small" data-intl-node-pick="none">清空机器</button>
+                </div>
+              </div>
+              <div id="intl-node-chips" class="ct-chip-pool" role="group" aria-label="选择参与国际节点延迟检测的机器"></div>
+            </div>
+            <div class="cn-provs-head"><span class="cn-sub-title">检测节点</span></div>
             <div id="intl-target-grid" class="intl-target-grid" role="group" aria-label="选择要检测的国际节点"></div>
           </div>
         </section>
@@ -840,14 +840,6 @@
                 <h2 id="acc-hero-display">管理员</h2>
               </div>
               <p class="muted"><span id="acc-hero-user">@admin</span> · 上次密码更新 <span id="acc-hero-updated">—</span></p>
-            </div>
-          </div>
-          <div class="acc-theme-row">
-            <span class="acc-theme-label" id="acc-theme-label">外观</span>
-            <div class="ov-seg" role="group" aria-labelledby="acc-theme-label">
-              <button type="button" class="ov-seg-btn" data-set-theme="light" aria-pressed="false">浅色</button>
-              <button type="button" class="ov-seg-btn" data-set-theme="auto" aria-pressed="false">跟随系统</button>
-              <button type="button" class="ov-seg-btn" data-set-theme="dark" aria-pressed="false">深色</button>
             </div>
           </div>
         </section>

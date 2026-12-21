@@ -43,12 +43,13 @@
 :root[data-theme] .live-nav a.on{background:var(--ds-accent);color:var(--ds-accent-ink);font-weight:600;box-shadow:none}
 :root[data-theme] .live-nav a.on svg{opacity:1}
 .live-nav a[hidden]{display:none!important}
-.live-admin-link{display:inline-flex;align-items:center;gap:7px;height:40px;padding:0 16px;border-radius:var(--ds-r-pill);background:var(--ds-card);color:var(--ds-ink-2);font-size:14px;font-weight:600;text-decoration:none}
-.live-admin-link:hover{background:var(--ds-fill-2);color:var(--ds-ink)}
+/* Top right: 管理 and the theme switch share one pill, built like the main nav so both bars line up. */
+:root[data-theme] .topright{gap:2px;padding:4px;border-radius:var(--ds-r-pill);background:var(--ds-card)}
+.live-admin-link{display:inline-flex;align-items:center;height:36px;padding:0 16px;border-radius:var(--ds-r-pill);color:var(--ds-ink-2);font-size:14px;font-weight:500;text-decoration:none}
+.live-admin-link:hover{background:var(--ds-fill);color:var(--ds-ink)}
 .live-admin-link[hidden]{display:none}
-@media(max-width:520px){.live-admin-link{width:40px;padding:0;justify-content:center}.live-admin-link span{display:none}}
-:root[data-theme] .live-theme-toggle{display:inline-grid;place-items:center;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:var(--ds-card);color:var(--ds-ink-2);cursor:pointer}
-:root[data-theme] .live-theme-toggle:hover{color:var(--ds-ink);background:var(--ds-fill-2)}
+:root[data-theme] .live-theme-toggle{display:inline-grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:none;color:var(--ds-ink-2);cursor:pointer}
+:root[data-theme] .live-theme-toggle:hover{color:var(--ds-ink);background:var(--ds-fill)}
 .live-theme-toggle .i-sun,:root[data-theme="dark"] .live-theme-toggle .i-moon{display:none}
 :root[data-theme="dark"] .live-theme-toggle .i-sun{display:block}
 .live-undo{position:fixed;left:50%;bottom:24px;z-index:90;transform:translateX(-50%);display:flex;align-items:center;gap:14px;max-width:calc(100vw - 32px);padding:6px 6px 6px 18px;border-radius:var(--ds-r-pill);background:var(--ds-on);color:var(--ds-on-ink);font-size:13.5px;font-weight:600}

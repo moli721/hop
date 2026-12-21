@@ -147,9 +147,9 @@ function details({id}){
 }
 async function hydrateMatrix(ns=compareNodes()){
  const token=matGen,family=ui.family,jobs=[];
- for(const {id} of ns){
+ for(const {id,intl_enabled} of ns){
   const base=`/api/nodes/${id}`;
-  if(state.intlEnabled){
+  if(intl_enabled){
    jobs.push(fetchDetail(`${id}:${family}`,`${base}/latency?range=24h&family=${family}&scope=intl&fmt=v2&points=0`,intlStatsCache));
   }
   jobs.push(obs.fetchSpeedtests(id,family),fetchDetail(id,`${base}/reports`,reportsCache),
@@ -196,13 +196,13 @@ function compareFooter(){
   <button type="button" class="btn sm pri" data-cmp-close>完成</button>`;
 }
 function comparePopover(){
- return `<div class="cmp-pop" role="dialog" aria-label="选择对比节点">
+ return `<div class="cmp-pop" role="dialog" aria-label="选择对比机器">
   <div class="cmp-pop-search-wrap">
-   <label class="cmp-search"><span aria-hidden="true">⌕</span><input id="cmp-search" class="field" type="search" value="${esc(state.cmpQ)}" placeholder="搜索节点、商家、地区或分组" aria-label="搜索对比节点" autocomplete="off"></label>
+   <label class="cmp-search"><span aria-hidden="true">⌕</span><input id="cmp-search" class="field" type="search" value="${esc(state.cmpQ)}" placeholder="搜索机器、商家、地区或分组" aria-label="搜索对比机器" autocomplete="off"></label>
    <button type="button" data-cmp-clear-q aria-label="清空搜索" ${state.cmpQ?'':'hidden'}>×</button>
   </div>
   <div class="cmp-pop-filters">${compareFilters()}</div>
-  <div id="cmp-pop-list" class="cmp-pop-list" role="listbox" aria-label="对比节点" aria-multiselectable="true">${compareOptions()}</div>
+  <div id="cmp-pop-list" class="cmp-pop-list" role="listbox" aria-label="对比机器" aria-multiselectable="true">${compareOptions()}</div>
   <div class="cmp-pop-foot">${compareFooter()}</div>
  </div>`;
 }
@@ -300,7 +300,7 @@ function deckBody(ns){
   if(!state.nodes.length)return `<div class="cmp-empty"><h3>${state.loading?'正在加载机器…':'暂未发布机器'}</h3></div>`;
   return `<div class="cmp-empty"><span class="cmp-empty-icon" aria-hidden="true">⇄</span><h3>选择最多 5 台机器并排对比</h3>
    <p>从 ${state.nodes.length} 台可选机器中，比较配置、实时负载、线路质量与延迟。</p>
-   <button type="button" class="btn pri" data-cmp-open>＋ 选择对比节点</button></div>`;
+   <button type="button" class="btn pri" data-cmp-open>＋ 选择对比机器</button></div>`;
  }
  return `<div class="cmp-picked-bar">
   ${ns.map((n,i)=>`<span class="cmp-chip cmp-slot-${i}">${swatch(i)}${live(n,'dot')}${ctx.flag(n)}
@@ -314,7 +314,7 @@ function render(){
  selectScope(ns);
  queueMicrotask(()=>{if(active('cmp-body'))hydrate();});
  const rows=hasCn?ns.map(stats):[];
- return `<div class="nhead live-detail-head"><h1>节点对比</h1></div>
+ return `<div class="nhead live-detail-head"><h1>机器对比</h1></div>
  <div class="cmp-page">
   <section class="card live-card cmp-card cmp-deck-card">
    <div class="card-h cmp-card-head">
@@ -905,7 +905,8 @@ function matrix(ns) {
   }
 
   const hasCn = anyCompareCn(ns);
-  const hasGlobal = hasCn || Boolean(state.intlEnabled);
+  const hasIntl = ns.some(n => n.intl_enabled);
+  const hasGlobal = hasCn || hasIntl;
   if (!hasGlobal && ui.sec === 'global') {
     ui.sec = 'all';
     sec = 'all';
@@ -920,7 +921,7 @@ function matrix(ns) {
   if (sec === 'all' || sec === 'ipq') quality();
   if (hasGlobal && (sec === 'all' || sec === 'global')) {
     if (hasCn) domestic();
-    if (state.intlEnabled) {
+    if (hasIntl) {
       section('国际延迟与全球云区域');
       international('intl');
       international('aws');

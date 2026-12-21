@@ -406,7 +406,7 @@ def build_agent_observation_targets(
       receive high-frequency interval_sec (e.g. 5s) when configured, while remaining national
       provinces silently run at the standard 60s cadence so temporary province switching in the
       public UI always has data.
-    - International targets: delivered ONLY when the global intl_enabled toggle is True.
+    - International targets: delivered ONLY when this node is chosen for international latency (intl_enabled).
     """
     cn_items: set[str] = set()
     cn_nodes: set[int] = set()

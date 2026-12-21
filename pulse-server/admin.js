@@ -1,6 +1,6 @@
 'use strict';
 
-// ── 外观主题（浅色 / 深色 / 跟随系统，与前台共用 pulse.theme 键） ─────────
+// ── 外观主题（右上角一个按钮切换浅色 / 深色；切到与系统一致时记为跟随系统；与前台共用 pulse.theme 键） ─────────
 const PulseTheme = (() => {
   const KEY = 'pulse.theme';
   const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -8,11 +8,8 @@ const PulseTheme = (() => {
   const resolve = pref => pref === 'auto' ? (mq && mq.matches ? 'dark' : 'light') : pref;
   let pref = read();
   function syncButtons() {
-    for (const btn of document.querySelectorAll('[data-set-theme]')) {
-      const on = btn.dataset.setTheme === pref;
-      btn.classList.toggle('on', on);
-      btn.setAttribute('aria-pressed', String(on));
-    }
+    const dark = resolve(pref) === 'dark';
+    for (const btn of document.querySelectorAll('[data-theme-toggle]')) btn.setAttribute('aria-pressed', String(dark));
   }
   function apply(nextPref, persist = false) {
     pref = nextPref === 'light' || nextPref === 'dark' || nextPref === 'auto' ? nextPref : 'auto';
@@ -30,9 +27,9 @@ const PulseTheme = (() => {
     else if (mq.addListener) mq.addListener(onChange);
   }
   document.addEventListener('click', e => {
-    const btn = e.target.closest('[data-set-theme]');
-    if (!btn) return;
-    apply(btn.dataset.setTheme, true);
+    if (!e.target.closest('[data-theme-toggle]')) return;
+    const next = resolve(pref) === 'dark' ? 'light' : 'dark';
+    apply(next === resolve('auto') ? 'auto' : next, true);
   });
   window.addEventListener('storage', e => { if (e.key === KEY) apply(read(), false); });
   return { apply, getPref: () => pref, getTheme: () => document.documentElement.dataset.theme || 'light', syncButtons };
@@ -59,7 +56,7 @@ const ui = {
   origin: '', loaded: false, editing: null, revoke: null,
   historyRun: 0, noticeTimer: 0, listRun: 0, auditRun: 0, auditEvents: [], auditQuery: '', auditCategory: 'all', targetRun: 0, targetsLoaded: false,
   cnDisplayProvinces: [], cnDisplayCarriers: ['电信', '联通', '移动'], cnDisplaySelected: new Set(), cnDisplayNodes: new Set(), cnDisplayInterval: 60, cnDisplayMaxFastProvs: 8, cnDisplayLoaded: false, cnDisplaySaveTimer: 0, cnDisplayPrev: null,
-  intlLatencyEnabled: false, intlLatencyLoaded: false,
+  intlNodes: new Set(), intlNodesSaved: new Set(),
   blockOverview: null, blockRun: 0, blockFilter: 'all', blockDraftTargets: [], blockDetailNodeId: null, blockPollTimers: [],
   overviewData: null, overviewRun: 0, ovGroup: 'all', ovLoadMode: 'combined',
   ovTrafficWin: 'today', ovTrafficManual: false, ovRegionMore: false, ovTimer: 0, ovBwModel: null, ovHovering: false,
@@ -1146,7 +1143,7 @@ function showLogin(message = '') {
   clearBlockPollTimers();
   clearTimeout(armed.timer); armed.key = ''; armed.rerender = null;
   clearTimeout(ui.cnDisplaySaveTimer);
-  ui.nodes = []; ui.targets = []; ui.targetsLoaded = false; ui.cnDisplaySelected = new Set(); ui.cnDisplayNodes = new Set(); ui.cnDisplayInterval = 60; ui.cnDisplayLoaded = false; ui.cnDisplaySaveTimer = 0; ui.cnDisplayPrev = null; ui.intlLatencyEnabled = false; ui.intlLatencyLoaded = false; ui.scheduledTasks = []; ui.pendingCounts = { ipquality: 0, speedtest: 0, route: 0, block: 0 }; ui.editingTarget = null; ui.origin = ''; ui.loaded = false; ui.editing = null; ui.revoke = null; ui.overviewData = null; ui.ovGroup = 'all'; ui.ovBwModel = null; ui.blockOverview = null; ui.blockFilter = 'all'; ui.blockDraftTargets = []; ui.blockDetailNodeId = null; ui.nodeSort = { mode: 'auto', by: 'group_region', dir: 'asc' }; ui.nodeDragId = null; ui.latestAgentVersion = ''; ui.selectedNodes.clear(); ui.onlyOutdatedFilter = false; ui.upgradeNodeIds = []; ui.alertData = null; ui.backupData = null; ui.account = null; ui.accountSessions = []; ui.mcpData = null; ui.mcpNewScope = 'read'; ui.mcpTransport = 'http'; ui.mcpClient = 'antigravity'; ui.mcpCreatedPlainToken = ''; ui.mcpCreatedTokenId = null; ui.nodeStatus = 'all'; ui.ipqClearKeys.clear();
+  ui.nodes = []; ui.targets = []; ui.targetsLoaded = false; ui.cnDisplaySelected = new Set(); ui.cnDisplayNodes = new Set(); ui.cnDisplayInterval = 60; ui.cnDisplayLoaded = false; ui.cnDisplaySaveTimer = 0; ui.cnDisplayPrev = null; ui.intlNodes = new Set(); ui.intlNodesSaved = new Set(); ui.scheduledTasks = []; ui.pendingCounts = { ipquality: 0, speedtest: 0, route: 0, block: 0 }; ui.editingTarget = null; ui.origin = ''; ui.loaded = false; ui.editing = null; ui.revoke = null; ui.overviewData = null; ui.ovGroup = 'all'; ui.ovBwModel = null; ui.blockOverview = null; ui.blockFilter = 'all'; ui.blockDraftTargets = []; ui.blockDetailNodeId = null; ui.nodeSort = { mode: 'auto', by: 'group_region', dir: 'asc' }; ui.nodeDragId = null; ui.latestAgentVersion = ''; ui.selectedNodes.clear(); ui.onlyOutdatedFilter = false; ui.upgradeNodeIds = []; ui.alertData = null; ui.backupData = null; ui.account = null; ui.accountSessions = []; ui.mcpData = null; ui.mcpNewScope = 'read'; ui.mcpTransport = 'http'; ui.mcpClient = 'antigravity'; ui.mcpCreatedPlainToken = ''; ui.mcpCreatedTokenId = null; ui.nodeStatus = 'all'; ui.ipqClearKeys.clear();
   NodeActionMenu.close(false);
   updateSidebarStats();
   updateAccountSidebar();
@@ -1254,13 +1251,10 @@ function updateSidebarStats() {
   const badgeEl = $('nav-node-badge');
   const latBadgeEl = $('nav-latency-badge');
   const blkBadgeEl = $('nav-block-badge');
-  const ratioEl = $('side-pulse-ratio');
-  const barEl = $('side-pulse-bar');
-  const dotEl = $('side-pulse-dot');
   if (latBadgeEl) {
     const enabledCustom = ui.targets.filter(t => t.category === 'custom' && t.enabled).length;
     const cnActive = (ui.cnDisplayNodes.size > 0 && ui.cnDisplaySelected.size > 0) ? ui.cnDisplaySelected.size : 0;
-    const intlActive = ui.intlLatencyEnabled ? 1 : 0;
+    const intlActive = ui.intlNodes.size > 0 ? 1 : 0;
     const activeCount = enabledCustom + cnActive + intlActive;
     latBadgeEl.textContent = String(activeCount);
     latBadgeEl.hidden = !ui.authenticated || activeCount === 0;
@@ -1272,19 +1266,15 @@ function updateSidebarStats() {
   }
   if (!ui.loaded) {
     if (badgeEl) badgeEl.hidden = true;
-    if (ratioEl) ratioEl.textContent = '—';
-    if (barEl) barEl.value = 0;
-    dotEl?.classList.remove('is-warn'); dotEl?.classList.add('is-off');
     return;
   }
+  // The machines badge stays a quiet count and turns red only when something is offline.
   const total = ui.nodes.length;
-  const online = ui.nodes.filter(n => n.status === 'online').length;
-  if (badgeEl) { badgeEl.textContent = String(total); badgeEl.hidden = total === 0; }
-  if (ratioEl) ratioEl.textContent = total ? `${online}/${total} 在线` : '待接入';
-  if (barEl) barEl.value = total ? Math.round((online / total) * 100) : 0;
-  if (dotEl) {
-    dotEl.classList.toggle('is-off', total === 0);
-    dotEl.classList.toggle('is-warn', total > 0 && online < total);
+  const offline = ui.nodes.filter(n => n.status === 'offline').length;
+  if (badgeEl) {
+    badgeEl.textContent = offline ? `${offline} 离线` : String(total);
+    badgeEl.classList.toggle('is-danger', offline > 0);
+    badgeEl.hidden = total === 0;
   }
 }
 
@@ -2834,7 +2824,7 @@ async function loadNodes() {
   }
   ui.loaded = true;
   renderFilters(); overview(); renderNodes();
-  if (ui.view === 'latency') renderCnDisplayGrid();
+  if (ui.view === 'latency') { renderCnDisplayGrid(); renderIntlLatencyPanel(); }
   if (ui.view === 'targets') renderRouteCfgPanel();
   syncOpenFluxAttachDialog();
   if ($('agent-upgrade-dialog')?.open && ui.upgradeNodeIds.length) renderUpgradeDialog();
@@ -3268,6 +3258,7 @@ function setView(v, focus = false, push = false) {
   for (const view of document.querySelectorAll('#workspace > .view')) view.hidden = view.id !== (isFlux ? 'view-flux-embed' : 'view-' + v);
   for (const b of document.querySelectorAll('.navigation [data-view]')) { if (b.dataset.view === v) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current'); }
   $('side-user-card')?.classList.toggle('is-active', v === 'account');
+  if (v === 'account') $('side-user-card')?.setAttribute('aria-current', 'page'); else $('side-user-card')?.removeAttribute('aria-current');
   $('page-title').textContent = pageText[v];
   if (focus) $('page-title').focus({preventScroll: true});
   if (v === 'overview') {
@@ -3953,7 +3944,7 @@ $('login-form').addEventListener('submit', e => {
 $('open-forgot-dialog')?.addEventListener('click', () => open('forgot-dialog'));
 $('copy-forgot-cmd')?.addEventListener('click', () => copyElement($('forgot-cmd-text'), $('forgot-cmd-text').textContent, '重置密码命令已复制。'));
 $('side-user-card')?.addEventListener('click', () => setView('account', true));
-$('logout').addEventListener('click', e => busy(e.currentTarget, async () => { await api('/api/admin/session/logout', {body:{}}); showLogin(); tell('已退出登录。'); }));
+$('logout').addEventListener('click', e => busy(e.currentTarget, async () => { await api('/api/admin/session/logout', {body:{}}); window.location.assign('/#probe'); }));
 $('refresh').addEventListener('click', e => busy(e.currentTarget, async () => {
   if (ui.view === 'audit') await loadAuditView();
   else if (ui.view === 'latency') await loadLatencyTargets();
@@ -4737,18 +4728,61 @@ function renderIntlTargets(){
 }
 function renderIntlLatencyPanel(){
   const badgeEl=$('intl-latency-badge');
-  const btnEl=$('intl-latency-toggle');
-  const on=!!ui.intlLatencyEnabled;
+  const pool=$('intl-node-chips');
+  const nodes=cnAvailableNodes();
+  if(nodes.length){
+    const valid=new Set(nodes.map(n=>n.id));
+    for(const id of [...ui.intlNodes])if(!valid.has(id))ui.intlNodes.delete(id);
+  }
+  const picked=ui.intlNodes.size;
   if(badgeEl){
-    badgeEl.className='tests-count-pill'+(on?'':' is-idle');
-    badgeEl.textContent=on?'运行中 · 每 60 秒全机采集':'已关闭';
+    badgeEl.className='tests-count-pill'+(picked?'':' is-idle');
+    badgeEl.textContent=picked?`运行中 · ${picked} 台机器`:'已关闭';
   }
+  if(pool){
+    pool.replaceChildren();
+    if(!nodes.length)pool.append(make('span',!ui.loaded?'正在读取机器列表…':'还没有机器，请先到「机器」页添加。','muted tiny'));
+    for(const n of nodes){
+      const on=ui.intlNodes.has(n.id);
+      const btn=make('button',undefined,'ct-chip'+(on?' on':''));
+      btn.type='button';
+      btn.dataset.intlNodeId=String(n.id);
+      btn.setAttribute('aria-pressed',String(on));
+      const dot=make('i',undefined,'ct-dot'+(n.status==='online'?' is-online':''));
+      dot.setAttribute('aria-hidden','true');
+      btn.append(dot,make('span',n.name||`#${n.id}`));
+      btn.addEventListener('click',()=>{
+        if(on)ui.intlNodes.delete(n.id);else ui.intlNodes.add(n.id);
+        saveIntlNodes(on?`已停止「${n.name}」的国际节点检测。`:`已将「${n.name}」加入国际节点检测。`);
+      });
+      pool.append(btn);
+    }
+  }
+  document.querySelectorAll('[data-intl-node-pick]').forEach(btn=>{
+    const mode=btn.dataset.intlNodePick;
+    if(mode==='none')btn.disabled=picked===0;
+    else if(mode==='all')btn.disabled=!nodes.length||picked>=nodes.length;
+    else btn.disabled=!nodes.some(n=>n.status==='online');
+  });
   renderIntlTargets();
-  if(btnEl){
-    btnEl.className=on?'btn':'btn primary';
-    btnEl.setAttribute('aria-pressed',String(on));
-    btnEl.textContent=on?'关闭国际延迟检测':'开启国际延迟检测';
-  }
+}
+// Saves run one after another so quick clicks land in order; a failure puts back the last saved choice.
+let intlSaveChain=Promise.resolve();
+function saveIntlNodes(message=''){
+  renderIntlLatencyPanel();
+  updateSidebarStats();
+  intlSaveChain=intlSaveChain.then(async()=>{
+    try{
+      const res=await api('/api/admin/latency/intl-config',{body:{node_ids:[...ui.intlNodes]}});
+      ui.intlNodesSaved=new Set(Array.isArray(res?.node_ids)?res.node_ids:[]);
+      if(message)tell(message);
+    }catch(err){
+      ui.intlNodes=new Set(ui.intlNodesSaved);
+      renderIntlLatencyPanel();
+      updateSidebarStats();
+      if(!err?.silent)tell(`国际节点延迟未保存，已恢复：${err?.message||'网络异常'}`,true);
+    }
+  });
 }
 function renderTargets(){
   renderCnDisplayGrid();
@@ -5227,8 +5261,8 @@ async function loadLatencyTargets(){
     ui.cnDisplayLoaded=true;
   }
   if(intlCfg&&typeof intlCfg==='object'){
-    ui.intlLatencyEnabled=!!intlCfg.enabled;
-    ui.intlLatencyLoaded=true;
+    ui.intlNodes=new Set(Array.isArray(intlCfg.node_ids)?intlCfg.node_ids:[]);
+    ui.intlNodesSaved=new Set(ui.intlNodes);
   }
   writeAdminSnap('targets',ui.targets);
   renderTargets();
@@ -5331,15 +5365,28 @@ $('cn-display-clear')?.addEventListener('click',()=>{
     queueCnDisplaySave(`已恢复 ${before.size} 项省份。`,true);
   }});
 });
-$('intl-latency-toggle')?.addEventListener('click',e=>busy(e.currentTarget,async()=>{
-  const next=!ui.intlLatencyEnabled;
-  const res=await api('/api/admin/latency/intl-config',{body:{enabled:next}});
-  ui.intlLatencyEnabled=!!res.enabled;
-  ui.intlLatencyLoaded=true;
-  renderIntlLatencyPanel();
-  updateSidebarStats();
-  tell(ui.intlLatencyEnabled?'已开启国际节点延迟检测（全部在线机器按每 60 秒采集并在前台展示）。':'已关闭国际节点延迟检测（全部机器已停止采集，前台已隐藏国际延迟）。');
-}));
+for(const btn of document.querySelectorAll('[data-intl-node-pick]')){
+  btn.addEventListener('click',()=>{
+    const mode=btn.dataset.intlNodePick;
+    const nodes=cnAvailableNodes();
+    if(mode==='all'){
+      ui.intlNodes=new Set(nodes.map(n=>n.id));
+      saveIntlNodes(`已全选 ${ui.intlNodes.size} 台机器参与国际节点检测。`);
+    }else if(mode==='online'){
+      ui.intlNodes=new Set(nodes.filter(n=>n.status==='online').map(n=>n.id));
+      saveIntlNodes(`已选择 ${ui.intlNodes.size} 台在线机器参与国际节点检测。`);
+    }else{
+      if(!ui.intlNodes.size)return;
+      const before=new Set(ui.intlNodes);
+      ui.intlNodes=new Set();
+      saveIntlNodes();
+      tell('已清空检测机器，国际节点检测已停止',false,{label:'撤销',onClick:()=>{
+        ui.intlNodes=before;
+        saveIntlNodes(`已恢复 ${before.size} 台检测机器。`);
+      }});
+    }
+  });
+}
 $('new-custom-task')?.addEventListener('click',()=>openCustomTaskDialog());
 const ctRows=$('custom-task-rows');
 const ctGroupBtn=$('ct-auto-group-btn');

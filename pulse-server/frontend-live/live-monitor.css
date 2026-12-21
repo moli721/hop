@@ -1371,7 +1371,11 @@
 #live-app .km-page .km-up-meta b,#live-app .km-page .km-up-meta b.tone-info{font-family:inherit;color:var(--ds-ink)}
 #live-app .km-page .km-detail-jump{color:var(--ds-ink-2)}
 #live-app .km-page .km-detail-jump:hover{color:var(--ds-ink)}
-#live-app .km-page .km-view-pop{width:auto;min-width:236px}
+#live-app .km-page .km-lat-pop{width:max-content;min-width:0;max-width:calc(100vw - 32px);right:0;left:auto}
+#live-app .km-page .km-lat-pop .km-pop-chips{flex-wrap:nowrap}
+#live-app .km-page .km-layout-seg button svg{flex:none}
+#live-app .km-page .km-ctl-btn svg{flex:none;color:var(--ds-ink-2)}
+@media(max-width:680px){#live-app .km-page .km-actions-end{justify-content:space-between}#live-app .km-page .km-layout-seg{flex:1 1 auto}#live-app .km-page .km-layout-seg button{flex:1 1 0;padding:0 8px}}
 #live-app .km-page .km-empty{--ds-ctl:var(--ds-fill);padding:48px 20px 56px;border:0;border-radius:var(--ds-r-card);background:var(--ds-card);color:var(--ds-ink-2)}
 #live-app .km-page .km-empty h3{margin:0;font-size:15px;font-weight:650;color:var(--ds-ink)}
 #live-app .km-page .km-empty p{margin:8px 0 0;font-size:13px;color:var(--ds-ink-2)}

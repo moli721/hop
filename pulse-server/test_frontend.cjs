@@ -78,7 +78,7 @@ async function main(){
   await until(()=>ev("document.querySelector('#live-app')?.textContent.includes('还没有公开的机器')"));
   await navigate('/admin');
   await until(()=>ev("document.querySelector('#login-view')?.hidden===false && document.querySelector('#login-username')?.value==='admin' && !document.querySelector('#admin-key')"));
-  assert(await ev("!document.querySelector('[data-set-theme]:not(#view-account [data-set-theme])')"));
+  assert(await ev("!document.querySelector('[data-set-theme]') && document.querySelectorAll('[data-theme-toggle]').length===1 && !!document.querySelector('.page-head .head-actions > [data-theme-toggle]:last-child')"));
   await ev("document.querySelector('#open-forgot-dialog').click()");
   await until(()=>ev("document.querySelector('#forgot-dialog').open && document.querySelector('#forgot-cmd-text')?.textContent.includes('reset-password')"));
   await ev("document.querySelector('#forgot-dialog [data-close=forgot-dialog]').click()");
@@ -119,7 +119,7 @@ async function main(){
    filter.value=value; filter.dispatchEvent(new Event('change'));
    return $('node-rows').rows.length;
   })`),[0,1,1]);
-  assert(await ev("document.querySelectorAll('.navigation [data-view]').length===8 && document.querySelector('[data-view=nodes]').textContent.includes('机器') && document.querySelector('[data-view=latency]').textContent.includes('延迟任务') && document.querySelector('[data-view=block]').textContent.includes('IP 封锁') && document.querySelector('[data-view=system]').textContent.includes('系统设置') && document.querySelector('[data-view=account]').textContent.includes('个人中心') && !!document.querySelector('#view-nodes #stats') && !document.querySelector('#view-nodes #recent-nodes') && document.querySelectorAll('.navigation svg').length>=8 && !!document.querySelector('#side-pulse-ratio')?.textContent.includes('1/1')"));
+  assert(await ev("document.querySelectorAll('.navigation [data-view]').length===7 && document.querySelector('[data-view=nodes]').textContent.includes('机器') && document.querySelector('[data-view=latency]').textContent.includes('延迟任务') && document.querySelector('[data-view=block]').textContent.includes('IP 封锁') && document.querySelector('[data-view=system]').textContent.includes('系统设置') && !document.querySelector('.navigation [data-view=account]') && document.querySelector('#side-user-card')?.title==='个人中心' && !document.querySelector('#side-pulse') && !!document.querySelector('#view-nodes #stats') && !document.querySelector('#view-nodes #recent-nodes') && document.querySelectorAll('.navigation svg').length>=7 && document.querySelector('#nav-node-badge')?.textContent==='1' && !document.querySelector('#nav-node-badge').classList.contains('is-danger')"));
   // Admin multi-select batch grouping & Agent upgrade dialog
   await ev("document.querySelector('#node-select-all').click()");
   await until(()=>ev("!document.querySelector('#node-batch-bar').hidden && document.querySelector('#node-batch-count').textContent==='1'"));
@@ -388,10 +388,13 @@ async function main(){
   await ev("document.querySelector('[data-cn-prov=\"江苏\"]').click()");
   await until(()=>ev("document.querySelector('#cn-display-count')?.textContent.includes('运行中') && document.querySelector('#cn-display-count')?.textContent.includes('每 5 秒高频检测') && document.querySelector('#nav-latency-badge')?.textContent==='4'"));
   await until(async()=>{const r=await api('/api/admin/latency/cn-display'); return r.items.join(',')==='江苏电信,江苏联通,江苏移动' && r.node_ids.join(',')===String(id) && r.interval_sec===5;});
-  await ev("document.querySelector('#intl-latency-toggle').click()");
-  await until(()=>ev("document.querySelector('#intl-latency-badge')?.textContent.includes('运行中') && document.querySelector('#nav-latency-badge')?.textContent==='5'"));
-  await ev("document.querySelector('#intl-latency-toggle').click()");
-  await until(()=>ev("document.querySelector('#intl-latency-badge')?.textContent.includes('已关闭') && document.querySelector('#nav-latency-badge')?.textContent==='4'"));
+  // International latency runs on the machines picked here; clearing them stops it (with undo).
+  await ev(`document.querySelector('#intl-node-chips [data-intl-node-id="${id}"]').click()`);
+  await until(()=>ev("document.querySelector('#intl-latency-badge')?.textContent==='运行中 · 1 台机器' && document.querySelector('#nav-latency-badge')?.textContent==='5'"));
+  await until(async()=>(await api('/api/admin/latency/intl-config')).node_ids.join(',')===String(id));
+  await ev("document.querySelector('[data-intl-node-pick=none]').click()");
+  await until(()=>ev("document.querySelector('#intl-latency-badge')?.textContent==='已关闭' && document.querySelector('#nav-latency-badge')?.textContent==='4'"));
+  await until(async()=>(await api('/api/admin/latency/intl-config')).node_ids.length===0);
   // International nodes are listed by group: one chip toggles one node, the row name toggles the row (with undo).
   await api('/api/admin/targets/sync-intl',{groups:['Telegram']});
   await ev("loadLatencyTargets()");
@@ -428,8 +431,10 @@ async function main(){
   // Verify 个人中心: profile update, MCP 智能接入 multi-token & client config snippets, password change, one-click random password reset & re-login
   await ev("document.querySelector('#side-user-card').click()");
   await until(()=>ev("!document.querySelector('#view-account').hidden && document.querySelector('#acc-hero-user')?.textContent==='@admin' && document.querySelectorAll('#acc-sessions-list .acc-sess-item.is-current').length===1"));
-  await ev("document.querySelector('#view-account [data-set-theme=dark]').click()");
-  assert(await ev("document.documentElement.dataset.theme==='dark' && localStorage.getItem('pulse.theme')==='dark' && document.querySelector('#view-account [data-set-theme=dark]').classList.contains('on') && document.querySelectorAll('#view-account [data-set-theme].on').length===1"));
+  // One button at the top right flips light/dark for the whole admin.
+  const themeWas=await ev("document.documentElement.dataset.theme");
+  await ev("document.querySelector('.page-head [data-theme-toggle]').click()");
+  assert(await ev(`document.documentElement.dataset.theme!==${JSON.stringify(themeWas)} && document.querySelector('.page-head [data-theme-toggle]').getAttribute('aria-pressed')===String(document.documentElement.dataset.theme==='dark') && !!localStorage.getItem('pulse.theme')`));
   assert(await ev("document.querySelector('#panel-body-acc_mcp').hidden && document.querySelector('#acc-mcp-panel').classList.contains('is-collapsed') && !document.querySelector('#acc-logout-btn') && !document.querySelector('#acc-cli-box')"));
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=acc_mcp]').click()");
   await until(()=>ev("!document.querySelector('#panel-body-acc_mcp').hidden && document.querySelector('#acc-mcp-http-url')?.textContent.endsWith('/api/admin/mcp') && !!document.querySelector('#acc-mcp-tokens-list .empty') && document.querySelector('#acc-mcp-cfg-code')?.textContent.includes('<YOUR_PMCP_TOKEN>') && !document.querySelector('#acc-mcp-ssh-unavail').hidden && document.querySelectorAll('#view-account [style]').length===0 && document.querySelectorAll('select:not(.psel-native)').length===0"));
@@ -473,9 +478,11 @@ async function main(){
   await ev(`document.querySelector('#acc-reset-cur-pw').value=${JSON.stringify(changedPw)}; document.querySelector('#acc-reset-form').requestSubmit()`);
   await until(()=>ev("!document.querySelector('#acc-reset-result').hidden && document.querySelector('#acc-reset-output')?.textContent.length>=16"));
   const resetPw=await ev("document.querySelector('#acc-reset-output').textContent.trim()");
+  // Logging out lands on the public probe page; the admin then asks for the password again.
   await ev("document.querySelector('#logout').click()");
-  await until(()=>ev("document.querySelector('#login-view')?.hidden===false"));
-  assert(await ev("!ui.authenticated && !ui.sseConnected && adminStream===null"));
+  await until(async()=>{try{return await ev("location.pathname==='/' && !!document.querySelector('#live-app')")}catch{return false}});
+  await navigate('/admin');
+  await until(async()=>{try{return await ev("document.querySelector('#login-view')?.hidden===false && !ui.authenticated")}catch{return false}});
   await ev(`document.querySelector('#login-username').value='admin'; document.querySelector('#login-password').value=${JSON.stringify(resetPw)}; document.querySelector('#login-form').requestSubmit()`);
   await until(()=>ev("document.querySelector('#app-shell')?.hidden===false"));
   await ev("document.querySelector('[data-view=nodes]').click()");
@@ -626,9 +633,9 @@ async function main(){
   await until(()=>ev("state.cnDisplay.length===7 && !!document.querySelector('[data-ov-lat-mode$=\":cn\"]')"));
   await ev("document.querySelector('[data-ov-lat-mode$=\":cn\"]').click()");
   await until(()=>ev("document.querySelector('#ov-lat-card')?.dataset.ovMode==='cn' && document.querySelectorAll('#ov-lat-card .ov-lat-col').length===6 && document.querySelector('#ov-lat-card')?.textContent.includes('6/7')"));
-  // Now enable Sichuan 3-carrier @ 5s high-freq + Intl master toggle in admin so subsequent home/overview/compare E2E assertions verify live dual-track CN & Intl display
+  // Now enable Sichuan 3-carrier @ 5s high-freq + international latency on this machine so subsequent home/overview/compare E2E assertions verify live dual-track CN & Intl display
   await api('/api/admin/latency/cn-display',{items:['四川电信','四川联通','四川移动'],node_ids:[id],interval_sec:5});
-  await api('/api/admin/latency/intl-config',{enabled:true});
+  await api('/api/admin/latency/intl-config',{node_ids:[id]});
   await navigate('/');
   await until(()=>ev("document.querySelector('[data-row-id]')?.textContent.includes('现场测试 VPS') && state.cnDisplay.length===3 && state.intlEnabled===true"));
   await ev("if(state.scope!=='国内')document.querySelector('[data-setting=scope][data-value=国内]')?.click()");
@@ -1139,12 +1146,13 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   assert.deepEqual(await cmpStats(),[expectedStats('18.4 ms','0.0%'),expectedStats('38.4 ms','25.0%')]);
   assert.deepEqual(cmpRequests(cmpStart,'四川','24h').flatMap(ids=>ids.split(',')).sort(),[String(id),String(id2)].sort(),
    'Initial selection and re-selection must share fresh or pending provincial data');
-  for(const nid of [id,id2]){
-   assert(requests.slice(cmpStart).some(p=>{
+  // Only machines chosen for international latency fetch it (node id is chosen, id2 is not).
+  for(const [nid,chosen] of [[id,true],[id2,false]]){
+   assert.equal(requests.slice(cmpStart).some(p=>{
     const u=new URL(p,origin);
     return u.pathname==='/api/nodes/'+nid+'/latency' &&
      ['range=24h','family=ipv4','scope=intl','fmt=v2','points=0'].every(kv=>u.searchParams.has(...kv.split('=')));
-   }),'Expected compact international statistics for node '+nid);
+   }),chosen,'International statistics requested only for chosen machines (node '+nid+')');
   }
   assert(await ev(samePicker),'Detail hydration must preserve the open picker and focused search');
   assert(await ev(`['RackNerd.com','c6g.medium'].every(label=>
@@ -1359,12 +1367,18 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   assert.deepEqual(await ev(`[...document.querySelectorAll('[data-km-node="${id}"] .km-pline-name')].map(el=>el.textContent)`),['FAC-TW','FAC-TW-v6']);
   assert(await ev("document.querySelector('[data-km-top=online]').textContent.includes('2/ 2') && document.querySelector('[data-km-top=asset]').textContent.includes('¥') && document.querySelector('#km-board-body').textContent.includes('0.48') && document.querySelector('#km-board-body').textContent.includes('500 GB') && document.querySelector('#km-board-body').textContent.includes('不限流量') && document.querySelector('#km-board-body').textContent.includes('14天') && document.querySelectorAll('.km-card.is-detail .km-pulses .km-pbar').length>=64 && document.querySelectorAll('#live-app [style]').length===0"));
   assert(await ev("!document.querySelector('#live-app').textContent.includes('6.12.113') && !document.querySelector('#live-app').textContent.includes('secret-host') && !document.querySelector('#live-app').textContent.includes('到期')"));
-  // Switch across all 4 Komari layouts from the 视图 menu: standard -> mini -> list -> detail
+  // Switch across all 4 layouts: standard -> mini -> list -> detail
+  // Layouts sit in the toolbar; which latency the cards show is in the 延迟 menu.
   const pickMonitorView=async attr=>{
-   await ev("document.querySelector('[data-km-menu=view]').click()");
-   await until(()=>ev(`!!document.querySelector('.km-view-pop [${attr}]')`));
-   await ev(`document.querySelector('.km-view-pop [${attr}]').click()`);
-   await until(()=>ev("!document.querySelector('.km-view-pop')"));
+   if(attr.startsWith('data-km-layout')){
+    await ev(`document.querySelector('.km-layout-seg [${attr}]').click()`);
+    await until(()=>ev(`document.querySelector('.km-layout-seg [${attr}]')?.getAttribute('aria-pressed')==='true'`));
+    return;
+   }
+   await ev("document.querySelector('[data-km-menu=lat]').click()");
+   await until(()=>ev(`!!document.querySelector('.km-lat-pop [${attr}]')`));
+   await ev(`document.querySelector('.km-lat-pop [${attr}]').click()`);
+   await until(()=>ev("!document.querySelector('.km-lat-pop')"));
   };
   await pickMonitorView('data-km-layout=standard');
   await until(()=>ev("document.querySelectorAll('.km-card.is-standard').length===2 && document.querySelectorAll('#live-app [style]').length===0"));

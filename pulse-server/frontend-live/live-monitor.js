@@ -572,6 +572,14 @@
   }
 
   const LAYOUTS = [['detail', '详细'], ['standard', '标准'], ['mini', '迷你'], ['list', '列表']];
+  const svg = d => `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">${d}</svg>`;
+  const LAYOUT_ICONS = {
+    detail: svg('<rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.4"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1.4"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1.4"/><rect x="9" y="9" width="5.5" height="5.5" rx="1.4"/>'),
+    standard: svg('<rect x="1.5" y="2.5" width="5.5" height="4.5" rx="1.2"/><rect x="9" y="2.5" width="5.5" height="4.5" rx="1.2"/><rect x="1.5" y="9" width="5.5" height="4.5" rx="1.2"/><rect x="9" y="9" width="5.5" height="4.5" rx="1.2"/>'),
+    mini: svg('<rect x="1.5" y="1.5" width="3.5" height="3.5" rx="1"/><rect x="6.25" y="1.5" width="3.5" height="3.5" rx="1"/><rect x="11" y="1.5" width="3.5" height="3.5" rx="1"/><rect x="1.5" y="6.25" width="3.5" height="3.5" rx="1"/><rect x="6.25" y="6.25" width="3.5" height="3.5" rx="1"/><rect x="11" y="6.25" width="3.5" height="3.5" rx="1"/><rect x="1.5" y="11" width="3.5" height="3.5" rx="1"/><rect x="6.25" y="11" width="3.5" height="3.5" rx="1"/><rect x="11" y="11" width="3.5" height="3.5" rx="1"/>'),
+    list: svg('<rect x="1.5" y="2.5" width="13" height="2" rx="1"/><rect x="1.5" y="7" width="13" height="2" rx="1"/><rect x="1.5" y="11.5" width="13" height="2" rx="1"/>'),
+  };
+  const PIN_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.3"/></svg>';
   const CUSTOM_MODES = [['auto', '自动'], ['custom', '自定义目标'], ['cn', '国内三网']];
 
   const SORT_LABELS = {
@@ -598,9 +606,9 @@
     const cnProvs = Array.isArray(ctx.state.cnDisplayProvinces) ? ctx.state.cnDisplayProvinces : [];
     const cnPairs = Array.isArray(ctx.state.cnDisplayPairs) ? ctx.state.cnDisplayPairs : [];
     const anyCn = cnPairs.length > 0 && nodes.some(n => n.cn_enabled);
-    const provBtnLabel = tempSite
-      ? tempSite
-      : (cnProvs.length > 1 ? `已选 (${Math.min(3, cnPairs.length)})` : (site || '选择省份'));
+    // Name the provinces the cards actually show (the first three checked pairs), not a count.
+    const shownProvs = [...new Set(cnPairs.slice(0, 3).map(p => p.region))];
+    const provBtnLabel = tempSite || shownProvs.join(' · ') || site || '选择省份';
     const fam = ctx.state.family || 'IPv4';
 
     const resetTop = tempSite
@@ -622,18 +630,18 @@
         </div>`
       : '';
 
-    const viewPop = km.openMenu === 'view'
-      ? `<div class="km-pop km-view-pop" role="dialog" aria-label="视图">
-          <div class="km-pop-head"><span>布局</span></div>
-          <div class="km-pop-chips">${LAYOUTS.map(([key, lbl]) => `<button type="button" class="km-pchip${km.layout === key ? ' on' : ''}" data-km-layout="${key}" aria-pressed="${km.layout === key}">${lbl}</button>`).join('')}</div>
-          ${anyCustom && anyCn ? `<div class="km-pop-head"><span>延迟显示</span></div>
-          <div class="km-pop-chips">${CUSTOM_MODES.map(([key, lbl]) => `<button type="button" class="km-pchip${km.customMode === key ? ' on' : ''}" data-km-custom-mode="${key}" aria-pressed="${km.customMode === key}">${lbl}</button>`).join('')}</div>` : ''}
+    // Layout is used often, so it sits in the bar; which latency the cards show is rarely changed and stays in a menu.
+    const layoutSeg = `<div class="km-fam-seg km-layout-seg" role="group" aria-label="布局">${LAYOUTS.map(([key, lbl]) => `<button type="button" class="${km.layout === key ? 'on' : ''}" data-km-layout="${key}" aria-pressed="${km.layout === key}">${LAYOUT_ICONS[key]}<span>${lbl}</span></button>`).join('')}</div>`;
+    const modeLabel = (CUSTOM_MODES.find(([key]) => key === km.customMode) || CUSTOM_MODES[0])[1];
+    const latPop = km.openMenu === 'lat'
+      ? `<div class="km-pop km-lat-pop" role="dialog" aria-label="卡片延迟">
+          <div class="km-pop-chips">${CUSTOM_MODES.map(([key, lbl]) => `<button type="button" class="km-pchip${km.customMode === key ? ' on' : ''}" data-km-custom-mode="${key}" aria-pressed="${km.customMode === key}">${lbl}</button>`).join('')}</div>
         </div>`
       : '';
-    const viewBtn = `<div class="km-dd-wrap">
-      <button type="button" class="km-ctl-btn${km.openMenu === 'view' ? ' is-open' : ''}" data-km-menu="view" aria-expanded="${km.openMenu === 'view'}"><span>视图</span><span aria-hidden="true">▾</span></button>
-      ${viewPop}
-    </div>`;
+    const latBtn = anyCustom && anyCn ? `<div class="km-dd-wrap">
+      <button type="button" class="km-ctl-btn${km.customMode !== 'auto' ? ' is-active' : ''}${km.openMenu === 'lat' ? ' is-open' : ''}" data-km-menu="lat" aria-expanded="${km.openMenu === 'lat'}" title="卡片上显示哪种延迟"><span>延迟 · ${esc(modeLabel)}</span><span aria-hidden="true">▾</span></button>
+      ${latPop}
+    </div>` : '';
 
     const flagChips = regions.length
       ? `<button type="button" class="km-flag-chip${!km.regionFilter ? ' on' : ''}" data-km-region=""><span>全部</span><em>${nodes.length}</em></button>${regions.map(r => `<button type="button" class="km-flag-chip${km.regionFilter === r.code ? ' on' : ''}" data-km-region="${esc(r.code)}">${ctx.flag(r.sample)}<span>${esc(r.label)}</span><em>${r.count}</em></button>`).join('')}`
@@ -643,7 +651,7 @@
       <div class="km-bar-top">
         <div class="km-actions">
           ${anyCn ? `<div class="km-dd-wrap">
-            <button type="button" class="km-ctl-btn${km.openMenu === 'prov' ? ' is-open' : ''}" data-km-menu="prov" aria-expanded="${km.openMenu === 'prov'}" title="切换国内三网观测省份"><span>${esc(provBtnLabel)}</span><span aria-hidden="true">▾</span></button>
+            <button type="button" class="km-ctl-btn${km.openMenu === 'prov' ? ' is-open' : ''}" data-km-menu="prov" aria-expanded="${km.openMenu === 'prov'}" title="切换卡片上的三网省份">${PIN_ICON}<span>${esc(provBtnLabel)}</span><span aria-hidden="true">▾</span></button>
             ${provPop}
           </div>
           <div class="km-fam-seg" role="group" aria-label="延迟地址族">
@@ -654,8 +662,8 @@
             <button type="button" class="km-ctl-btn${km.sort !== 'default' ? ' is-active' : ''}${km.openMenu === 'sort' ? ' is-open' : ''}" data-km-menu="sort" aria-expanded="${km.openMenu === 'sort'}"><span aria-hidden="true">⇅</span><span>${esc(sortLabel)}</span></button>
             ${sortPop}
           </div>
-          ${viewBtn}
         </div>
+        <div class="km-actions km-actions-end">${latBtn}${layoutSeg}</div>
       </div>
       <div class="km-country-strip">
         <div class="km-flag-list">${flagChips}</div>

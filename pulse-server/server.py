@@ -356,32 +356,40 @@ def save_cn_latency_display(c: sqlite3.Connection, cfg: dict[str, object]) -> No
     )
 
 
-def load_intl_latency_config(c: sqlite3.Connection) -> dict[str, bool]:
-    """Load global international latency master toggle (default False = disabled)."""
+def load_intl_latency_config(c: sqlite3.Connection) -> dict[str, list[int]]:
+    """Machines that measure the international nodes; an empty list means the feature is off."""
     row = c.execute(
         'SELECT value FROM app_settings WHERE key=?',
         (INTL_LATENCY_SETTING_KEY,),
     ).fetchone()
-    if not row:
-        return {'enabled': False}
     try:
-        raw = json.loads(row['value'])
+        raw = json.loads(row['value']) if row else None
     except (ValueError, TypeError):
-        return {'enabled': False}
-    if isinstance(raw, dict) and isinstance(raw.get('enabled'), bool):
-        return {'enabled': bool(raw['enabled'])}
-    return {'enabled': False}
+        raw = None
+    nids = raw.get('node_ids') if isinstance(raw, dict) else None
+    if not isinstance(nids, list):
+        return {'node_ids': []}
+    return {'node_ids': sorted({x for x in nids if type(x) is int and x > 0})}
 
 
-def validate_intl_latency_config(body: object) -> dict[str, bool]:
-    """Validate admin-submitted international latency master toggle."""
-    if not isinstance(body, dict) or type(body.get('enabled')) is not bool:
-        raise ValueError('国际节点延迟开关格式错误（enabled 须为布尔值）')
-    return {'enabled': bool(body['enabled'])}
+def validate_intl_latency_config(c: sqlite3.Connection, body: object) -> dict[str, list[int]]:
+    """Validate the admin's choice of machines for international latency."""
+    raw = body.get('node_ids') if isinstance(body, dict) else None
+    if not isinstance(raw, list) or len(raw) > 1000:
+        raise ValueError('检测机器列表格式错误')
+    existing = {int(r[0]) for r in c.execute('SELECT id FROM nodes').fetchall()}
+    picked: set[int] = set()
+    for x in raw:
+        if type(x) is not int or x <= 0:
+            raise ValueError('检测机器 ID 须为正整数')
+        if x not in existing:
+            raise ValueError(f'所选检测机器不存在（#{x}）')
+        picked.add(x)
+    return {'node_ids': sorted(picked)}
 
 
-def save_intl_latency_config(c: sqlite3.Connection, cfg: dict[str, bool]) -> None:
-    """Persist global international latency master toggle into app_settings."""
+def save_intl_latency_config(c: sqlite3.Connection, cfg: dict[str, list[int]]) -> None:
+    """Persist the machines chosen for international latency into app_settings."""
     c.execute(
         'INSERT INTO app_settings(key,value) VALUES(?,?) '
         'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -1824,7 +1832,7 @@ class PulseServer(ThreadingHTTPServer):
                 targets,
                 node_id=int(row['id']),
                 cn_cfg=cn_cfg,
-                intl_enabled=bool(intl_cfg.get('enabled')),
+                intl_enabled=int(row['id']) in intl_cfg['node_ids'],
             )
             any_lat_on = True
             ipq_on = bool(node_tests_cfg['ipquality'])
@@ -1997,7 +2005,7 @@ class PulseServer(ThreadingHTTPServer):
         cn_disp = cn_cfg['items'] if cn_cfg else []
         cn_node_set = set(cn_cfg['node_ids']) if cn_cfg else set()
         cn_iv_val = int(cn_cfg['interval_sec']) if cn_cfg else 60
-        intl_on = bool(intl_cfg['enabled']) if intl_cfg else False
+        intl_set = set(intl_cfg['node_ids']) if intl_cfg else set()
         now = int(time.time())
         today = datetime.datetime.fromtimestamp(now, BEIJING_TZ).date()
         items = []
@@ -2033,6 +2041,7 @@ class PulseServer(ThreadingHTTPServer):
             else:
                 cn_on = bool(cn_disp) and (nid in cn_node_set)
                 item['cn_enabled'] = cn_on
+                item['intl_enabled'] = nid in intl_set
                 if cn_on and cn_iv_val < 60:
                     item['cn_probe_interval'] = cn_iv_val
                 if quota := public_traffic_quota(quotas.get(nid), today):
@@ -2045,7 +2054,7 @@ class PulseServer(ThreadingHTTPServer):
             payload['latest_agent_version'] = self.latest_agent_version
         else:
             payload['cn_display'] = cn_disp
-            payload['intl_enabled'] = intl_on
+            payload['intl_enabled'] = any(item['id'] in intl_set for item in items)
         return payload
 
     def start_warmup(self) -> None:
@@ -3701,7 +3710,7 @@ def _resolve_ipv6_egress(row) -> bool | None:
     return None
 
 
-def node_json(row, admin=False, report_summary=None, network_summary=None, traffic_summary=None, block_summary=None, latest_agent_version='', traffic_quota=None, flux_info=None, *, cn_enabled=False, cn_probe_interval=60):
+def node_json(row, admin=False, report_summary=None, network_summary=None, traffic_summary=None, block_summary=None, latest_agent_version='', traffic_quota=None, flux_info=None, *, cn_enabled=False, cn_probe_interval=60, intl_enabled=False):
     keys = ['id','name','provider','location','specs','price','last_seen','ipv6_configured']
     obj = {k:row[k] for k in keys}
     row_keys = row.keys()
@@ -3733,6 +3742,7 @@ def node_json(row, admin=False, report_summary=None, network_summary=None, traff
         if traffic_quota: obj['traffic_quota']=traffic_quota
         obj['cn_enabled']=bool(cn_enabled)
         if cn_enabled and cn_probe_interval < 60: obj['cn_probe_interval']=int(cn_probe_interval)
+        obj['intl_enabled']=bool(intl_enabled)
     if traffic_summary: obj['traffic_summary']=traffic_summary
     if block_summary: obj['block_summary']=block_summary
     if admin:
@@ -5020,7 +5030,7 @@ class Handler(BaseHTTPRequestHandler):
             cn_disp=cn_cfg['items']
             cn_node_set=set(cn_cfg['node_ids'])
             cn_iv_val=int(cn_cfg['interval_sec'])
-            intl_on=bool(intl_cfg['enabled'])
+            intl_set=set(intl_cfg['node_ids'])
             today_bj=datetime.datetime.fromtimestamp(now_epoch, datetime.timezone(datetime.timedelta(hours=8))).date()
             payload={
                 'nodes':[
@@ -5033,13 +5043,14 @@ class Handler(BaseHTTPRequestHandler):
                         traffic_quota=public_traffic_quota(quotas_raw.get(r['id']),today_bj),
                         cn_enabled=bool(cn_disp) and (r['id'] in cn_node_set),
                         cn_probe_interval=cn_iv_val,
+                        intl_enabled=r['id'] in intl_set,
                     )
                     for r in rows
                 ],
                 'node_sort':sort_cfg,
                 'site':site_cfg,
                 'cn_display':cn_disp,
-                'intl_enabled':intl_on,
+                'intl_enabled':any(r['id'] in intl_set for r in rows),
             }
             raw_bytes=json.dumps(payload,ensure_ascii=False,separators=(',',':')).encode('utf-8')
             gz_bytes=gzip.compress(raw_bytes,compresslevel=5) if len(raw_bytes)>1400 else None
@@ -6058,19 +6069,19 @@ class Handler(BaseHTTPRequestHandler):
                         cfg=load_intl_latency_config(c)
                         intl_cnt=c.execute("SELECT count(*) FROM observation_targets WHERE category='intl' AND enabled=1").fetchone()[0]
                     return self.reply(200,{
-                        'enabled': cfg['enabled'],
+                        'node_ids': cfg['node_ids'],
                         'target_count': int(intl_cnt),
                     })
                 if method=='POST':
                     body=self.body()
-                    try: cfg=validate_intl_latency_config(body)
-                    except ValueError as e: raise Problem(400,str(e)) from None
                     with self.server.connection() as c:
                         c.execute('BEGIN IMMEDIATE')
+                        try: cfg=validate_intl_latency_config(c,body)
+                        except ValueError as e: raise Problem(400,str(e)) from None
                         save_intl_latency_config(c,cfg)
-                        audit(c,'intl_latency_config_save',detail='开启' if cfg['enabled'] else '关闭')
+                        audit(c,'intl_latency_config_save',detail=f"{len(cfg['node_ids'])} 台机器" if cfg['node_ids'] else '关闭')
                     self.server.targets_changed()
-                    return self.reply(200,{'ok':True,'enabled':cfg['enabled']})
+                    return self.reply(200,{'ok':True,'node_ids':cfg['node_ids']})
             if path=='/api/admin/targets':
                 if method=='GET':
                     with self.server.connection() as c:
