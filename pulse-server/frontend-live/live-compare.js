@@ -322,7 +322,7 @@ function render(){
     <div class="cmp-head-actions">
      ${hasCn?`${segment('family','地址族',families)}${segment('range','时间窗口',ranges)}`:''}
      <div class="cmp-dd-wrap">
-      <button type="button" class="btn ${count?'':'pri'} cmp-picker-btn ${state.cmpOpen?'is-open':''}" id="cmp-add-toggle" data-cmp-toggle aria-expanded="${state.cmpOpen}" aria-haspopup="dialog">${compareLabel(count)}</button>
+      <button type="button" class="btn cmp-picker-btn ${state.cmpOpen?'is-open':''}" id="cmp-add-toggle" data-cmp-toggle aria-expanded="${state.cmpOpen}" aria-haspopup="dialog">${compareLabel(count)}</button>
       ${state.cmpOpen?comparePopover():''}
      </div>${count?compareClear:''}
     </div>

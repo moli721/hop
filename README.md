@@ -1,6 +1,8 @@
 <div align="center">
 
-# ❤️ 心率跳动 · Pulse Observatory
+# Hop
+
+> 基于 [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observatory)（Apache 2.0 许可）修改：换了名字和图标，重做了公开页面的界面。下文的安装命令、徽章和文档链接仍指向原项目。
 
 自托管 VPS 实时监控、网络质量观测、多跳端口转发与节点订阅面板。<br>
 一条命令部署，机器添加一次即可同时打通实时探针、Realm 转发、sing-box 节点、Web SSH 与 AI 运维。
