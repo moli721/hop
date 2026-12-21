@@ -4492,6 +4492,16 @@ function queueCnDisplaySave(toastMsg='', immediate=false){
 async function flushCnDisplaySave(){
   clearTimeout(ui.cnDisplaySaveTimer);
   ui.cnDisplaySaveTimer=0;
+  // One save at a time: two quick clicks sent together could land out of order and leave the older choice saved.
+  if(ui.cnDisplaySaving){ui.cnDisplaySaveAgain=true;return;}
+  ui.cnDisplaySaving=true;
+  try{await sendCnDisplaySave();}
+  finally{
+    ui.cnDisplaySaving=false;
+    if(ui.cnDisplaySaveAgain){ui.cnDisplaySaveAgain=false;void flushCnDisplaySave();}
+  }
+}
+async function sendCnDisplaySave(){
   const items=[...ui.cnDisplaySelected];
   const node_ids=[...ui.cnDisplayNodes];
   const interval_sec=Number(ui.cnDisplayInterval||60);
