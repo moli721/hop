@@ -38,6 +38,18 @@ const PulseTheme = (() => {
   return { apply, getPref: () => pref, getTheme: () => document.documentElement.dataset.theme || 'light', syncButtons };
 })();
 
+// ── 顶栏：前台各页的链接 ─────────────────────────────────────────────
+// The links carry this admin address after the route (#probe&hop-admin=…), so the public pages
+// can show 管理 in this browser without the server ever publishing where the admin lives.
+(() => {
+  const logo = document.querySelector('.topbar .logo');
+  if (!logo) return;
+  const base = logo.getAttribute('href');
+  const tail = '&hop-admin=' + encodeURIComponent(window.location.origin);
+  logo.href = base + '#probe' + tail;
+  for (const a of document.querySelectorAll('[data-front-route]')) a.href = base + '#' + a.dataset.frontRoute + tail;
+})();
+
 const $ = id => document.getElementById(id);
 const ui = {
   fluxEnabled: false, fluxOnline: null, fluxNodes: [],
@@ -1271,7 +1283,9 @@ function updateSidebarStats() {
 }
 
 /* 概览大屏格式化与渲染（全真实数据，零内联样式） */
-const OV_DONUT_COLORS = ['#b46537', '#7568d8', '#15936f', '#0e85a8', '#c05076', '#d6891f', '#4e79a7', '#6c8c3c'];
+// Region shares step through one neutral ramp (admin.css .ov-tone-0 … .ov-tone-5), dark to light.
+const OV_DONUT_TONES = 6;
+const ovTone = idx => 'ov-tone-' + (idx % OV_DONUT_TONES);
 function ovFmtBytes(v) {
   if (!Number.isFinite(v) || v <= 0) return '0 B';
   const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
@@ -1649,13 +1663,13 @@ function renderOverviewBwChart(list) {
 
   const svg = svgEl('svg', { class: 'ov-svg', id: 'ov-bw-svg', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': '实时集群带宽趋势图' });
   const defs = svgEl('defs');
-  const mkGrad = (id, color) => {
+  const mkGrad = (id, cls) => {
     const g = svgEl('linearGradient', { id, x1: 0, y1: 0, x2: 0, y2: 1 });
-    g.append(svgEl('stop', { offset: '0%', 'stop-color': color, 'stop-opacity': '0.20' }));
-    g.append(svgEl('stop', { offset: '100%', 'stop-color': color, 'stop-opacity': '0.01' }));
+    g.append(svgEl('stop', { class: cls, offset: '0%', 'stop-opacity': '0.20' }));
+    g.append(svgEl('stop', { class: cls, offset: '100%', 'stop-opacity': '0.01' }));
     return g;
   };
-  defs.append(mkGrad('ov-grad-rx', '#7568d8'), mkGrad('ov-grad-tx', '#129c6d'));
+  defs.append(mkGrad('ov-grad-rx', 'ov-bw-rx'), mkGrad('ov-grad-tx', 'ov-bw-tx'));
   svg.append(defs);
 
   for (let i = 0; i <= 4; i++) {
@@ -1679,14 +1693,14 @@ function renderOverviewBwChart(list) {
     const base = (T + uh).toFixed(1);
     svg.append(svgEl('polygon', { fill: 'url(#ov-grad-rx)', points: `${pts[0].x.toFixed(1)},${base} ${rxPoly} ${pts[pts.length - 1].x.toFixed(1)},${base}` }));
     svg.append(svgEl('polygon', { fill: 'url(#ov-grad-tx)', points: `${pts[0].x.toFixed(1)},${base} ${txPoly} ${pts[pts.length - 1].x.toFixed(1)},${base}` }));
-    svg.append(svgEl('polyline', { fill: 'none', stroke: '#7568d8', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', points: rxPoly }));
-    svg.append(svgEl('polyline', { fill: 'none', stroke: '#129c6d', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', points: txPoly }));
+    svg.append(svgEl('polyline', { class: 'ov-bw-rx', fill: 'none', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', points: rxPoly }));
+    svg.append(svgEl('polyline', { class: 'ov-bw-tx', fill: 'none', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', points: txPoly }));
   } else {
     const p = pts[0];
-    svg.append(svgEl('line', { x1: L, y1: p.yRx.toFixed(1), x2: W - R, y2: p.yRx.toFixed(1), stroke: '#7568d8', 'stroke-width': 1.5, 'stroke-dasharray': '4 3', opacity: 0.55 }));
-    svg.append(svgEl('line', { x1: L, y1: p.yTx.toFixed(1), x2: W - R, y2: p.yTx.toFixed(1), stroke: '#129c6d', 'stroke-width': 1.5, 'stroke-dasharray': '4 3', opacity: 0.55 }));
-    svg.append(svgEl('circle', { cx: p.x.toFixed(1), cy: p.yRx.toFixed(1), r: 4, class: 'ov-bw-dot', stroke: '#7568d8', 'stroke-width': 2.2 }));
-    svg.append(svgEl('circle', { cx: p.x.toFixed(1), cy: p.yTx.toFixed(1), r: 4, class: 'ov-bw-dot', stroke: '#129c6d', 'stroke-width': 2.2 }));
+    svg.append(svgEl('line', { class: 'ov-bw-rx', x1: L, y1: p.yRx.toFixed(1), x2: W - R, y2: p.yRx.toFixed(1), 'stroke-width': 1.5, 'stroke-dasharray': '4 3', opacity: 0.55 }));
+    svg.append(svgEl('line', { class: 'ov-bw-tx', x1: L, y1: p.yTx.toFixed(1), x2: W - R, y2: p.yTx.toFixed(1), 'stroke-width': 1.5, 'stroke-dasharray': '4 3', opacity: 0.55 }));
+    svg.append(svgEl('circle', { cx: p.x.toFixed(1), cy: p.yRx.toFixed(1), r: 4, class: 'ov-bw-dot ov-bw-rx', 'stroke-width': 2.2 }));
+    svg.append(svgEl('circle', { cx: p.x.toFixed(1), cy: p.yTx.toFixed(1), r: 4, class: 'ov-bw-dot ov-bw-tx', 'stroke-width': 2.2 }));
   }
   const ch = svgEl('line', { class: 'ov-bw-ch', id: 'ov-bw-ch', x1: L, y1: T, x2: L, y2: T + uh });
   const dotsG = svgEl('g', { id: 'ov-bw-dots' });
@@ -1709,8 +1723,8 @@ function renderOverviewBwChart(list) {
     ch.setAttribute('x2', best.x.toFixed(1));
     ch.classList.add('on');
     dotsG.replaceChildren(
-      svgEl('circle', { cx: best.x.toFixed(1), cy: best.yRx.toFixed(1), r: 4, class: 'ov-bw-dot', stroke: '#7568d8', 'stroke-width': 2.2 }),
-      svgEl('circle', { cx: best.x.toFixed(1), cy: best.yTx.toFixed(1), r: 4, class: 'ov-bw-dot', stroke: '#129c6d', 'stroke-width': 2.2 })
+      svgEl('circle', { cx: best.x.toFixed(1), cy: best.yRx.toFixed(1), r: 4, class: 'ov-bw-dot ov-bw-rx', 'stroke-width': 2.2 }),
+      svgEl('circle', { cx: best.x.toFixed(1), cy: best.yTx.toFixed(1), r: 4, class: 'ov-bw-dot ov-bw-tx', 'stroke-width': 2.2 })
     );
     tip.replaceChildren();
     const hd = make('div', ovClock(best.at), 'ov-tip-head');
@@ -1794,7 +1808,6 @@ function renderOverviewTrafficRank(list) {
     const val = useLive ? it.liveRate : it.total;
     const sharePct = sumAll > 0 ? Math.round((it.total / sumAll) * 100) : 0;
     const barPct = val > 0 ? Math.max(4, Math.min(100, (val / maxRef) * 100)) : 0;
-    const barColor = idx === 0 && val > 0 ? '#c93c4b' : idx === 1 && val > 0 ? '#d27332' : '#149167';
     const row = make('button', undefined, 'ov-tr-item');
     row.type = 'button';
     row.title = useLive
@@ -1815,7 +1828,7 @@ function renderOverviewTrafficRank(list) {
     topLine.append(left, right);
     const bar = svgEl('svg', { class: 'ov-tr-bar', viewBox: '0 0 100 6', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
     bar.append(svgEl('rect', { x: 0, y: 0, width: 100, height: 6, rx: 3, class: 'ov-tr-bar-bg' }));
-    if (barPct > 0) bar.append(svgEl('rect', { x: 0, y: 0, width: barPct.toFixed(1), height: 6, rx: 3, fill: barColor }));
+    if (barPct > 0) bar.append(svgEl('rect', { x: 0, y: 0, width: barPct.toFixed(1), height: 6, rx: 3, class: 'ov-tr-fill' }));
     row.append(topLine, bar);
     row.addEventListener('click', () => openTrafficLedger(it.node.id));
     frag.append(row);
@@ -2014,7 +2027,7 @@ function renderTrafficLedger() {
     totWrap.append(make('strong', ovFmtBytes(tot)));
     const bar = svgEl('svg', { class: 'ledger-day-bar', viewBox: '0 0 100 5', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
     bar.append(svgEl('rect', { x: 0, y: 0, width: 100, height: 5, rx: 2.5, class: 'ledger-day-bar-bg' }));
-    if (pct > 0) bar.append(svgEl('rect', { x: 0, y: 0, width: pct.toFixed(1), height: 5, rx: 2.5, fill: '#129c6d' }));
+    if (pct > 0) bar.append(svgEl('rect', { x: 0, y: 0, width: pct.toFixed(1), height: 5, rx: 2.5, class: 'ledger-day-bar-fill' }));
     totWrap.append(bar);
     totTd.append(totWrap);
     const rxTd = make('td', `↓ ${ovFmtBytes(rx)}`, 'ledger-num is-rx');
@@ -2080,7 +2093,7 @@ function renderOverviewRegions(list) {
   };
   if (entries.length === 1) {
     const rec = entries[0];
-    const ring = svgEl('circle', { class: 'ov-donut-arc', cx, cy, r, fill: 'none', stroke: OV_DONUT_COLORS[0], 'stroke-width': sw });
+    const ring = svgEl('circle', { class: 'ov-donut-arc ' + ovTone(0), cx, cy, r, fill: 'none', 'stroke-width': sw });
     ring.addEventListener('click', () => jumpRegion(rec));
     svg.append(ring);
   } else {
@@ -2096,10 +2109,9 @@ function renderOverviewRegions(list) {
       const [x2, y2] = polar(end);
       const large = (end - start) > 180 ? 1 : 0;
       const p = svgEl('path', {
-        class: 'ov-donut-arc',
+        class: 'ov-donut-arc ' + ovTone(idx),
         d: `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
         fill: 'none',
-        stroke: OV_DONUT_COLORS[idx % OV_DONUT_COLORS.length],
         'stroke-width': sw,
         'stroke-linecap': 'butt'
       });
@@ -2116,14 +2128,13 @@ function renderOverviewRegions(list) {
 
   const listEl = make('div', undefined, 'ov-region-list');
   entries.forEach((rec, idx) => {
-    const color = OV_DONUT_COLORS[idx % OV_DONUT_COLORS.length];
     const pct = Math.round((rec.total / totalNodes) * 100);
     const btn = make('button', undefined, 'ov-region-row');
     btn.type = 'button';
     btn.title = `查看 ${rec.label} 的 ${rec.total} 台机器`;
     const left = make('span', undefined, 'ov-region-l');
     const swSvg = svgEl('svg', { class: 'ov-region-swatch', viewBox: '0 0 8 8', 'aria-hidden': 'true' });
-    swSvg.append(svgEl('circle', { cx: 4, cy: 4, r: 4, fill: color }));
+    swSvg.append(svgEl('circle', { class: ovTone(idx), cx: 4, cy: 4, r: 4 }));
     const nameWrap = make('span', undefined, 'ov-region-name');
     nameWrap.append(rec.code === 'UN' ? '未知' : rec.code, make('span', rec.code === 'UN' ? '' : rec.label, 'ov-region-code'));
     left.append(swSvg, buildFlagElement(rec.sampleNode), nameWrap);

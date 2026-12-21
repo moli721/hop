@@ -78,8 +78,8 @@ async function main(){
   await until(()=>ev("document.querySelector('#live-app')?.textContent.includes('暂未发布机器')"));
   await navigate('/admin');
   await until(()=>ev("document.querySelector('#login-view')?.hidden===false && document.querySelector('#login-username')?.value==='admin' && !document.querySelector('#admin-key')"));
-  await ev("document.querySelector('#login-view [data-set-theme=dark]').click()");
-  assert(await ev("document.documentElement.dataset.theme==='dark' && localStorage.getItem('pulse.theme')==='dark' && document.querySelector('#login-view [data-set-theme=dark]').classList.contains('on')"));
+  await ev("document.querySelector('.topbar [data-set-theme=dark]').click()");
+  assert(await ev("document.documentElement.dataset.theme==='dark' && localStorage.getItem('pulse.theme')==='dark' && document.querySelector('.topbar [data-set-theme=dark]').classList.contains('on')"));
   await ev("document.querySelector('#open-forgot-dialog').click()");
   await until(()=>ev("document.querySelector('#forgot-dialog').open && document.querySelector('#forgot-cmd-text')?.textContent.includes('reset-password')"));
   await ev("document.querySelector('#forgot-dialog [data-close=forgot-dialog]').click()");
@@ -91,8 +91,10 @@ async function main(){
   await ev(`document.querySelector('#login-username').value='admin';document.querySelector('#login-password').value=${JSON.stringify(key)};document.querySelector('#login-form').requestSubmit()`);
   await until(()=>ev("document.querySelector('#app-shell')?.hidden===false && document.querySelector('#side-user-name')?.textContent==='admin'"));
   await checkBrand('Hop · 机器管理');
-  assert(await ev(`['#login-view','#boot','#app-shell'].every(root=>document.querySelector(root+' .brand-icon svg')) &&
-   ['#login-view','#app-shell'].every(root=>document.querySelector(root+' .brand-name')?.textContent.trim()==='Hop')`));
+  // The admin wears the public top bar: same logo, 管理 current, and links back to the public pages that carry this address.
+  assert(await ev(`!!document.querySelector('#boot .brand-icon svg') && !!document.querySelector('.topbar .logo .logo-mark') &&
+   document.querySelector('.topbar .logo').getAttribute('aria-label').startsWith('Hop') && document.querySelector('.hop-nav a.on')?.textContent.trim()==='管理' &&
+   [...document.querySelectorAll('[data-front-route]')].length===4 && [...document.querySelectorAll('[data-front-route]')].every(a=>a.getAttribute('href').includes('&hop-admin='+encodeURIComponent(location.origin)))`));
   await until(()=>ev("document.querySelectorAll('#ov-kpi-grid .ov-kpi').length===4 && !!document.querySelector('#ov-load-chart svg') && !!document.querySelector('#ov-bw-chart svg') && !!document.querySelector('#ov-traffic-list .ov-tr-item') && !!document.querySelector('#ov-region-box svg') && document.querySelectorAll('#view-overview [style]').length===0"));
   await until(()=>ev("ui.sseConnected===true && adminStream?.readyState===EventSource.OPEN && new URL(adminStream.url).pathname==='/api/admin/stream' && document.querySelector('#ov-live-label').textContent==='1s 实时流'"));
   await checkLive('admin overview SSE',()=>api('/api/agent/heartbeat',{metrics:{

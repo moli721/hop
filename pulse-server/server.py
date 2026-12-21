@@ -1214,7 +1214,7 @@ class PulseServer(ThreadingHTTPServer):
             .replace(b'href="/admin.css"', f'href="/admin.css?v={self.asset_versions["/admin.css"]}"'.encode())
             .replace(b'src="/admin.js"', f'src="/admin.js?v={self.asset_versions["/admin.js"]}"'.encode()))
         if self.admin_url != self.public_url:
-            front_attr = f'data-public-front href="{self.public_url}/" target="_blank" rel="noopener noreferrer"'.encode('utf-8')
+            front_attr = f'data-public-front href="{self.public_url}/"'.encode('utf-8')
             self.assets['/admin'] = self.assets['/admin'].replace(b'data-public-front href="/"', front_attr)
         self.reset_cli_cmd = f'python3 {ROOT / "server.py"} reset-password'
         self.assets['/admin'] = self.assets['/admin'].replace(

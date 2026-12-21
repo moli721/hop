@@ -17,7 +17,7 @@
     audit: 'audit',
     account: 'account',
   };
-  const DEFAULT_EMBED_BRAND = '心率跳动 · CONTROL PANEL';
+  const DEFAULT_EMBED_BRAND = 'Hop · CONTROL PANEL';
 
   function resolveAdminHashFromLocation() {
     try {

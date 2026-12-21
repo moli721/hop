@@ -10,6 +10,102 @@
   display: none !important;
 }
 
+/* Hop colours for the embedded engine. The engine ships its own html[data-pulse-embed="1"] theme;
+ * these selectors outrank it. Values are the roles in frontend-live/design-system.css: change both together.
+ * Neutral surfaces, black for the current choice, the one green for what is alive, amber and red only for problems. */
+:root[data-pulse-embed="1"] {
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --background: #f1f1ef;
+  --foreground: #131311;
+  --card: #ffffff;
+  --muted: #efefed;
+  --muted-foreground: #5b5e5a;
+  --primary: #1b1c1a;
+  --primary-foreground: #ffffff;
+  --secondary: #efefed;
+  --secondary-foreground: #131311;
+  --accent: #e4e5e2;
+  --border: #e9e9e6;
+  --ring: #131311;
+  --signal: #6bce66;
+  --signal-ink: #10240f;
+  --ok: #6bce66;
+  --warn: #b86e00;
+  --err: #d2382f;
+  --mint: #3a3c39;
+  --card-radius: 24px;
+  --card-shadow: none;
+  --card-shadow-hover: none;
+  --tone-lime: #6bce66;
+  --tone-lime-soft: #efefed;
+  --tone-lime-ink: #131311;
+  --tone-sky: #7c827a;
+  --tone-sky-soft: #efefed;
+  --tone-sky-ink: #5b5e5a;
+  --tone-lilac: #7c827a;
+  --tone-lilac-soft: #efefed;
+  --tone-lilac-ink: #5b5e5a;
+  --tone-peach: #7c827a;
+  --tone-peach-soft: #efefed;
+  --tone-peach-ink: #5b5e5a;
+  --tone-sun: #7c827a;
+  --tone-sun-soft: #efefed;
+  --tone-sun-ink: #5b5e5a;
+}
+:root[data-pulse-embed="1"].dark {
+  --background: #0f100f;
+  --foreground: #f1f1ee;
+  --card: #1a1b19;
+  --muted: #262725;
+  --muted-foreground: #a7aaa5;
+  --primary: #f1f1ee;
+  --primary-foreground: #131311;
+  --secondary: #262725;
+  --secondary-foreground: #f1f1ee;
+  --accent: #30312f;
+  --border: #2b2c2a;
+  --ring: #f1f1ee;
+  --signal: #6bce66;
+  --signal-ink: #6bce66;
+  --ok: #6bce66;
+  --warn: #f4b04c;
+  --err: #ff6d62;
+  --mint: #d8dad5;
+  --tone-lime-soft: #262725;
+  --tone-lime-ink: #f1f1ee;
+  --tone-sky-soft: #262725;
+  --tone-sky-ink: #a7aaa5;
+  --tone-lilac-soft: #262725;
+  --tone-lilac-ink: #a7aaa5;
+  --tone-peach-soft: #262725;
+  --tone-peach-ink: #a7aaa5;
+  --tone-sun-soft: #262725;
+  --tone-sun-ink: #a7aaa5;
+}
+/* Chosen items are black (white in dark mode) across Hop; the engine paints some of them green. */
+:root[data-pulse-embed="1"] .filter-chips button.active b {
+  background: color-mix(in srgb, var(--primary-foreground) 20%, transparent);
+  color: var(--primary-foreground);
+}
+:root[data-pulse-embed="1"] .dialog-steps li.current b,
+:root[data-pulse-embed="1"].dark .choice-group button.active,
+:root[data-pulse-embed="1"].dark .sub-pick-item.active .sub-pick-check,
+:root[data-pulse-embed="1"].dark .mute-chip.muted,
+:root[data-pulse-embed="1"].dark .date-pop-day.is-selected,
+:root[data-pulse-embed="1"].dark .date-pop-months button.is-selected,
+:root[data-pulse-embed="1"].dark .date-pop-time-quick button.active {
+  background: var(--primary);
+  color: var(--primary-foreground) !important;
+}
+/* The admin top bar already names the product; the page title stands alone. */
+.page-header .embed-eyebrow {
+  display: none;
+}
+.mascot-cheek {
+  fill: #10240f;
+  opacity: 0.16;
+}
+
 @keyframes pulse-flux-spin {
   to {
     transform: rotate(360deg);
@@ -272,9 +368,9 @@
 }
 
 .singbox-management .pulse-sb-mode-toggle.active {
-  background: var(--signal, #10b981);
-  border-color: var(--signal, #10b981);
-  color: #ffffff;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
   font-weight: 600;
 }
 
@@ -297,9 +393,9 @@
 }
 
 .singbox-management .sb-card-title h3[data-pulse-sb-tone="dual"]::after {
-  background: color-mix(in srgb, var(--signal, #10b981) 14%, var(--card, #ffffff));
-  border-color: color-mix(in srgb, var(--signal, #10b981) 40%, var(--border, #d4dfda));
-  color: var(--signal-ink, var(--ok, #0f7a5a));
+  background: var(--muted);
+  border-color: var(--border);
+  color: var(--foreground);
 }
 
 .singbox-management .sb-card-title h3[data-pulse-sb-tone="nat"]::after {
@@ -333,7 +429,7 @@
   font-size: 11.5px;
   font-weight: 800;
   line-height: 1;
-  color: #ffffff;
+  color: var(--primary-foreground);
   opacity: 0;
   transition: opacity 0.14s ease, background 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
   z-index: 3;
@@ -367,16 +463,16 @@
 
 .singbox-management .sb-card[data-pulse-sb-selected="1"],
 .singbox-management .sb-lane[data-pulse-sb-selected="1"] {
-  border-color: var(--signal, #10b981) !important;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--signal, #10b981) 24%, transparent);
+  border-color: var(--foreground) !important;
+  box-shadow: 0 0 0 1px var(--foreground);
 }
 
 .singbox-management .sb-card[data-pulse-sb-selected="1"]::before,
 .singbox-management .sb-lane[data-pulse-sb-selected="1"]::before {
   content: "✓";
   opacity: 1;
-  background: var(--signal, #10b981);
-  border-color: var(--signal, #10b981);
+  background: var(--primary);
+  border-color: var(--primary);
 }
 
 .singbox-management[data-pulse-sb-selecting="1"] {
@@ -423,13 +519,14 @@
 }
 
 .pulse-sb-fam-btn:hover {
-  border-color: color-mix(in srgb, var(--signal, #10b981) 48%, var(--border, #d8e1dc));
+  border-color: color-mix(in srgb, var(--foreground) 30%, var(--border));
 }
 
 .pulse-sb-fam-btn.active {
-  border-color: var(--signal, #10b981);
-  background: color-mix(in srgb, var(--signal, #10b981) 11%, var(--card, #ffffff));
-  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--signal, #10b981) 30%, transparent);
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: none;
 }
 
 .pulse-sb-fam-btn strong {
@@ -512,7 +609,7 @@
   flex-wrap: wrap;
   padding: 10px 14px;
   border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--signal, #10b981) 38%, var(--border, #d4dfda));
+  border: 1px solid var(--border);
   background: color-mix(in srgb, var(--card, #ffffff) 94%, transparent);
   backdrop-filter: blur(12px);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.16);
@@ -530,8 +627,8 @@
 .pulse-sb-bar-count {
   padding: 3px 10px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--signal, #10b981) 15%, var(--card, #ffffff));
-  color: var(--signal-ink, var(--ok, #0f7a5a));
+  background: var(--muted);
+  color: var(--foreground);
   font-size: 12.5px;
   font-weight: 700;
 }
@@ -653,9 +750,9 @@
 }
 
 .pulse-sb-presets button.active {
-  border-color: var(--signal, #10b981);
-  background: color-mix(in srgb, var(--signal, #10b981) 14%, var(--card, #ffffff));
-  color: var(--signal-ink, var(--ok, #0f7a5a));
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
   font-weight: 700;
 }
 

@@ -42,6 +42,7 @@
 :root[data-theme] .live-nav a:hover{background:var(--ds-fill);color:var(--ds-ink)}
 :root[data-theme] .live-nav a.on{background:var(--ds-accent);color:var(--ds-accent-ink);font-weight:600;box-shadow:none}
 :root[data-theme] .live-nav a.on svg{opacity:1}
+.live-nav a[hidden]{display:none!important}
 :root[data-theme] .live-theme-switch{gap:2px;padding:4px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-card);box-shadow:none}
 :root[data-theme] .live-theme-btn{width:32px;height:32px;border-radius:50%;color:var(--ds-ink-3);background:none;box-shadow:none}
 :root[data-theme] .live-theme-btn:hover{color:var(--ds-ink);background:var(--ds-fill)}
@@ -155,6 +156,8 @@
 #live-app .net-map-stage button{border:0;background:var(--ds-fill);box-shadow:none;color:var(--ds-ink)}
 
 @media (max-width:760px){
- :root[data-theme] .live-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;margin-left:0}
+ :root[data-theme] .live-nav{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);width:100%;margin-left:0}
  :root[data-theme] .live-nav a{justify-content:center;gap:5px;padding:0 6px;font-size:13.5px}
 }
+/* With 管理 shown, five links share one row on the narrowest phones: drop the icons there. */
+@media (max-width:380px){:root[data-theme] .live-nav:has(a[data-live-admin]:not([hidden])) a svg{display:none}}
