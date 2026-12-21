@@ -1185,9 +1185,9 @@ function probeStateHtml(){
  const total=state.nodes.length, title='<h2 class="gr-title">在线状态</h2>';
  if(!total)return title+`<p class="gr-note">${state.error?'读不到数据，正在自动重试':state.loading?'正在读取…':'还没有公开的机器'}</p>`;
  const online=state.nodes.filter(n=>n.status==='online').length, off=state.nodes.filter(n=>n.status==='offline').length, wait=total-online-off;
- const legend=[['is-on','在线',online],['is-off','离线',off],...(wait?[['is-wait','等待',wait]]:[])]
+ const legend=[['is-off','离线',off],['is-wait','等待上报',wait]].filter(([,,v])=>v>0)
   .map(([c,l,v])=>`<li class="${c}"><i></i><span>${l}</span><b>${v} 台</b></li>`).join('');
- const ring=`<div class="gr-ring-row"><div class="gr-donut">${onlineRing(online,off,wait)}<p class="gr-big"><b>${online}<i>/${total}</i></b><span>台在线</span></p></div><ul class="gr-legend">${legend}</ul></div>`;
+ const ring=`<div class="gr-ring-row"><div class="gr-donut">${onlineRing(online,off,wait)}<p class="gr-big"><b>${online}<i>/${total}</i></b><span>台在线</span></p></div>${legend?`<ul class="gr-legend">${legend}</ul>`:''}</div>`;
  const issues=probeIssues();
  if(!issues.length)return title+ring+'<p class="gr-note is-ok"><i></i>一切正常</p>';
  const max=3, shown=issues.slice(0,issues.length>max?max-1:max), more=issues.length-shown.length;
@@ -1221,7 +1221,7 @@ function patchProbePanel(){
  write('.probe-head p',brandLine(b));
  panel.classList.toggle('is-stale',Boolean(state.error&&state.updated));
  html(live$('gr-state'),probeStateHtml());
- write('#gr-count',state.nodes.length?`${state.nodes.length} 台 · ${publishedCountries().length} 国 ${publishedPlaces().length} 地`:'');
+ write('#gr-count',state.nodes.length?`${publishedCountries().length} 国 ${publishedPlaces().length} 地`:'');
 }
 function renderProbePage(){
  // A membership change rebuilds only the directory; the panel and its map stay mounted.

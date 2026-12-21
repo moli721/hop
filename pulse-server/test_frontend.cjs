@@ -693,7 +693,7 @@ async function main(){
   assert(await ev(`(()=>{
    const panel=document.querySelector('.gr');
    return ['实时脉冲','自建节点','网络探针','仅供参考'].every(label=>document.querySelector('.probe-head').textContent.includes(label)) &&
-    !panel.querySelector('[data-pick-country]') && document.querySelector('#gr-count').textContent==='1 台 · 1 国 1 地' &&
+    !panel.querySelector('[data-pick-country]') && document.querySelector('#gr-count').textContent==='1 国 1 地' &&
     document.querySelector('#gr-state .gr-big b')?.textContent==='1/1' &&
     document.querySelector('#gr-state .gr-note')?.textContent.includes('一切正常') &&
     !document.querySelector('.gr .lu-viewpoint') && !!document.querySelector('.lu-directory .live-directory-head .lu-viewpoint [data-setting=family]') &&
@@ -702,7 +702,7 @@ async function main(){
   assert(await ev(`(()=>{
    const state=document.querySelector('#gr-state'),count=document.querySelector('#gr-count');
    try{setStreamActive(false);}finally{setStreamActive(true);}
-   return state===document.querySelector('#gr-state') && count===document.querySelector('#gr-count') && count.textContent==='1 台 · 1 国 1 地';
+   return state===document.querySelector('#gr-state') && count===document.querySelector('#gr-count') && count.textContent==='1 国 1 地';
   })()`),'Stream fallback and recovery keep the panel in place');
   assert(await ev(`(()=>{
    const saved={nodes:state.nodes,scope:state.scope,site:state.site,family:state.family,window:state.window};
@@ -713,7 +713,7 @@ async function main(){
    try{
     Object.assign(state,{nodes:[node(1,43.2),node(2,112.8)],scope:'国内',site:'四川',family:'IPv4',window:'全天'});
     patchProbePanel();
-    if(fast()!=='43 ms'||!document.querySelector('#gr-count').textContent.startsWith('2 台'))return false;
+    if(fast()!=='43 ms'||document.querySelector('#gr-state .gr-big i')?.textContent!=='/2')return false;
     state.nodes[0].status='offline';patchProbePanel();
     if(fast()!=='113 ms')return false;
     state.window='晚高峰';patchProbePanel();
@@ -742,7 +742,7 @@ async function main(){
   ]),`document.querySelector('[data-lat-cell=cu]')?.textContent.includes('12.7 ms') &&
    Math.round(placeLatency.get(probeFastPlace))===13`,['live','latency']);
   assert(await ev(`__deckRef===document.querySelector('.gr .dmap-ctl button') &&
-   __sizeRef===document.querySelector('#gr-count') && __sizeRef.textContent==='1 台 · 1 国 1 地' &&
+   __sizeRef===document.querySelector('#gr-count') && __sizeRef.textContent==='1 国 1 地' &&
    __probeRow===document.querySelector('tr[data-row-id]') && document.activeElement===__deckRef`),'SSE must preserve the map controls, focus, count and row');
   await checkProbeLayout(1440);
   // Mobile touch viewport (390x844): panel stacks above the map without overflow
@@ -1413,10 +1413,10 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await ev("document.querySelector('[data-pick-view=table]').click()");
   await until(()=>ev("!!document.querySelector('.lu-table')"));
   await call('Emulation.clearDeviceMetricsOverride');
-  await until(()=>ev(publicStreamOpen+" && !loading && document.querySelector('#gr-count')?.textContent.startsWith('2 台')"));
+  await until(()=>ev(publicStreamOpen+" && !loading && document.querySelector('#gr-state .gr-big i')?.textContent==='/2'"));
   await ev("window.__sizeRef=document.querySelector('#gr-count');window.__deckRef=document.querySelector('.gr .dmap-ctl button');__deckRef.focus({preventScroll:true})");
   await api(`/api/admin/nodes/${id2}/publish`,{published:false});
-  await until(()=>ev("document.querySelector('#gr-count')?.textContent.startsWith('1 台')"));
+  await until(()=>ev("document.querySelector('#gr-state .gr-big i')?.textContent==='/1'"));
   assert(await ev("__sizeRef.isConnected && document.activeElement===__deckRef"),'Membership changes must preserve the panel elements and focus');
   await api(node+'/publish',{published:false});
   await navigate('/');
