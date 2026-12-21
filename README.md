@@ -1,91 +1,97 @@
 <div align="center">
 
+<img src="pulse-server/favicon.svg" width="64" height="64" alt="Hop">
+
 # Hop
 
-> 基于 [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observatory)（Apache 2.0 许可）修改：换了名字和图标，重做了公开页面的界面。下文的安装命令、徽章和文档链接仍指向原项目。
+自托管的 VPS 监控与网络观测面板，同时管理端口转发和代理节点。
 
-自托管 VPS 实时监控、网络质量观测、多跳端口转发与节点订阅面板。<br>
-一条命令部署，机器添加一次即可同时打通实时探针、Realm 转发、sing-box 节点、Web SSH 与 AI 运维。
-
-[![Release](https://img.shields.io/github/v/release/kukumi1/pulse-observatory?style=flat-square&color=111827)](https://github.com/kukumi1/pulse-observatory/releases)
-[![CI](https://img.shields.io/github/actions/workflow/status/kukumi1/pulse-observatory/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/kukumi1/pulse-observatory/actions/workflows/ci.yml)
-[![License](https://img.shields.io/github/license/kukumi1/pulse-observatory?style=flat-square&color=2563eb)](LICENSE)
-[![Engine](https://img.shields.io/badge/Engine-Python%20Stdlib%20%2B%20Go-3776ab?style=flat-square&logo=python&logoColor=white)](https://kukumi1.github.io/pulse-observatory/ARCHITECTURE)
-[![Docker](https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-0f7a5a?style=flat-square&logo=docker&logoColor=white)](https://github.com/kukumi1/pulse-observatory/pkgs/container/pulse-observatory)
+[![CI](https://img.shields.io/github/actions/workflow/status/moli721/hop/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/moli721/hop/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/moli721/hop?style=flat-square&color=2563eb)](LICENSE)
 
 **简体中文** · [English](README.en.md)
 
-[使用文档](https://kukumi1.github.io/pulse-observatory/) · [快速安装](#-快速安装) · [功能一览](#-功能一览) · [界面预览](#-界面预览) · [AI 运维 (MCP)](#-ai-运维-mcp) · [文档目录](#-文档目录) · [下载发布](https://github.com/kukumi1/pulse-observatory/releases)
-
 </div>
 
-![心率跳动 · 3D 地球大屏与实时节点总览](docs/public/screenshots/home-overview.webp)
+![监控首页](.github/assets/monitor.webp)
 
-## 🚀 快速安装
+Hop 基于 [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observatory)（心率跳动，Apache-2.0）修改，功能跟随原项目 v1.3.3。改动集中在界面和使用方式，监控、测速、转发这些核心功能和原项目一致。
 
-默认开箱即为**探针 + 转发与节点全功能合一版**，支持 Linux（`x86_64` / `arm64`）宿主机一键脚本或单容器 Docker 部署。
+## 和原项目的区别
 
-### 方式一：Linux 单行脚本部署
+- **新的名字和图标。**
+- **前台和后台按同一套设计重做。** 浅灰底、白卡片；选中的东西是黑色（深色模式下是白色），绿色只表示在线，出问题才用橙色和红色。浅色、深色两种模式都有。
+- **监控页是首页。** 顶部四张卡片看总体情况，点「累计流量」「每月费用」能看到每台机器的明细。
+- **前台和后台用同一个地址。** 后台在 `/admin`，前台右上角的箭头就是入口；退出后台回到前台。
+- **国际延迟可以按机器单独开关。**
+- **「转发与节点」几页换成了同样的样子。** 这几页来自原作者的另一个程序 [FluxLite](https://github.com/kukumi1/fluxlite)，打包时一起装进容器，功能没有改。
 
-```bash
-# 1. 仅监听本机 127.0.0.1:18080（适合已有 Nginx / 1Panel / 宝塔 / Cloudflare Tunnel 反代）
-curl -fsSL https://raw.githubusercontent.com/kukumi1/pulse-observatory/main/install.sh | sudo sh
+## 界面预览
 
-# 2. 单域名自动 HTTPS（自动配置 Caddy，公开首页 / ，管理后台 /admin）
-curl -fsSL https://raw.githubusercontent.com/kukumi1/pulse-observatory/main/install.sh | sudo sh -s -- \
-  --domain pulse.example.com
+截图里是本地演示数据。
 
-# 3. 生产推荐：公开前台与管理后台双域名隔离（公开站访问后台路径直接返回 404）
-curl -fsSL https://raw.githubusercontent.com/kukumi1/pulse-observatory/main/install.sh | sudo sh -s -- \
-  --domain pulse.example.com \
-  --admin-domain pulse-admin.example.com
-```
+| 探针：机器分布和在线状态 | 单台机器：延迟、测速、路由等 |
+| :---: | :---: |
+| ![探针](.github/assets/probe.webp) | ![单台机器详情](.github/assets/node.webp) |
+| **机器对比（深色模式）** | **管理后台（深色模式）** |
+| ![机器对比](.github/assets/compare.webp) | ![管理后台](.github/assets/admin.webp) |
 
-安装完成后终端会输出初始账号 `admin` 与 **16 位随机密码**，进入后台即可接入机器，详细步骤见[部署与运维手册](https://kukumi1.github.io/pulse-observatory/OPERATIONS)。重跑同一条命令即可自动在线备份数据库并无损升级；若仅需纯探针功能，附加 `--without-forwarder` 即可。
+## 安装
 
-### 方式二：Docker / Docker Compose 部署
+Hop 目前没有发布现成的镜像，需要在服务器上从源码构建。原项目的一键安装脚本和公开镜像装的是原项目，不是 Hop。
 
-官方镜像 `ghcr.io/kukumi1/pulse-observatory:latest` 单容器已内置全部组件，无需特权模式：
-
-```bash
-docker run -d --name pulse-observatory --restart unless-stopped \
-  -p 127.0.0.1:18080:8080 \
-  -e PULSE_PUBLIC_URL=https://pulse.example.com \
-  -v "$(pwd)/pulse-data:/data" \
-  ghcr.io/kukumi1/pulse-observatory:latest
-
-# 查看首次启动自动生成的管理员密码
-docker logs pulse-observatory | grep -A 6 '首次启动已自动生成管理员账号'
-```
-
-使用 [`docker-compose.yml`](docker-compose.yml) 启动与升级：
+需要 Linux（`x86_64` 或 `arm64`）和 Docker（带 Compose）。
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/kukumi1/pulse-observatory/main/docker-compose.yml
-PULSE_PUBLIC_URL=https://pulse.example.com docker compose up -d
-
-# 升级面板
-docker compose pull && docker compose up -d
+git clone https://github.com/moli721/hop.git
+cd hop
+PULSE_PUBLIC_URL=https://hop.example.com docker compose up -d --build
 ```
 
-> **主密钥备份**：首次启动会自动生成 `pulse-data/forwarder/master.key`（宿主机位于 `/etc/pulse-observatory/forwarder-master.key`）用于加密机器 SSH 凭据与节点密钥，请务必离线备份一份。
+`PULSE_PUBLIC_URL` 换成你自己的网址，没有域名时可以先不填，默认是 `http://127.0.0.1:18080`。面板只监听本机的 18080 端口，对外访问要再配一个反向代理（Caddy、Nginx、1Panel、宝塔都可以），把网址转到 `127.0.0.1:18080`。
+
+第一次启动会自动生成管理员账号 `admin` 和一个随机密码，用这条命令查看：
+
+```bash
+docker logs pulse-observatory 2>&1 | grep -A 6 '首次启动已自动生成管理员账号'
+```
+
+然后打开 `https://你的网址/admin` 登录，在后台添加机器。
+
+**升级**：
+
+```bash
+cd hop
+git pull
+docker compose up -d --build
+```
+
+数据都在 `pulse-data` 文件夹里，升级不会丢。
+
+> **务必备份主密钥**：`pulse-data/forwarder/master.key` 用来加密机器的 SSH 登录信息和节点密钥。丢了它，这些信息就再也解不开，请另外存一份。
 
 <details>
-<summary>环境变量、反向代理、密码重置与源码运行</summary>
+<summary>环境变量、反向代理、重置密码、从源码运行</summary>
 
 <br>
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `PULSE_PUBLIC_URL` | `http://127.0.0.1:18080` | 公开前台外部 HTTPS 地址（用于生成探针接入命令） |
-| `PULSE_ADMIN_URL` | 空（同域 `/admin`） | 独立管理后台 HTTPS 域名（配置后启用双域名物理隔离） |
-| `PULSE_ENABLE_FORWARDER` | `true` | 是否开启内置转发与节点功能；设为 `false` 为纯探针模式 |
-| `PULSE_HOST_BIND` | `127.0.0.1:18080` | `docker-compose.yml` 映射到宿主机的监听地址与端口 |
-| `PULSE_DB` | `/data/pulse.sqlite3` | 探针主数据库路径（转发库默认位于 `/data/forwarder/fluxlite.db`） |
+| `PULSE_PUBLIC_URL` | `http://127.0.0.1:18080` | 对外的网址，生成机器接入命令时会用到 |
+| `PULSE_ADMIN_URL` | 空 | 留空时后台就在同一个网址的 `/admin`。填一个单独的后台网址后，前台不再显示后台入口，后台也只接受从这个网址来的操作；要让公开网址完全打不开后台，还需要在反向代理里拦掉 `/admin`、`/api/admin`、`/fl` |
+| `PULSE_ENABLE_FORWARDER` | `true` | 是否开启转发与节点功能；设为 `false` 只保留监控 |
+| `PULSE_HOST_BIND` | `127.0.0.1:18080` | 面板在服务器上监听的地址和端口 |
+| `PULSE_DB` | `/data/pulse.sqlite3` | 主数据库位置（转发模块的数据库在 `/data/forwarder/fluxlite.db`） |
 
-- **反向代理要点**：仅需反代 `127.0.0.1:18080` 一个端口，开启 WebSocket 头（`Upgrade` / `Connection`）并对 `/api/nodes/stream`、`/api/admin/stream`、`/fl/api/events` 设置 `proxy_buffering off;`。完整配置见[反向代理要点](https://kukumi1.github.io/pulse-observatory/OPERATIONS#反向代理要点)。
-- **重置管理员密码**：宿主机执行 `sudo sh install.sh --reset-password`；Docker 执行 `docker exec -it pulse-observatory reset-password`。
-- **源码运行与测试**（需 Python `3.11+` 标准库与 Node.js `22+`）：
+- **反向代理**：只需要转发 `127.0.0.1:18080` 这一个端口。要打开 WebSocket（`Upgrade` / `Connection` 请求头），并对 `/api/nodes/stream`、`/api/admin/stream`、`/fl/api/events` 关闭缓冲，否则实时数据不会刷新。完整示例见 [deploy/Caddyfile](deploy/Caddyfile) 和[部署与运维手册](docs/OPERATIONS.md)。
+- **忘了管理员密码**：
+
+  ```bash
+  docker exec -it pulse-observatory docker-entrypoint.sh reset-password
+  ```
+
+- **从源码运行和测试**（需要 Python 3.11 以上和 Node.js 22 以上）：
+
   ```bash
   node pulse-server/frontend-live/build-release.cjs
   PULSE_SERVE_PUBLIC_DIR=pulse-server/frontend-live/public python3 pulse-server/server.py
@@ -93,59 +99,50 @@ docker compose pull && docker compose up -d
 
 </details>
 
-## ✨ 功能一览
+## 功能
 
 | 功能 | 说明 |
 | --- | --- |
-| **实时监控与大屏** | 1 秒级 SSE 刷新 CPU、内存、磁盘与实时带宽；提供 3D 地球卡片、Komari 四档矩阵、多机对比与组网计算器 |
-| **单机 9 维详情** | 涵盖概览、硬件规格、延迟走势、三网测速、国际延迟、去回程路由、BGP / RPKI、IP 质量解锁与性能跑分 |
-| **三网与自定义延迟** | 默认零检测；支持最快 5 秒自定义探测，以及全国三网重点省 5 秒高频监测 + 其余省份 60 秒静默兜底 |
-| **国际延迟与测速** | 内置全球 61 个 AWS / CDN / Telegram 锚点一键总开关；按需勾选省份定时或预约运行单线程三网测速 |
-| **去回程路由追踪** | 全国 31 省三网双栈去回程逐跳检测，自动识别 `CN2 GIA`、`9929`、`CMIN2` 等线路等级并在劣化跳变时告警 |
-| **流量账本与熔断** | 永久记录每日上下行流量，支持三种计费口径与本周期已用流量手动校准，达到限额自动熔断高耗流测速 |
-| **单一机器底座** | 机器添加一次即可打通探针、转发与终端；已装探针的在线机器点击「开启转发」即可后台全自动激活 |
-| **Realm 多跳转发** | 支持 TCP / UDP 任意跳数串联、NAT 三源端口池避让、IPv6 单栈/映射入口、末跳抓包验证与 5 分钟漂移自愈 |
-| **sing-box 代理节点** | 8 种主流协议每节点独立系统用户隔离，原生支持 IPv4 / IPv6 / 双栈与 NAT 映射，支持批量续期、调额与删除 |
-| **订阅与流量审计** | 一键生成 Clash / Mihomo、v2rayN、Shadowrocket、Loon、QX 订阅；3 秒内存审计连接日志与离线 IP 归属地 |
-| **Web SSH 与 TG 管理** | 浏览器终端支持二次密码/TOTP 解锁、ProxyJump 跳板与快捷命令；支持 Telegram 告警、中文交互 Bot 与 Mini App |
-| **AI 运维 (MCP)** | 原生内置远程 HTTP 与本地 `stdio` MCP Server，直连 Claude、Codex、Cursor、Antigravity 智能选机、编排转发与受控 SSH 排障 |
+| **实时监控** | 每秒刷新 CPU、内存、硬盘和上下行带宽；监控页有详细、标准、迷你、列表四种排列 |
+| **单台机器详情** | 概览、规格、延迟、测速、去回程路由、BGP、IP 质量、性能跑分 |
+| **延迟检测** | 全国三网分省延迟、国际延迟（可按机器开关），也能加自己的检测目标 |
+| **测速与路由** | 按需选省份做三网测速；去回程逐跳追踪，识别 CN2 GIA、9929、CMIN2 等线路 |
+| **流量与费用** | 每天的上下行流量都记账，可设每月额度；汇总每台机器的月费，外币按汇率折成人民币 |
+| **机器对比与组网** | 最多 5 台机器并排比较配置、负载和延迟；组网页把几台机器串起来，算出整条线路的延迟 |
+| **端口转发** | 多跳 TCP / UDP 转发（基于 Realm），支持 NAT 机器和 IPv6 |
+| **代理节点与订阅** | 8 种协议的 sing-box 节点，一键生成常见客户端的订阅链接，带流量审计 |
+| **网页 SSH** | 在浏览器里登录机器终端，可以设二次密码 |
+| **告警** | 机器离线、快到期、IP 被封、线路变化、流量超额时，发到 Telegram 或 Webhook |
+| **AI 运维（MCP）** | 让 Claude Code、Codex、Cursor 等工具查询线路、编排转发，或在你允许时登录机器排查问题 |
 
-探针主核与被控 Agent 基于 Python 3.11+ 标准库构建（零第三方 `pip` 依赖），内置转发引擎采用 Go 静态二进制与静态 `musl` 版 Realm。受控机器上的转发与代理服务均作为系统原生守护进程独立运行，面板重启或升级不会中断已有连接；公开前台接口零真实 IP、零到期时间暴露。
+机器添加一次，监控、转发和终端都能用。机器上的转发和代理服务独立运行，面板重启或升级不会打断已有连接。公开页面不会暴露机器的真实 IP 和到期时间。
 
-## 🖼️ 界面预览
+## AI 运维（MCP）
 
-| Komari 监控矩阵（深色主题 · 实时三网脉冲） | 单机 9 维详情（全国分省延迟热力图与 24h 曲线） |
-| :---: | :---: |
-| ![Komari 监控矩阵](docs/public/screenshots/komari-matrix.webp) | ![分省延迟热力图与走势](docs/public/screenshots/node-latency-map.webp) |
-| **三网去回程路由追踪（CN2 GIA / 9929 / CMIN2）** | **一体化管理控制台（探针 + 转发 + 节点 + 终端）** |
-| ![三网去回程路由追踪](docs/public/screenshots/node-route-trace.webp) | ![一体化管理控制台](docs/public/screenshots/admin-console.webp) |
-
-## 🤖 AI 运维 (MCP)
-
-在管理后台 **「个人中心 → MCP 智能接入」** 签发 `pmcp_` 密钥，即可让 **Antigravity、Claude Code、Codex、Cursor** 直接查询面板线路质量、编排转发链路或登录节点排障：
+在后台「个人中心 → MCP 智能接入」生成一把 `pmcp_` 开头的密钥，再把面板加到你的 AI 工具里，例如 Claude Code：
 
 ```bash
-claude mcp add --transport http pulse-observatory "https://admin.example.com/api/admin/mcp" \
-  --header "Authorization: Bearer pmcp_your_secret_token_here"
+claude mcp add --transport http hop "https://hop.example.com/api/admin/mcp" \
+  --header "Authorization: Bearer pmcp_你的密钥"
 ```
 
-面板内同时提供四大客户端的一键复制配置与零依赖 `pulse_mcp_stdio.py` 本地桥接脚本。每把密钥可独立切换 **`只读监控` / `读写编排`** 权限与独立的 **`允许节点 SSH`** 开关，节点命令执行内置高危拦截护栏与全程审计日志。
+每把密钥可以单独设成「只读」或「可以修改」，也可以单独决定能不能登录机器。危险命令会被拦下，所有操作都记在操作日志里。
 
-## 📚 文档目录
+## 文档
 
-完整安装配置、功能说明与故障排查请查阅 **[心率跳动使用文档](https://kukumi1.github.io/pulse-observatory/)**：
+下面这些文档沿用原项目，功能说明适用于 Hop；里面的安装命令和截图是原项目的。
 
-| 文档 | 内容说明 |
+| 文档 | 内容 |
 | --- | --- |
-| **[部署与运维手册](https://kukumi1.github.io/pulse-observatory/OPERATIONS)** | 宿主机与 Docker 安装、Nginx / 1Panel / 宝塔反代、接入机器、端口池、MCP 配置、双库热备与平滑升级 |
-| **[探针视图与网络观测](https://kukumi1.github.io/pulse-observatory/OBSERVATIONS)** | 四大公开视图、单机 9 维详情、延迟任务管控、路由追踪与质量检测、永久流量账本校准与超额熔断 |
-| **[Realm 多跳转发与 Web 终端](https://kukumi1.github.io/pulse-observatory/FORWARDER)** | 多跳链路编排、NAT 三源端口自动分配、末跳抓包验证、实时内存流量审计与 Web SSH 终端 |
-| **[sing-box 节点与客户端订阅](https://kukumi1.github.io/pulse-observatory/SINGBOX)** | 8 协议独立隔离节点、IPv6 / 双栈与 NAT 入口、批量选择运维、外部节点无损接管与 5 格式订阅 |
-| **[告警中心与 Telegram 管理](https://kukumi1.github.io/pulse-observatory/ALERTS)** | 6 类探针被动告警、HMAC Webhook、转发通知一键同步、Telegram 中文 Bot 与 Mini App 面板 |
-| **[架构说明](https://kukumi1.github.io/pulse-observatory/ARCHITECTURE)** | 双核协同架构、单端口透明代理、前后台双域隔离、核心工程设计决策与 SQLite 双库模型 |
-| **[路线图与限制](https://kukumi1.github.io/pulse-observatory/ROADMAP)** | 设计取舍、已知运行边界与后续版本规划 |
+| [部署与运维手册](docs/OPERATIONS.md) | 反向代理、接入机器、端口池、MCP 配置、备份与升级 |
+| [探针与网络观测](docs/OBSERVATIONS.md) | 各个页面、单机详情、延迟任务、路由追踪、流量账本 |
+| [端口转发与网页终端](docs/FORWARDER.md) | 多跳转发、NAT 端口分配、流量审计、网页 SSH |
+| [代理节点与订阅](docs/SINGBOX.md) | 8 种协议、IPv6 与 NAT 入口、批量操作、订阅格式 |
+| [告警与 Telegram](docs/ALERTS.md) | 告警类型、Webhook、Telegram 机器人 |
+| [架构说明](docs/ARCHITECTURE.md) | 程序结构和主要设计取舍 |
 
-## 📄 许可与说明
+## 许可与致谢
 
-- 内置转发引擎源自同作者开源项目 [FluxLite](https://github.com/kukumi1/fluxlite)（Apache-2.0）；地图与旗帜素材源自 [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、[DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) 与 [Flagcdn](https://flagcdn.com/)；部分大屏布局灵感参考 [PickMyVPS](https://www.pickmyvps.com/) 与 [Komari](https://github.com/komari-monitor/komari)（未引入其代码）。
-- 本项目基于 [Apache-2.0](LICENSE) 协议开源，仅供个人学习、服务器性能观测与合法网络运维研究使用，使用者应自行遵守所在地法律法规并承担使用风险。
+- Hop 基于 [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observatory) 修改，按 [Apache-2.0](LICENSE) 协议开源。改了哪些地方见上面的「和原项目的区别」和提交记录。
+- 转发引擎来自同一作者的 [FluxLite](https://github.com/kukumi1/fluxlite)（Apache-2.0）。地图和旗帜素材来自 [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、[DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) 和 [Flagcdn](https://flagcdn.com/)。部分布局参考了 [Komari](https://github.com/komari-monitor/komari) 和 [PickMyVPS](https://www.pickmyvps.com/)，没有使用它们的代码。
+- 仅供个人学习、服务器观测和合法的网络运维使用，请遵守当地法律法规。

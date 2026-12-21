@@ -1,6 +1,6 @@
 services:
   pulse:
-    image: ghcr.io/kukumi1/pulse-observatory:latest
+    image: hop:latest
     build:
       context: .
       target: app
