@@ -62,10 +62,10 @@
 #live-app .lu-directory.card,#live-app .km-top-card,#live-app .km-card{--ds-ctl:var(--ds-fill);background:var(--ds-card);border:0;border-radius:var(--ds-r-card);box-shadow:none;color:var(--ds-ink)}
 
 /* Segmented control: a pill track one step off its container, the choice in black */
-#live-app .seg,#live-app .km-fam-seg,#live-app .km-layout-seg{display:inline-flex;align-items:center;gap:2px;height:var(--ds-h);padding:4px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-ctl);box-shadow:none}
-#live-app .seg button,#live-app .home-prov-more,#live-app .km-fam-seg button,#live-app .km-lay-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--ds-h-sm);min-width:0;padding:0 14px;border:0;border-radius:var(--ds-r-pill);background:none;box-shadow:none;color:var(--ds-ink-2);font-size:13.5px;font-weight:500;cursor:pointer}
-#live-app .seg button:hover:not(.on),#live-app .home-prov-more:hover:not(.on),#live-app .km-fam-seg button:hover:not(.on),#live-app .km-lay-btn:hover:not(.on){background:none;color:var(--ds-ink)}
-#live-app .seg button.on,#live-app .home-prov-more.on,#live-app .km-fam-seg button.on,#live-app .km-lay-btn.on{background:var(--ds-on);color:var(--ds-on-ink);font-weight:600;box-shadow:none}
+#live-app .seg,#live-app .km-fam-seg{display:inline-flex;align-items:center;gap:2px;height:var(--ds-h);padding:4px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-ctl);box-shadow:none}
+#live-app .seg button,#live-app .home-prov-more,#live-app .km-fam-seg button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--ds-h-sm);min-width:0;padding:0 14px;border:0;border-radius:var(--ds-r-pill);background:none;box-shadow:none;color:var(--ds-ink-2);font-size:13.5px;font-weight:500;cursor:pointer}
+#live-app .seg button:hover:not(.on),#live-app .home-prov-more:hover:not(.on),#live-app .km-fam-seg button:hover:not(.on){background:none;color:var(--ds-ink)}
+#live-app .seg button.on,#live-app .home-prov-more.on,#live-app .km-fam-seg button.on{background:var(--ds-on);color:var(--ds-on-ink);font-weight:600;box-shadow:none}
 #live-app .seg .home-dd-wrap{display:inline-flex}
 
 /* Buttons */
@@ -154,7 +154,7 @@
 #live-app .mon-slider-sel{border-color:var(--ds-ink-3)}
 #live-app .obs-rank-row.is-sel td{background:var(--ds-fill)}
 #live-app :is(.mon-chart-tip,.obs-cnmap-tip,.net-map-tip){border:0;border-radius:12px;background:var(--ds-card);box-shadow:var(--ds-pop);color:var(--ds-ink)}
-#live-app :is(.cmp-count-badge,.cmp-status.is-online){background:var(--ds-fill);color:var(--ds-ink)}
+#live-app .cmp-status.is-online{background:var(--ds-fill);color:var(--ds-ink)}
 #live-app .cmp-verdict{background:var(--ds-fill);color:var(--ds-ink)}
 #live-app :is(.cmp-chip-add,.chain-compare-add){border:1px dashed var(--ds-ink-3);background:none;color:var(--ds-ink-2)}
 #live-app :is(.cmp-chip-add,.chain-compare-add):hover{border-color:var(--ds-ink);color:var(--ds-ink)}
@@ -168,3 +168,23 @@
 }
 /* With 管理 shown, five links share one row on the narrowest phones: drop the icons there. */
 @media (max-width:380px){:root[data-theme] .live-nav:has(a[data-live-admin]:not([hidden])) a svg{display:none}}
+/* Detail pages: one popover look for the route protocol list and the chart options, empty and failed
+   panels say what happened in one line and offer the one thing to do */
+#live-app .rt-proto-pop{padding:6px;border:0;border-radius:var(--ds-r-inner);background:var(--ds-card);box-shadow:var(--ds-pop);color:var(--ds-ink)}
+#live-app .rt-proto-opt{border-radius:10px;color:var(--ds-ink-2)}
+#live-app .rt-proto-opt:hover:not(:disabled){background:var(--ds-fill);color:var(--ds-ink)}
+#live-app .rt-proto-opt.on{background:var(--ds-fill);color:var(--ds-ink);font-weight:600}
+#live-app .rt-proto-opt.is-dim{color:var(--ds-ink-3)}
+#live-app .mon-opts-pop{min-width:260px}
+#live-app .mon-opt-row{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:8px 10px}
+#live-app .mon-opt-row b{min-width:1em;text-align:right}
+#live-app .mon-opt-y{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:4px;padding:8px 4px 2px 10px;border-top:1px solid var(--ds-line);font-size:12.5px;color:var(--ds-ink-2)}
+#live-app .mon-opt-y>span,#live-app .mon-opt-y .seg button{flex:none;white-space:nowrap}
+#live-app .mon-tool-btn.is-open{background:var(--ds-fill-2)}
+#live-app .live-unavailable{padding:36px 16px}
+#live-app .live-unavailable h3{margin:0;font-size:14.5px;font-weight:600;color:var(--ds-ink)}
+#live-app .live-unavailable .btn{margin-top:14px}
+#live-app .chain-head strong.muted-ms.is-hint{font-size:14px;font-weight:500;color:var(--ds-ink-2)}
+#live-app .live-unavailable>span{color:var(--ds-ink-3)}
+#live-app .obs-cnmap-card .card-h,#live-app .obs-cnmap-card .card-h .right{flex-wrap:wrap}
+#live-app .obs-cnmap-card .card-h .seg button{white-space:nowrap}
