@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
   - name: 🔒 私密报告安全漏洞 (Security Advisory)
-    url: https://github.com/kukumi1/pulse-observatory/security/advisories/new
+    url: https://github.com/moli721/hop/security/advisories/new
     about: 请通过私密通道提交安全隐患，切勿公开创建 Issue

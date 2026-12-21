@@ -26,6 +26,7 @@ Hop is a modified version of [kukumi1/pulse-observatory](https://github.com/kuku
 - **International latency can be switched on per machine.**
 - **Lighter default schedule.** Machines report every 3 seconds by default (like Komari, adjustable in the admin); automatic speed tests and IP quality checks run weekly, BGP daily, and the benchmark runs once when a machine joins and afterwards only on request.
 - **The forwarding and node pages share the same look.** They come from [FluxLite](https://github.com/kukumi1/fluxlite), another program by the original author, which is packed into the same container. Their features are unchanged.
+- **Its own image, built without the original author's releases.** The image is built by this repository; FluxLite is also built from the source in `fluxlite/` (v0.32.1) instead of the original author's image.
 
 ## Screenshots
 
@@ -39,17 +40,17 @@ The screenshots use local demo data.
 
 ## Install
 
-Hop has no published image yet, so it is built from source on your server. The original project's one-line install script and public image install the original project, not Hop.
-
-You need Linux (`x86_64` or `arm64`) and Docker with Compose.
+Hop has its own Docker image, `ghcr.io/moli721/hop`. You need Linux (`x86_64` or `arm64`) and Docker with Compose.
 
 ```bash
-git clone https://github.com/moli721/hop.git
-cd hop
-PULSE_PUBLIC_URL=https://hop.example.com docker compose up -d --build
+mkdir hop && cd hop
+curl -fsSLO https://raw.githubusercontent.com/moli721/hop/main/docker-compose.yml
+echo "PULSE_PUBLIC_URL=https://hop.example.com" > .env
+docker compose pull
+docker compose up -d
 ```
 
-Replace `PULSE_PUBLIC_URL` with your own address; without a domain you can leave it out, and it defaults to `http://127.0.0.1:18080`. The panel listens only on port 18080 of the server itself, so put a reverse proxy (Caddy, Nginx, 1Panel, BT Panel) in front of it that sends your address to `127.0.0.1:18080`.
+Replace `https://hop.example.com` with your own address; without a domain you can skip `.env`, and it defaults to `http://127.0.0.1:18080`. The panel listens only on port 18080 of the server itself, so put a reverse proxy (Caddy, Nginx, 1Panel, BT Panel) in front of it that sends your address to `127.0.0.1:18080`.
 
 The first start creates the admin account `admin` with a random password. To see it:
 
@@ -63,8 +64,8 @@ Then open `https://your-address/admin`, sign in and add your machines.
 
 ```bash
 cd hop
-git pull
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
 
 All data is in the `pulse-data` folder and survives upgrades.
@@ -72,9 +73,11 @@ All data is in the `pulse-data` folder and survives upgrades.
 > **Back up the master key**: `pulse-data/forwarder/master.key` encrypts the machines' SSH login details and node keys. Without it they cannot be decrypted again, so keep a copy somewhere else.
 
 <details>
-<summary>Environment variables, reverse proxy, password reset, running from source</summary>
+<summary>Environment variables, reverse proxy, password reset, building from source</summary>
 
 <br>
+
+Put environment variables in the `.env` file next to `docker-compose.yml`, one per line, then run `docker compose up -d`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -91,7 +94,15 @@ All data is in the `pulse-data` folder and survives upgrades.
   docker exec -it pulse-observatory docker-entrypoint.sh reset-password
   ```
 
-- **Run and test from source** (Python 3.11+ and Node.js 22+):
+- **Build the image from source**:
+
+  ```bash
+  git clone https://github.com/moli721/hop.git
+  cd hop
+  docker compose up -d --build
+  ```
+
+- **Run and test without Docker** (Python 3.11+ and Node.js 22+):
 
   ```bash
   node pulse-server/frontend-live/build-release.cjs
@@ -145,5 +156,5 @@ These documents come from the original project and are in Chinese. The features 
 ## License and credits
 
 - Hop is a modified version of [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observatory), released under [Apache-2.0](LICENSE). What changed is listed above and in the commit history.
-- The forwarding engine is [FluxLite](https://github.com/kukumi1/fluxlite) by the same author (Apache-2.0). Map and flag data come from [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/), [DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) and [Flagcdn](https://flagcdn.com/). Some layouts were inspired by [Komari](https://github.com/komari-monitor/komari) and [PickMyVPS](https://www.pickmyvps.com/); none of their code is used.
+- The forwarding engine is [FluxLite](https://github.com/kukumi1/fluxlite) by the same author (Apache-2.0); its v0.32.1 source is included unchanged in [fluxlite/](fluxlite). Map and flag data come from [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/), [DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) and [Flagcdn](https://flagcdn.com/). Some layouts were inspired by [Komari](https://github.com/komari-monitor/komari) and [PickMyVPS](https://www.pickmyvps.com/); none of their code is used.
 - For personal learning, server observation and lawful network operations only. Follow the laws where you live.

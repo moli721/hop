@@ -1,6 +1,15 @@
 # Changelog
 
-All notable changes to **Pulse Observatory (心率跳动)** are documented in this file.
+All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
+
+## [1.4.0] - 2026-12-22
+
+First release of Hop, based on Pulse Observatory 1.3.3.
+
+### Changed
+- New name and icon, and one redesigned look for the public pages and the admin. The monitor page is the home page, and the admin is at `/admin` on the same address.
+- Machines report every 3 seconds by default; System settings can set 1 to 60 seconds. Automatic speed tests and IP quality checks run weekly, BGP daily, and the benchmark once after a machine joins.
+- Hop has its own Docker image, `ghcr.io/moli721/hop`, for x86_64 and arm64. The forwarding engine FluxLite 0.32.1 is built from its source in `fluxlite/` instead of the original author's image.
 
 ## [1.3.3] - 2026-12-21
 

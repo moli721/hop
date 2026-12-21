@@ -1,6 +1,6 @@
 services:
   pulse:
-    image: hop:latest
+    image: ghcr.io/moli721/hop:latest
     build:
       context: .
       target: app

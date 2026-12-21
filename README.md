@@ -26,6 +26,7 @@ Hop 基于 [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observat
 - **国际延迟可以按机器单独开关。**
 - **默认检测频率更低，省流量。** 机器默认每 3 秒上报一次（和 Komari 一样，后台可调）；自动测速和 IP 质量每周一次，BGP 每天一次，性能跑分只在机器接入时跑一次，之后手动触发。
 - **「转发与节点」几页换成了同样的样子。** 这几页来自原作者的另一个程序 [FluxLite](https://github.com/kukumi1/fluxlite)，打包时一起装进容器，功能没有改。
+- **有自己的镜像，构建不依赖原作者。** 镜像由本仓库自动构建；FluxLite 也从仓库里的源码（`fluxlite/` 目录，v0.32.1）构建，不再下载原作者发布的镜像。
 
 ## 界面预览
 
@@ -39,17 +40,17 @@ Hop 基于 [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observat
 
 ## 安装
 
-Hop 目前没有发布现成的镜像，需要在服务器上从源码构建。原项目的一键安装脚本和公开镜像装的是原项目，不是 Hop。
-
-需要 Linux（`x86_64` 或 `arm64`）和 Docker（带 Compose）。
+Hop 有自己的 Docker 镜像 `ghcr.io/moli721/hop`。需要 Linux（`x86_64` 或 `arm64`）和 Docker（带 Compose）。
 
 ```bash
-git clone https://github.com/moli721/hop.git
-cd hop
-PULSE_PUBLIC_URL=https://hop.example.com docker compose up -d --build
+mkdir hop && cd hop
+curl -fsSLO https://raw.githubusercontent.com/moli721/hop/main/docker-compose.yml
+echo "PULSE_PUBLIC_URL=https://hop.example.com" > .env
+docker compose pull
+docker compose up -d
 ```
 
-`PULSE_PUBLIC_URL` 换成你自己的网址，没有域名时可以先不填，默认是 `http://127.0.0.1:18080`。面板只监听本机的 18080 端口，对外访问要再配一个反向代理（Caddy、Nginx、1Panel、宝塔都可以），把网址转到 `127.0.0.1:18080`。
+`https://hop.example.com` 换成你自己的网址；没有域名时可以不写 `.env`，默认是 `http://127.0.0.1:18080`。面板只监听本机的 18080 端口，对外访问要再配一个反向代理（Caddy、Nginx、1Panel、宝塔都可以），把网址转到 `127.0.0.1:18080`。
 
 第一次启动会自动生成管理员账号 `admin` 和一个随机密码，用这条命令查看：
 
@@ -63,8 +64,8 @@ docker logs pulse-observatory 2>&1 | grep -A 6 '首次启动已自动生成管�
 
 ```bash
 cd hop
-git pull
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
 
 数据都在 `pulse-data` 文件夹里，升级不会丢。
@@ -72,9 +73,11 @@ docker compose up -d --build
 > **务必备份主密钥**：`pulse-data/forwarder/master.key` 用来加密机器的 SSH 登录信息和节点密钥。丢了它，这些信息就再也解不开，请另外存一份。
 
 <details>
-<summary>环境变量、反向代理、重置密码、从源码运行</summary>
+<summary>环境变量、反向代理、重置密码、从源码构建</summary>
 
 <br>
+
+环境变量写在 `docker-compose.yml` 旁边的 `.env` 文件里，一行一个，改完执行 `docker compose up -d` 生效。
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -91,7 +94,15 @@ docker compose up -d --build
   docker exec -it pulse-observatory docker-entrypoint.sh reset-password
   ```
 
-- **从源码运行和测试**（需要 Python 3.11 以上和 Node.js 22 以上）：
+- **从源码构建镜像**：
+
+  ```bash
+  git clone https://github.com/moli721/hop.git
+  cd hop
+  docker compose up -d --build
+  ```
+
+- **不用 Docker 直接运行和测试**（需要 Python 3.11 以上和 Node.js 22 以上）：
 
   ```bash
   node pulse-server/frontend-live/build-release.cjs
@@ -145,5 +156,5 @@ claude mcp add --transport http hop "https://hop.example.com/api/admin/mcp" \
 ## 许可与致谢
 
 - Hop 基于 [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observatory) 修改，按 [Apache-2.0](LICENSE) 协议开源。改了哪些地方见上面的「和原项目的区别」和提交记录。
-- 转发引擎来自同一作者的 [FluxLite](https://github.com/kukumi1/fluxlite)（Apache-2.0）。地图和旗帜素材来自 [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、[DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) 和 [Flagcdn](https://flagcdn.com/)。部分布局参考了 [Komari](https://github.com/komari-monitor/komari) 和 [PickMyVPS](https://www.pickmyvps.com/)，没有使用它们的代码。
+- 转发引擎来自同一作者的 [FluxLite](https://github.com/kukumi1/fluxlite)（Apache-2.0），v0.32.1 的源码原样放在 [fluxlite/](fluxlite) 目录，没有修改。地图和旗帜素材来自 [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、[DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) 和 [Flagcdn](https://flagcdn.com/)。部分布局参考了 [Komari](https://github.com/komari-monitor/komari) 和 [PickMyVPS](https://www.pickmyvps.com/)，没有使用它们的代码。
 - 仅供个人学习、服务器观测和合法的网络运维使用，请遵守当地法律法规。

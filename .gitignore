@@ -18,3 +18,7 @@ pulse-server/frontend-live/public/
 node_modules/
 docs/.vitepress/dist/
 docs/.vitepress/cache/
+
+# Built while building the image from fluxlite/
+fluxlite/web/dist/
+fluxlite/internal/agentbin/dist/fluxlite-agent-*

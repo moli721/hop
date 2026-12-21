@@ -77,30 +77,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-
-      - name: Build pre-compiled Linux release archive
-        run: |
-          node pulse-server/frontend-live/build-release.cjs
-          mkdir -p dist-pkg/app dist-pkg/public
-          cp pulse-server/*.py pulse-server/*.html pulse-server/*.js pulse-server/*.css \
-             pulse-server/favicon.svg pulse-server/favicon.ico pulse-server/pulse-agent.service \
-             pulse-server/install-agent.sh pulse-server/uninstall-agent.sh pulse-server/update-agent.sh dist-pkg/app/
-          rm -f dist-pkg/app/test_*.py dist-pkg/app/test_*.cjs
-          cp -a pulse-server/frontend-live/public/. dist-pkg/public/
-          tar -C dist-pkg -czf pulse-observatory-linux.tar.gz app public
-          sha256sum pulse-observatory-linux.tar.gz install.sh > checksums.txt
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            pulse-observatory-linux.tar.gz
-            install.sh
-            checksums.txt
-
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
@@ -122,12 +98,19 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/pulse-observatory:latest
-            ghcr.io/${{ github.repository_owner }}/pulse-observatory:${{ github.ref_name }}
+            ghcr.io/${{ github.repository_owner }}/hop:latest
+            ghcr.io/${{ github.repository_owner }}/hop:${{ github.ref_name }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ github.ref_name }}
             org.opencontainers.image.licenses=Apache-2.0
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          body: |
+            Docker 镜像：`ghcr.io/${{ github.repository_owner }}/hop:${{ github.ref_name }}`（`latest` 同步更新），支持 x86_64 和 arm64。
+            安装和升级方法见 [README](https://github.com/${{ github.repository }}#安装)。
 
       - name: Keep only the latest GitHub Release
         env:

@@ -16,3 +16,5 @@ pulse-server/frontend-live/public
 pulse-server/test_*.py
 pulse-server/test_*.cjs
 docs
+fluxlite/web/node_modules
+fluxlite/web/dist
