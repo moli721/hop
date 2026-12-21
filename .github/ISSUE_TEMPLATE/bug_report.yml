@@ -11,7 +11,6 @@ body:
     attributes:
       label: 部署方式
       options:
-        - 宿主机一键脚本 (install.sh)
         - Docker / Docker Compose
         - 源码手动运行
     validations:

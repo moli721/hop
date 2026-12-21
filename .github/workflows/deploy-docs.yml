@@ -1,12 +1,7 @@
 name: Deploy Docs
 
+# GitHub Pages is not enabled for this repository, so the docs site is deployed by hand only.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "docs/**"
-      - ".github/workflows/deploy-docs.yml"
   workflow_dispatch:
 
 permissions:

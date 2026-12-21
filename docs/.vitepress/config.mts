@@ -15,7 +15,7 @@ export default defineConfig({
       { text: "转发与节点", link: "/FORWARDER" },
       { text: "告警与 AI", link: "/ALERTS" },
       { text: "架构", link: "/ARCHITECTURE" },
-      { text: "Releases", link: "https://github.com/kukumi1/pulse-observatory/releases" },
+      { text: "Releases", link: "https://github.com/moli721/hop/releases" },
     ],
     sidebar: [
       {

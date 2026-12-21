@@ -1,61 +1,28 @@
 # 部署与运维手册
 
-在 Linux 服务器（`x86_64` 或 `arm64`）上部署心率跳动面板，完成首次登录后即可接入受控节点。默认开箱同时启用**实时探针**与**内置转发 / 节点引擎**。
+在 Linux 服务器（`x86_64` 或 `arm64`）上部署 Hop 面板，完成首次登录后即可接入受控节点。默认开箱同时启用**实时探针**与**内置转发 / 节点引擎**。
 
-## 宿主机一键部署
+## 部署
 
-支持 Debian、Ubuntu、Rocky、AlmaLinux。以 `root` 或 `sudo` 运行以下命令，脚本会自动校验安装包 `SHA-256`、创建低权限用户 `pulse` 并配置 `systemd` 开机自启：
+Hop 只提供 Docker 镜像 `ghcr.io/moli721/hop`（`x86_64` / `arm64`）。一个容器里包含面板、前台和转发引擎，以普通用户 `UID 10001` 运行，不需要 `--privileged` 或 `NET_ADMIN`。
 
 ```bash
-# 1. 仅监听本机 127.0.0.1:18080（适合已有 Nginx / 1Panel / 宝塔 / Cloudflare Tunnel 反代）
-curl -fsSL https://raw.githubusercontent.com/kukumi1/pulse-observatory/main/install.sh | sudo sh
+mkdir hop && cd hop
+curl -fsSLO https://raw.githubusercontent.com/moli721/hop/main/docker-compose.yml
+echo "PULSE_PUBLIC_URL=https://hop.example.com" > .env
+docker compose pull
+docker compose up -d
 
-# 2. 单域名自动 HTTPS（自动配置 Caddy，公开首页 https://域名/ ，管理后台 https://域名/admin）
-curl -fsSL https://raw.githubusercontent.com/kukumi1/pulse-observatory/main/install.sh | sudo sh -s -- \
-  --domain pulse.example.com
-
-# 3. 生产推荐：公开前台与管理后台双域名隔离（公开域名访问 /admin 与 /fl/* 直接返回 404）
-curl -fsSL https://raw.githubusercontent.com/kukumi1/pulse-observatory/main/install.sh | sudo sh -s -- \
-  --domain pulse.example.com \
-  --admin-domain pulse-admin.example.com
-
-# 4. 可选：仅安装纯探针模式（隐藏转发与节点菜单）
-curl -fsSL https://raw.githubusercontent.com/kukumi1/pulse-observatory/main/install.sh | sudo sh -s -- \
-  --domain pulse.example.com \
-  --without-forwarder
+# 查看首次启动自动生成的管理员密码
+docker logs pulse-observatory 2>&1 | grep -A 6 '首次启动已自动生成管理员账号'
 ```
 
-> 若服务器原本已运行 Caddy，脚本仅写入独立片段 `/etc/caddy/conf.d/pulse-observatory.caddy`，不会覆盖你原有的其他站点配置。
+前后台用两个域名时，在 `.env` 里再加一行 `PULSE_ADMIN_URL=https://hop-admin.example.com`，然后执行 `docker compose up -d`。
 
-## 容器部署
-
-官方镜像 `ghcr.io/kukumi1/pulse-observatory:latest`（`amd64` / `arm64`）单容器已内置探针主核、前端与转发引擎，自动降权以 `UID 10001` 运行，无需 `--privileged` 或 `NET_ADMIN`：
+升级：
 
 ```bash
-docker run -d \
-  --name pulse-observatory \
-  --restart unless-stopped \
-  -p 127.0.0.1:18080:8080 \
-  -e PULSE_PUBLIC_URL=https://pulse.example.com \
-  -v "$(pwd)/pulse-data:/data" \
-  ghcr.io/kukumi1/pulse-observatory:latest
-
-# 查看首次启动自动生成的 16 位管理员密码
-docker logs pulse-observatory | grep -A 6 '首次启动已自动生成管理员账号'
-```
-
-使用 `docker-compose.yml` 部署：
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/kukumi1/pulse-observatory/main/docker-compose.yml
-PULSE_PUBLIC_URL=https://pulse.example.com docker compose up -d
-```
-
-若启用前后台双域名隔离，额外传入 `PULSE_ADMIN_URL` 即可：
-
-```bash
-PULSE_PUBLIC_URL=https://pulse.example.com \
-PULSE_ADMIN_URL=https://pulse-admin.example.com \
+docker compose pull
 docker compose up -d
 ```
 
@@ -66,7 +33,7 @@ docker compose up -d
 | `PULSE_PUBLIC_URL` | `http://127.0.0.1:18080` | 公开前台外部访问地址，用于生成探针接入命令 |
 | `PULSE_ADMIN_URL` | 空（同域 `/admin`） | 独立管理后台地址，配置后启用前后台双域名隔离 |
 | `PULSE_ENABLE_FORWARDER` | `true` | 是否启用内置转发与节点引擎，设为 `false` 为纯探针 |
-| `PULSE_BIND` / `PULSE_PORT` | `0.0.0.0` / `8080`（容器） | 监听地址与端口（宿主机脚本默认为 `127.0.0.1:18080`） |
+| `PULSE_HOST_BIND` | `127.0.0.1:18080` | 面板在服务器上监听的地址和端口 |
 | `PULSE_DB` | `/data/pulse.sqlite3` | 探针 SQLite 主数据库路径 |
 | `PULSE_FORWARDER_DATA_DIR` | `/data/forwarder` | 转发引擎数据与主密钥目录（含 `fluxlite.db`、`master.key`） |
 
@@ -130,8 +97,7 @@ location ~ ^/(api/nodes/stream|api/admin/stream|fl/api/events)$ {
 
 - **密码联动**：修改后台管理员密码（长度 ≥ 12 位）时，会自动同步更新 Web SSH 终端的二次解锁密码。
 - **命令行重置密码**：
-  - 宿主机：`curl -fsSL https://raw.githubusercontent.com/kukumi1/pulse-observatory/main/install.sh | sudo sh -s -- --reset-password`
-  - Docker：`docker exec -it pulse-observatory reset-password`
+  - `docker exec -it pulse-observatory docker-entrypoint.sh reset-password`
 - **品牌与首页展牌**：在 **「个人中心 → 站点品牌与首页展牌」** 可随时修改公开站名称、隐藏或自定义首页插画展牌文案，保存即生效。
 
 ## MCP 智能接入
@@ -162,7 +128,7 @@ location ~ ^/(api/nodes/stream|api/admin/stream|fl/api/events)$ {
 
 ## 平滑升级与节点下线
 
-- **升级面板**：宿主机重跑原 `install.sh` 命令；Docker 执行 `docker compose pull && docker compose up -d`。升级面板不会中断受控机上正在运行的转发与代理连接。
+- **升级面板**：执行 `docker compose pull && docker compose up -d`。升级面板不会中断受控机上正在运行的转发与代理连接。
 - **彻底下线节点**：先删除该机关联的转发链路与订阅节点，再在「机器」列表删除记录（失联机器支持免连秒删）。若机器仍在线且需卸载受控组件，在目标机执行：
   ```bash
   curl -fsSL https://你的管理域名/uninstall-agent.sh | sudo sh
