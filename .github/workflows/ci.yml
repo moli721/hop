@@ -45,6 +45,9 @@ jobs:
           for f in files:
               if f.endswith((".png", ".ico", ".woff2", ".gz")):
                   continue
+              # FluxLite's own tests use fake key headers as fixtures.
+              if f.startswith("fluxlite/") and f.endswith("_test.go"):
+                  continue
               with open(f, "r", encoding="utf-8", errors="ignore") as fp:
                   txt = fp.read()
               for label, rx in bad_patterns:
