@@ -1134,7 +1134,7 @@
           el.classList.remove('is-open');
           el.setAttribute('aria-expanded', 'false');
         });
-        return !e.target.closest?.('a[href], [data-live-theme], [data-live-nav]');
+        return !e.target.closest?.('a[href], [data-theme-toggle], [data-live-nav]');
       }
     }
     if (!btn) return false;

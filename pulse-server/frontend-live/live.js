@@ -760,7 +760,18 @@ function filtered(){
  if(state.sort==='seen')return [...base].sort((a,b)=>sign*((a.last_seen||0)-(b.last_seen||0))||liveCompareNatural(a.name,b.name));
  return [...base].sort((a,b)=>sign*liveCompareNatural(a.name,b.name)||a.id-b.id);
 }
-function empty(msg){return `<div class="lu-empty"><span>⌁</span><h3>${liveEsc(msg)}</h3><p>当前暂无符合条件的机器，或监测数据仍在采集中。</p></div>`;}
+function empty(title,hint='',action=''){return `<div class="lu-empty"><h3>${liveEsc(title)}</h3>${hint?`<p>${liveEsc(hint)}</p>`:''}${action}</div>`;}
+let undoTimer=0;
+function liveUndo(msg,restore){
+ let el=document.getElementById('live-undo');
+ if(!el){el=document.createElement('div');el.id='live-undo';el.className='live-undo';el.setAttribute('role','status');document.body.append(el);}
+ clearTimeout(undoTimer);
+ el.innerHTML=`<span>${liveEsc(msg)}</span><button type="button">撤销</button>`;
+ el.hidden=false;
+ el.querySelector('button').onclick=()=>{clearTimeout(undoTimer);el.hidden=true;restore();};
+ undoTimer=setTimeout(()=>{el.hidden=true;},8000);
+}
+window.liveUndo=liveUndo;
 function routeToneClass(label){
  const s=String(label||'').trim();
  if(!s)return 'is-empty';
@@ -906,6 +917,7 @@ function formatCardMs(ms){
  if(typeof ms!=='number'||!Number.isFinite(ms))return '—';
  return ms<10?ms.toFixed(1):String(Math.round(ms));
 }
+function cardMsHtml(ms){return typeof ms==='number'&&Number.isFinite(ms)?`${formatCardMs(ms)}<small>ms</small>`:'—';}
 function formatCardLoss(fr){
  if(typeof fr!=='number'||!Number.isFinite(fr))return '';
  if(fr===0)return '0%';
@@ -966,12 +978,12 @@ function cardCnBody(n){
   const rHtml=rLabel
    ?`<button type="button" class="lc-route-pill ${routeToneClass(rLabel)}" data-jump-route="${n.id}|${liveEsc(pReg)}|${liveEsc(c)}|${fam}" title="查看 ${liveEsc(pReg+c)} ${fam.toUpperCase()} 回程路由">${liveEsc(rLabel)}</button>`
    :`<span class="lc-route-pill is-empty">待测</span>`;
-  return `<div class="lc-tri-box${loss?' is-loss':''}" title="${liveEsc(titleTxt)}"><div class="lc-tri-top"><span>${liveEsc(label)}</span><em class="lc-tri-loss${loss?' is-loss':''}">${liveEsc(lossTxt||'—')}</em></div><div class="lc-tri-val${loss?' is-loss':''}${ms===null?' is-na':''}">${liveEsc(formatCardMs(ms))}</div>${cardSparkSvg(slot?.spark,loss)}<div class="lc-tri-route">${rHtml}</div></div>`;
+  return `<div class="lc-tri-box${loss?' is-loss':''}" title="${liveEsc(titleTxt)}"><div class="lc-tri-top"><span>${liveEsc(label)}</span><em class="lc-tri-loss${loss?' is-loss':''}">${liveEsc(lossTxt||'—')}</em></div><div class="lc-tri-val${loss?' is-loss':''}${ms===null?' is-na':''}">${cardMsHtml(ms)}</div>${cardSparkSvg(slot?.spark,loss)}<div class="lc-tri-route">${rHtml}</div></div>`;
  }).join('');
  const fastNote=(!state.tempSite&&hasSiteData&&Number(n.cn_probe_interval)>0&&Number(n.cn_probe_interval)<60)?` · ${n.cn_probe_interval}s 实时`:'';
  const siteLegend=state.tempSite||(!multiProv?pairs[0].region:'已选三网');
  const legend=`ms · ${siteLegend}${fastNote}${anyLoss?' · 标色 = 丢包 ≥ 1%':''}`;
- return `<div class="lc-tri-grid is-c${Math.min(3,pairs.length)}">${boxes}</div><div class="lc-tri-legend">${liveEsc(legend)}</div>`;
+ return `<div class="lc-tri-grid is-c${Math.min(3,pairs.length)}">${boxes}</div>`;
 }
 function cardIntlBody(n){
  const fam=state.family.toLowerCase(), intl=n.network_summary?.intl;
@@ -985,9 +997,9 @@ function cardIntlBody(n){
   const fr=typeof v.fail_rate==='number'?v.fail_rate:null;
   const loss=fr!==null&&fr>=1;
   if(loss)anyLoss=true;
-  return `<div class="lc-tri-box${loss?' is-loss':''}"><div class="lc-tri-top"><span>${liveEsc(reg)}</span><em class="lc-tri-loss${loss?' is-loss':''}">${liveEsc(formatCardLoss(fr)||'—')}</em></div><div class="lc-tri-val${loss?' is-loss':''}">${liveEsc(formatCardMs(v.median_ms))}</div><div class="lc-tri-route"><span class="lc-route-pill is-std">${fam.toUpperCase()}</span></div></div>`;
+  return `<div class="lc-tri-box${loss?' is-loss':''}"><div class="lc-tri-top"><span>${liveEsc(reg)}</span><em class="lc-tri-loss${loss?' is-loss':''}">${liveEsc(formatCardLoss(fr)||'—')}</em></div><div class="lc-tri-val${loss?' is-loss':''}">${cardMsHtml(v.median_ms)}</div><div class="lc-tri-route"><span class="lc-route-pill is-std">${fam.toUpperCase()}</span></div></div>`;
  }).join('');
- return `<div class="lc-tri-grid">${boxes}</div><div class="lc-tri-legend">ms · 国际${anyLoss?' · 标色 = 丢包 ≥ 1%':''}</div>`;
+ return `<div class="lc-tri-grid">${boxes}</div>`;
 }
 function cardCustomBody(n){
  const list=nodeCustomList(n);
@@ -999,10 +1011,10 @@ function cardCustomBody(n){
   const loss=fr!==null&&fr>=1;
   if(loss)anyLoss=true;
   const valTxt=ms!==null?formatCardMs(ms):(fr!==null?'不可达':'—');
-  return `<button type="button" class="lc-tri-box is-btn${loss?' is-loss':''}" data-jump-custom="${n.id}" title="${liveEsc(`${c.name} · ${(c.protocol||'tcp').toUpperCase()} · 点击查看曲线`)}"><div class="lc-tri-top"><span class="lc-ct-name">${liveEsc(c.name)}</span><em class="lc-tri-loss${loss?' is-loss':''}">${liveEsc(formatCardLoss(fr)||'—')}</em></div><div class="lc-tri-val${loss?' is-loss':''}${ms===null?' is-na':''}${ms===null&&fr!==null?' is-fail':''}">${liveEsc(valTxt)}</div>${cardSparkSvg(c.spark,loss)}<div class="lc-tri-route"><span class="lc-route-pill is-std">${liveEsc((c.protocol||'tcp').toUpperCase())}</span></div></button>`;
+  return `<button type="button" class="lc-tri-box is-btn${loss?' is-loss':''}" data-jump-custom="${n.id}" title="${liveEsc(`${c.name} · ${(c.protocol||'tcp').toUpperCase()} · 点击查看曲线`)}"><div class="lc-tri-top"><span class="lc-ct-name">${liveEsc(c.name)}</span><em class="lc-tri-loss${loss?' is-loss':''}">${liveEsc(formatCardLoss(fr)||'—')}</em></div><div class="lc-tri-val${loss?' is-loss':''}${ms===null?' is-na':''}${ms===null&&fr!==null?' is-fail':''}">${ms!==null?cardMsHtml(ms):liveEsc(valTxt)}</div>${cardSparkSvg(c.spark,loss)}<div class="lc-tri-route"><span class="lc-route-pill is-std">${liveEsc((c.protocol||'tcp').toUpperCase())}</span></div></button>`;
  }).join('');
  const moreNote=list.length>3?` · 共 ${list.length} 项`:'';
- return `<div class="lc-tri-grid is-c${Math.min(3,list.length)}">${boxes}</div><div class="lc-tri-legend">ms · 自定义任务${moreNote}${anyLoss?' · 标色 = 丢包 ≥ 1%':''}</div>`;
+ return `<div class="lc-tri-grid is-c${Math.min(3,list.length)}">${boxes}</div>`;
 }
 const cardBody=n=>n.status==='offline'?'<div class="lc-empty-box">恢复上报后显示延迟</div>':state.scope==='自定义'?cardCustomBody(n):state.scope==='国际'?cardIntlBody(n):cardCnBody(n);
 function renderNodeCard(n,idx,total,gripHtml){
@@ -1015,7 +1027,12 @@ function renderNodeCard(n,idx,total,gripHtml){
  return `<article class="lu-node-card lc-card" data-row-id="${n.id}"><div class="lc-head"><a class="lc-title-link" href="${nodeHref(n)}"><i class="lc-st-dot is-${liveEsc(n.status)}" title="${liveEsc(statusLabel(n))}" aria-hidden="true"></i>${flag(n)}<strong class="lc-name">${liveEsc(n.name)}</strong><span class="lc-sep" aria-hidden="true">|</span><span class="lc-sub">${liveEsc(displayLocation(n))}</span></a>${offlineTag(n)}<div class="lc-head-ops">${gripHtml}${pick(n)}</div></div>${bodyWrap}<div class="lc-meta-block"><div class="lc-price-row"><div class="lc-price-main"><span class="lc-price">${formatCardPriceHtml(n.price)}</span></div></div><p class="lc-hw-line" title="${liveEsc(hwSpec)}">${liveEsc(hwSpec)}</p></div><div class="lc-foot"><div class="lc-foot-left">${blkHtml||fallbackTag}</div><a class="lc-detail-link" href="${nodeHref(n)}">详情 ›</a></div></article>`;
 }
 function listRows(rows){
- if(!rows.length)return empty(state.loading?'正在读取机器…':state.error?'节点读取未完成':state.nodes.length?'没有匹配的节点':'暂未发布机器');
+ if(!rows.length){
+  if(state.loading)return empty('正在读取机器…');
+  if(state.error&&!state.nodes.length)return empty('读不到机器列表','网络或服务器暂时出了问题，页面会自动重试。');
+  if(state.nodes.length)return empty('没有符合条件的机器','换个关键词，或清除筛选查看全部。','<button type="button" class="btn sm" data-clear-filters>清除搜索和筛选</button>');
+  return empty('还没有公开的机器','管理员在后台发布机器后会显示在这里。');
+ }
  const grip=(n,idx,total)=>state.sort==='manual'?`<span class="live-sort-ctl"><button class="sort-grip" type="button" draggable="true" data-drag-id="${n.id}" aria-label="拖动排序 ${liveEsc(n.name)}；方向键也可移动" title="按住拖动">⠿</button><span class="live-mv-btns"><button type="button" class="live-mv-btn" data-live-move="up" data-live-move-id="${n.id}" ${idx===0?'disabled':''} aria-label="上移 ${liveEsc(n.name)}" title="上移">↑</button><button type="button" class="live-mv-btn" data-live-move="down" data-live-move-id="${n.id}" ${idx===total-1?'disabled':''} aria-label="下移 ${liveEsc(n.name)}" title="下移">↓</button></span></span>`:'';
  if(state.view==='card'){
   return `<div class="lu-card-grid lc-card-grid ${state.sort==='manual'?'sort-card-stack':''}">${rows.map((n,i)=>renderNodeCard(n,i,rows.length,grip(n,i,rows.length))).join('')}</div>`;
@@ -1054,11 +1071,6 @@ function quickSites(){
 }
 const LIVE_SORT_LABELS={default:'默认排序',best:'最低延迟',ct:'电信延迟',cu:'联通延迟',cm:'移动延迟',name:'名称',location:'地区',price:'价格',manual:'手动排序'};
 const SERVER_SORT_BY_LABELS={group_region:'分组/地区',name:'名称',status:'在线状态',price:'价格',expires_at:'默认',created:'新增时间'};
-function serverSortBadgeText(){
- const s=state.serverSort||{};
- if(s.mode==='manual')return '后台手动';
- return '后台·'+(SERVER_SORT_BY_LABELS[s.by]||'分组/地区');
-}
 function sortMenuHtml(){
  const cnActive=hasAnyCnActive();
  if(!cnActive&&['best','ct','cu','cm'].includes(state.sort))state.sort='default';
@@ -1068,14 +1080,15 @@ function sortMenuHtml(){
  const isDefault=state.sort==='default', isManual=state.sort==='manual', isAuto=!isDefault&&!isManual;
  const btnText=isDefault?'默认排序':isManual?'手动排序':`${LIVE_SORT_LABELS[state.sort]||'自动排序'} ${state.sortDir==='desc'?'↓':'↑'}`;
  const pop=state.openMenu==='sort'
-  ?`<div class="home-pop sort-pop" role="dialog" aria-label="排序方式"><div class="hp-sec"><div class="hp-head"><span>同步后台默认</span><span class="hp-meta-tag">${liveEsc(serverSortBadgeText())}</span></div><button type="button" class="hp-row ${isDefault?'on':''}" data-pick-sort="default"><span>跟随默认顺序</span>${isDefault?'<b>✓</b>':''}</button></div><div class="hp-sec"><div class="hp-head"><span>自动排序</span><button type="button" class="hp-dir-btn" data-toggle-sort-dir title="切换升序 / 降序">${state.sortDir==='desc'?'↓ 降序':'↑ 升序'}</button></div><div class="hp-chips">${autoSorts.map(([k,l])=>`<button type="button" class="hp-chip ${state.sort===k?'on':''}" data-pick-sort="${k}">${l}</button>`).join('')}</div></div><div class="hp-sec"><div class="hp-head"><span>手动排序</span>${isManual?'<button type="button" class="hp-reset" data-reset-manual>恢复默认</button>':''}</div><button type="button" class="hp-row ${isManual?'on':''}" data-pick-sort="manual"><span>⠿ 手动拖拽排序（本机）</span>${isManual?'<b>✓</b>':''}</button></div></div>`:'';
+  ?`<div class="home-pop sort-pop" role="dialog" aria-label="排序方式"><div class="hp-sec"><button type="button" class="hp-row ${isDefault?'on':''}" data-pick-sort="default"><span>默认顺序</span>${isDefault?'<b>✓</b>':''}</button></div><div class="hp-sec"><div class="hp-head"><span>自动排序</span><button type="button" class="hp-dir-btn" data-toggle-sort-dir title="切换升序 / 降序">${state.sortDir==='desc'?'↓ 降序':'↑ 升序'}</button></div><div class="hp-chips">${autoSorts.map(([k,l])=>`<button type="button" class="hp-chip ${state.sort===k?'on':''}" data-pick-sort="${k}">${l}</button>`).join('')}</div></div><div class="hp-sec"><div class="hp-head"><span>手动排序</span>${isManual?'<button type="button" class="hp-reset" data-reset-manual>恢复默认</button>':''}</div><button type="button" class="hp-row ${isManual?'on':''}" data-pick-sort="manual"><span>拖动排序</span>${isManual?'<b>✓</b>':''}</button></div></div>`:'';
  return `<div class="home-dd-wrap"><button type="button" class="home-ctl-btn ${!isDefault?'has-active':''} ${state.openMenu==='sort'?'is-open':''}" data-toggle-menu="sort" aria-expanded="${state.openMenu==='sort'}"><span aria-hidden="true">${isManual?'⠿':'⇅'}</span> ${liveEsc(btnText)} <span aria-hidden="true">▾</span></button>${pop}</div>`;
 }
 function filterMenuHtml(countries,groups,cities){
- const activeCount=(state.location?1:0)+(state.group?1:0);
+ if(!cities.length)return '';
+ const active=cities.some(([k])=>k===state.location);
  const pop=state.openMenu==='filter'
-  ?`<div class="home-pop flt-pop" role="dialog" aria-label="按分组与国家筛选">${groups.length?`<div class="hp-sec"><div class="hp-head"><span>分组</span>${state.group?'<button type="button" class="hp-reset" data-pick-group="">重置</button>':''}</div><div class="hp-chips"><button type="button" class="hp-chip ${!state.group?'on':''}" data-pick-group="">全部分组</button>${groups.map(g=>`<button type="button" class="hp-chip ${state.group===g.name?'on':''}" data-pick-group="${liveEsc(g.name)}">${liveEsc(g.name)} <em>${g.count}</em></button>`).join('')}</div></div>`:''}<div class="hp-sec"><div class="hp-head"><span>国家 / 地区</span>${state.location?'<button type="button" class="hp-reset" data-pick-location="">重置</button>':''}</div><div class="hp-chips"><button type="button" class="hp-chip ${!state.location?'on':''}" data-pick-location="">全部国家</button>${countries.map(c=>`<button type="button" class="hp-chip ${state.location===c.key?'on':''}" data-pick-location="${liveEsc(c.key)}">${liveEsc(c.label)} <em>${c.count}</em></button>`).join('')}</div></div>${cities.length?`<div class="hp-sec"><div class="hp-head"><span>机房地点</span></div><div class="hp-chips">${cities.map(([k,l])=>`<button type="button" class="hp-chip ${state.location===k?'on':''}" data-pick-location="${liveEsc(k)}">${liveEsc(l)}</button>`).join('')}</div></div>`:''}</div>`:'';
- return `<div class="home-dd-wrap"><button type="button" class="home-ctl-btn ${activeCount?'has-active':''} ${state.openMenu==='filter'?'is-open':''}" data-toggle-menu="filter" aria-expanded="${state.openMenu==='filter'}"><span aria-hidden="true">⊞</span> 筛选${activeCount?` <em>${activeCount}</em>`:''}</button>${pop}</div>`;
+  ?`<div class="home-pop flt-pop" role="dialog" aria-label="按机房地点筛选"><div class="hp-sec"><div class="hp-head"><span>机房地点</span>${active?'<button type="button" class="hp-reset" data-pick-location="">重置</button>':''}</div><div class="hp-chips">${cities.map(([k,l])=>`<button type="button" class="hp-chip ${state.location===k?'on':''}" data-pick-location="${liveEsc(k)}">${liveEsc(l)}</button>`).join('')}</div></div></div>`:'';
+ return `<div class="home-dd-wrap"><button type="button" class="home-ctl-btn ${active?'has-active':''} ${state.openMenu==='filter'?'is-open':''}" data-toggle-menu="filter" aria-expanded="${state.openMenu==='filter'}"><span aria-hidden="true">⊞</span> 地点${active?' <em>1</em>':''}</button>${pop}</div>`;
 }
 function quickTaxonomyBar(countries,groups){
  if(!countries.length&&!groups.length)return '';
@@ -1170,7 +1183,7 @@ function onlineRing(on,off,wait){
 }
 function probeStateHtml(){
  const total=state.nodes.length, title='<h2 class="gr-title">在线状态</h2>';
- if(!total)return title+`<p class="gr-note">${state.error?'暂时读不到数据':state.loading?'正在读取…':'还没有发布的机器'}</p>`;
+ if(!total)return title+`<p class="gr-note">${state.error?'读不到数据，正在自动重试':state.loading?'正在读取…':'还没有公开的机器'}</p>`;
  const online=state.nodes.filter(n=>n.status==='online').length, off=state.nodes.filter(n=>n.status==='offline').length, wait=total-online-off;
  const legend=[['is-on','在线',online],['is-off','离线',off],...(wait?[['is-wait','等待',wait]]:[])]
   .map(([c,l,v])=>`<li class="${c}"><i></i><span>${l}</span><b>${v} 台</b></li>`).join('');
@@ -1221,7 +1234,7 @@ function renderProbePage(){
  if(scopeOpts.length&&!scopeOpts.includes(state.scope))state.scope=scopeOpts[0];
  // The measuring point sets the latency the list shows, so it sits with the list's other filters.
  const viewpoint=scopeOpts.length?`<div class="lu-viewpoint"><span class="lu-small-label">测速点</span>${scopeOpts.length>1?seg('scope',scopeOpts):''}${state.scope==='国内'?quickSites():''}${state.scope!=='自定义'?`${seg('family',['IPv4','IPv6'])}${state.scope==='国内'?seg('window',['全天','晚高峰']):''}`:''}</div>`:'';
- live$('probe-directory').innerHTML=`<section class="card lu-directory"><div class="live-directory-head"><div class="lu-directory-heading"><div class="lu-dir-title"><h2>节点列表</h2><span id="live-count">显示 ${rows.length} 台</span><span class="muted tiny" id="live-updated">${state.updated?'更新于 '+liveEsc(state.updated.toLocaleTimeString()):'等待读取'}</span><button type="button" class="home-icon-btn" id="live-refresh" title="刷新列表" aria-label="刷新列表">↻</button></div><div class="home-head-ctls"><label class="lu-search"><span aria-hidden="true">⌕</span><input id="live-search" class="field" type="search" value="${liveEsc(state.q)}" placeholder="搜索商家、节点、国家、分组或规格" aria-label="搜索节点"></label>${sortMenuHtml()}${filterMenuHtml(countries,groups,cities)}${viewMenuHtml()}</div></div>${quickTaxonomyBar(countries,groups)}${viewpoint}</div>${state.sort==='manual'?'<div class="live-drag-bar"><span>当前为个人手动排序（仅保存在本机）：拖动 <strong>⠿</strong> 或点击 <strong>↑ ↓</strong> 调整顺序。</span><button type="button" class="btn sm" data-reset-manual>恢复默认顺序</button></div>':''}<div id="live-list">${listRows(rows)}</div><div class="lu-list-foot">显示 ${rows.length} / ${state.nodes.length} 台已发布机器</div></section>${state.compare.length?`<div class="live-compare-dock"><b>已选 ${state.compare.length} / 5 台</b><button type="button" class="btn sm" id="clear-compare">清空</button><a class="btn pri" href="#compare">查看对比 →</a></div>`:''}`;
+ live$('probe-directory').innerHTML=`<section class="card lu-directory"><div class="live-directory-head"><div class="lu-directory-heading"><div class="lu-dir-title"><h2>节点列表</h2><span id="live-count">${listCountText(rows)}</span></div><div class="home-head-ctls"><label class="lu-search"><span aria-hidden="true">⌕</span><input id="live-search" class="field" type="search" value="${liveEsc(state.q)}" placeholder="搜索商家、节点、国家、分组或规格" aria-label="搜索节点"></label>${sortMenuHtml()}${filterMenuHtml(countries,groups,cities)}${viewMenuHtml()}</div></div>${quickTaxonomyBar(countries,groups)}${viewpoint}</div>${state.sort==='manual'?'<div class="live-drag-bar"><span>拖动 <strong>⠿</strong> 或点 <strong>↑ ↓</strong> 调整顺序，只保存在这台设备上</span><button type="button" class="btn sm" data-reset-manual>恢复默认顺序</button></div>':''}<div id="live-list">${listRows(rows)}</div></section>${state.compare.length?`<div class="live-compare-dock"><b>已选 ${state.compare.length} / 5 台</b><button type="button" class="btn sm" id="clear-compare">清空</button><a class="btn pri" href="#compare">查看对比 →</a></div>`:''}`;
  patchProbePanel();
 }
 const tabs=['概览','规格','延迟','测速','国际','路由','BGP','IP 质量','性能'];
@@ -1959,7 +1972,7 @@ function setDetailPicker(open){
 }
 function detailPage(n){
  const backHref=state.homeView==='monitor'?'#monitor':'#probe', backLbl=state.homeView==='monitor'?'← 返回监控':'← 返回探针';
- if(!n)return card('节点详情',empty(state.loading?'正在读取节点…':'该节点未发布或已下架'),`<a class="btn" href="${backHref}">${backLbl}</a>`);
+ if(!n)return card('节点详情',(state.loading?empty('正在读取机器…'):empty('找不到这台机器','它可能已经下架，返回列表看看其他机器。')),`<a class="btn" href="${backHref}">${backLbl}</a>`);
  const visibleTabs=tabs.filter(t=>t!=='国际'||state.intlEnabled);
  if(!visibleTabs.includes(state.tab))state.tab='概览';
  const tab=state.tab;
@@ -2000,9 +2013,9 @@ function monitorCtx(){
 function monitorPage(){
  return window.LiveMonitor
   ?window.LiveMonitor.renderMonitorView(monitorCtx(),()=>{if(routeFromHash().view==='monitor')window.LiveMonitor.patchLive(monitorCtx());})
-  :empty('监控看板模块未加载');
+  :empty('页面没有加载完整','请刷新页面重试。');
 }
-function networkPage(){return window.LiveObs?window.LiveObs.renderNetworkView(networkCtx()):empty('组网模块未加载');}
+function networkPage(){return window.LiveObs?window.LiveObs.renderNetworkView(networkCtx()):empty('页面没有加载完整','请刷新页面重试。');}
 async function fillObsPane(force=false){
  const box=live$('live-obs-pane');if(!box||!window.LiveObs)return;
  const id=Number(box.dataset.obsNode), kind=box.dataset.obsKind;
@@ -2114,7 +2127,12 @@ function patchNodeDetailLive(id){
  return true;
 }
 function changeCompare(id){
- if(id===null)state.compare=[];
+ if(id===null){
+  const prev=[...state.compare];
+  if(!prev.length)return;
+  state.compare=[];
+  liveUndo(`已清空 ${prev.length} 台对比`,()=>{state.compare=prev.filter(x=>nodeById(x));saveLivePrefs();if(routeFromHash().view==='compare')window.LiveCompare.patchSelection();else render();});
+ }
  else if(state.compare.includes(id))state.compare=state.compare.filter(x=>x!==id);
  else if(state.compare.length<5&&nodeById(id))state.compare.push(id);
  else return;
@@ -2122,7 +2140,8 @@ function changeCompare(id){
  if(routeFromHash().view==='compare')window.LiveCompare.patchSelection();
  else render();
 }
-function rerenderList(){if(routeFromHash().view!=='probe')return;const rows=filtered();live$('live-count').textContent='显示 '+rows.length+' 台';live$('live-list').innerHTML=listRows(rows);patchProbePanel();const foot=document.querySelector('.lu-list-foot');if(foot){foot.firstChild.textContent=`显示 ${rows.length} / ${state.nodes.length} 台已发布机器 `;}scheduleGlobe();}
+const listCountText=rows=>rows.length===state.nodes.length?'':`${rows.length} / ${state.nodes.length} 台`;
+function rerenderList(){if(routeFromHash().view!=='probe')return;const rows=filtered();live$('live-count').textContent=listCountText(rows);live$('live-list').innerHTML=listRows(rows);patchProbePanel();scheduleGlobe();}
 function applyLiveLatencyDelta(n,ll){
  if(!n||!ll||typeof ll!=='object')return false;
  if(!n.network_summary||typeof n.network_summary!=='object')n.network_summary={cn:{},intl:{},custom:[]};
@@ -2609,7 +2628,8 @@ if(t.hasAttribute('data-clear-tax')){state.location='';state.group='';centerPubl
 if(t.hasAttribute('data-pick-sort')){const next=t.dataset.pickSort;if(next==='manual'&&!state.manualSaved){state.manual=state.nodes.map(n=>n.id);}state.sort=next;state.openMenu='';saveLivePrefs();render();return;}
 if(t.hasAttribute('data-th-sort')){const key=t.dataset.thSort;if(state.sort!==key){state.sort=key;state.sortDir='asc';}else if(state.sortDir==='asc'){state.sortDir='desc';}else{state.sort='default';state.sortDir='asc';}state.openMenu='';saveLivePrefs();render();return;}
 if(t.hasAttribute('data-toggle-sort-dir')){state.sortDir=state.sortDir==='asc'?'desc':'asc';if(state.sort==='default'||state.sort==='manual')state.sort='name';saveLivePrefs();render();return;}
-if(t.hasAttribute('data-reset-manual')){state.manual=state.nodes.map(n=>n.id);state.manualSaved=false;state.sort='default';state.sortDir='asc';state.openMenu='';try{localStorage.removeItem('pulse.live.order');}catch{}saveLivePrefs();render();return;}
+if(t.hasAttribute('data-reset-manual')){const prev={manual:[...state.manual],manualSaved:state.manualSaved,sort:state.sort,sortDir:state.sortDir};let stored=null;try{stored=localStorage.getItem('pulse.live.order');}catch{}state.manual=state.nodes.map(n=>n.id);state.manualSaved=false;state.sort='default';state.sortDir='asc';state.openMenu='';try{localStorage.removeItem('pulse.live.order');}catch{}saveLivePrefs();render();liveUndo('已恢复默认顺序',()=>{Object.assign(state,prev);try{if(stored!==null)localStorage.setItem('pulse.live.order',stored);}catch{}saveLivePrefs();render();});return;}
+if(t.hasAttribute('data-clear-filters')){state.q='';state.location='';state.group='';centerPublished();render();return;}
 if(t.hasAttribute('data-live-move')){const id=+t.dataset.liveMoveId, dir=t.dataset.liveMove, rows=filtered(), idx=rows.findIndex(n=>n.id===id), dst=rows[idx+(dir==='down'?1:-1)];if(dst)moveVisible(id,dst.id,dir==='down');return;}
 if(t.hasAttribute('data-pick-view')){state.view=t.dataset.pickView;state.openMenu='';saveLivePrefs();render();return;}
 if(t.hasAttribute('data-ov-prov-toggle')){window.LiveObs.obs.ovProvMenuOpen=!window.LiveObs.obs.ovProvMenuOpen;window.LiveObs.obs.ovCustomMenuOpen=false;render();return;}

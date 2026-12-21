@@ -43,10 +43,18 @@
 :root[data-theme] .live-nav a.on{background:var(--ds-accent);color:var(--ds-accent-ink);font-weight:600;box-shadow:none}
 :root[data-theme] .live-nav a.on svg{opacity:1}
 .live-nav a[hidden]{display:none!important}
-:root[data-theme] .live-theme-switch{gap:2px;padding:4px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-card);box-shadow:none}
-:root[data-theme] .live-theme-btn{width:32px;height:32px;border-radius:50%;color:var(--ds-ink-3);background:none;box-shadow:none}
-:root[data-theme] .live-theme-btn:hover{color:var(--ds-ink);background:var(--ds-fill)}
-:root[data-theme] .live-theme-btn.on{color:var(--ds-ink);background:var(--ds-fill);box-shadow:none}
+:root[data-theme] .live-theme-toggle{display:inline-grid;place-items:center;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:var(--ds-card);color:var(--ds-ink-2);cursor:pointer}
+:root[data-theme] .live-theme-toggle:hover{color:var(--ds-ink);background:var(--ds-fill-2)}
+.live-theme-toggle .i-sun,:root[data-theme="dark"] .live-theme-toggle .i-moon{display:none}
+:root[data-theme="dark"] .live-theme-toggle .i-sun{display:block}
+.live-undo{position:fixed;left:50%;bottom:24px;z-index:90;transform:translateX(-50%);display:flex;align-items:center;gap:14px;max-width:calc(100vw - 32px);padding:6px 6px 6px 18px;border-radius:var(--ds-r-pill);background:var(--ds-on);color:var(--ds-on-ink);font-size:13.5px;font-weight:600}
+.live-undo[hidden]{display:none}
+.live-undo button{flex:none;padding:7px 14px;border:0;border-radius:var(--ds-r-pill);background:color-mix(in srgb,var(--ds-on-ink) 16%,transparent);color:inherit;font:inherit;cursor:pointer}
+.live-undo button:hover{background:color-mix(in srgb,var(--ds-on-ink) 26%,transparent)}
+#live-app .lu-empty{padding:48px 20px 56px}
+#live-app .lu-empty h3{margin:0;font-size:15px;font-weight:650;color:var(--ds-ink)}
+#live-app .lu-empty p{margin:8px 0 0;font-size:13px;color:var(--ds-ink-2)}
+#live-app .lu-empty .btn{margin-top:16px}
 :root[data-theme] #live-app ::selection{background:color-mix(in srgb,var(--ds-accent) 35%,transparent);color:inherit}
 #live-app :focus-visible{outline:2px solid var(--ds-ink);outline-offset:2px}
 

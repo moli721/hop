@@ -75,7 +75,7 @@ async function main(){
    throw Error(label+' did not patch within 1.5s. Events '+streamEvents.slice(eventStart).join(', ')+' '+errors.join('\n'));
   };
   await navigate('/');
-  await until(()=>ev("document.querySelector('#live-app')?.textContent.includes('暂未发布机器')"));
+  await until(()=>ev("document.querySelector('#live-app')?.textContent.includes('还没有公开的机器')"));
   await navigate('/admin');
   await until(()=>ev("document.querySelector('#login-view')?.hidden===false && document.querySelector('#login-username')?.value==='admin' && !document.querySelector('#admin-key')"));
   await ev("document.querySelector('.topbar [data-set-theme=dark]').click()");
@@ -620,11 +620,13 @@ async function main(){
   await until(()=>ev("!!document.querySelector('.home-prov-pop [data-home-pick-prov=\"\"]')"));
   await ev("document.querySelector('.home-prov-pop [data-home-pick-prov=\"\"]').click()");
   await until(()=>ev("state.tempSite==='' && document.querySelector('[data-row-id]')?.textContent.includes('18.4 ms')"));
-  assert(await ev("document.documentElement.dataset.theme==='dark' && document.querySelector('[data-live-theme=dark]').classList.contains('on')"));
-  await ev("document.querySelector('[data-live-theme=light]').click()");
-  assert(await ev("document.documentElement.dataset.theme==='light' && localStorage.getItem('pulse.theme')==='light' && document.querySelector('[data-live-theme=light]').classList.contains('on')"));
-  await ev("document.querySelector('[data-live-theme=auto]').click()");
-  assert(await ev("document.documentElement.dataset.themePref==='auto'"));
+  assert(await ev("document.documentElement.dataset.theme==='dark' && document.querySelector('[data-theme-toggle]').getAttribute('aria-pressed')==='true'"));
+  await ev("document.querySelector('[data-theme-toggle]').click()");
+  assert(await ev("document.documentElement.dataset.theme==='light' && document.querySelector('[data-theme-toggle]').getAttribute('aria-pressed')==='false'"));
+  await ev("document.querySelector('[data-theme-toggle]').click()");
+  assert(await ev("document.documentElement.dataset.theme==='dark' && localStorage.getItem('pulse.theme')===(matchMedia('(prefers-color-scheme: dark)').matches?'auto':'dark')"));
+  await ev("document.querySelector('[data-theme-toggle]').click()");
+  assert(await ev("document.documentElement.dataset.theme==='light'"));
   await checkBrand('Hop · VPS 网络观测');
   assert(await ev("!!document.querySelector('.logo svg.logo-mark') && !!document.querySelector('.logo svg.logo-word') && document.querySelector('.logo').getAttribute('aria-label')==='Hop' && !document.querySelector('.live-footer') && !document.body.textContent.includes('折线')"));
   assert(await ev("document.querySelectorAll('a[href*=\"/admin\"]').length===0 && !document.body.textContent.includes('真实观测') && !document.body.textContent.includes('线上目录') && !document.body.textContent.includes('前往后台管理') && !document.body.textContent.includes('机器管理')"));
@@ -1418,7 +1420,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   assert(await ev("__sizeRef.isConnected && document.activeElement===__deckRef"),'Membership changes must preserve the panel elements and focus');
   await api(node+'/publish',{published:false});
   await navigate('/');
-  await until(()=>ev("document.querySelector('#live-app')?.textContent.includes('暂未发布机器')"));
+  await until(()=>ev("document.querySelector('#live-app')?.textContent.includes('还没有公开的机器')"));
   await ev("location.hash='network'");
   await until(()=>ev("Number(document.querySelector('#net-dest')?.dataset.availCount)===0"));
 

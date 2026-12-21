@@ -62,7 +62,6 @@
 .lc-route-pill.is-std{background:#fff;border-color:#dfe8e4;color:#4f665e}
 .lc-route-pill.is-empty{background:transparent;border-color:transparent;color:#9eb0a8;font-weight:500;padding-inline:2px;cursor:default}
 .lc-route-pill.is-empty:hover{filter:none}
-.lc-tri-legend{text-align:right;font-size:11px;color:#82978f;line-height:1.3;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .lc-empty-box{padding:22px 12px;border-radius:12px;background:#f5f8f7;border:1px dashed #dbe5e0;text-align:center;color:#7a9188;font-size:12px}
 .lc-meta-block{margin-top:auto;padding-top:11px;border-top:1px solid #edf3ef;display:flex;flex-direction:column;gap:5px;min-width:0}
 .lc-price-row{display:flex;align-items:baseline;justify-content:space-between;gap:6px 10px;flex-wrap:wrap;min-width:0}
@@ -854,10 +853,6 @@
 /* 前台顶栏三态外观切换器 + SVG 可变色辅助类 */
 .load-cur-dot{fill:#fff}
 .obs-bar-empty{fill:#edf2f0}
-.live-theme-switch{display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:11px;background:rgba(255,255,255,.78);border:1px solid var(--line);box-shadow:0 1px 3px rgba(16,60,48,.06)}
-.live-theme-btn{width:28px;height:26px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--muted);display:inline-grid;place-items:center;cursor:pointer;transition:background .13s,color .13s,box-shadow .13s}
-.live-theme-btn:hover{color:var(--ink);background:rgba(16,60,48,.06)}
-.live-theme-btn.on{background:#fff;color:var(--green-d);box-shadow:0 1px 4px rgba(16,60,48,.14)}
 /* ── 公开前台深色模式（Obsidian 墨玉深色体系） ──────────────────────────── */
 :root[data-theme="dark"]{
   color-scheme:dark;
@@ -871,10 +866,6 @@
 :root[data-theme="dark"] .topbar{background:rgba(11,16,14,.9);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-bottom-color:rgba(36,50,45,.92)}
 :root[data-theme="dark"] .nav a:hover{background:rgba(255,255,255,.07);color:#fff}
 :root[data-theme="dark"] .nav a.on{color:#6ee7b7;background:#192320;box-shadow:0 1px 4px rgba(0,0,0,.35)}
-:root[data-theme="dark"] .live-theme-switch{background:#161f1c;border-color:#263530;box-shadow:0 2px 8px rgba(0,0,0,.28)}
-:root[data-theme="dark"] .live-theme-btn{color:#8fa39b}
-:root[data-theme="dark"] .live-theme-btn:hover{color:#fff;background:rgba(255,255,255,.07)}
-:root[data-theme="dark"] .live-theme-btn.on{background:#23312c;color:#6ee7b7;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 /* 通用卡片、按钮、表单、表格、徽章 */
 :root[data-theme="dark"] .card,:root[data-theme="dark"] .mini,:root[data-theme="dark"] .gcell,:root[data-theme="dark"] .lu-node-card,:root[data-theme="dark"] .live-dialog{background:#121917;border-color:#22302b;box-shadow:0 2px 8px rgba(0,0,0,.28)}
 :root[data-theme="dark"] .lu-node-card:hover,:root[data-theme="dark"] .mini:hover{border-color:#344a42}
@@ -1277,6 +1268,9 @@
 #live-app .probe-page .lu-dir-title{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px}
 #live-app .probe-page .lu-dir-title h2{font-size:16px;font-weight:600;letter-spacing:0;color:var(--ds-ink)}
 #live-app .probe-page #live-count{font-size:14px;color:var(--ds-ink-2);font-variant-numeric:tabular-nums}
+#live-app .probe-page #live-count:empty{display:none}
+.lc-tri-val small{margin-left:2px;font-size:.5em;font-weight:600;letter-spacing:0;color:var(--ds-ink-3)}
+.lc-tri-val.is-loss small{color:inherit}
 #live-app .probe-page #live-updated{font-size:12.5px;color:var(--ds-ink-3);font-variant-numeric:tabular-nums}
 #live-app .probe-page #live-refresh{align-self:center}
 #live-app .probe-page .home-head-ctls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -1293,7 +1287,6 @@
 #live-app .probe-page .lu-price{font-family:inherit;font-size:14.5px;font-weight:600;letter-spacing:0;color:var(--ds-ink)}
 #live-app .probe-page .lu-price>small{color:var(--ds-ink-3);font-weight:400}
 #live-app .probe-page .live-hw-cpu,#live-app .probe-page .live-hw-num{font-family:inherit;color:var(--ds-ink-2)}
-#live-app .probe-page .lu-list-foot{padding:14px 0 12px;border-top:1px solid var(--ds-line-2);color:var(--ds-ink-3);font-size:12.5px}
 #live-app .probe-page .live-drag-bar{border:0;border-radius:var(--ds-r-inner);background:var(--ds-fill);color:var(--ds-ink-2)}
 #live-app .probe-page .sort-grip{border:0;background:var(--ds-fill);color:var(--ds-ink-3)}
 #live-app .probe-page .sort-before,#live-app .probe-page tr.sort-before>td{box-shadow:inset 0 2px var(--ds-ink)}
@@ -1315,7 +1308,7 @@
 #live-app .probe-page .lc-tri-box{background:var(--ds-card);border:0;border-radius:14px}
 #live-app .probe-page .lc-tri-box.is-btn:hover{box-shadow:inset 0 0 0 1px var(--ds-ink-3)}
 #live-app .probe-page .lc-tri-box.is-loss{background:var(--ds-warn-soft)}
-#live-app .probe-page .lc-tri-top,#live-app .probe-page .lc-tri-legend{color:var(--ds-ink-2)}
+#live-app .probe-page .lc-tri-top{color:var(--ds-ink-2)}
 #live-app .probe-page .lc-tri-loss{font-family:inherit;font-size:12px;color:var(--ds-ink-3)}
 #live-app .probe-page .lc-tri-loss.is-loss,#live-app .probe-page .lc-tri-val.is-loss,#live-app .probe-page .lc-tri-val.is-fail{color:var(--ds-warn)}
 #live-app .probe-page .lc-tri-val{font-family:inherit;font-weight:500;letter-spacing:-.02em;color:var(--ds-ink)}

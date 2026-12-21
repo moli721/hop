@@ -11,11 +11,8 @@
   const resolve = pref => (pref === 'auto' ? (mq && mq.matches ? 'dark' : 'light') : pref);
   let pref = read();
   function sync() {
-    for (const btn of document.querySelectorAll('[data-live-theme]')) {
-      const on = btn.dataset.liveTheme === pref;
-      btn.classList.toggle('on', on);
-      btn.setAttribute('aria-pressed', String(on));
-    }
+    const dark = resolve(pref) === 'dark';
+    for (const btn of document.querySelectorAll('[data-theme-toggle]')) btn.setAttribute('aria-pressed', String(dark));
   }
   function apply(next, persist) {
     pref = next === 'light' || next === 'dark' || next === 'auto' ? next : 'auto';
@@ -32,9 +29,9 @@
   }
   document.addEventListener('DOMContentLoaded', sync);
   document.addEventListener('click', e => {
-    const btn = e.target.closest('[data-live-theme]');
-    if (!btn) return;
-    apply(btn.dataset.liveTheme, true);
+    if (!e.target.closest('[data-theme-toggle]')) return;
+    const next = resolve(pref) === 'dark' ? 'light' : 'dark';
+    apply(next === resolve('auto') ? 'auto' : next, true);
   });
   window.addEventListener('storage', e => { if (e.key === KEY) apply(read(), false); });
   window.PulseTheme = { apply, getPref: () => pref, getTheme: () => document.documentElement.dataset.theme || 'light', sync };
