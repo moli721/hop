@@ -627,12 +627,17 @@ class OpsFeaturesTest(unittest.TestCase):
 
         etag = hdrs.get('etag', '')
         self.assertTrue(etag.startswith('W/"'))
-        req_304 = urllib.request.Request(self.base_url + '/api/nodes/live', headers={'If-None-Match': etag})
-        try:
-            with urllib.request.urlopen(req_304, timeout=10) as resp:
-                code_304 = resp.status
-        except urllib.error.HTTPError as err:
-            code_304 = err.code
+        # The payload carries the current second, so the tag only repeats within one second: retry if a boundary fell in between.
+        for _ in range(3):
+            req_304 = urllib.request.Request(self.base_url + '/api/nodes/live', headers={'If-None-Match': etag})
+            try:
+                with urllib.request.urlopen(req_304, timeout=10) as resp:
+                    code_304 = resp.status
+                    etag = resp.headers.get('etag', etag)
+            except urllib.error.HTTPError as err:
+                code_304 = err.code
+            if code_304 == 304:
+                break
         self.assertEqual(code_304, 304)
 
     def test_instant_node_and_target_delete_with_background_reaper_and_restart_recovery(self) -> None:

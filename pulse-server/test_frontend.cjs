@@ -91,9 +91,9 @@ async function main(){
   await until(()=>ev("document.querySelector('#app-shell')?.hidden===false && document.querySelector('#side-user-name')?.textContent==='admin'"));
   await checkBrand('Hop · 机器管理');
   // The admin wears the public top bar: same logo, 管理 current, and links back to the public pages that carry this address.
-  assert(await ev(`!!document.querySelector('#boot .brand-icon svg') && !!document.querySelector('.topbar .logo .logo-mark') &&
-   document.querySelector('.topbar .logo').getAttribute('aria-label').startsWith('Hop') && document.querySelector('.hop-nav a.on')?.textContent.trim()==='管理' &&
-   [...document.querySelectorAll('[data-front-route]')].length===4 && [...document.querySelectorAll('[data-front-route]')].every(a=>a.getAttribute('href').includes('&hop-admin='+encodeURIComponent(location.origin)))`));
+  assert(await ev(`!!document.querySelector('#boot .brand-icon svg') && !!document.querySelector('.side-logo .logo-mark') && !document.querySelector('.topbar') &&
+   document.querySelector('.side-logo').getAttribute('aria-label').startsWith('Hop') &&
+   document.querySelector('.side-logo').getAttribute('href').endsWith('#probe&hop-admin='+encodeURIComponent(location.origin))`));
   await until(()=>ev("document.querySelectorAll('#ov-kpi-grid .ov-kpi').length===4 && !!document.querySelector('#ov-load-chart svg') && !!document.querySelector('#ov-bw-chart svg') && !!document.querySelector('#ov-traffic-list .ov-tr-item') && !!document.querySelector('#ov-region-box svg') && document.querySelectorAll('#view-overview [style]').length===0"));
   await until(()=>ev("ui.sseConnected===true && adminStream?.readyState===EventSource.OPEN && new URL(adminStream.url).pathname==='/api/admin/stream' && document.querySelector('#ov-live-label').textContent==='实时' && document.querySelector('#ov-live-pill').tagName==='SPAN'"));
   await checkLive('admin overview SSE',()=>api('/api/agent/heartbeat',{metrics:{
@@ -213,7 +213,8 @@ async function main(){
   await ev("Array.from(document.querySelectorAll('#enroll-dialog .psel-pop .psel-opt')).find(b=>b.textContent.includes('免费')).click()");
   assert(await ev("document.querySelector('#preset-price-amount').disabled===true && readPriceCombo('preset')==='免费'"));
   assert(await ev("!document.querySelector('[data-enroll-tab=reinstall]') && document.querySelector('#enroll-tabs').hidden && document.querySelector('#enroll-title').textContent==='一键添加机器'"));
-  await ev("document.querySelector('#enroll-dialog [data-close=enroll-dialog]').click()");
+  // Wait for the dialog's close event: it clears the pending command, so the next one must start after it.
+  await ev("new Promise(r=>{const d=document.querySelector('#enroll-dialog');d.addEventListener('close',()=>setTimeout(r,0),{once:true});d.querySelector('[data-close=enroll-dialog]').click();})");
   await ev("document.querySelector('#node-rows [data-node-menu]').click()");
   await until(()=>ev("!!document.querySelector('.act-menu-pop [data-node-action=enrollment]') && !document.querySelector('.act-menu-pop .act-menu-hint')"));
   await ev("document.querySelector('.act-menu-pop [data-node-action=enrollment]').click()");
@@ -391,6 +392,19 @@ async function main(){
   await until(()=>ev("document.querySelector('#intl-latency-badge')?.textContent.includes('运行中') && document.querySelector('#nav-latency-badge')?.textContent==='5'"));
   await ev("document.querySelector('#intl-latency-toggle').click()");
   await until(()=>ev("document.querySelector('#intl-latency-badge')?.textContent.includes('已关闭') && document.querySelector('#nav-latency-badge')?.textContent==='4'"));
+  // International nodes are listed by group: one chip toggles one node, the row name toggles the row (with undo).
+  await api('/api/admin/targets/sync-intl',{groups:['Telegram']});
+  await ev("loadLatencyTargets()");
+  await until(()=>ev("document.querySelectorAll('#intl-target-grid .intl-row').length===1 && document.querySelectorAll('#intl-target-grid .speed-chip.on').length===5 && document.querySelector('#intl-target-count').textContent==='已选 5 / 5 个节点'"));
+  await ev("document.querySelector('#intl-target-grid .speed-chip').click()");
+  await until(async()=>{const r=await api('/api/admin/targets'); const tg=(r.targets||r).filter(x=>x.category==='intl'); return tg.filter(x=>!x.enabled).length===1;});
+  assert(await ev("document.querySelector('#intl-target-count').textContent==='已选 4 / 5 个节点' && !document.querySelector('#intl-target-grid .route-prov-toggle').classList.contains('is-all')"));
+  await ev("document.querySelector('#intl-target-grid .route-prov-toggle').click()");
+  await until(async()=>{const r=await api('/api/admin/targets'); return (r.targets||r).filter(x=>x.category==='intl').every(x=>x.enabled);});
+  await ev("document.querySelector('#intl-target-grid .route-prov-toggle').click()");
+  await until(()=>ev("document.querySelectorAll('#intl-target-grid .speed-chip.on').length===0 && document.querySelector('#notice .notice-act')?.textContent==='撤销'"));
+  await ev("document.querySelector('#notice .notice-act').click()");
+  await until(async()=>{const r=await api('/api/admin/targets'); return (r.targets||r).filter(x=>x.category==='intl').every(x=>x.enabled);});
   await ev("document.querySelector('#cn-display-clear').click(); document.querySelector('[data-cn-node-pick=\"none\"]').click()");
   await until(()=>ev("document.querySelector('#cn-display-count')?.textContent.includes('默认不检测') && document.querySelector('#nav-latency-badge')?.textContent==='1'"));
   await until(async()=>{const r=await api('/api/admin/latency/cn-display'); return r.items.length===0 && r.node_ids.length===0;});

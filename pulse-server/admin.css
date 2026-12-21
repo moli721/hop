@@ -43,8 +43,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,[t
 a{color:inherit}h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,2.4vw,28px);font-weight:780;line-height:1.22;letter-spacing:-.025em}h2{font-size:16.5px;font-weight:740;line-height:1.32;letter-spacing:-.01em}h3{font-size:14.5px;font-weight:720}.muted{color:var(--muted)}.fine{font-size:12px;margin-top:14px;line-height:1.6}
 .btn{display:inline-flex;gap:6px;align-items:center;justify-content:center;min-height:36px;padding:6px 13px;border:1px solid transparent;border-radius:var(--ds-r-pill);background:var(--ds-ctl);color:var(--ds-ink);font-size:13.5px;font-weight:620;white-space:nowrap;transition:background .13s,border-color .13s,color .13s,box-shadow .13s,transform .1s}.btn:not(:disabled):hover{background:var(--ds-fill-2);border-color:transparent;color:var(--ds-ink)}.btn.primary{color:var(--ds-on-ink);background:var(--accent);border-color:transparent;box-shadow:none}.btn.primary:not(:disabled):hover{color:var(--ds-on-ink);background:var(--accent-dark);border-color:transparent}.btn.small{min-height:30px;padding:4px 12px;font-size:12px;border-radius:var(--ds-r-pill)}.btn.ghost{background:transparent;border-color:transparent}.btn.danger{background:var(--danger);color:#fff;border-color:transparent}.btn.danger:not(:disabled):hover{background:var(--ds-bad);color:#fff;border-color:transparent}.btn.danger-link{color:var(--danger)}.btn.danger-link:not(:disabled):hover{background:var(--ds-bad-soft);border-color:transparent;color:var(--ds-bad)}
 .link{color:var(--brand-dark);font-weight:680;text-decoration:none}.link:hover{text-decoration:underline}.link.subtle{font-size:13px}.boot{display:flex;align-items:center;gap:10px;justify-content:center;min-height:100vh;color:var(--muted);font-size:13.5px}
-.layout{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:calc(100vh - var(--hop-top))}
-.sidebar{display:flex;flex-direction:column;gap:14px;position:sticky;top:var(--hop-top);height:calc(100vh - var(--hop-top));padding:6px 12px 14px 14px;background:transparent;border-right:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--ds-fill-2) transparent}
+.layout{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
+.sidebar{display:flex;flex-direction:column;gap:14px;position:sticky;top:0;height:100vh;padding:6px 12px 14px 14px;background:transparent;border-right:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--ds-fill-2) transparent}
 
 
 .brand-symbols{position:absolute}
@@ -227,7 +227,7 @@ a{color:inherit}h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,2.4vw,28px);font-wei
 .error-note{color:var(--ds-bad);margin-top:10px}.token-field{margin:12px 0 7px}.history-info{font-size:13px;margin-bottom:8px}.history-table{margin-top:8px;max-height:48vh}.history-table th{position:sticky;top:0}
 .notice{position:fixed;right:18px;bottom:18px;z-index:50;width:max-content;max-width:calc(100vw - 36px);padding:10px 15px;border-radius:11px;border:1px solid var(--ds-line);background:var(--ds-on);color:var(--ds-on-ink);font-size:13px;font-weight:560;box-shadow:0 12px 32px rgba(15,23,20,.22);overflow-wrap:anywhere;pointer-events:none}.notice.failure{background:var(--ds-fill);border-color:var(--ds-bad-soft);color:var(--ds-bad);box-shadow:0 10px 28px rgba(210,56,47,0.14)}
 /* 全新极简浅色登录页（FluxLite / Linear 质感） */
-.login-stage{position:relative;min-height:calc(100vh - var(--hop-top));display:grid;place-items:center;padding:28px 16px;background:var(--page);overflow:hidden}
+.login-stage{position:relative;min-height:100vh;display:grid;place-items:center;padding:28px 16px;background:var(--page);overflow:hidden}
 .login-backdrop{position:fixed;inset:0;pointer-events:none;background:radial-gradient(640px 360px at 50% -6%,var(--ds-fill),transparent 70%),radial-gradient(480px 320px at 85% 95%,rgba(20,27,24,.04),transparent 70%),radial-gradient(var(--ds-fill-2) 1px,transparent 1px);background-size:100% 100%,100% 100%,24px 24px;opacity:.9}
 .login-wrap{position:relative;z-index:1;width:min(420px,100%);display:grid;gap:14px}
 .login-card{background:var(--ds-card);border:1px solid var(--ds-line);border-radius:20px;padding:30px 28px 24px;box-shadow:0 1px 2px rgba(15,23,20,.04),0 20px 56px rgba(15,23,20,.075);display:grid;gap:20px}
@@ -384,7 +384,7 @@ a{color:inherit}h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,2.4vw,28px);font-wei
 .enroll-tab.on{background:var(--ds-on);color:var(--ds-on-ink);box-shadow:none}
 .enroll-pane{display:grid;gap:12px}
 .workspace.is-flux-workspace{max-width:none;min-width:0;padding:0}
-.flux-embed-view{display:flex;flex-direction:column;gap:0;height:calc(100vh - var(--hop-top));height:calc(100dvh - var(--hop-top));min-width:0}
+.flux-embed-view{display:flex;flex-direction:column;gap:0;height:100vh;height:100dvh;min-width:0}
 .flux-frame{display:block;flex:1;min-height:0;width:100%;border:0}
 .flux-offline{margin:auto;display:grid;justify-items:center;gap:12px;width:min(420px,94%);text-align:center;overflow-wrap:anywhere}
 .node-meta-row .flux-badge{color:var(--brand-dark);background:var(--brand-bg);font-weight:650;line-height:1.55}
@@ -1420,23 +1420,6 @@ a{color:inherit}h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,2.4vw,28px);font-wei
 .ov-tr-fill{fill:var(--ds-data)}
 
 /* Top bar: the same bar as the public pages (frontend-live/design-system.css), with 管理 as the current page. */
-:root{--hop-top:72px}
-.topbar{position:sticky;top:0;z-index:40;background:color-mix(in srgb,var(--ds-page) 88%,transparent);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
-.topin{display:flex;align-items:center;gap:26px;height:var(--hop-top);padding:0 22px}
-.topbar .logo{display:flex;align-items:center;gap:11px;color:var(--ds-ink);text-decoration:none}
-.topbar .logo svg{display:block;flex:none}
-.hop-nav{display:flex;gap:2px;margin-left:18px;padding:4px;border-radius:var(--ds-r-pill);background:var(--ds-card)}
-.hop-nav a{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 16px;border-radius:var(--ds-r-pill);color:var(--ds-ink-2);font-size:14px;font-weight:500;text-decoration:none;white-space:nowrap;transition:background .13s,color .13s}
-.hop-nav a svg{flex:none;opacity:.85}
-.hop-nav a:hover{background:var(--ds-fill);color:var(--ds-ink)}
-.hop-nav a.on{background:var(--ds-accent);color:var(--ds-accent-ink);font-weight:600}
-.hop-nav a.on svg{opacity:1}
-@media (max-width:760px){
- :root{--hop-top:120px}
- .topin{flex-wrap:wrap;align-content:center;gap:8px 8px;padding:0 12px}
- .hop-nav{order:3;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);width:100%;margin-left:0}
- .hop-nav a{justify-content:center;gap:5px;padding:0 6px;font-size:13.5px}
-}
 /* Phones: the section links scroll in one row, with the account (avatar and sign-out) at its end. */
 @media (max-width:680px){.sidebar{top:auto;height:auto;flex-direction:row;align-items:center;gap:8px;padding:10px 12px 8px}.nav-group{flex:1;min-width:0}.side-footer{display:flex;flex:none;padding:0}.side-account{padding:3px;gap:2px}.side-user-btn{flex:none;padding:0}.side-user-meta{display:none}}
 
@@ -1467,3 +1450,15 @@ a{color:inherit}h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,2.4vw,28px);font-wei
 .backup-more-pop{width:290px}
 .intl-latency-panel .panel-head{margin-bottom:0;align-items:center}
 .is-zero>.stat-mark,:root[data-theme="dark"] .is-zero>.stat-mark{background:var(--ds-fill);color:var(--ds-ink-3)}
+.side-top{padding:14px 10px 6px}
+.side-logo{display:inline-flex;align-items:center;gap:10px;color:var(--ds-ink);text-decoration:none}
+.side-logo svg{display:block;flex:none}
+.login-logo{display:inline-flex;align-items:center;gap:10px;margin-bottom:18px;color:var(--ds-ink)}
+.login-logo svg{display:block}
+@media(max-width:680px){.side-top{padding:0 4px 0 0}.side-logo .logo-word{display:none}}
+.intl-target-grid{display:grid;gap:8px}
+.intl-row{display:grid;grid-template-columns:112px minmax(0,1fr);gap:12px;align-items:start;padding:10px 12px;border-radius:12px;background:var(--ds-fill)}
+.intl-row strong{font-size:12.5px;font-weight:600;color:var(--ds-ink-2);line-height:26px}
+.intl-row-chips{display:flex;flex-wrap:wrap;gap:6px}
+.intl-row .speed-chip{padding:3px 9px;font-size:12px}
+@media(max-width:680px){.intl-row{grid-template-columns:1fr;gap:6px}}

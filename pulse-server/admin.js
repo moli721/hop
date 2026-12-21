@@ -38,16 +38,13 @@ const PulseTheme = (() => {
   return { apply, getPref: () => pref, getTheme: () => document.documentElement.dataset.theme || 'light', syncButtons };
 })();
 
-// ── 顶栏：前台各页的链接 ─────────────────────────────────────────────
-// The links carry this admin address after the route (#probe&hop-admin=…), so the public pages
+// ── 侧栏标志：打开前台 ─────────────────────────────────────────────
+// The link carries this admin address after the route (#probe&hop-admin=…), so the public pages
 // can show 管理 in this browser without the server ever publishing where the admin lives.
 (() => {
-  const logo = document.querySelector('.topbar .logo');
+  const logo = document.querySelector('.side-logo');
   if (!logo) return;
-  const base = logo.getAttribute('href');
-  const tail = '&hop-admin=' + encodeURIComponent(window.location.origin);
-  logo.href = base + '#probe' + tail;
-  for (const a of document.querySelectorAll('[data-front-route]')) a.href = base + '#' + a.dataset.frontRoute + tail;
+  logo.href = logo.getAttribute('href') + '#probe&hop-admin=' + encodeURIComponent(window.location.origin);
 })();
 
 const $ = id => document.getElementById(id);
@@ -4128,7 +4125,7 @@ document.querySelectorAll('[data-enroll-tab]').forEach(btn => btn.addEventListen
   if (mode === 'new' && !$('install-command').textContent) generateNewCommand();
 }));
 /* 默认只展开自定义延迟任务、全国三网延迟与告警通知，其余面板按本机偏好恢复。 */
-const panelCollapseDefaults = { custom_latency: false, cn_display: false, ipq: true, speed: true, route: true, sys_alert: false, flux_alert: true, flux_audit: true, sys_backup: true, sys_brand: true, acc_mcp: true };
+const panelCollapseDefaults = { custom_latency: false, cn_display: false, intl_targets: false, ipq: true, speed: true, route: true, sys_alert: false, flux_alert: true, flux_audit: true, sys_backup: true, sys_brand: true, acc_mcp: true };
 let panelCollapseState = { ...panelCollapseDefaults };
 try {
   const saved = JSON.parse(localStorage.getItem('pulse.admin.collapsed') || 'null');
@@ -4668,14 +4665,85 @@ function renderCnDisplayGrid(){
   }
   host.append(frag);
 }
+// 国际节点：AWS 按大洲分行，其余按网站 / CDN / Telegram 分行；点节点名单独开关，点行名整行开关。
+const INTL_ORDER=['AWS','网站','CDN','Telegram'];
+const AWS_CONTINENTS=['亚洲','北美','欧洲','大洋洲 · 中东 · 非洲 · 南美'];
+function intlTargetRows(){
+  const rows=new Map();
+  for(const t of ui.targets){
+    if(t.category!=='intl')continue;
+    const aws=t.carrier==='AWS';
+    const key=aws?'AWS|'+t.region:(t.carrier||'其他');
+    if(!rows.has(key))rows.set(key,{
+      label:aws?'AWS '+(AWS_CONTINENTS.indexOf(t.region)===3?'其他地区':t.region):(t.carrier||'其他'),
+      rank:(INTL_ORDER.indexOf(t.carrier)+1||99)*10+(aws?Math.max(0,AWS_CONTINENTS.indexOf(t.region)):0),
+      items:[]
+    });
+    rows.get(key).items.push(t);
+  }
+  return [...rows.values()].sort((a,b)=>a.rank-b.rank);
+}
+async function setIntlTargets(items,on){
+  const changed=items.filter(t=>!!t.enabled!==on);
+  if(!changed.length)return;
+  changed.forEach(t=>{t.enabled=on?1:0;});
+  renderIntlTargets();
+  const ids=changed.map(t=>t.id);
+  try{
+    await api('/api/admin/targets/batch-toggle',{body:on?{enable_ids:ids}:{disable_ids:ids}});
+  }catch(err){
+    changed.forEach(t=>{t.enabled=on?0:1;});
+    renderIntlTargets();
+    if(!err.silent)tell(err.message,true);
+  }
+}
+function renderIntlTargets(){
+  const host=$('intl-target-grid'), cnt=$('intl-target-count');
+  if(!host)return;
+  const rows=intlTargetRows();
+  const all=rows.flatMap(r=>r.items), on=all.filter(t=>t.enabled).length;
+  if(cnt)cnt.textContent=all.length?`已选 ${on} / ${all.length} 个节点`:'';
+  host.replaceChildren();
+  if(!all.length){host.append(make('p','还没有国际节点。刷新页面后仍为空，请重启服务端，它会自动补上内置节点。','muted'));return;}
+  const frag=document.createDocumentFragment();
+  for(const row of rows){
+    const box=make('div',undefined,'intl-row');
+    const allOn=row.items.every(t=>t.enabled);
+    const name=make('strong',row.label,'route-prov-toggle'+(allOn?' is-all':''));
+    name.tabIndex=0;
+    name.role='button';
+    name.title=allOn?`点击取消${row.label}全部节点`:`点击全选${row.label}`;
+    const toggleRow=()=>{
+      if(row.items.every(t=>t.enabled)){
+        const before=row.items.filter(t=>t.enabled);
+        setIntlTargets(row.items,false);
+        tell(`已停测「${row.label}」${before.length} 个节点`,false,{label:'撤销',onClick:()=>setIntlTargets(before,true)});
+      }else setIntlTargets(row.items,true);
+    };
+    name.addEventListener('click',toggleRow);
+    name.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggleRow();}});
+    const chips=make('div',undefined,'intl-row-chips');
+    for(const t of row.items){
+      const b=make('button',t.name,'speed-chip'+(t.enabled?' on':''));
+      b.type='button';
+      b.setAttribute('aria-pressed',String(!!t.enabled));
+      b.addEventListener('click',()=>setIntlTargets([t],!t.enabled));
+      chips.append(b);
+    }
+    box.append(name,chips);
+    frag.append(box);
+  }
+  host.append(frag);
+}
 function renderIntlLatencyPanel(){
   const badgeEl=$('intl-latency-badge');
   const btnEl=$('intl-latency-toggle');
   const on=!!ui.intlLatencyEnabled;
   if(badgeEl){
     badgeEl.className='tests-count-pill'+(on?'':' is-idle');
-    badgeEl.textContent=on?'运行中 · 每 60 秒全机采集':'已关闭 · 默认不检测';
+    badgeEl.textContent=on?'运行中 · 每 60 秒全机采集':'已关闭';
   }
+  renderIntlTargets();
   if(btnEl){
     btnEl.className=on?'btn':'btn primary';
     btnEl.setAttribute('aria-pressed',String(on));
@@ -5593,7 +5661,21 @@ function renderSpeedCfgGrid(){
   const frag=document.createDocumentFragment();
   for(const prov of speedCfgState.provinces){
     const box=make('div',undefined,'speed-prov-box');
-    const name=make('strong',prov);
+    const keys=speedCfgState.carriers.map(car=>prov+car);
+    const allOn=keys.every(k=>speedCfgState.selected.has(k));
+    const name=make('strong',prov,'route-prov-toggle'+(allOn?' is-all':''));
+    name.tabIndex=0;
+    name.role='button';
+    name.title=allOn?`点击取消${prov}三网`:`点击全选${prov}三网`;
+    const toggleProv=()=>{
+      if(keys.every(k=>speedCfgState.selected.has(k))){keys.forEach(k=>speedCfgState.selected.delete(k));renderSpeedCfgGrid();return;}
+      const missing=keys.filter(k=>!speedCfgState.selected.has(k));
+      if(speedCfgState.selected.size+missing.length>max){tell(`最多选 ${max} 个测速点，还能再选 ${max-speedCfgState.selected.size} 个。先取消一些再选${prov}。`,true);return;}
+      missing.forEach(k=>speedCfgState.selected.add(k));
+      renderSpeedCfgGrid();
+    };
+    name.addEventListener('click',toggleProv);
+    name.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggleProv();}});
     const btns=make('div',undefined,'speed-prov-btns');
     for(const car of speedCfgState.carriers){
       const key=prov+car, on=speedCfgState.selected.has(key);

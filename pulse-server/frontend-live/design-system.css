@@ -43,6 +43,10 @@
 :root[data-theme] .live-nav a.on{background:var(--ds-accent);color:var(--ds-accent-ink);font-weight:600;box-shadow:none}
 :root[data-theme] .live-nav a.on svg{opacity:1}
 .live-nav a[hidden]{display:none!important}
+.live-admin-link{display:inline-flex;align-items:center;gap:7px;height:40px;padding:0 16px;border-radius:var(--ds-r-pill);background:var(--ds-card);color:var(--ds-ink-2);font-size:14px;font-weight:600;text-decoration:none}
+.live-admin-link:hover{background:var(--ds-fill-2);color:var(--ds-ink)}
+.live-admin-link[hidden]{display:none}
+@media(max-width:520px){.live-admin-link{width:40px;padding:0;justify-content:center}.live-admin-link span{display:none}}
 :root[data-theme] .live-theme-toggle{display:inline-grid;place-items:center;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:var(--ds-card);color:var(--ds-ink-2);cursor:pointer}
 :root[data-theme] .live-theme-toggle:hover{color:var(--ds-ink);background:var(--ds-fill-2)}
 .live-theme-toggle .i-sun,:root[data-theme="dark"] .live-theme-toggle .i-moon{display:none}
