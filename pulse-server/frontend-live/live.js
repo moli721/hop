@@ -114,8 +114,6 @@ function applySiteBranding(raw){
  const logo=document.querySelector('.topbar .logo'),logoName=logo?.querySelector('.logo-name');
  if(logo){logo.classList.toggle('is-custom',name!==DEFAULT_SITE_BRAND.site_name);if(logo.getAttribute('aria-label')!==name)logo.setAttribute('aria-label',name);}
  if(logoName&&logoName.textContent!==name)logoName.textContent=name;
- const footSpan=document.querySelector('.live-footer span:first-child');
- if(footSpan){const ft=`${name} · 已发布机器`;if(footSpan.textContent!==ft)footSpan.textContent=ft;}
  const wantTitle=`${name} · VPS 网络观测`;
  if(document.title!==wantTitle)document.title=wantTitle;
 }
@@ -1126,12 +1124,11 @@ function bestProbe(n){
 const bestProbeLatency=n=>bestProbe(n).ms;
 function probeHead(){
  const b=state.siteBrand;
- return `<header class="probe-head"><div class="gr-head"${b.deck_enabled?'':' hidden'}><h1>${liveEsc(b.deck_title)}</h1><p>${liveEsc(brandLine(b))}</p></div><div class="probe-filters" id="probe-filters"></div></header>`;
+ return `<header class="probe-head gr-head"${b.deck_enabled?'':' hidden'}><h1>${liveEsc(b.deck_title)}</h1><p>${liveEsc(brandLine(b))}</p></header>`;
 }
 function probePanel(){
  return `<section class="gr" aria-label="节点概况">
   <div class="gr-main">
-   <div class="gr-top"><a class="gr-fast" id="probe-fastest"></a><dl class="gr-rate" id="gr-rate"></dl></div>
    <div class="gr-map">${globeMarkup()}</div>
    <p class="gr-foot" id="gr-count"></p>
   </div>
@@ -1183,23 +1180,13 @@ function probeStateHtml(){
  const max=3, shown=issues.slice(0,issues.length>max?max-1:max), more=issues.length-shown.length;
  return title+ring+'<ul class="gr-list">'+shown.map(i=>`<li${i.bad?'':' class="is-warn"'}><a href="${nodeHref(i.n)}"><i></i><span>${liveEsc(i.n.name)}</span><em>${liveEsc(i.text)}</em></a></li>`).join('')+(more?`<li class="more">另有 ${more} 项需要留意</li>`:'')+'</ul>';
 }
-function clusterRates(){
- let tx=0,rx=0,has=false;
- for(const n of state.nodes){
-  const m=n.status==='online'?n.metrics:null;
-  if(!m)continue;
-  if(Number.isFinite(m.tx_bytes_per_second)){tx+=m.tx_bytes_per_second;has=true;}
-  if(Number.isFinite(m.rx_bytes_per_second)){rx+=m.rx_bytes_per_second;has=true;}
- }
- return has?{tx,rx}:null;
-}
 function patchProbePanel(){
- let fastest=null, best=Infinity, via='';
- // Same machines as the list below, so the line answers for what is on screen.
+ let fastest=null, best=Infinity;
+ // Same machines as the list below, so the map marks the fastest of what is on screen.
  for(const n of matchingNodes(state.q,state.location,state.group,state.status)){
   if(n.status!=='online')continue;
   const r=bestProbe(n);
-  if(r.ms<best||(r.ms===best&&fastest&&n.id<fastest.id)){best=r.ms;via=r.via;fastest=n;}
+  if(r.ms<best||(r.ms===best&&fastest&&n.id<fastest.id)){best=r.ms;fastest=n;}
  }
  placeLatency.clear();
  for(const n of state.nodes){
@@ -1208,7 +1195,6 @@ function patchProbePanel(){
   if(key&&Number.isFinite(ms)&&!(placeLatency.get(key)<=ms))placeLatency.set(key,ms);
  }
  probeFastPlace=fastest?nodeMapKey(fastest):'';
- patchProbeFastest(fastest,best,via);
  const page=document.querySelector('.probe-page'), panel=page?.querySelector('.gr');
  if(!panel)return;
  function write(selector,text){
@@ -1217,33 +1203,13 @@ function patchProbePanel(){
  }
  function html(el,next){if(el&&el.dataset.sig!==next){el.dataset.sig=next;el.innerHTML=next;}}
  const b=state.siteBrand;
- page.querySelector('.gr-head').hidden=!b.deck_enabled;
- write('.gr-head h1',b.deck_title);
- write('.gr-head p',brandLine(b));
+ page.querySelector('.probe-head').hidden=!b.deck_enabled;
+ write('.probe-head h1',b.deck_title);
+ write('.probe-head p',brandLine(b));
  panel.classList.toggle('is-stale',Boolean(state.error&&state.updated));
  html(live$('gr-state'),probeStateHtml());
  write('#gr-count',state.nodes.length?`${state.nodes.length} 台 · ${publishedCountries().length} 国 ${publishedPlaces().length} 地`:'');
- const r=clusterRates();
- html(live$('gr-rate'),r?`<div><dt>↑ 上行</dt><dd>${liveEsc(shortRate(r.tx))}</dd></div><div><dt>↓ 下行</dt><dd>${liveEsc(shortRate(r.rx))}</dd></div>`:'');
 }
-function patchProbeFastest(fastest,best,via){
- const link=live$('probe-fastest');
- if(!link)return;
- const lead=state.scope==='国内'?state.site+via:'到'+via;
- const html=fastest
-  ?`<span>${liveEsc(lead)}最快</span><em>${Math.round(best)}<small> ms</small></em><b>${liveEsc(fastest.name)}</b>`
-  :'<span>暂无测速数据</span>';
- if(link.dataset.sig!==html){link.dataset.sig=html;link.innerHTML=html;}
- if(fastest){
-  if(link.hash!==nodeHref(fastest))link.href=nodeHref(fastest);
-  link.removeAttribute('tabindex');
- }else{
-  // Keep keyboard focus when the last measured node goes offline.
-  if(document.activeElement===link)link.tabIndex=-1;
-  link.removeAttribute('href');
- }
-}
-
 function renderProbePage(){
  // A membership change rebuilds only the directory; the panel and its map stay mounted.
  if(!live$('probe-directory')){
@@ -1253,9 +1219,9 @@ function renderProbePage(){
  const cities=cs.filter(p=>p.level!=='country').map(p=>[p.key,p.label]);
  const scopeOpts=activeHomeScopes();
  if(scopeOpts.length&&!scopeOpts.includes(state.scope))state.scope=scopeOpts[0];
- // The measuring point drives the fastest readout, the map and the list, so it sits above all three.
- live$('probe-filters').innerHTML=scopeOpts.length?`<div class="lu-viewpoint"><span class="lu-small-label">测速点</span>${scopeOpts.length>1?seg('scope',scopeOpts):''}${state.scope==='国内'?quickSites():''}${state.scope!=='自定义'?`${seg('family',['IPv4','IPv6'])}${state.scope==='国内'?seg('window',['全天','晚高峰']):''}`:''}</div>`:'';
- live$('probe-directory').innerHTML=`<section class="card lu-directory"><div class="live-directory-head"><div class="lu-directory-heading"><div class="lu-dir-title"><h2>节点列表</h2><span id="live-count">显示 ${rows.length} 台</span><span class="muted tiny" id="live-updated">${state.updated?'更新于 '+liveEsc(state.updated.toLocaleTimeString()):'等待读取'}</span><button type="button" class="home-icon-btn" id="live-refresh" title="刷新列表" aria-label="刷新列表">↻</button></div><div class="home-head-ctls"><label class="lu-search"><span aria-hidden="true">⌕</span><input id="live-search" class="field" type="search" value="${liveEsc(state.q)}" placeholder="搜索商家、节点、国家、分组或规格" aria-label="搜索节点"></label>${sortMenuHtml()}${filterMenuHtml(countries,groups,cities)}${viewMenuHtml()}</div></div>${quickTaxonomyBar(countries,groups)}</div>${state.sort==='manual'?'<div class="live-drag-bar"><span>当前为个人手动排序（仅保存在本机）：拖动 <strong>⠿</strong> 或点击 <strong>↑ ↓</strong> 调整顺序。</span><button type="button" class="btn sm" data-reset-manual>恢复默认顺序</button></div>':''}<div id="live-list">${listRows(rows)}</div><div class="lu-list-foot">显示 ${rows.length} / ${state.nodes.length} 台已发布机器</div></section>${state.compare.length?`<div class="live-compare-dock"><b>已选 ${state.compare.length} / 5 台</b><button type="button" class="btn sm" id="clear-compare">清空</button><a class="btn pri" href="#compare">查看对比 →</a></div>`:''}`;
+ // The measuring point sets the latency the list shows, so it sits with the list's other filters.
+ const viewpoint=scopeOpts.length?`<div class="lu-viewpoint"><span class="lu-small-label">测速点</span>${scopeOpts.length>1?seg('scope',scopeOpts):''}${state.scope==='国内'?quickSites():''}${state.scope!=='自定义'?`${seg('family',['IPv4','IPv6'])}${state.scope==='国内'?seg('window',['全天','晚高峰']):''}`:''}</div>`:'';
+ live$('probe-directory').innerHTML=`<section class="card lu-directory"><div class="live-directory-head"><div class="lu-directory-heading"><div class="lu-dir-title"><h2>节点列表</h2><span id="live-count">显示 ${rows.length} 台</span><span class="muted tiny" id="live-updated">${state.updated?'更新于 '+liveEsc(state.updated.toLocaleTimeString()):'等待读取'}</span><button type="button" class="home-icon-btn" id="live-refresh" title="刷新列表" aria-label="刷新列表">↻</button></div><div class="home-head-ctls"><label class="lu-search"><span aria-hidden="true">⌕</span><input id="live-search" class="field" type="search" value="${liveEsc(state.q)}" placeholder="搜索商家、节点、国家、分组或规格" aria-label="搜索节点"></label>${sortMenuHtml()}${filterMenuHtml(countries,groups,cities)}${viewMenuHtml()}</div></div>${quickTaxonomyBar(countries,groups)}${viewpoint}</div>${state.sort==='manual'?'<div class="live-drag-bar"><span>当前为个人手动排序（仅保存在本机）：拖动 <strong>⠿</strong> 或点击 <strong>↑ ↓</strong> 调整顺序。</span><button type="button" class="btn sm" data-reset-manual>恢复默认顺序</button></div>':''}<div id="live-list">${listRows(rows)}</div><div class="lu-list-foot">显示 ${rows.length} / ${state.nodes.length} 台已发布机器</div></section>${state.compare.length?`<div class="live-compare-dock"><b>已选 ${state.compare.length} / 5 台</b><button type="button" class="btn sm" id="clear-compare">清空</button><a class="btn pri" href="#compare">查看对比 →</a></div>`:''}`;
  patchProbePanel();
 }
 const tabs=['概览','规格','延迟','测速','国际','路由','BGP','IP 质量','性能'];

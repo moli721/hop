@@ -626,7 +626,7 @@ async function main(){
   await ev("document.querySelector('[data-live-theme=auto]').click()");
   assert(await ev("document.documentElement.dataset.themePref==='auto'"));
   await checkBrand('Hop · VPS 网络观测');
-  assert(await ev("!!document.querySelector('.logo svg.logo-mark') && !!document.querySelector('.logo svg.logo-word') && document.querySelector('.logo').getAttribute('aria-label')==='Hop' && document.querySelector('.live-footer').textContent.includes('Hop · 已发布机器') && !document.body.textContent.includes('折线')"));
+  assert(await ev("!!document.querySelector('.logo svg.logo-mark') && !!document.querySelector('.logo svg.logo-word') && document.querySelector('.logo').getAttribute('aria-label')==='Hop' && !document.querySelector('.live-footer') && !document.body.textContent.includes('折线')"));
   assert(await ev("document.querySelectorAll('a[href*=\"/admin\"]').length===0 && !document.body.textContent.includes('真实观测') && !document.body.textContent.includes('线上目录') && !document.body.textContent.includes('前往后台管理') && !document.body.textContent.includes('机器管理')"));
   // Verify home custom latency scope pill & jump into node detail custom Ping chart
   assert(await ev("!!document.querySelector('[data-setting=scope][data-value=自定义]')"));
@@ -690,12 +690,13 @@ async function main(){
   }
   assert(await ev(`(()=>{
    const panel=document.querySelector('.gr');
-   return ['实时脉冲','自建节点','网络探针','仅供参考'].every(label=>document.querySelector('.gr-head').textContent.includes(label)) &&
+   return ['实时脉冲','自建节点','网络探针','仅供参考'].every(label=>document.querySelector('.probe-head').textContent.includes(label)) &&
     !panel.querySelector('[data-pick-country]') && document.querySelector('#gr-count').textContent==='1 台 · 1 国 1 地' &&
     document.querySelector('#gr-state .gr-big b')?.textContent==='1/1' &&
     document.querySelector('#gr-state .gr-note')?.textContent.includes('一切正常') &&
-    document.querySelector('#probe-fastest em')?.textContent==='18 ms';
-  })()`),'Probe panel heading, live counts and fastest node');
+    !document.querySelector('.gr .lu-viewpoint') && !!document.querySelector('.lu-directory .live-directory-head .lu-viewpoint [data-setting=family]') &&
+    Math.round(placeLatency.get(probeFastPlace))===18;
+  })()`),'Probe panel heading, live counts, fastest place and the measuring point inside the list');
   assert(await ev(`(()=>{
    const state=document.querySelector('#gr-state'),count=document.querySelector('#gr-count');
    try{setStreamActive(false);}finally{setStreamActive(true);}
@@ -703,57 +704,50 @@ async function main(){
   })()`),'Stream fallback and recovery keep the panel in place');
   assert(await ev(`(()=>{
    const saved={nodes:state.nodes,scope:state.scope,site:state.site,family:state.family,window:state.window};
-   const link=document.querySelector('#probe-fastest'),ms=()=>link.querySelector('em')?.textContent;
+   const fast=()=>probeFastPlace&&Math.round(placeLatency.get(probeFastPlace))+' ms';
    const node=(id,ms)=>({id,name:'N'+id,status:'online',location:'US',cn_enabled:true,
     network_summary:{cn:{四川:{电信:{ipv4:{all:{last_ms:ms},peak:{median_ms:201}}}}},
      intl:{EU:{ipv6:{median_ms:121}}},custom:[{target_id:5,last_ms:32}]}});
    try{
-    link.focus({preventScroll:true});
     Object.assign(state,{nodes:[node(1,43.2),node(2,112.8)],scope:'国内',site:'四川',family:'IPv4',window:'全天'});
     patchProbePanel();
-    if(ms()!=='43 ms'||!link.textContent.startsWith('四川电信最快')||link.hash!=='#node/1'||!document.querySelector('#gr-count').textContent.startsWith('2 台'))return false;
+    if(fast()!=='43 ms'||!document.querySelector('#gr-count').textContent.startsWith('2 台'))return false;
     state.nodes[0].status='offline';patchProbePanel();
-    if(link.hash!=='#node/2'||ms()!=='113 ms')return false;
+    if(fast()!=='113 ms')return false;
     state.window='晚高峰';patchProbePanel();
-    if(ms()!=='201 ms')return false;
+    if(fast()!=='201 ms')return false;
     state.window='全天';state.family='IPv6';patchProbePanel();
-    if(link.textContent!=='暂无测速数据'||link.hasAttribute('href')||document.activeElement!==link)return false;
+    if(probeFastPlace!=='')return false;
     state.scope='国际';patchProbePanel();
-    if(ms()!=='121 ms'||!link.textContent.startsWith('到EU最快'))return false;
+    if(fast()!=='121 ms')return false;
     state.nodes[1].last_live_latency={intl:{EU:{ipv6:{last_ms:62,loss:3}}}};
     patchProbePanel();
-    if(ms()!=='62 ms')return false;
+    if(fast()!=='62 ms')return false;
     state.scope='自定义';patchProbePanel();
-    return ms()==='32 ms' && document.activeElement===link;
+    return fast()==='32 ms';
    }finally{Object.assign(state,saved);patchProbePanel();}
-  })()`),'Fastest online node, sample windows, unmeasured fallback and focus');
+  })()`),'Map marks the fastest online place for the measuring point, sample window and family');
 
-  await ev(`window.__deckRef=document.querySelector('#probe-fastest');
+  await ev(`window.__deckRef=document.querySelector('.gr .dmap-ctl button');
    window.__sizeRef=document.querySelector('#gr-count');
    window.__probeRow=document.querySelector('tr[data-row-id]');
    window.__deckRef.focus({preventScroll:true});
    publicStream.dispatchEvent(new MessageEvent('live',{data:JSON.stringify({nodes:[{id:${id},status:'offline'}]})}))`);
-  assert(await ev("__deckRef.textContent==='暂无测速数据' && document.activeElement===__deckRef && !__deckRef.hasAttribute('href')"));
-  await checkLive('probe bandwidth + latency SSE',()=>Promise.all([
+  await until(()=>ev("probeFastPlace===''"));
+  await checkLive('probe latency SSE',()=>Promise.all([
    api('/api/agent/heartbeat',{metrics:{cpu_percent:42.5,cpu_steal_percent:0.4,cpu_iowait_percent:1.2,memory_used_bytes:500,memory_total_bytes:2000,rx_bytes_per_second:512000,tx_bytes_per_second:256000}},token),
    api('/api/agent/observations',{latencies:[{target_id:cuTarget.id,family:'ipv4',status:'ok',rtt_ms:12.7,measured_at:Math.floor(Date.now()/1000)}]},token)
-  ]),`document.querySelector('#gr-rate')?.textContent.includes('250 KB/s') &&
-   document.querySelector('#gr-rate')?.textContent.includes('500 KB/s') &&
-   document.querySelector('[data-lat-cell=cu]')?.textContent.includes('12.7 ms') &&
-   __deckRef.querySelector('em')?.textContent==='13 ms'`,['live','latency']);
-  assert(await ev(`__deckRef===document.querySelector('#probe-fastest') && __deckRef.hash==='#node/${id}' &&
+  ]),`document.querySelector('[data-lat-cell=cu]')?.textContent.includes('12.7 ms') &&
+   Math.round(placeLatency.get(probeFastPlace))===13`,['live','latency']);
+  assert(await ev(`__deckRef===document.querySelector('.gr .dmap-ctl button') &&
    __sizeRef===document.querySelector('#gr-count') && __sizeRef.textContent==='1 台 · 1 国 1 地' &&
-   __probeRow===document.querySelector('tr[data-row-id]') && document.activeElement===__deckRef`),'SSE must preserve the link, focus, count and row');
+   __probeRow===document.querySelector('tr[data-row-id]') && document.activeElement===__deckRef`),'SSE must preserve the map controls, focus, count and row');
   await checkProbeLayout(1440);
-  await ev('__deckRef.click()');
-  await until(()=>ev(`location.hash==='#node/${id}' && !!document.querySelector('[data-detail-tab]')`));
-  await ev("location.hash='probe'");
-  await until(()=>ev("!!document.querySelector('#probe-fastest[href]')"));
   // Mobile touch viewport (390x844): panel stacks above the map without overflow
   await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:3,mobile:true});
   await call('Emulation.setTouchEmulationEnabled',{enabled:true});
   await checkProbeLayout(390);
-  assert(await ev("(()=>{const r=document.querySelector('#probe-fastest').getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight;})()"),'Mobile fastest node must be on the first screen');
+  assert(await ev("(()=>{const r=document.querySelector('.gr-map').getBoundingClientRect();return r.top>=0 && r.top<innerHeight/2;})()"),'Mobile map must start on the first screen');
   await call('Emulation.setTouchEmulationEnabled',{enabled:false});
   await call('Emulation.clearDeviceMetricsOverride');
   assert(await ev("!!document.querySelector('#live-globe') && !document.querySelector('[href*=\"/demo\"]') && !document.querySelector('.live-table thead').textContent.includes('最近心跳') && !document.querySelector('.live-table thead').textContent.includes('IPv6 配置') && document.querySelectorAll('.lu-directory select').length===0 && state.sort==='default' && !!document.querySelector('.live-quick-bar [data-pick-country=\"country:us\"]')"));
@@ -1418,10 +1412,10 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await until(()=>ev("!!document.querySelector('.lu-table')"));
   await call('Emulation.clearDeviceMetricsOverride');
   await until(()=>ev(publicStreamOpen+" && !loading && document.querySelector('#gr-count')?.textContent.startsWith('2 台')"));
-  await ev("window.__sizeRef=document.querySelector('#gr-count');window.__deckRef=document.querySelector('#probe-fastest[href]');__deckRef.focus({preventScroll:true})");
+  await ev("window.__sizeRef=document.querySelector('#gr-count');window.__deckRef=document.querySelector('.gr .dmap-ctl button');__deckRef.focus({preventScroll:true})");
   await api(`/api/admin/nodes/${id2}/publish`,{published:false});
   await until(()=>ev("document.querySelector('#gr-count')?.textContent.startsWith('1 台')"));
-  assert(await ev("__sizeRef.isConnected && document.activeElement?.id==='probe-fastest'"),'Membership changes must preserve the panel elements and focus');
+  assert(await ev("__sizeRef.isConnected && document.activeElement===__deckRef"),'Membership changes must preserve the panel elements and focus');
   await api(node+'/publish',{published:false});
   await navigate('/');
   await until(()=>ev("document.querySelector('#live-app')?.textContent.includes('暂未发布机器')"));

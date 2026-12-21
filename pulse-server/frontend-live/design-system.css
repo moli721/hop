@@ -47,7 +47,6 @@
 :root[data-theme] .live-theme-btn{width:32px;height:32px;border-radius:50%;color:var(--ds-ink-3);background:none;box-shadow:none}
 :root[data-theme] .live-theme-btn:hover{color:var(--ds-ink);background:var(--ds-fill)}
 :root[data-theme] .live-theme-btn.on{color:var(--ds-ink);background:var(--ds-fill);box-shadow:none}
-:root[data-theme] .live-footer{color:var(--ds-ink-3);border-top-color:var(--ds-line)}
 :root[data-theme] #live-app ::selection{background:color-mix(in srgb,var(--ds-accent) 35%,transparent);color:inherit}
 #live-app :focus-visible{outline:2px solid var(--ds-ink);outline-offset:2px}
 

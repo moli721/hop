@@ -7,7 +7,7 @@
 
 .live-history-chart svg{display:block;width:100%;max-height:230px;overflow:visible}.live-history-chart text{font:10px system-ui,sans-serif;fill:var(--live-muted)}.live-history-legend{display:flex;flex-wrap:wrap;gap:14px;align-items:center;font-size:12px;color:var(--live-muted)}.live-history-legend span{display:inline-flex;gap:4px;align-items:center}.live-history-legend i{width:8px;height:8px;border-radius:50%}.live-history-legend small{font-size:11px}
 @media(max-width:430px){.live-nav-label{font-size:10px}}
-.live-wrap{padding-bottom:38px}.live-nav{display:flex!important;flex-wrap:wrap}.live-nav-label{margin-left:auto;white-space:nowrap}.live-footer{border-top:1px solid var(--live-hair);padding:14px 22px 25px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--live-muted);font-size:12px}.live-footer a:hover{text-decoration:underline}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+.live-wrap{padding-bottom:38px}.live-nav{display:flex!important;flex-wrap:wrap}.live-nav-label{margin-left:auto;white-space:nowrap}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
 /* Probe telemetry and map share a single, content-sized row. */
 
 /* The stage crops a fixed-ratio world box around the latitudes where machines are. */
@@ -850,7 +850,7 @@
 @media(max-width:840px){.live-blk-grid{grid-template-columns:minmax(0,1fr)}}
 
 @media(max-width:760px){.rc-row{grid-template-columns:42px minmax(0,1fr);gap:4px 8px}.rc-trans{grid-column:1 / -1;justify-content:flex-start}}
-@media(max-width:760px){.live-wrap,.live-footer{padding-inline:12px}.topin{gap:8px;padding:10px 12px;flex-wrap:wrap}.live-nav{order:3;margin-left:0;width:100%}.live-nav a{padding:5px 9px;font-size:12px}.live-route-grid{grid-template-columns:minmax(0,1fr)}.live-card{padding:14px}.live-route-form select{width:60%}.live-map svg{min-height:120px}.live-footer{font-size:11px}}
+@media(max-width:760px){.live-wrap{padding-inline:12px}.topin{gap:8px;padding:10px 12px;flex-wrap:wrap}.live-nav{order:3;margin-left:0;width:100%}.live-nav a{padding:5px 9px;font-size:12px}.live-route-grid{grid-template-columns:minmax(0,1fr)}.live-card{padding:14px}.live-route-form select{width:60%}.live-map svg{min-height:120px}}
 /* 前台顶栏三态外观切换器 + SVG 可变色辅助类 */
 .load-cur-dot{fill:#fff}
 .obs-bar-empty{fill:#edf2f0}
@@ -1191,32 +1191,17 @@
 
 /* Probe page, built from design-system.css: a hero card with the map, a tonal status card, the list below. */
 .probe-page{padding-top:6px}
-.probe-head{--ds-ctl:var(--ds-card);display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px 24px;margin:6px 0 18px}
-.probe-head .gr-head h1{margin:0;font-size:24px;font-weight:650;letter-spacing:-.015em;line-height:1.25;color:var(--ds-ink)}
-.probe-head .gr-head p{margin:4px 0 0;font-size:13.5px;color:var(--ds-ink-2)}
-.probe-filters{margin-left:auto;min-width:0}
-.probe-filters .lu-viewpoint{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
-.probe-filters .lu-small-label{margin-right:2px;font-size:13px;font-weight:500;color:var(--ds-ink-2)}
+.probe-head{margin:6px 0 18px}
+.probe-head h1{margin:0;font-size:24px;font-weight:650;letter-spacing:-.015em;line-height:1.25;color:var(--ds-ink)}
+.probe-head p{margin:4px 0 0;font-size:13.5px;color:var(--ds-ink-2)}
 
 .gr{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:var(--ds-gap);margin-bottom:var(--ds-gap)}
 .gr-main,.gr-status{position:relative;min-width:0;border-radius:var(--ds-r-card);padding:var(--ds-pad)}
-.gr-main{display:flex;flex-direction:column;background:var(--ds-card)}
+.gr-main{display:flex;flex-direction:column;justify-content:center;background:var(--ds-card)}
 .gr-status{display:flex;flex-direction:column;background:var(--ds-tonal)}
-.gr.is-stale .dmap-markers,.gr.is-stale .gr-status>*,.gr.is-stale .gr-fast{opacity:.45}
+.gr.is-stale .dmap-markers,.gr.is-stale .gr-status>*{opacity:.45}
 
 /* Hero: the fastest node for the chosen measuring point */
-.gr-top{display:flex;align-items:flex-start;justify-content:space-between;gap:20px 32px}
-.gr-fast{display:grid;grid-template-columns:auto;justify-items:start;gap:2px;min-width:0;color:var(--ds-ink);text-decoration:none}
-.gr-fast>span{font-size:16px;font-weight:600;color:var(--ds-ink)}
-.gr-fast em{margin-top:10px;font-size:60px;font-style:normal;font-weight:500;line-height:1;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
-.gr-fast em small{margin-left:4px;font-size:30px;font-weight:500;letter-spacing:-.01em;color:var(--ds-ink-2)}
-.gr-fast b{max-width:100%;margin-top:8px;overflow:hidden;font-size:14.5px;font-weight:500;color:var(--ds-ink-2);text-overflow:ellipsis;white-space:nowrap}
-.gr-fast[href]:hover b{color:var(--ds-ink);text-decoration:underline;text-underline-offset:3px}
-.gr-fast:not([href])>span{font-weight:500;color:var(--ds-ink-2)}
-.gr-rate{display:flex;gap:40px;margin:2px 0 0}
-.gr-rate div{display:grid;gap:8px}
-.gr-rate dt{font-size:13.5px;font-weight:500;color:var(--ds-ink-2)}
-.gr-rate dd{margin:0;font-size:22px;font-weight:500;letter-spacing:-.01em;color:var(--ds-ink);font-variant-numeric:tabular-nums;white-space:nowrap}
 .gr-foot{position:absolute;right:var(--ds-pad);bottom:22px;margin:0;font-size:12.5px;color:var(--ds-ink-3);font-variant-numeric:tabular-nums}
 
 /* Status: online ring, legend, then only what needs attention */
@@ -1253,7 +1238,7 @@
 .gr-list li.more{padding:5px 0 0 18px;color:var(--ds-ink-2)}
 
 /* The map: flat land on the white card, the polar bands cropped away */
-.gr-map{--map-land:var(--ds-tonal);--map-edge:var(--ds-tonal);--map-ink:var(--ds-ink);--map-mute:var(--ds-ink-2);position:relative;min-width:0;margin:22px 0 22px}
+.gr-map{--map-land:var(--ds-tonal);--map-edge:var(--ds-tonal);--map-ink:var(--ds-ink);--map-mute:var(--ds-ink-2);position:relative;min-width:0;margin:0 0 22px}
 .dmap-stage{position:relative;aspect-ratio:900 / 300;overflow:hidden;overflow:clip;user-select:none;-webkit-user-select:none}
 .dmap-world{position:absolute;left:0;top:-16.667%;width:100%;aspect-ratio:900 / 430}
 .dmap-world canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab;outline:0}
@@ -1296,6 +1281,7 @@
 #live-app .probe-page #live-refresh{align-self:center}
 #live-app .probe-page .home-head-ctls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #live-app .probe-page .home-head-ctls .lu-search{width:280px}
+#live-app .probe-page .lu-small-label{margin-right:2px;font-size:13px;font-weight:500;color:var(--ds-ink-2)}
 #live-app .probe-page .live-quick-bar{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;border:0;background:none}
 #live-app .probe-page .lu-table{margin:0 calc(var(--ds-pad) * -1 + 12px);border:0}
 #live-app .probe-page .lu-table .tbl th:first-child,#live-app .probe-page .tbl td:first-child{padding-left:16px}
@@ -1349,11 +1335,8 @@
 
 @media(max-width:1100px){
  .gr{grid-template-columns:minmax(0,1fr) 300px}
- .gr-rate{gap:24px}
 }
 @media(max-width:900px){
- .probe-filters{margin-left:0}
- .probe-filters .lu-viewpoint{justify-content:flex-start}
  .gr{grid-template-columns:minmax(0,1fr)}
  .gr-ring-row{flex-direction:row;justify-content:flex-start;gap:28px}
  .gr-donut{width:132px}
@@ -1363,12 +1346,8 @@
 }
 @media(max-width:640px){
  :root{--ds-pad:20px}
- .probe-head .gr-head h1{font-size:21px}
- .gr-top{flex-direction:column;gap:16px}
- .gr-fast em{font-size:52px}
- .gr-fast em small{font-size:24px}
- .gr-rate dd{font-size:18px}
- .gr-map{margin:16px 0 34px}
+ .probe-head h1{font-size:21px}
+ .gr-map{margin:0 0 34px}
  .gr-foot{left:var(--ds-pad);bottom:18px}
  .dmap-tag{padding:0 6px;font-size:11px}
  .gr-ring-row{gap:20px}
