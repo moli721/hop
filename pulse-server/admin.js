@@ -62,7 +62,7 @@ const ui = {
   origin: '', loaded: false, editing: null, revoke: null,
   historyRun: 0, noticeTimer: 0, listRun: 0, auditRun: 0, auditEvents: [], auditQuery: '', auditCategory: 'all', targetRun: 0, targetsLoaded: false,
   cnDisplayProvinces: [], cnDisplayCarriers: ['电信', '联通', '移动'], cnDisplaySelected: new Set(), cnDisplayNodes: new Set(), cnDisplayInterval: 60, cnDisplayMaxFastProvs: 8, cnDisplayLoaded: false, cnDisplaySaveTimer: 0, cnDisplayPrev: null,
-  intlLatencyEnabled: false, intlTargetCount: 61, intlLatencyLoaded: false,
+  intlLatencyEnabled: false, intlLatencyLoaded: false,
   blockOverview: null, blockRun: 0, blockFilter: 'all', blockDraftTargets: [], blockDetailNodeId: null, blockPollTimers: [],
   overviewData: null, overviewRun: 0, ovGroup: 'all', ovLoadMode: 'combined',
   ovTrafficWin: 'today', ovTrafficManual: false, ovRegionMore: false, ovTimer: 0, ovBwModel: null, ovHovering: false,
@@ -70,25 +70,15 @@ const ui = {
   nodeSort: { mode: 'auto', by: 'group_region', dir: 'asc' }, nodeSortRun: 0, nodeDragId: null,
   latestAgentVersion: '', selectedNodes: new Set(), onlyOutdatedFilter: false, upgradeNodeIds: [], upgradeTab: 'system',
   alertData: null, alertClearTgToken: false, alertClearWhSecret: false, backupData: null, systemRun: 0,
-  account: null, accountSessions: [], resetCommand: '',
+  account: null, accountSessions: [], nodeStatus: 'all', ipqClearKeys: new Set(),
   mcpData: null, mcpNewScope: 'read', mcpTransport: 'http', mcpClient: 'antigravity',
-  mcpCreatedPlainToken: '', mcpCreatedTokenId: null, mcpRevokeConfirmId: null, mcpRevokeTimer: 0
+  mcpCreatedPlainToken: '', mcpCreatedTokenId: null
 };
 const statusNames = new Map([['pending', '等待心跳'], ['online', '在线'], ['offline', '离线']]);
 const pageText = {
-  overview: ['概览', '全站机器实时负载、集群带宽、流量排行与地区分布。'],
-  nodes: ['机器', '维护机器资料、查看运行状态与快捷运维操作。'],
-  latency: ['延迟任务', '统一管控自定义延迟任务、全国三网延迟（指定省最快 5 秒高频 + 全国 60 秒静默兜底）与国际节点延迟总开关；默认全部不检测。'],
-  targets: ['质量检测', '配置 IP 质量、单线程测速与路由追踪的周期策略及定向定时预约。'],
-  block: ['IP 封锁', '从每台机器并发向国内运营商测试点执行 ICMP + TCP 探测，识别正常、部分不通、TCP 阻断与疑似 IP 被墙。'],
-  'fl-routes': ['转发链路', '管理链路与转发规则。'],
-  'fl-singbox': ['代理节点', '管理代理节点。'],
-  'fl-subscriptions': ['客户端订阅', '管理客户端订阅。'],
-  'fl-traffic-audit': ['流量审计', '查看转发流量。'],
-  'fl-console': ['SSH 终端', '连接到已接入的机器。'],
-  audit: ['操作日志', '查看后台已经记录的操作。'],
-  system: ['告警与备份', '管理告警推送、审计记录、数据库热备与自动快照策略。'],
-  account: ['个人中心', '管理管理员账号资料、修改或重置登录密码，并查看活跃登录会话。']
+  overview: '概览', nodes: '机器', latency: '延迟任务', targets: '质量检测', block: 'IP 封锁',
+  'fl-routes': '转发链路', 'fl-singbox': '代理节点', 'fl-subscriptions': '客户端订阅', 'fl-traffic-audit': '流量审计', 'fl-console': 'SSH 终端',
+  audit: '操作日志', system: '系统设置', account: '个人中心'
 };
 const actionNames = new Map([
   ['target_reorder','调整延迟任务排序'],
@@ -102,20 +92,49 @@ const actionNames = new Map([
 const fields = ['name', 'location', 'provider', 'group_name', 'specs', 'price'];
 const text = value => typeof value === 'string' ? value.trim() : '';
 const integer = value => Number.isSafeInteger(value) && value > 0;
-const tell = (message, error = false) => {
-  clearTimeout(ui.noticeTimer);
-  const n = $('notice');
-  n.textContent = message;
-  n.classList.toggle('failure', error);
-  n.hidden = !message;
-  if (message && !error) ui.noticeTimer = setTimeout(() => { n.hidden = true; }, 5000);
-};
 const make = (tag, value, className = '') => {
   const e = document.createElement(tag);
   if (value !== undefined && value !== null) e.textContent = String(value);
   if (className) e.className = className;
   return e;
 };
+// A notice may carry one action, e.g. tell('已下架 1 台', false, {label: '撤销', onClick}); it then stays up for 8 seconds.
+const tell = (message, error = false, action = null) => {
+  clearTimeout(ui.noticeTimer);
+  const n = $('notice');
+  n.replaceChildren();
+  if (message) n.append(make('span', message));
+  if (message && action?.label && typeof action.onClick === 'function') {
+    const b = make('button', action.label, 'notice-act');
+    b.type = 'button';
+    b.addEventListener('click', () => { clearTimeout(ui.noticeTimer); n.hidden = true; action.onClick(); });
+    n.append(b);
+  }
+  n.classList.toggle('failure', error);
+  n.hidden = !message;
+  if (message && !error) ui.noticeTimer = setTimeout(() => { n.hidden = true; }, action ? 8000 : 5000);
+};
+// Irreversible row actions ask in place: the first click turns the button into the warning, a second click within 3.5 s runs it.
+const armed = { key: '', timer: 0, rerender: null };
+function disarm() {
+  clearTimeout(armed.timer);
+  const rerender = armed.rerender;
+  armed.key = ''; armed.rerender = null;
+  rerender?.();
+}
+function armOrRun(key, rerender, run) {
+  if (armed.key === key) {
+    clearTimeout(armed.timer);
+    armed.key = ''; armed.rerender = null;
+    run();
+    return;
+  }
+  disarm();
+  armed.key = key; armed.rerender = rerender;
+  rerender();
+  armed.timer = setTimeout(disarm, 3500);
+}
+const isArmed = key => armed.key === key;
 const control = (label, className, action, id) => {
   const b = make('button', label, className); b.type = 'button'; b.dataset.nodeAction = action; b.dataset.nodeId = String(id); return b;
 };
@@ -561,9 +580,7 @@ const enrollState = {
   combined: false,
   existing: new Set(),
   onlineReady: false,
-  detectedName: '',
-  newInfo: '',
-  reinstallInfo: '选择已有节点，生成单行重装命令（保留原有资料与分组）。'
+  detectedName: ''
 };
 
 function syncPriceComboState(prefix) {
@@ -1093,16 +1110,13 @@ function eraseRegistration() {
   enrollState.presetSyncing = null;
   if ($('enroll-preset-summary')) { $('enroll-preset-summary').textContent = ''; $('enroll-preset-summary').hidden = true; $('enroll-preset-summary').classList.remove('is-pending'); }
   enrollState.detectedName = '';
-  enrollState.newInfo = '';
-  enrollState.reinstallInfo = '选择已有节点，生成单行重装命令（保留原有资料与分组）。';
-  $('enroll-token').value = ''; $('install-command').textContent = ''; $('enroll-info').textContent = '';
+  $('enroll-token').value = ''; $('install-command').textContent = '';
   $('enroll-feedback').textContent = '在目标 Linux VPS 执行上方单行命令，完成后将自动归组并上线监控。';
   $('enroll-warning').textContent = ''; $('legacy-token').hidden = true;
   $('reinstall-command').textContent = ''; $('reinstall-warning').textContent = ''; $('reinstall-result').hidden = true;
   $('legacy-command').textContent = '';
   $('copy-command').disabled = true;
   $('enroll-live-dot')?.classList.remove('is-done', 'is-idle');
-  if ($('enroll-foot-hint')) $('enroll-foot-hint').textContent = '执行完上方命令后，5～15 秒内会自动上线；也可点击右侧立即刷新';
   if ($('refresh-enrollment')) $('refresh-enrollment').textContent = '已执行命令，刷新列表';
 }
 function clearPendingRefresh() {
@@ -1133,9 +1147,9 @@ function showLogin(message = '') {
   clearPendingRefresh();
   stopOverviewPolling();
   clearBlockPollTimers();
-  clearTimeout(ui.mcpRevokeTimer);
+  clearTimeout(armed.timer); armed.key = ''; armed.rerender = null;
   clearTimeout(ui.cnDisplaySaveTimer);
-  ui.nodes = []; ui.targets = []; ui.targetsLoaded = false; ui.cnDisplaySelected = new Set(); ui.cnDisplayNodes = new Set(); ui.cnDisplayInterval = 60; ui.cnDisplayLoaded = false; ui.cnDisplaySaveTimer = 0; ui.cnDisplayPrev = null; ui.intlLatencyEnabled = false; ui.intlLatencyLoaded = false; ui.scheduledTasks = []; ui.pendingCounts = { ipquality: 0, speedtest: 0, route: 0, block: 0 }; ui.editingTarget = null; ui.origin = ''; ui.loaded = false; ui.editing = null; ui.revoke = null; ui.overviewData = null; ui.ovGroup = 'all'; ui.ovBwModel = null; ui.blockOverview = null; ui.blockFilter = 'all'; ui.blockDraftTargets = []; ui.blockDetailNodeId = null; ui.nodeSort = { mode: 'auto', by: 'group_region', dir: 'asc' }; ui.nodeDragId = null; ui.latestAgentVersion = ''; ui.selectedNodes.clear(); ui.onlyOutdatedFilter = false; ui.upgradeNodeIds = []; ui.alertData = null; ui.backupData = null; ui.account = null; ui.accountSessions = []; ui.mcpData = null; ui.mcpNewScope = 'read'; ui.mcpTransport = 'http'; ui.mcpClient = 'antigravity'; ui.mcpCreatedPlainToken = ''; ui.mcpCreatedTokenId = null; ui.mcpRevokeConfirmId = null; ui.mcpRevokeTimer = 0;
+  ui.nodes = []; ui.targets = []; ui.targetsLoaded = false; ui.cnDisplaySelected = new Set(); ui.cnDisplayNodes = new Set(); ui.cnDisplayInterval = 60; ui.cnDisplayLoaded = false; ui.cnDisplaySaveTimer = 0; ui.cnDisplayPrev = null; ui.intlLatencyEnabled = false; ui.intlLatencyLoaded = false; ui.scheduledTasks = []; ui.pendingCounts = { ipquality: 0, speedtest: 0, route: 0, block: 0 }; ui.editingTarget = null; ui.origin = ''; ui.loaded = false; ui.editing = null; ui.revoke = null; ui.overviewData = null; ui.ovGroup = 'all'; ui.ovBwModel = null; ui.blockOverview = null; ui.blockFilter = 'all'; ui.blockDraftTargets = []; ui.blockDetailNodeId = null; ui.nodeSort = { mode: 'auto', by: 'group_region', dir: 'asc' }; ui.nodeDragId = null; ui.latestAgentVersion = ''; ui.selectedNodes.clear(); ui.onlyOutdatedFilter = false; ui.upgradeNodeIds = []; ui.alertData = null; ui.backupData = null; ui.account = null; ui.accountSessions = []; ui.mcpData = null; ui.mcpNewScope = 'read'; ui.mcpTransport = 'http'; ui.mcpClient = 'antigravity'; ui.mcpCreatedPlainToken = ''; ui.mcpCreatedTokenId = null; ui.nodeStatus = 'all'; ui.ipqClearKeys.clear();
   NodeActionMenu.close(false);
   updateSidebarStats();
   updateAccountSidebar();
@@ -1153,7 +1167,7 @@ function showLogin(message = '') {
   if ($('acc-mcp-error')) { $('acc-mcp-error').hidden = true; $('acc-mcp-error').textContent = ''; }
   for (const fId of ['acc-profile-form','acc-password-form','acc-reset-form','acc-branding-form','acc-mcp-create-form']) $(fId)?.reset();
   $('node-form').reset(); $('history-info').textContent = ''; $('history-status').textContent = ''; $('confirm-text').textContent='';
-  $('node-search').value = ''; $('group-filter').value = 'all'; $('status-filter').value = 'all'; $('publication-filter').value = 'all';
+  $('node-search').value = ''; $('group-filter').value = 'all'; $('publication-filter').value = 'all';
   eraseRegistration();
   clearAdminSnap();
   if ($('login-password')) $('login-password').value = '';
@@ -1169,7 +1183,7 @@ async function api(path, options = {}) {
   let response;
   try {
     response = await fetch(path, { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store', headers: body === undefined ? {Accept: 'application/json'} : {Accept: 'application/json', 'Content-Type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body) });
-  } catch { throw new ApiError('暂时连不上管理接口。'); }
+  } catch { throw new ApiError('连不上管理服务器，请检查网络后点「刷新」重试。'); }
   if (rev !== ui.revision) throw new ApiError('', true);
   let data;
   try { data = await response.json(); } catch { data = null; }
@@ -1182,8 +1196,10 @@ async function api(path, options = {}) {
     showLogin(sessionCheck ? '' : message);
     throw new ApiError(message, true);
   }
-  if (!response.ok) throw new ApiError(text(data?.error) || text(data?.message) || `操作失败（HTTP ${response.status}）。`);
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError('管理接口返回的数据格式有误。');
+  if (!response.ok) throw new ApiError(text(data?.error) || text(data?.message) || (response.status >= 500
+    ? `服务器出错（HTTP ${response.status}），请稍后重试。`
+    : `请求被拒绝（HTTP ${response.status}），请刷新页面后重试。`));
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError('服务器返回了无法识别的数据，请刷新页面。');
   return data;
 }
 function badge(value) {
@@ -1243,8 +1259,6 @@ function updateSidebarStats() {
   const blkBadgeEl = $('nav-block-badge');
   const ratioEl = $('side-pulse-ratio');
   const barEl = $('side-pulse-bar');
-  const onlineEl = $('side-pulse-online');
-  const pubEl = $('side-pulse-pub');
   const dotEl = $('side-pulse-dot');
   if (latBadgeEl) {
     const enabledCustom = ui.targets.filter(t => t.category === 'custom' && t.enabled).length;
@@ -1263,19 +1277,14 @@ function updateSidebarStats() {
     if (badgeEl) badgeEl.hidden = true;
     if (ratioEl) ratioEl.textContent = '—';
     if (barEl) barEl.value = 0;
-    if (onlineEl) onlineEl.textContent = '—';
-    if (pubEl) pubEl.textContent = '—';
     dotEl?.classList.remove('is-warn'); dotEl?.classList.add('is-off');
     return;
   }
   const total = ui.nodes.length;
   const online = ui.nodes.filter(n => n.status === 'online').length;
-  const pub = ui.nodes.filter(n => n.published).length;
   if (badgeEl) { badgeEl.textContent = String(total); badgeEl.hidden = total === 0; }
   if (ratioEl) ratioEl.textContent = total ? `${online}/${total} 在线` : '待接入';
   if (barEl) barEl.value = total ? Math.round((online / total) * 100) : 0;
-  if (onlineEl) onlineEl.textContent = `${online} 台`;
-  if (pubEl) pubEl.textContent = `${pub} 台`;
   if (dotEl) {
     dotEl.classList.toggle('is-off', total === 0);
     dotEl.classList.toggle('is-warn', total > 0 && online < total);
@@ -1336,12 +1345,6 @@ function pctBar(cls, h, fills) {
 function ovProgressSvg(pct, fillClass) {
   const w = Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0));
   return pctBar('ov-kpi-bar', 6, [[0, w, fillClass]]);
-}
-function ovSplitProgressSvg(rx, tx) {
-  const tot = (rx > 0 ? rx : 0) + (tx > 0 ? tx : 0);
-  if (!(tot > 0)) return pctBar('ov-kpi-bar', 6, []);
-  const rw = Math.max(4, Math.min(96, (rx / tot) * 100));
-  return pctBar('ov-kpi-bar', 6, [[0, rw - 0.6, 'ov-kpi-bar-vi'], [rw + 0.6, 100 - rw - 0.6, 'ov-kpi-bar-em']]);
 }
 function ovKpiIcon(kind) {
   const svg = svgEl('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
@@ -1409,7 +1412,6 @@ function renderOverviewKpis(list) {
   const onlineCount = onlineNodes.length;
   const offlineCount = total - onlineCount;
   const onlinePct = total ? Math.round((onlineCount / total) * 100) : 0;
-  const reportingCount = onlineNodes.filter(n => n.metrics && Number.isFinite(n.metrics.cpu_percent)).length;
 
   const cpuNodes = onlineNodes.filter(n => n.metrics && Number.isFinite(n.metrics.cpu_percent));
   const avgCpu = cpuNodes.length ? cpuNodes.reduce((s, n) => s + n.metrics.cpu_percent, 0) / cpuNodes.length : null;
@@ -1444,15 +1446,16 @@ function renderOverviewKpis(list) {
     const lbl = make('span', undefined, 'ov-kpi-title');
     lbl.append(make('i', '', 'ov-kpi-dot ' + dotCls), make('span', title));
     head.append(lbl, ovKpiIcon(icoKind));
-    card.append(head, valNode, barNode, make('div', footText, 'ov-kpi-foot'));
+    card.append(head, valNode);
+    if (barNode) card.append(barNode);
+    card.append(make('div', footText, 'ov-kpi-foot'));
     return card;
   };
 
   const onlineRow = make('div', undefined, 'ov-kpi-val-row');
   const onlineVal = make('div', undefined, 'ov-kpi-val');
   onlineVal.append(make('strong', ui.loaded ? String(onlineCount) : '—'), make('small', ui.loaded ? `/ ${total}` : ''));
-  const pctBadge = make('span', ui.loaded ? `${onlinePct}%` : '—', 'ov-kpi-pct' + (!ui.loaded || total === 0 ? ' is-off' : onlinePct < 100 ? ' is-warn' : ''));
-  onlineRow.append(onlineVal, pctBadge);
+  onlineRow.append(onlineVal);
 
   const cpuRow = make('div', undefined, 'ov-kpi-val-row');
   const cpuVal = make('div', undefined, 'ov-kpi-val');
@@ -1478,10 +1481,10 @@ function renderOverviewKpis(list) {
   netRow.append(netVal);
 
   grid.replaceChildren(
-    mkCard('t-em', '在线机器', 'online', onlineRow, ovProgressSvg(onlinePct, 'ov-kpi-bar-em'), ui.loaded ? `${reportingCount} 台正在上报${offlineCount > 0 ? ` · ${offlineCount} 台离线` : ''}` : '正在读取状态…'),
+    mkCard('t-em', '在线机器', 'online', onlineRow, ovProgressSvg(onlinePct, 'ov-kpi-bar-em'), ui.loaded && offlineCount > 0 ? `${offlineCount} 台离线` : ''),
     mkCard('t-am', '平均 CPU', 'cpu', cpuRow, ovProgressSvg(avgCpu ?? 0, 'ov-kpi-bar-am'), totalCores > 0 ? `共 ${totalCores} 核` : '等待硬件核数上报'),
     mkCard('t-vi', '集群内存', 'mem', memRow, ovProgressSvg(memPct ?? 0, 'ov-kpi-bar-vi'), memTotal > 0 ? `${ovFmtGb(memUsed)} / ${ovFmtGb(memTotal)}` : '等待内存数据上报'),
-    mkCard('t-em', '实时总吞吐', 'net', netRow, ovSplitProgressSvg(sumRx, sumTx), netFoot)
+    mkCard('t-em', '实时总吞吐', 'net', netRow, null, netFoot)
   );
 }
 // Keep measured popover geometry off the DOM's style attribute under strict CSP.
@@ -1511,8 +1514,6 @@ function renderOverviewLoadChart(list) {
     return c * 0.55 + m * 0.45;
   };
   const top = [...candidates].sort((a, b) => score(b) - score(a) || a.id - b.id).slice(0, 8);
-  const sub = $('ov-load-sub');
-  if (sub) sub.textContent = top.length ? `前 ${top.length} 台高负载在线机器，点击柱条查看详情` : '前 8 台高负载在线机器，点击柱条查看详情';
   box.replaceChildren();
   if (!top.length) {
     box.append(make('div', ui.loaded ? '当前分组暂无在线上报负载的机器' : '正在加载实时负载数据…', 'ov-chart-empty'));
@@ -1596,9 +1597,6 @@ function renderOverviewLoadChart(list) {
 function renderOverviewBwChart(list) {
   const box = $('ov-bw-chart');
   const tip = $('ov-bw-tip');
-  const rxEl = $('ov-bw-rx');
-  const txEl = $('ov-bw-tx');
-  const subEl = $('ov-bw-sub');
   if (!box) return;
   if (tip) tip.hidden = true;
   ui.ovBwModel = null;
@@ -1610,15 +1608,10 @@ function renderOverviewBwChart(list) {
       if (Number.isFinite(n.metrics.tx_bytes_per_second)) { curTx += n.metrics.tx_bytes_per_second; hasCur = true; }
     }
   }
-  if (rxEl) rxEl.textContent = hasCur ? ovFmtRate(curRx) : '—';
-  if (txEl) txEl.textContent = hasCur ? ovFmtRate(curTx) : '—';
 
-  const grpName = ui.ovGroup === 'all' ? '全站' : ui.ovGroup === 'none' ? '未分组' : `「${ui.ovGroup.slice(6)}」`;
   const ov = ui.overviewData;
   const step = Math.max(1, Number(ov?.step_seconds) || 5);
   const winSec = Number(ov?.window_seconds) || 300;
-  const winLabel = winSec >= 3600 ? '近 1 小时' : `近 ${Math.round(winSec / 60)} 分钟`;
-  if (subEl) subEl.textContent = `${winLabel}${grpName}聚合下行与上行速率`;
 
   const allowedIds = new Set(list.map(n => String(n.id)));
   const bwMap = ov?.bandwidth && typeof ov.bandwidth === 'object' ? ov.bandwidth : {};
@@ -2085,7 +2078,7 @@ function renderOverviewRegions(list) {
   };
   const jumpRegion = rec => {
     $('node-search').value = '';
-    $('status-filter').value = 'all';
+    ui.nodeStatus = 'all';
     $('publication-filter').value = 'all';
     const gf = $('group-filter');
     const optVal = 'group:' + rec.label;
@@ -2177,10 +2170,8 @@ function renderOverviewDashboard() {
 function renderNodesSummary() {
   for (const s of statusNames.keys()) $('stat-' + s).textContent = ui.loaded ? String(ui.nodes.filter(n => n.status === s).length) : '—';
   $('stat-total').textContent = ui.loaded ? String(ui.nodes.length) : '—';
-  $('stat-published').textContent = ui.loaded ? `已发布 ${ui.nodes.filter(n => n.published).length} 台` : '发布统计待载入';
-  const curStatus = $('status-filter')?.value || 'all';
   document.querySelectorAll('#stats [data-open-status]').forEach(btn => {
-    btn.classList.toggle('is-active', btn.dataset.openStatus === curStatus);
+    btn.classList.toggle('is-active', btn.dataset.openStatus === ui.nodeStatus);
   });
   updateSidebarStats();
 }
@@ -2200,7 +2191,8 @@ function updateStreamIndicator() {
   const dot = $('ov-live-dot'), label = $('ov-live-label');
   dot?.classList.remove('is-err');
   dot?.classList.toggle('is-paused', document.hidden);
-  if (label) label.textContent = ui.sseConnected ? '1s 实时流' : '实时刷新';
+  if (label) label.textContent = ui.sseConnected ? '实时' : '每 5 秒刷新';
+  $('ov-live-pill')?.setAttribute('title', ui.sseConnected ? '机器每次上报都会立即更新，最快每秒一次' : '实时连接已断开，每 5 秒自动刷新一次');
 }
 function stopAdminStream() {
   clearTimeout(adminHideTimer);
@@ -2517,7 +2509,7 @@ function syncBatchBar(visibleItems = null) {
   if ($('batch-upgrade-btn')) $('batch-upgrade-btn').disabled = !pickedNodes.some(n => n.connected);
 }
 function filteredNodeItems() {
-  const q = $('node-search').value.trim().toLocaleLowerCase(), g = $('group-filter').value, s = $('status-filter').value, p = $('publication-filter').value;
+  const q = $('node-search').value.trim().toLocaleLowerCase(), g = $('group-filter').value, s = ui.nodeStatus, p = $('publication-filter').value;
   return ui.nodes.filter(n => {
     const group = text(n.group_name);
     if (ui.onlyOutdatedFilter && !isNodeOutdated(n)) return false;
@@ -2665,13 +2657,12 @@ function renderNodes() {
   NodeActionMenu.close(false);
   syncNodeSortControls();
   renderUpgradeBanner();
-  const s = $('status-filter').value;
   const items = filteredNodeItems();
   syncBatchBar(items);
   const isManual = ui.nodeSort.mode === 'manual';
   $('node-count').textContent = ui.loaded ? `显示 ${items.length} / ${ui.nodes.length} 台` : '正在读取机器…';
   document.querySelectorAll('#stats [data-open-status]').forEach(btn => {
-    btn.classList.toggle('is-active', btn.dataset.openStatus === s);
+    btn.classList.toggle('is-active', btn.dataset.openStatus === ui.nodeStatus);
   });
   const body = $('node-rows'); body.replaceChildren();
   empty($('node-empty'), items.length ? '' : !ui.loaded ? '等待服务端返回机器。' : ui.nodes.length ? '没有匹配的机器，可调整搜索词或筛选。' : '还没有机器。点击「新增机器」生成命令，在目标 VPS 执行后会出现。');
@@ -2938,16 +2929,19 @@ function renderAudit() {
   }
   body.append(frag);
   $('audit-caption').textContent = (q || cat !== 'all')
-    ? `显示 ${filtered.length} / ${total} 条记录 · 按时间倒序`
-    : `${total} 条记录 · 按时间倒序`;
+    ? `显示 ${filtered.length} / ${total} 条记录`
+    : `${total} 条记录`;
   empty(
     $('audit-empty'),
-    filtered.length ? '' : (total ? '没有匹配当前筛选条件的操作记录。' : '服务端暂无操作记录。')
+    filtered.length ? '' : (total ? '没有匹配的记录。清空搜索词或把分类改回「全部分类」。' : '还没有操作记录。')
   );
+}
+function loadAuditView() {
+  return Promise.all([loadAudit(), ...(ui.fluxEnabled ? [loadFluxAudit()] : [])]);
 }
 async function loadAudit() {
   const body = $('audit-rows'); const run = ++ui.auditRun;
-  $('audit-caption').textContent = '正在读取服务端记录…';
+  $('audit-caption').textContent = '正在读取记录…';
   body.replaceChildren(); empty($('audit-empty'), '');
   try {
     const data = await api('/api/admin/audit');
@@ -2955,7 +2949,7 @@ async function loadAudit() {
     if (!Array.isArray(data.events)) throw new ApiError('操作日志格式有误。');
     ui.auditEvents = [...data.events].filter(e => e && typeof e === 'object').sort((a,b) => timestamp(b.at) - timestamp(a.at));
     renderAudit();
-  } catch (err) { if (run === ui.auditRun && !err.silent) $('audit-caption').textContent = '读取未完成，可点击刷新重试。'; throw err; }
+  } catch (err) { if (run === ui.auditRun && !err.silent) $('audit-caption').textContent = '记录没有读取成功，请点「刷新」重试。'; throw err; }
 }
 $('audit-search')?.addEventListener('input', e => {
   ui.auditQuery = e.target.value || '';
@@ -3273,7 +3267,7 @@ function setView(v, focus = false, push = false) {
   for (const view of document.querySelectorAll('#workspace > .view')) view.hidden = view.id !== (isFlux ? 'view-flux-embed' : 'view-' + v);
   for (const b of document.querySelectorAll('.navigation [data-view]')) { if (b.dataset.view === v) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current'); }
   $('side-user-card')?.classList.toggle('is-active', v === 'account');
-  [$('page-title').textContent, $('page-subtitle').textContent] = pageText[v];
+  $('page-title').textContent = pageText[v];
   if (focus) $('page-title').focus({preventScroll: true});
   if (v === 'overview') {
     renderOverviewDashboard();
@@ -3283,7 +3277,7 @@ function setView(v, focus = false, push = false) {
   stopOverviewPolling();
   if (isFlux) return showFluxView();
   if (v === 'nodes') renderNodes();
-  if (v === 'audit') return loadAudit();
+  if (v === 'audit') return loadAuditView();
   if (v === 'latency') { renderTargets(); return loadLatencyTargets(); }
   if (v === 'targets') return loadTargets();
   if (v === 'block') return loadBlockOverview();
@@ -3302,7 +3296,7 @@ window.addEventListener('popstate', () => {
   const v = viewFromHash();
   if (v && (v !== ui.view || location.hash !== '#' + v)) Promise.resolve(setView(v)).catch(report);
 });
-function report(error) { if (!error?.silent) tell(error?.message || '操作未完成。', true); }
+function report(error) { if (!error?.silent) tell(error?.message || '出现未知错误，请刷新页面后重试。', true); }
 async function busy(button, fn) {
   if (button.disabled) return;
   button.disabled = true;
@@ -3324,7 +3318,9 @@ function editNode(n) {
   $('auto-specs').textContent = detected ? `自动规格：${detected}。留空即可沿用自动规格。` : '尚无自动规格。可留空，等待 Agent 上报。';
   const g = n.geo;
   const gText = g ? [g.country_code, g.city || g.region || g.country].filter(Boolean).join(' · ') : '';
-  $('auto-geo').textContent = gText ? `IP 自动识别：${gText} (${g.lat}, ${g.lon})。留空自动采用，也可手动填写城市覆盖。` : '尚无 IP 地理识别。可留空等待 Agent 上报，或手动填写城市。';
+  $('auto-geo').textContent = gText ? `IP 自动识别：${gText}。留空自动采用，也可手动填写城市覆盖。` : '尚无 IP 地理识别。可留空等待 Agent 上报，或手动填写城市。';
+  // 更多设置 opens by itself when this machine already uses one of its options.
+  $('edit-more').open = !!(n.traffic_config?.limit_bytes > 0) || ALL_TEST_KEYS.some(k => n.tests_config?.[k] === false);
   fillEditFlux(n);
   empty($('node-form-error'), ''); open('node-dialog');
 }
@@ -3335,12 +3331,10 @@ function confirmNodeAction(n, action) {
   const canRemoteClean = linked && n.status === 'online';
   $('confirm-title').textContent = deleting ? '确认删除机器' : '确认撤销凭据';
   $('confirm-action').textContent = deleting ? '永久删除' : '撤销凭据';
-  $('confirm-text').textContent = deleting ? `永久删除「${n.name}」？机器将立即从面板与前台移除，现有 Agent 凭据和待用注册命令即刻失效，主控端历史采样将在后台自动静默回收。VPS 上的 Agent 程序如需停用可按后续命令清理。` : `撤销「${n.name}」的 Agent 凭据及待用注册令牌？机器资料和历史仍保留。`;
-  if (linked) {
-    $('confirm-text').textContent += canRemoteClean
-      ? '将同时从转发引擎极速移除该机器（若仍挂有转发链路或订阅会自动安全拦截）。'
-      : '该机器当前不在线，将直接从面板与转发引擎极速移除记录（若仍挂有转发链路会自动安全拦截）。';
-  }
+  $('confirm-text').textContent = deleting
+    ? `删除后无法恢复：「${n.name}」的监控历史、流量账本和延迟数据会被清除，前台立即不再显示。VPS 上的 Agent 需要另外卸载，下一步会给出命令。`
+    : `撤销「${n.name}」的 Agent 凭据及待用注册令牌？机器资料和历史仍保留。该机器会立即停止上报，需用「重装 / 替换命令」重新接入。`;
+  if (linked) $('confirm-text').textContent += '它的转发配置也会一起移除；如果还有转发链路或订阅在用，删除会被拦下。';
   const sshWrap = $('confirm-flux-ssh-wrap'), sshBox = $('confirm-flux-ssh');
   if (sshWrap && sshBox) {
     sshBox.checked = false;
@@ -3644,7 +3638,8 @@ function setEnrollTab(mode) {
   $('enroll-pane-ssh').hidden = mode !== 'ssh';
   $('enroll-pane-reinstall').hidden = mode !== 'reinstall';
   $('refresh-enrollment').hidden = mode === 'ssh';
-  document.querySelector('[data-enroll-tab="ssh"]').hidden = !ui.fluxEnabled;
+  // The tab bar only appears when there is a second way in (SSH, with forwarding on); 重装 opens from a machine row on its own.
+  $('enroll-tabs').hidden = !ui.fluxEnabled || mode === 'reinstall';
   $('enroll-flux-box').hidden = !ui.fluxEnabled;
   document.querySelectorAll('[data-enroll-tab]').forEach(btn => {
     const on = btn.dataset.enrollTab === enrollTab;
@@ -3653,19 +3648,9 @@ function setEnrollTab(mode) {
   });
   if (mode === 'ssh') {
     $('enroll-title').textContent = 'SSH 免登直连部署';
-    $('enroll-info').textContent = '通过同一次 SSH 连接完成探测、安装转发组件与注册探针。';
-    $('enroll-foot-hint').textContent = '部署期间请等待结果，避免重复创建机器。';
     return;
   }
   $('enroll-title').textContent = enrollTab === 'reinstall' ? '重装 / 替换现有机器' : '一键添加机器';
-  $('enroll-info').textContent = enrollTab === 'reinstall' ? enrollState.reinstallInfo : enrollState.newInfo;
-  if ($('enroll-foot-hint')) {
-    $('enroll-foot-hint').textContent = enrollTab === 'reinstall'
-      ? '在原 VPS 执行重装命令后，点击右侧刷新节点清单'
-      : enrollState.onlineReady
-        ? '新节点已自动上线监控，点击右侧按钮直接进入节点清单'
-        : '执行完上方命令后，5～15 秒内会自动上线；也可点击右侧立即刷新';
-  }
   if ($('refresh-enrollment')) {
     $('refresh-enrollment').textContent = enrollTab === 'new' && enrollState.onlineReady
       ? '完成，查看节点清单 →'
@@ -3682,14 +3667,12 @@ function applyEnrollDetected(added) {
     $('enroll-feedback').textContent = `节点「${added.name}」已上线${grp}${added.published ? ' · 已自动发布至前台监控' : ''}！`;
     $('enroll-live-dot')?.classList.remove('is-idle');
     $('enroll-live-dot')?.classList.add('is-done');
-    if ($('enroll-foot-hint')) $('enroll-foot-hint').textContent = '新节点已自动上线监控，点击右侧按钮直接进入节点清单';
     if ($('refresh-enrollment')) $('refresh-enrollment').textContent = '完成，查看节点清单 →';
     return true;
   }
   enrollState.onlineReady = false;
   $('enroll-feedback').textContent = `已检测到节点「${added.name}」完成注册，正在等待首次心跳并自动归组上线（约 5～15 秒）…`;
   $('enroll-live-dot')?.classList.remove('is-done', 'is-idle');
-  if ($('enroll-foot-hint')) $('enroll-foot-hint').textContent = 'Agent 正在上报首次心跳，无需任何手动操作，请稍候几秒或点击刷新';
   if ($('refresh-enrollment')) $('refresh-enrollment').textContent = '等待心跳中 · 刷新列表';
   return false;
 }
@@ -3792,10 +3775,6 @@ async function syncEnrollPreset(showToast = false) {
       const r = await api('/api/admin/enrollments/preset', { body: { token, ...preset } });
       if (token !== enrollState.activeToken) return false;
       if (r.flux_warning) throw new ApiError(r.flux_warning);
-      const autoPub = r.auto_publish !== false;
-      enrollState.newInfo = `${autoPub ? '自动按 IP 分组 · 接入即上线监控' : '自动按 IP 分组 · 接入后手动发布'} · 有效期至 ${time(enrollState.activeExpiresAt)}`;
-      if (enrollTab === 'new') $('enroll-info').textContent = enrollState.newInfo;
-      if (!enrollState.combined) $('term-host-label').textContent = `root@vps · ${autoPub ? '一键接入即刻监控' : '一键接入（待手动发布）'}`;
     } while (enrollState.presetDirty);
     clearTimeout(enrollPresetTimer);
     renderEnrollPresetSummary(false);
@@ -3869,16 +3848,15 @@ async function enrollment(n = null) {
   const dirty = enrollState.presetDirty;
   eraseRegistration();
   if (n) {
-    enrollState.reinstallInfo = `${n.name} · 保留原资料重装 · 命令有效期至 ${time(at)}`;
     setEnrollTab('reinstall');
+    $('enroll-title').textContent = `重装「${n.name}」`;
     const picker = $('enroll-node-select');
     if (picker && [...picker.options].some(o => o.value === String(n.id))) picker.value = String(n.id);
     $('generate-enrollment').disabled = !picker?.value;
-    $('reinstall-host-label').textContent = `root@vps · 重装「${n.name}」`;
     $('reinstall-command').textContent = r.combined_command || installCommand(origin, r.token, true);
-    $('reinstall-warning').textContent = r.combined_command
-      ? '将同时恢复转发 SSH 免密公钥与观测探针，原有转发链路、代理节点与历史监控数据完整保留。'
-      : (r.flux_warning ? '仅重装探针。' + r.flux_warning : '执行后自动停旧服务、替换 Agent 凭据并重启，原有节点资料与分组完整保留。令牌 15 分钟内有效，用一次即作废。');
+    $('reinstall-warning').textContent = `命令仅可使用一次，有效期至 ${time(at)}。` + (r.flux_warning
+      ? '这次只重装探针：' + r.flux_warning
+      : '在原 VPS 执行后，资料、分组和历史数据都会保留。');
     $('copy-reinstall').disabled = false;
     $('reinstall-result').hidden = false;
     $('legacy-token').hidden = false;
@@ -3887,22 +3865,15 @@ async function enrollment(n = null) {
     n.enrollment_expires = r.expires_at;
     renderNodes();
   } else {
-    const autoPub = r.auto_publish !== false;
     enrollState.activeToken = r.token;
     enrollState.activeExpiresAt = at;
-    enrollState.newInfo = `${autoPub ? '自动按 IP 分组 · 接入即上线监控' : '自动按 IP 分组 · 接入后手动发布'} · 有效期至 ${time(at)}`;
     enrollState.combined = !!r.combined_command;
     enrollState.presetDirty = dirty;
     setEnrollTab(enrollTab);
-    $('term-host-label').textContent = r.combined_command
-      ? 'root@vps · 探针 + 转发一键全能接入'
-      : `root@vps · ${autoPub ? '一键接入即刻监控' : '一键接入（待手动发布）'}`;
     $('install-command').textContent = r.combined_command || installCommand(origin, r.token, false);
     if (!dirty) renderEnrollPresetSummary(false);
     $('enroll-feedback').textContent = '等待 VPS 执行上方单行命令，注册并收到首次心跳后将自动上线监控…';
-    $('enroll-warning').textContent = r.flux_warning
-      ? '当前仅签发探针命令。' + r.flux_warning
-      : '命令仅可使用一次。' + (r.combined_command ? '请完整复制命令，转发注册成功后将自动安装观测探针。' : '安装后将自动识别国家/地区分组并启动监控。');
+    $('enroll-warning').textContent = `命令仅可使用一次，有效期至 ${time(at)}。` + (r.flux_warning ? '当前仅签发探针命令：' + r.flux_warning : '');
     $('copy-command').disabled = false;
     watchEnrollment(new Set(ui.nodes.map(item => item.id)), at);
   }
@@ -3910,13 +3881,13 @@ async function enrollment(n = null) {
   enrollmentExpiry = setTimeout(() => {
     if (n) {
       $('copy-reinstall').disabled = true;
-      $('reinstall-warning').textContent = '重装命令已过期，请重新生成。';
+      $('reinstall-warning').textContent = '命令已过期，请点「生成重装命令」重新生成。';
       return;
     }
     $('copy-command').disabled = true;
     $('enroll-live-dot')?.classList.add('is-idle');
-    $('enroll-feedback').textContent = '当前一次性令牌已到期，请点击「重新生成」获取新命令。';
-    $('enroll-warning').textContent = '令牌已到期。';
+    $('enroll-feedback').textContent = '命令已过期，请点「重新生成」获取新命令。';
+    $('enroll-warning').textContent = '';
   }, Math.min(Math.max(0, at - Date.now()), 900000));
 }
 function sampleUsage(m){
@@ -3942,7 +3913,7 @@ async function openHeartbeatHistory(n) {
     const samples = [...data.samples].filter(s => s && typeof s === 'object').sort((a,b) => timestamp(b.seen_at) - timestamp(a.seen_at)).slice(0,120);
     const frag = document.createDocumentFragment();
     for (const s of samples) { const row = make('tr'); row.append(make('td',time(s.seen_at)), make('td',duration(s.uptime_seconds)), make('td',ipv6(s.ipv6_configured)), make('td',sampleUsage(s.metrics)), make('td',sampleNetwork(s.metrics))); frag.append(row); }
-    root.append(frag); $('history-status').textContent = samples.length ? `${samples.length} 条 · 时间按当前设备时区显示` : '服务端暂无心跳历史。';
+    root.append(frag); $('history-status').textContent = samples.length ? `${samples.length} 条` : '这台机器还没有上报心跳，Agent 接入后几秒内出现。';
   } catch (e) { if (run === ui.historyRun && !e.silent && $('history-dialog').open) $('history-status').textContent = e.message; }
 }
 async function copyElement(e, value, result) {
@@ -3979,11 +3950,11 @@ $('login-form').addEventListener('submit', e => {
   });
 });
 $('open-forgot-dialog')?.addEventListener('click', () => open('forgot-dialog'));
-$('copy-forgot-cmd')?.addEventListener('click', () => copy($('forgot-cmd-text'), '重置密码命令已复制。'));
+$('copy-forgot-cmd')?.addEventListener('click', () => copyElement($('forgot-cmd-text'), $('forgot-cmd-text').textContent, '重置密码命令已复制。'));
 $('side-user-card')?.addEventListener('click', () => setView('account', true));
 $('logout').addEventListener('click', e => busy(e.currentTarget, async () => { await api('/api/admin/session/logout', {body:{}}); showLogin(); tell('已退出登录。'); }));
 $('refresh').addEventListener('click', e => busy(e.currentTarget, async () => {
-  if (ui.view === 'audit') await loadAudit();
+  if (ui.view === 'audit') await loadAuditView();
   else if (ui.view === 'latency') await loadLatencyTargets();
   else if (ui.view === 'targets') await loadTargets();
   else if (ui.view === 'block') await Promise.all([loadNodes(), loadBlockOverview()]);
@@ -3992,10 +3963,6 @@ $('refresh').addEventListener('click', e => busy(e.currentTarget, async () => {
   else if (ui.view === 'overview') await Promise.all([loadNodes(), loadOverview()]);
   else await loadNodes();
   tell('已刷新。');
-}));
-$('ov-live-pill')?.addEventListener('click', e => busy(e.currentTarget, async () => {
-  await Promise.all([loadNodes(), loadOverview()]);
-  tell('概览数据已同步最新心跳。');
 }));
 $('ov-traffic-expand')?.addEventListener('click', () => openTrafficLedger('all'));
 $('ledger-node-search')?.addEventListener('input', e => {
@@ -4156,8 +4123,8 @@ document.querySelectorAll('[data-enroll-tab]').forEach(btn => btn.addEventListen
   setEnrollTab(mode);
   if (mode === 'new' && !$('install-command').textContent) generateNewCommand();
 }));
-/* 默认展开自定义延迟任务、IP 质量、探针告警与 MCP 智能接入，其余面板按本机偏好恢复。 */
-const panelCollapseDefaults = { custom_latency: false, cn_display: false, ipq: false, speed: true, route: true, sys_alert: false, flux_alert: true, flux_audit: true, sys_backup: true, acc_mcp: false };
+/* 默认只展开自定义延迟任务、全国三网延迟与告警通知，其余面板按本机偏好恢复。 */
+const panelCollapseDefaults = { custom_latency: false, cn_display: false, ipq: true, speed: true, route: true, sys_alert: false, flux_alert: true, flux_audit: true, sys_backup: true, sys_brand: true, acc_mcp: true };
 let panelCollapseState = { ...panelCollapseDefaults };
 try {
   const saved = JSON.parse(localStorage.getItem('pulse.admin.collapsed') || 'null');
@@ -4192,7 +4159,7 @@ document.addEventListener('click', e => {
   try { localStorage.setItem('pulse.admin.collapsed', JSON.stringify(panelCollapseState)); } catch {}
 });
 $('node-search').addEventListener('input',renderNodes);
-for (const id of ['group-filter','status-filter','publication-filter']) $(id).addEventListener('change',renderNodes);
+for (const id of ['group-filter','publication-filter']) $(id).addEventListener('change',renderNodes);
 $('enroll-node-select').addEventListener('change', e => { $('generate-enrollment').disabled = !e.target.value; });
 $('generate-enrollment').addEventListener('click', e => { const n = nodeById(Number($('enroll-node-select').value)); if (n) busy(e.currentTarget, () => enrollment(n)); });
 function fluxActionSummary(action, result) {
@@ -4237,8 +4204,22 @@ function runNodeAction(action, n, triggerBtn) {
     case 'upgrade': openUpgradeDialog([n.id]); break;
     case 'revoke': case 'delete': confirmNodeAction(n, action); break;
     case 'enrollment': busy(triggerBtn, () => enrollment(n)); break;
-    case 'publish': busy(triggerBtn, async () => { const published = !n.published; await api(`/api/admin/nodes/${n.id}/publish`,{body:{published}}); await loadNodes(); tell(published?'节点已发布。':'节点已下架。'); }); break;
+    case 'publish': busy(triggerBtn, async () => {
+      const published = !n.published;
+      await api(`/api/admin/nodes/${n.id}/publish`,{body:{published}});
+      await loadNodes();
+      if (published) tell('节点已发布。');
+      else tellUnpublished([n.id]);
+    }); break;
   }
+}
+// 下架 is reversible, so it runs at once and the notice offers to put the same machines back.
+function tellUnpublished(ids) {
+  tell(`已下架 ${ids.length} 台`, false, { label: '撤销', onClick: () => {
+    api('/api/admin/nodes/batch', { body: { node_ids: ids, action: 'publish' } })
+      .then(async () => { await loadNodes(); tell(`已恢复发布 ${ids.length} 台。`); })
+      .catch(report);
+  } });
 }
 
 const NodeActionMenu = (() => {
@@ -4283,26 +4264,26 @@ const NodeActionMenu = (() => {
       {
         label: '立即探测',
         items: [
-          { action: 'speedtest', text: '单线程测速', hint: '回程/去程', disabled: !n.connected, title: '接入 Agent 后可触发单线程测速' },
-          { action: 'route', text: '路由追踪', hint: '选省份', disabled: !n.connected, title: '接入 Agent 后可触发国内三网回程与去程路由追踪' },
-          { action: 'ipquality', text: 'IP 质量检测', hint: '双栈', disabled: !n.connected, title: '接入 Agent 后可触发 IP 质量双栈检测' },
-          { action: 'block', text: 'IP 封锁检测', hint: '双栈', disabled: !n.connected, title: '接入 Agent 后可触发国内三网 ICMP + TCP 封锁检测' },
-          { action: 'benchmark', text: '硬件基准跑分', hint: 'CPU/磁盘', disabled: !n.connected, title: '接入 Agent 后可触发硬件基准测试' },
-          { action: 'bgp', text: '刷新 BGP 拓扑', hint: 'RPKI', disabled: !n.connected, title: '接入 Agent 后可自动刷新双栈 BGP 与 RPKI' },
-          { action: 'schedule_task', text: '定时预约测试', hint: '选时间点', disabled: !n.connected, title: '接入 Agent 后可为该机器预约指定时间点测试' }
+          { action: 'speedtest', text: '单线程测速', disabled: !n.connected, title: '接入 Agent 后可触发单线程测速' },
+          { action: 'route', text: '路由追踪', disabled: !n.connected, title: '接入 Agent 后可触发国内三网回程与去程路由追踪' },
+          { action: 'ipquality', text: 'IP 质量检测', disabled: !n.connected, title: '接入 Agent 后可触发 IP 质量双栈检测' },
+          { action: 'block', text: 'IP 封锁检测', disabled: !n.connected, title: '接入 Agent 后可触发国内三网 ICMP + TCP 封锁检测' },
+          { action: 'benchmark', text: '硬件基准跑分', disabled: !n.connected, title: '接入 Agent 后可触发硬件基准测试' },
+          { action: 'bgp', text: '刷新 BGP 拓扑', disabled: !n.connected, title: '接入 Agent 后可自动刷新双栈 BGP 与 RPKI' },
+          { action: 'schedule_task', text: '定时预约测试', disabled: !n.connected, title: '接入 Agent 后可为该机器预约指定时间点测试' }
         ]
       },
       {
         label: '维护与详情',
         items: [
           ...(ui.fluxEnabled && n.flux?.linked ? [
-            { action: 'flux-probe', text: '探测转发连通性', hint: 'SSH/UDP' },
-            { action: 'flux-repair', text: '修复转发组件', hint: 'Realm/审计' }
+            { action: 'flux-probe', text: '探测转发连通性' },
+            { action: 'flux-repair', text: '修复转发组件' }
           ] : []),
-          { action: 'history', text: '心跳详情', hint: '历史样本' },
-          { action: 'report', text: '观测导入', hint: 'BGP/MTR' },
-          { action: 'upgrade', text: '升级 Agent', hint: ui.latestAgentVersion ? 'v' + ui.latestAgentVersion : '原地更新', disabled: !n.connected, title: '接入 Agent 后可生成原地升级指令' },
-          { action: 'enrollment', text: '重装 / 替换命令', hint: '保留资料' }
+          { action: 'history', text: '心跳详情' },
+          { action: 'report', text: '观测导入' },
+          { action: 'upgrade', text: '升级 Agent', disabled: !n.connected, title: '接入 Agent 后可生成原地升级指令' },
+          { action: 'enrollment', text: '重装 / 替换命令' }
         ]
       },
       {
@@ -4325,7 +4306,6 @@ const NodeActionMenu = (() => {
         b.disabled = !!it.disabled;
         if (b.disabled && it.title) b.title = it.title;
         b.append(make('span', it.text));
-        if (it.hint) b.append(make('span', it.hint, 'act-menu-hint'));
         b.addEventListener('click', ev => {
           ev.preventDefault();
           ev.stopPropagation();
@@ -4400,7 +4380,7 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.dataset.openStatus) {
-    $('node-search').value=''; $('group-filter').value='all'; $('publication-filter').value='all'; $('status-filter').value=t.dataset.openStatus;
+    $('node-search').value=''; $('group-filter').value='all'; $('publication-filter').value='all'; ui.nodeStatus=t.dataset.openStatus;
     if (ui.view !== 'nodes') setView('nodes', true);
     renderNodes();
     return;
@@ -4561,7 +4541,6 @@ function renderCnDisplayGrid(){
   const countEl=$('cn-display-count');
   const ivSel=$('cn-display-interval');
   const nodePool=$('cn-display-node-chips');
-  const nodeCntEl=$('cn-nodes-count');
   const provs=ui.cnDisplayProvinces.length?ui.cnDisplayProvinces:TGT_CN_PROVINCES;
   const cars=ui.cnDisplayCarriers.length?ui.cnDisplayCarriers:TGT_CN_CARRIERS;
   const totalSlots=provs.length*cars.length;
@@ -4581,9 +4560,6 @@ function renderCnDisplayGrid(){
       ivSel.value=wantVal;
       window.PulseSelect?.refresh();
     }
-  }
-  if(nodeCntEl){
-    nodeCntEl.textContent=`（已选 ${pickedNodeCnt} / ${nodes.length} 台 · 新接入机器默认不勾选）`;
   }
   if(nodePool){
     nodePool.replaceChildren();
@@ -4690,18 +4666,11 @@ function renderCnDisplayGrid(){
 }
 function renderIntlLatencyPanel(){
   const badgeEl=$('intl-latency-badge');
-  const descEl=$('intl-latency-desc');
   const btnEl=$('intl-latency-toggle');
   const on=!!ui.intlLatencyEnabled;
-  const cnt=Number(ui.intlTargetCount)||61;
   if(badgeEl){
     badgeEl.className='tests-count-pill'+(on?'':' is-idle');
     badgeEl.textContent=on?'运行中 · 每 60 秒全机采集':'已关闭 · 默认不检测';
-  }
-  if(descEl){
-    descEl.textContent=on
-      ?`已开启国际节点延迟：全部在线机器正按每 60 秒自动采集全球 ${cnt} 个 AWS / CDN / 国际锚点，并在公开前台展示国际视角与单机国际页签。`
-      :`默认关闭（全部机器不检测国际节点，公开前台隐藏国际延迟视角与单机国际页签）。开启后，所有在线机器将按每 60 秒自动检测全球 ${cnt} 个 AWS / CDN / 国际锚点并在前台展示。`;
   }
   if(btnEl){
     btnEl.className=on?'btn':'btn primary';
@@ -4735,7 +4704,7 @@ async function mutateTargetOptimistic(t, action, doneText){
     else if(cur>=0)ui.targets[cur]=prev;
     renderTargets();
     writeAdminSnap('targets',ui.targets);
-    tell(`操作未完成，已恢复：${err?.message||'网络异常'}`,true);
+    tell(`没有保存成功，已恢复原状：${err?.message||'网络异常'}`,true);
   }
 }
 function formatCustomTargetAddr(t){
@@ -4878,8 +4847,9 @@ function renderCustomTasks(){
       const editBtn=make('button','编辑','btn small'); editBtn.type='button'; editBtn.addEventListener('click',()=>openCustomTaskDialog(t));
       const togBtn=make('button',t.enabled?'停用':'启用','btn small'); togBtn.type='button';
       togBtn.addEventListener('click',()=>mutateTargetOptimistic(t,'toggle',t.enabled?'任务已停用。':'任务已启用。'));
-      const delBtn=make('button','删除','btn small danger-link'); delBtn.type='button';
-      delBtn.addEventListener('click',()=>mutateTargetOptimistic(t,'delete','自定义延迟任务已删除。'));
+      const delKey=`ct-del-${t.id}`;
+      const delBtn=make('button',isArmed(delKey)?'确认删除？历史数据会一起清除':'删除','btn small danger-link'+(isArmed(delKey)?' is-confirming':'')); delBtn.type='button';
+      delBtn.addEventListener('click',()=>armOrRun(delKey,renderCustomTasks,()=>mutateTargetOptimistic(t,'delete','延迟任务已删除。')));
       grp.append(editBtn,togBtn,delBtn); actTd.append(grp);
       row.append(nameTd,protoTd,addrTd,intTd,nodeTd,actTd);
       frag.append(row);
@@ -4893,7 +4863,7 @@ function renderCustomTasks(){
     const allNodes=[...ui.nodes];
     const toolbar=$('ct-node-toolbar');
     if(toolbar)toolbar.hidden=!(allNodes.length&&tasks.length);
-    empty($('custom-node-empty'),allNodes.length?(tasks.length?'':!ui.targetsLoaded?'正在读取自定义延迟任务…':'先点击右上角「＋ 新增任务」创建自定义延迟目标，即可在此按机器快速分配。'):'暂无已录入机器。');
+    empty($('custom-node-empty'),allNodes.length?(tasks.length?'':!ui.targetsLoaded?'正在读取自定义延迟任务…':'先点击右上角「＋ 新增任务」创建自定义延迟目标，即可在此按机器快速分配。'):'还没有机器，先在「机器」页点「新增机器」。');
     if(allNodes.length&&tasks.length){
       const boundOf=new Map(allNodes.map(n=>[n.id,new Set(tasks.filter(t=>Array.isArray(t.node_ids)&&t.node_ids.includes(n.id)).map(t=>t.id))]));
       const isOv=n=>n.overview_latency?.mode==='custom';
@@ -5065,7 +5035,7 @@ function renderCustomTaskNodeChips(){
   syncCustomTaskSelection(fam,nodes);
   pool.replaceChildren();
   if(!nodes.length){
-    pool.append(make('span',hiddenCount?'暂无具备公网 IPv6 出口的机器。':'暂无已录入机器，保存后可随时再分配。','muted tiny'));
+    pool.append(make('span',hiddenCount?'暂无具备公网 IPv6 出口的机器。':'还没有机器，先在「机器」页点「新增机器」。','muted tiny'));
   }else{
     for(const n of nodes){
       const on=ui.customTaskSelectedNodes.has(n.id);
@@ -5133,13 +5103,11 @@ function openCustomTaskDialog(t=null){
     $('ct-protocol').value=(t.protocol||'tcp').toLowerCase()==='icmp'?'icmp':'tcp';
     $('ct-target').value=formatCustomTargetAddr(t);
     $('ct-interval').value=String(t.interval_sec||60);
-    $('ct-sort').value=String(t.sort_order||0);
     $('ct-enabled').checked=t.enabled!==false;
     ui.customTaskSelectedNodes=new Set(Array.isArray(t.node_ids)?t.node_ids:[]);
   }else{
     $('ct-protocol').value='tcp';
     $('ct-interval').value='60';
-    $('ct-sort').value='0';
     $('ct-enabled').checked=true;
     ui.customTaskSelectedNodes=new Set();
   }
@@ -5188,7 +5156,6 @@ async function loadLatencyTargets(){
   }
   if(intlCfg&&typeof intlCfg==='object'){
     ui.intlLatencyEnabled=!!intlCfg.enabled;
-    if(Number(intlCfg.target_count)>0)ui.intlTargetCount=Number(intlCfg.target_count);
     ui.intlLatencyLoaded=true;
   }
   writeAdminSnap('targets',ui.targets);
@@ -5251,8 +5218,14 @@ for(const btn of document.querySelectorAll('[data-cn-node-pick]')){
       ui.cnDisplayNodes=new Set(nodes.filter(n=>n.status==='online').map(n=>n.id));
       queueCnDisplaySave(`已选择 ${ui.cnDisplayNodes.size} 台在线机器参与全国三网检测。`,true);
     }else{
+      if(!ui.cnDisplayNodes.size)return;
+      const before=new Set(ui.cnDisplayNodes);
       ui.cnDisplayNodes=new Set();
-      queueCnDisplaySave('已清空全国三网检测机器（已停止全部机器的三网采集）。',true);
+      queueCnDisplaySave('',true);
+      tell('已清空检测机器，三网检测已停止',false,{label:'撤销',onClick:()=>{
+        ui.cnDisplayNodes=before;
+        queueCnDisplaySave(`已恢复 ${before.size} 台检测机器。`,true);
+      }});
     }
   });
 }
@@ -5278,8 +5251,13 @@ $('cn-display-all')?.addEventListener('click',()=>{
 });
 $('cn-display-clear')?.addEventListener('click',()=>{
   if(!ui.cnDisplaySelected.size)return;
+  const before=new Set(ui.cnDisplaySelected);
   ui.cnDisplaySelected=new Set();
-  queueCnDisplaySave('已清空全国三网省份（已停止三网采集，前台不再默认显示国内三网卡片）。',true);
+  queueCnDisplaySave('',true);
+  tell('已清空省份，前台不再显示三网卡片',false,{label:'撤销',onClick:()=>{
+    ui.cnDisplaySelected=before;
+    queueCnDisplaySave(`已恢复 ${before.size} 项省份。`,true);
+  }});
 });
 $('intl-latency-toggle')?.addEventListener('click',e=>busy(e.currentTarget,async()=>{
   const next=!ui.intlLatencyEnabled;
@@ -5313,10 +5291,14 @@ async function persistCustomTaskOrder(ids){
       else writeAdminSnap('targets',ui.targets);
       tell('延迟任务排序已保存并同步至前台。');
     }else{
+      const before=ui.targets.filter(t=>t.category==='custom').sort(compareCustomTasks).map(t=>t.id);
       await api('/api/admin/targets/reorder',{body:{mode:'auto_group'}});
       await Promise.all([loadLatencyTargets(),loadNodes()]);
       renderCustomTasks();
-      tell('已按 IPv4 → IPv6（电信 · 联通 · 移动）自动归组排序。');
+      tell('已按 IPv4 → IPv6 自动归组',false,{label:'撤销',onClick:()=>{
+        const live=new Set(ui.targets.filter(t=>t.category==='custom').map(t=>t.id));
+        persistCustomTaskOrder(before.filter(id=>live.has(id)));
+      }});
     }
   }catch(err){
     if(err?.silent)return;
@@ -5468,7 +5450,6 @@ $('custom-task-form')?.addEventListener('submit',e=>{
       protocol:proto,
       target:text($('ct-target').value),
       interval_sec:Number($('ct-interval').value)||60,
-      sort_order:Number($('ct-sort').value)||0,
       node_ids:[...ui.customTaskSelectedNodes],
       enabled:!!$('ct-enabled').checked,
     };
@@ -5534,26 +5515,38 @@ $('report-form').addEventListener('submit',e=>{e.preventDefault();const id=repor
   });
 });
 
+const IPQ_KEYS=['abuseipdb','ip2location','ipapi_is'];
+const IPQ_QUOTAS={abuseipdb:'免费 1,000 次/天',ip2location:'免费 30,000 次/月',ipapi_is:'免费 1,000 次/天'};
+function renderIpqKeyStatus(){
+  for(const k of IPQ_KEYS){
+    const info=ui.ipqKeyInfo?.[k]||{};
+    const marked=ui.ipqClearKeys.has(k);
+    const st=$('ipq-st-'+k);
+    if(st)st.textContent=marked?'（保存后清除）':info.configured?`（已配置 ${info.preview}）`:`（未配置 · ${IPQ_QUOTAS[k]}）`;
+    const btn=document.querySelector(`[data-clear-ipq-key="${k}"]`);
+    if(btn)btn.textContent=marked?'撤销':'清除';
+  }
+}
 function applyIpqConfigData(cfg){
   const sel=$('ipq-cfg-interval');
   if(sel&&typeof cfg.interval==='number')sel.value=String(cfg.interval);
-  const quotas={abuseipdb:'免费 1,000 次/天',ip2location:'免费 30,000 次/月',ipapi_is:'免费 1,000 次/天'};
-  for(const k of ['abuseipdb','ip2location','ipapi_is']){
-    const info=cfg.keys?.[k]||{};
-    const st=$('ipq-st-'+k);
-    if(st)st.textContent=info.configured?`（已配置 ${info.preview}）`:`（未配置 · ${quotas[k]}）`;
+  ui.ipqKeyInfo=cfg.keys||{};
+  ui.ipqClearKeys.clear();
+  for(const k of IPQ_KEYS){
     const inp=$('ipq-key-'+k);
     if(inp)inp.value='';
   }
+  renderIpqKeyStatus();
 }
-async function saveIpqConfig(triggerAll, btn, clearKeys=[]){
+async function saveIpqConfig(triggerAll, btn){
   await busy(btn,async()=>{
     const interval=Number($('ipq-cfg-interval')?.value??86400);
     const keys={};
-    for(const k of ['abuseipdb','ip2location','ipapi_is']){
+    for(const k of IPQ_KEYS){
       const v=($('ipq-key-'+k)?.value||'').trim();
       if(v)keys[k]=v;
     }
+    const clearKeys=[...ui.ipqClearKeys].filter(k=>!keys[k]);
     const res=await api('/api/admin/ipquality/config',{body:{interval,enabled:true,keys,clear_keys:clearKeys,trigger_all:triggerAll}});
     if(res.config)applyIpqConfigData(res.config);
     tell(triggerAll?`IP 质量配置已保存，并向 ${res.triggered||0} 台节点下发立即检测。`:'IP 质量检测配置已保存。');
@@ -5561,10 +5554,17 @@ async function saveIpqConfig(triggerAll, btn, clearKeys=[]){
 }
 $('ipq-cfg-save')?.addEventListener('click',()=>saveIpqConfig(false,$('ipq-cfg-save')));
 $('ipq-cfg-save-run')?.addEventListener('click',()=>saveIpqConfig(true,$('ipq-cfg-save-run')));
+// 清除 only marks the key; it is removed on the next save and can be taken back until then.
 document.querySelectorAll('[data-clear-ipq-key]').forEach(btn=>btn.addEventListener('click',()=>{
   const k=btn.dataset.clearIpqKey;
-  if(k)saveIpqConfig(false,btn,[k]);
+  if(!IPQ_KEYS.includes(k))return;
+  if(ui.ipqClearKeys.has(k))ui.ipqClearKeys.delete(k);
+  else{ui.ipqClearKeys.add(k);const inp=$('ipq-key-'+k);if(inp)inp.value='';}
+  renderIpqKeyStatus();
 }));
+for(const k of IPQ_KEYS)$('ipq-key-'+k)?.addEventListener('input',e=>{
+  if(e.target.value.trim()&&ui.ipqClearKeys.delete(k))renderIpqKeyStatus();
+});
 
 const speedCfgState={provinces:[],carriers:['电信','联通','移动'],selected:new Set(),max:18,interval:86400,enabled:true};
 function applySpeedConfigData(res){
@@ -6381,7 +6381,11 @@ function renderBlockPage() {
     if (ui.blockFilter === 'blocked') return c === 'blocked';
     return c === 'partial' || c === 'untested';
   });
-  empty($('block-empty'), filtered.length ? '' : !ui.loaded ? '正在读取机器列表…' : ui.nodes.length ? '当前筛选分组下暂无机器。' : '尚未接入任何机器，请先新增机器。');
+  const cardName = document.querySelector(`#block-stats [data-block-filter="${ui.blockFilter}"] .stat-label`)?.textContent || '';
+  empty($('block-empty'), filtered.length ? '' : !ui.loaded ? '正在读取机器列表…'
+    : !ui.nodes.length ? '还没有机器，先在「机器」页点「新增机器」。'
+    : ui.blockFilter === 'blocked' ? '没有疑似被封锁的机器。'
+    : `没有「${cardName}」的机器，点「已接入机器」查看全部。`);
 
   const frag = document.createDocumentFragment();
   for (const n of filtered) {
@@ -7122,13 +7126,9 @@ function renderAccount() {
   if ($('acc-hero-display')) $('acc-hero-display').textContent = dname;
   if ($('acc-hero-user')) $('acc-hero-user').textContent = '@' + uname;
   if ($('acc-hero-updated')) $('acc-hero-updated').textContent = time(acc.updated_at);
-  if ($('acc-last-login')) $('acc-last-login').textContent = time(acc.last_login_at);
-  if ($('acc-last-ip')) $('acc-last-ip').textContent = text(acc.last_login_ip) || '—';
-  if ($('acc-sess-count')) $('acc-sess-count').textContent = `${acc.active_sessions || ui.accountSessions.length || 0} 个`;
   if ($('acc-display-name') && document.activeElement !== $('acc-display-name')) $('acc-display-name').value = dname;
   if ($('acc-username') && document.activeElement !== $('acc-username')) $('acc-username').value = uname;
   syncUsernamePasswordField();
-  if (ui.resetCommand && $('acc-cli-cmd')) $('acc-cli-cmd').textContent = ui.resetCommand;
 
   const list = $('acc-sessions-list');
   if (list) {
@@ -7136,10 +7136,7 @@ function renderAccount() {
     const sessions = Array.isArray(ui.accountSessions) ? ui.accountSessions : [];
     const others = sessions.filter(s => !s.is_current).length;
     if ($('acc-revoke-others')) $('acc-revoke-others').disabled = others === 0;
-    if ($('acc-sess-sub')) $('acc-sess-sub').textContent = `共 ${sessions.length} 个有效会话（其中其他设备 ${others} 个 · 单次登录有效期 8 小时）。`;
-    if (!sessions.length) {
-      list.append(make('div', '暂无活跃的浏览器会话记录。', 'empty'));
-    } else {
+    if (sessions.length) {
       const frag = document.createDocumentFragment();
       for (const s of sessions) {
         const item = make('div', undefined, 'acc-sess-item' + (s.is_current ? ' is-current' : ''));
@@ -7388,8 +7385,8 @@ function renderMcpPanel() {
         enBtn.dataset.mcpId = String(t.id);
         enBtn.title = enOn ? '点击立即停用该密钥' : '点击重新启用该密钥';
 
-        const confirming = ui.mcpRevokeConfirmId === t.id;
-        const revBtn = make('button', confirming ? '确认吊销' : '吊销', 'btn small danger-link acc-mcp-revoke-btn' + (confirming ? ' is-confirming' : ''));
+        const confirming = isArmed(`mcp-revoke-${t.id}`);
+        const revBtn = make('button', confirming ? '确认吊销？客户端将立即断开' : '吊销', 'btn small danger-link acc-mcp-revoke-btn' + (confirming ? ' is-confirming' : ''));
         revBtn.type = 'button';
         revBtn.dataset.mcpAct = 'revoke';
         revBtn.dataset.mcpId = String(t.id);
@@ -7412,16 +7409,13 @@ async function loadMcpTokens() {
 }
 
 async function loadAccount() {
-  const [data, brandRes, mcpRes] = await Promise.all([
+  const [data, mcpRes] = await Promise.all([
     api('/api/admin/account'),
-    api('/api/admin/branding').catch(() => null),
     api('/api/admin/mcp/tokens').catch(() => null),
   ]);
   if (data.account) ui.account = data.account;
   ui.accountSessions = Array.isArray(data.sessions) ? data.sessions : [];
-  if (text(data.reset_command)) ui.resetCommand = text(data.reset_command);
   renderAccount();
-  if (brandRes?.branding) renderBranding(brandRes.branding);
   if (mcpRes) ui.mcpData = mcpRes;
   renderMcpPanel();
 }
@@ -7442,7 +7436,7 @@ $('acc-branding-form')?.addEventListener('submit', e => {
       };
       const res = await api('/api/admin/branding', { body: payload });
       if (res.branding) renderBranding(res.branding);
-      tell('站点品牌与首页展牌已保存并实时生效。');
+      tell('站点品牌已保存，公开页已更新。');
     } catch (err) {
       if (errEl) { errEl.textContent = err.message; errEl.hidden = false; }
       throw err;
@@ -7537,23 +7531,17 @@ $('acc-reset-form')?.addEventListener('submit', e => {
   });
 });
 
-$('acc-reset-copy')?.addEventListener('click', () => copy($('acc-reset-output'), '新随机密码已复制。'));
+$('acc-reset-copy')?.addEventListener('click', () => copyElement($('acc-reset-output'), $('acc-reset-output').textContent, '新随机密码已复制。'));
 $('acc-reset-hide')?.addEventListener('click', () => {
   if ($('acc-reset-output')) $('acc-reset-output').textContent = '';
   if ($('acc-reset-result')) $('acc-reset-result').hidden = true;
 });
-$('acc-copy-cli')?.addEventListener('click', () => copy($('acc-cli-cmd'), '命令行重置指令已复制。'));
 $('acc-revoke-others')?.addEventListener('click', e => busy(e.currentTarget, async () => {
   const res = await api('/api/admin/account/sessions/revoke-others', { body: {} });
   if (res.account) ui.account = res.account;
   if (Array.isArray(res.sessions)) ui.accountSessions = res.sessions;
   renderAccount();
   tell(res.removed ? `已注销 ${res.removed} 个其他设备会话。` : '当前没有其他设备会话。');
-}));
-$('acc-logout-btn')?.addEventListener('click', e => busy(e.currentTarget, async () => {
-  await api('/api/admin/session/logout', { body: {} });
-  showLogin();
-  tell('已退出登录。');
 }));
 
 document.querySelectorAll('[data-mcp-new-scope]').forEach(btn => btn.addEventListener('click', () => {
@@ -7660,29 +7648,15 @@ $('acc-mcp-tokens-list')?.addEventListener('click', e => {
   if (!item) return;
 
   if (act === 'revoke') {
-    if (ui.mcpRevokeConfirmId !== id) {
-      clearTimeout(ui.mcpRevokeTimer);
-      ui.mcpRevokeConfirmId = id;
-      renderMcpPanel();
-      ui.mcpRevokeTimer = setTimeout(() => {
-        if (ui.mcpRevokeConfirmId === id) {
-          ui.mcpRevokeConfirmId = null;
-          renderMcpPanel();
-        }
-      }, 3500);
-      return;
-    }
-    clearTimeout(ui.mcpRevokeTimer);
-    ui.mcpRevokeConfirmId = null;
-    busy(btn, async () => {
+    armOrRun(`mcp-revoke-${id}`, renderMcpPanel, () => busy(btn, async () => {
       await api(`/api/admin/mcp/tokens/${id}/delete`, { body: {} });
       if (ui.mcpCreatedTokenId === id) {
         ui.mcpCreatedPlainToken = '';
         ui.mcpCreatedTokenId = null;
       }
       await loadMcpTokens();
-      tell(`密钥「${item.name}」已永久吊销。`);
-    });
+      tell(`密钥「${item.name}」已吊销。`);
+    }));
     return;
   }
 
@@ -7854,11 +7828,13 @@ $('batch-publish-btn')?.addEventListener('click', e => busy(e.currentTarget, asy
   tell(msg);
 }));
 $('batch-unpublish-btn')?.addEventListener('click', e => busy(e.currentTarget, async () => {
+  const wasPublished = [...ui.selectedNodes].filter(id => nodeById(id)?.published);
   const r = await runBatchNodeAction('unpublish');
   if (!r) return;
   ui.selectedNodes.clear();
   renderNodes();
-  tell(`已批量下架 ${r.updated} 台机器。`);
+  if (wasPublished.length) tellUnpublished(wasPublished);
+  else tell('所选机器本来就没有发布。');
 }));
 $('batch-group-btn')?.addEventListener('click', () => {
   const count = [...ui.selectedNodes].filter(id => nodeById(id)).length;
@@ -7964,9 +7940,6 @@ function renderUpgradeDialog() {
   const legacyOutdated = outdatedCnt - otaReadyOutdated;
 
   $('agent-upgrade-title').textContent = latest ? `Agent 升级至 v${latest}` : 'Agent 远程升级';
-  $('agent-upgrade-sub').textContent = outdatedCnt
-    ? `当前选中 ${nodes.length} 台机器（其中 ${outdatedCnt} 台待升级），升级过程自动保留令牌与全部历史数据。`
-    : `当前选中 ${nodes.length} 台机器，均已是最新 v${latest || ''} 版本。`;
 
   const list = $('upgrade-targets-summary');
   if (list) {
@@ -7986,25 +7959,21 @@ function renderUpgradeDialog() {
 
   const otaBtn = $('trigger-ota-upgrade');
   const otaHead = $('ota-upgrade-heading');
-  const otaDesc = $('ota-upgrade-desc');
-  if (otaBtn && otaHead && otaDesc) {
+  if (otaBtn && otaHead) {
     if (outdatedCnt === 0) {
-      otaHead.textContent = `✓ 所选机器均已运行最新 Agent${latest ? ' v' + latest : ''}`;
-      otaDesc.textContent = '无需执行任何操作；日后有新版本发布时，在此处一键点击即可全自动远程升级。';
+      otaHead.textContent = `所选机器都已是最新版本${latest ? ' v' + latest : ''}，无需升级。`;
       otaBtn.disabled = true;
-      otaBtn.textContent = '✓ 已全部最新';
+      otaBtn.textContent = '已是最新';
     } else if (legacyOutdated > 0 && otaReadyOutdated === 0) {
-      otaHead.textContent = '⚡ 远程自动升级（需首次升至 v2.10.0+ 开启）';
-      otaDesc.textContent = `当前待升级的 ${legacyOutdated} 台机器为早期只读沙盒版（< v2.10.0），首次使用下方命令升至 v2.10.0+ 后，后续更新即可一键免 SSH 全自动完成。`;
+      otaHead.textContent = `这 ${legacyOutdated} 台机器版本较旧，先用下方手动命令升级一次，以后就能在这里远程升级。`;
       otaBtn.disabled = false;
-      otaBtn.textContent = `⚡ 下发升级指令 (${outdatedCnt})`;
+      otaBtn.textContent = `下发升级指令（${outdatedCnt}）`;
     } else {
-      otaHead.textContent = '⚡ 一键远程自动升级（免登 SSH）';
-      otaDesc.textContent = legacyOutdated > 0
-        ? `点击右侧按钮后，${otaReadyOutdated} 台 v2.10.0+ 机器将在 5～10 秒内自动完成升级（另有 ${legacyOutdated} 台旧版机器需使用下方命令升级一次）。`
-        : `点击右侧按钮后，${otaReadyOutdated} 台在线机器将在 5～10 秒内通过心跳自动校验签名并原地热重启至 v${latest}。`;
+      otaHead.textContent = legacyOutdated > 0
+        ? `${otaReadyOutdated} 台约 10 秒内升级完成；另有 ${legacyOutdated} 台版本较旧，需用下方手动命令升级一次。`
+        : '在线机器约 10 秒内升级完成，凭据和历史数据都保留。';
       otaBtn.disabled = false;
-      otaBtn.textContent = `⚡ 立即远程升级 (${outdatedCnt})`;
+      otaBtn.textContent = `立即远程升级（${outdatedCnt}）`;
     }
   }
 
@@ -8028,7 +7997,10 @@ function openUpgradeDialog(nodeIds) {
   const uniq = [...new Set((Array.isArray(nodeIds) ? nodeIds : []).filter(id => integer(id) && nodeById(id)))];
   ui.upgradeNodeIds = uniq.length ? uniq : ui.nodes.filter(n => n.connected).map(n => n.id);
   ui.upgradeTab = 'system';
+  $('upgrade-foot-status').textContent = '';
   renderUpgradeDialog();
+  // Old agents can only be upgraded by hand, so the manual commands open by themselves when one is selected.
+  $('upgrade-manual').open = ui.upgradeNodeIds.some(id => { const n = nodeById(id); return n && isNodeOutdated(n) && !isNodeOtaCapable(n); });
   open('agent-upgrade-dialog');
   const otaBtn = $('trigger-ota-upgrade');
   if (otaBtn && !otaBtn.disabled) otaBtn.focus();
@@ -8051,8 +8023,8 @@ $('trigger-ota-upgrade')?.addEventListener('click', e => busy(e.currentTarget, a
   const foot = $('upgrade-foot-status');
   if (otaCnt > 0) {
     const msg = legCnt > 0
-      ? `已向 ${otaCnt} 台机器下发远程热升级指令（预计 5～10 秒完成）；另有 ${legCnt} 台早期机器请执行一次下方备用命令。`
-      : `已向 ${otaCnt} 台机器下发远程热升级指令，正在自动核实升级进度（约 5～10 秒）…`;
+      ? `已向 ${otaCnt} 台下发升级，约 10 秒完成；另有 ${legCnt} 台需用下方手动命令升级一次。`
+      : `已向 ${otaCnt} 台下发升级，约 10 秒完成，正在核实…`;
     if (foot) foot.textContent = msg;
     tell(msg);
     let ticks = 0;
@@ -8068,14 +8040,15 @@ $('trigger-ota-upgrade')?.addEventListener('click', e => busy(e.currentTarget, a
         const remain = ui.upgradeNodeIds.map(id => nodeById(id)).filter(n => n && isNodeOutdated(n)).length;
         if (remain === 0) {
           stopOtaPolling();
-          if (foot) foot.textContent = `✓ 全部机器已成功远程升级至最新 v${ui.latestAgentVersion}！`;
-          tell(`✓ 全部机器已远程升级至最新 v${ui.latestAgentVersion}！`);
+          if (foot) foot.textContent = `全部机器已升级到 v${ui.latestAgentVersion}。`;
+          tell(`全部机器已升级到 v${ui.latestAgentVersion}。`);
         }
       } catch {}
     }, 2500);
   } else if (legCnt > 0) {
-    const msg = `已登记升级指令；但这 ${legCnt} 台机器当前为 v2.10.0 之前的旧沙盒版，需最后在机器上执行一次下方升级命令开启远程自升级能力。`;
+    const msg = `这 ${legCnt} 台机器版本较旧，需在机器上执行一次下方手动升级命令。`;
     if (foot) foot.textContent = msg;
+    $('upgrade-manual').open = true;
     tell(msg);
   } else {
     await loadNodes();
@@ -8115,11 +8088,6 @@ function renderSystemAlerts(data) {
   if ($('alert-tg-enabled')) $('alert-tg-enabled').checked = tg.enabled !== false;
   if ($('alert-tg-token')) $('alert-tg-token').value = '';
   if ($('alert-tg-chat')) $('alert-tg-chat').value = text(tg.chat_id);
-  if ($('alert-tg-mask')) {
-    $('alert-tg-mask').textContent = tg.bot_token_configured
-      ? `（已保存：${tg.bot_token_mask || '已加密'}）`
-      : '（由 @BotFather 创建）';
-  }
   const tgSt = $('alert-tg-status');
   if (tgSt) {
     const ready = tg.enabled && tg.bot_token_configured && text(tg.chat_id);
@@ -8130,9 +8098,7 @@ function renderSystemAlerts(data) {
   if ($('alert-wh-enabled')) $('alert-wh-enabled').checked = Boolean(wh.enabled);
   if ($('alert-wh-url')) $('alert-wh-url').value = text(wh.url);
   if ($('alert-wh-secret')) $('alert-wh-secret').value = '';
-  if ($('alert-wh-mask')) {
-    $('alert-wh-mask').textContent = wh.secret_configured ? `（已保存：${wh.secret_mask || '***'}）` : '';
-  }
+  renderAlertClearMarks();
   const whSt = $('alert-wh-status');
   if (whSt) {
     const wReady = Boolean(wh.enabled && text(wh.url));
@@ -8152,11 +8118,9 @@ function renderSystemAlerts(data) {
 
   const logs = Array.isArray(data?.logs) ? data.logs : [];
   const tbody = $('alert-logs-rows');
-  const countEl = $('alert-logs-count');
   const navDot = $('nav-alert-dot');
   const hasRecentFail = logs.slice(0, 5).some(l => !l.ok);
   if (navDot) navDot.hidden = !hasRecentFail;
-  if (countEl) countEl.textContent = logs.length ? `最近 ${logs.length} 条投递记录` : '暂无投递记录';
   if (tbody) {
     tbody.replaceChildren();
     const frag = document.createDocumentFragment();
@@ -8175,7 +8139,23 @@ function renderSystemAlerts(data) {
     }
     tbody.append(frag);
   }
-  empty($('alert-logs-empty'), logs.length ? '' : '还没有触发过被动告警，可配置 Telegram 后点击「发送测试通知」测试连通性。');
+  empty($('alert-logs-empty'), logs.length ? '' : '还没有发出过告警。填好 Telegram 后点「发送测试通知」试一下。');
+}
+// Token and secret 清除 only mark the value; it goes on the next save and can be taken back until then.
+function renderAlertClearMarks() {
+  const cfg = ui.alertData?.config || {};
+  const tg = cfg.telegram || {};
+  const wh = cfg.webhook || {};
+  if ($('alert-tg-mask')) {
+    $('alert-tg-mask').textContent = ui.alertClearTgToken ? '（保存后清除）'
+      : tg.bot_token_configured ? `（已保存：${tg.bot_token_mask || '已加密'}）` : '（由 @BotFather 创建）';
+  }
+  if ($('alert-wh-mask')) {
+    $('alert-wh-mask').textContent = ui.alertClearWhSecret ? '（保存后清除）'
+      : wh.secret_configured ? `（已保存：${wh.secret_mask || '***'}）` : '';
+  }
+  if ($('alert-tg-clear')) $('alert-tg-clear').textContent = ui.alertClearTgToken ? '撤销' : '清除';
+  if ($('alert-wh-clear')) $('alert-wh-clear').textContent = ui.alertClearWhSecret ? '撤销' : '清除';
 }
 
 function renderSystemBackups(data) {
@@ -8199,13 +8179,14 @@ function renderSystemBackups(data) {
       const dlBtn = make('button', '下载', 'btn small');
       dlBtn.type = 'button';
       dlBtn.addEventListener('click', () => busy(dlBtn, () => downloadAdminFile(`/api/admin/backups/download/${encodeURIComponent(b.name)}`, b.name)));
-      const delBtn = make('button', '删除', 'btn small danger-link');
+      const delKey = `backup-del-${b.name}`;
+      const delBtn = make('button', isArmed(delKey) ? '确认删除？无法恢复' : '删除', 'btn small danger-link' + (isArmed(delKey) ? ' is-confirming' : ''));
       delBtn.type = 'button';
-      delBtn.addEventListener('click', () => busy(delBtn, async () => {
+      delBtn.addEventListener('click', () => armOrRun(delKey, () => renderSystemBackups(ui.backupData), () => busy(delBtn, async () => {
         const res = await api('/api/admin/backups/delete', { body: { name: b.name } });
         renderSystemBackups({ config: ui.backupData?.config || {}, backups: res.backups || [] });
-        tell(`已删除本地快照 ${b.name}。`);
-      }));
+        tell(`已删除快照 ${b.name}。`);
+      })));
       acts.append(dlBtn, delBtn);
       ops.append(acts);
       tr.append(
@@ -8218,7 +8199,7 @@ function renderSystemBackups(data) {
     }
     tbody.append(frag);
   }
-  empty($('backup-list-empty'), items.length ? '' : '服务端尚未创建本地快照，可点击「立即创建本地快照」或开启自动轮转。');
+  empty($('backup-list-empty'), items.length ? '' : '还没有快照。点「立即创建本地快照」生成第一份，或打开自动快照。');
 }
 
 function collectAlertFormPayload() {
@@ -8447,13 +8428,13 @@ function renderFluxAudit() {
     count++;
   }
   $('flux-audit-rows').replaceChildren(rows);
-  $('flux-audit-caption').textContent = `显示 ${count} / ${ui.fluxAuditEntries.length} 条记录 · 最近 200 条`;
+  $('flux-audit-caption').textContent = `显示 ${count} / ${ui.fluxAuditEntries.length} 条记录`;
   empty($('flux-audit-empty'), count ? '' : ui.fluxAuditEntries.length ? '没有匹配的转发记录。' : '暂无转发审计记录。');
 }
 async function loadFluxAudit() {
   const run = ++ui.fluxAuditRun;
   ui.fluxAuditEntries = null;
-  $('flux-audit-caption').textContent = '正在读取转发审计日志…';
+  $('flux-audit-caption').textContent = '正在读取转发记录…';
   $('flux-audit-rows').replaceChildren();
   empty($('flux-audit-empty'), '');
   try {
@@ -8464,19 +8445,19 @@ async function loadFluxAudit() {
     renderFluxAudit();
   } catch (err) {
     if (run !== ui.fluxAuditRun || err.silent) return;
-    $('flux-audit-caption').textContent = '转发审计日志暂不可用，请稍后点击「刷新日志」重试。';
+    $('flux-audit-caption').textContent = '转发记录暂不可用，请稍后点「刷新」重试。';
   }
 }
 $('flux-audit-search').addEventListener('input', renderFluxAudit);
 $('flux-audit-cat').addEventListener('change', renderFluxAudit);
-$('flux-audit-refresh-btn').addEventListener('click', e => busy(e.currentTarget, loadFluxAudit));
 
 async function loadSystemView() {
   const run = ++ui.systemRun;
   await Promise.all([
     api('/api/admin/alerts').then(data => { if (run === ui.systemRun) renderSystemAlerts(data); }),
     api('/api/admin/backups').then(data => { if (run === ui.systemRun) renderSystemBackups(data); }),
-    ...(ui.fluxEnabled ? [loadFluxAlerts(), loadFluxAudit()] : []),
+    api('/api/admin/branding').then(data => { if (run === ui.systemRun && data.branding) renderBranding(data.branding); }),
+    ...(ui.fluxEnabled ? [loadFluxAlerts()] : []),
   ]);
 }
 
@@ -8507,28 +8488,26 @@ async function downloadAdminFile(url, fallbackName) {
 }
 
 $('alert-tg-token')?.addEventListener('input', () => {
-  if ($('alert-tg-token').value.trim()) ui.alertClearTgToken = false;
+  if ($('alert-tg-token').value.trim() && ui.alertClearTgToken) { ui.alertClearTgToken = false; renderAlertClearMarks(); }
 });
 $('alert-wh-secret')?.addEventListener('input', () => {
-  if ($('alert-wh-secret').value.trim()) ui.alertClearWhSecret = false;
+  if ($('alert-wh-secret').value.trim() && ui.alertClearWhSecret) { ui.alertClearWhSecret = false; renderAlertClearMarks(); }
 });
 $('alert-tg-clear')?.addEventListener('click', () => {
-  ui.alertClearTgToken = true;
-  if ($('alert-tg-token')) $('alert-tg-token').value = '';
-  if ($('alert-tg-mask')) $('alert-tg-mask').textContent = '（将在保存后清除）';
-  tell('已标记清除 Bot Token，点击「保存告警配置」后生效。');
+  ui.alertClearTgToken = !ui.alertClearTgToken;
+  if (ui.alertClearTgToken && $('alert-tg-token')) $('alert-tg-token').value = '';
+  renderAlertClearMarks();
 });
 $('alert-wh-clear')?.addEventListener('click', () => {
-  ui.alertClearWhSecret = true;
-  if ($('alert-wh-secret')) $('alert-wh-secret').value = '';
-  if ($('alert-wh-mask')) $('alert-wh-mask').textContent = '（将在保存后清除）';
-  tell('已标记清除签名密钥，点击「保存告警配置」后生效。');
+  ui.alertClearWhSecret = !ui.alertClearWhSecret;
+  if (ui.alertClearWhSecret && $('alert-wh-secret')) $('alert-wh-secret').value = '';
+  renderAlertClearMarks();
 });
 $('alert-save-btn')?.addEventListener('click', e => busy(e.currentTarget, async () => {
   const payload = collectAlertFormPayload();
   const res = await api('/api/admin/alerts', { body: payload });
   renderSystemAlerts({ config: res.config, logs: ui.alertData?.logs || [] });
-  tell('被动告警配置已保存。');
+  tell('告警设置已保存。');
   if (ui.fluxEnabled) await loadFluxAlerts({ channelOnly: true });
 }));
 $('alert-test-btn')?.addEventListener('click', e => busy(e.currentTarget, async () => {
@@ -8551,22 +8530,26 @@ $('backup-policy-save')?.addEventListener('click', e => busy(e.currentTarget, as
   };
   const res = await api('/api/admin/backups/config', { body: payload });
   renderSystemBackups({ config: res.config, backups: ui.backupData?.backups || [] });
-  tell('服务端自动快照策略已保存。');
+  tell('自动快照设置已保存。');
 }));
 $('backup-create-now')?.addEventListener('click', e => busy(e.currentTarget, async () => {
   const res = await api('/api/admin/backups/create', { body: {} });
   renderSystemBackups({ config: ui.backupData?.config || {}, backups: res.backups || [] });
-  tell(`本地热备快照已创建：${res.created?.name || ''}（${formatFileSize(res.created?.size_bytes)}）。`);
+  tell(`快照已创建：${res.created?.name || ''}（${formatFileSize(res.created?.size_bytes)}）。`);
 }));
 $('backup-export-gz')?.addEventListener('click', e => busy(e.currentTarget, async () => {
   await downloadAdminFile('/api/admin/backups/export-db?format=gzip', 'pulse-backup.sqlite3.gz');
-  tell('SQLite 压缩热备已开始下载。');
+  tell('备份已开始下载。');
 }));
-$('backup-export-raw')?.addEventListener('click', e => busy(e.currentTarget, async () => {
+$('backup-export-raw')?.addEventListener('click', e => { $('backup-more').open = false; busy(e.currentTarget, async () => {
   await downloadAdminFile('/api/admin/backups/export-db?format=raw', 'pulse-backup.sqlite3');
-  tell('SQLite 裸库热备已开始下载。');
-}));
-$('backup-export-config')?.addEventListener('click', e => busy(e.currentTarget, async () => {
+  tell('未压缩数据库已开始下载。');
+}); });
+$('backup-export-config')?.addEventListener('click', e => { $('backup-more').open = false; busy(e.currentTarget, async () => {
   await downloadAdminFile('/api/admin/backups/export-config', 'pulse-config.json');
-  tell('JSON 配置包已导出下载。');
-}));
+  tell('配置文件已开始下载。');
+}); });
+document.addEventListener('click', e => {
+  const menu = $('backup-more');
+  if (menu?.open && !menu.contains(e.target)) menu.open = false;
+});
