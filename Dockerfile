@@ -12,9 +12,9 @@ COPY deploy/Caddyfile /etc/caddy/Caddyfile
 COPY --from=frontend /src/pulse-server/frontend-live/public /srv/pulse
 
 FROM python:3.13-slim AS app
-LABEL org.opencontainers.image.title="Pulse Observatory" \
-      org.opencontainers.image.description="All-in-one 1s real-time VPS observatory, multi-carrier latency, and Realm/sing-box forwarding console" \
-      org.opencontainers.image.source="https://github.com/kukumi1/pulse-observatory" \
+LABEL org.opencontainers.image.title="Hop" \
+      org.opencontainers.image.description="Hop: 1s real-time VPS observatory, multi-carrier latency, and forwarding console (based on kukumi1/pulse-observatory)" \
+      org.opencontainers.image.source="https://github.com/moli721/hop" \
       org.opencontainers.image.licenses="Apache-2.0"
 WORKDIR /app
 RUN groupadd -g 10001 pulse \
