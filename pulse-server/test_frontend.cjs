@@ -78,8 +78,7 @@ async function main(){
   await until(()=>ev("document.querySelector('#live-app')?.textContent.includes('还没有公开的机器')"));
   await navigate('/admin');
   await until(()=>ev("document.querySelector('#login-view')?.hidden===false && document.querySelector('#login-username')?.value==='admin' && !document.querySelector('#admin-key')"));
-  await ev("document.querySelector('.topbar [data-set-theme=dark]').click()");
-  assert(await ev("document.documentElement.dataset.theme==='dark' && localStorage.getItem('pulse.theme')==='dark' && document.querySelector('.topbar [data-set-theme=dark]').classList.contains('on')"));
+  assert(await ev("!document.querySelector('[data-set-theme]:not(#view-account [data-set-theme])')"));
   await ev("document.querySelector('#open-forgot-dialog').click()");
   await until(()=>ev("document.querySelector('#forgot-dialog').open && document.querySelector('#forgot-cmd-text')?.textContent.includes('reset-password')"));
   await ev("document.querySelector('#forgot-dialog [data-close=forgot-dialog]').click()");
@@ -96,12 +95,12 @@ async function main(){
    document.querySelector('.topbar .logo').getAttribute('aria-label').startsWith('Hop') && document.querySelector('.hop-nav a.on')?.textContent.trim()==='管理' &&
    [...document.querySelectorAll('[data-front-route]')].length===4 && [...document.querySelectorAll('[data-front-route]')].every(a=>a.getAttribute('href').includes('&hop-admin='+encodeURIComponent(location.origin)))`));
   await until(()=>ev("document.querySelectorAll('#ov-kpi-grid .ov-kpi').length===4 && !!document.querySelector('#ov-load-chart svg') && !!document.querySelector('#ov-bw-chart svg') && !!document.querySelector('#ov-traffic-list .ov-tr-item') && !!document.querySelector('#ov-region-box svg') && document.querySelectorAll('#view-overview [style]').length===0"));
-  await until(()=>ev("ui.sseConnected===true && adminStream?.readyState===EventSource.OPEN && new URL(adminStream.url).pathname==='/api/admin/stream' && document.querySelector('#ov-live-label').textContent==='1s 实时流'"));
+  await until(()=>ev("ui.sseConnected===true && adminStream?.readyState===EventSource.OPEN && new URL(adminStream.url).pathname==='/api/admin/stream' && document.querySelector('#ov-live-label').textContent==='实时' && document.querySelector('#ov-live-pill').tagName==='SPAN'"));
   await checkLive('admin overview SSE',()=>api('/api/agent/heartbeat',{metrics:{
    cpu_percent:37.6,memory_used_bytes:512,memory_total_bytes:1024,rx_bytes_per_second:131072,tx_bytes_per_second:98304
   }},token),`ui.overviewData?.source==='live' && ui.overviewData.step_seconds===1 && ui.overviewData.window_seconds===300 &&
     ui.overviewData.bandwidth[${id}].at(-1)?.[1]===131072 && ui.ovBwModel?.pts.at(-1)?.tx===98304 &&
-    document.querySelector('#ov-bw-rx').textContent==='128 KB/s' && document.querySelector('#ov-kpi-grid').textContent.includes('37.6%')`,['admin_live']);
+    ui.ovBwModel?.pts.at(-1)?.rx===131072 && document.querySelector('#ov-kpi-grid').textContent.includes('↓ 128K/s') && document.querySelector('#ov-kpi-grid').textContent.includes('37.6%')`,['admin_live']);
   assert(await ev("document.querySelectorAll('#view-overview [style]').length===0 && !document.querySelector('#ov-live-dot.is-err,#ov-live-dot.is-paused')"));
   await ev("document.querySelector('[data-ov-load-mode=cpu]').click()");
   await until(()=>ev("document.querySelector('[data-ov-load-mode=cpu]').classList.contains('on')"));
@@ -120,7 +119,7 @@ async function main(){
    filter.value=value; filter.dispatchEvent(new Event('change'));
    return $('node-rows').rows.length;
   })`),[0,1,1]);
-  assert(await ev("document.querySelectorAll('.navigation [data-view]').length===8 && document.querySelector('[data-view=nodes]').textContent.includes('机器') && document.querySelector('[data-view=latency]').textContent.includes('延迟任务') && document.querySelector('[data-view=block]').textContent.includes('IP 封锁') && document.querySelector('[data-view=system]').textContent.includes('告警与备份') && document.querySelector('[data-view=account]').textContent.includes('个人中心') && !!document.querySelector('#view-nodes #stats') && !document.querySelector('#view-nodes #recent-nodes') && document.querySelectorAll('.navigation svg').length>=8 && !!document.querySelector('#side-pulse-ratio')?.textContent.includes('1/1')"));
+  assert(await ev("document.querySelectorAll('.navigation [data-view]').length===8 && document.querySelector('[data-view=nodes]').textContent.includes('机器') && document.querySelector('[data-view=latency]').textContent.includes('延迟任务') && document.querySelector('[data-view=block]').textContent.includes('IP 封锁') && document.querySelector('[data-view=system]').textContent.includes('系统设置') && document.querySelector('[data-view=account]').textContent.includes('个人中心') && !!document.querySelector('#view-nodes #stats') && !document.querySelector('#view-nodes #recent-nodes') && document.querySelectorAll('.navigation svg').length>=8 && !!document.querySelector('#side-pulse-ratio')?.textContent.includes('1/1')"));
   // Admin multi-select batch grouping & Agent upgrade dialog
   await ev("document.querySelector('#node-select-all').click()");
   await until(()=>ev("!document.querySelector('#node-batch-bar').hidden && document.querySelector('#node-batch-count').textContent==='1'"));
@@ -152,11 +151,13 @@ async function main(){
   assert(await ev("document.querySelectorAll('select:not(.psel-native)').length===0"));
   await ev("document.querySelector('#alert-tg-token').value='123456789:TestBotTokenabcdefghijklmnop';document.querySelector('#alert-tg-chat').value='100010001';document.querySelector('#alert-save-btn').click()");
   await until(()=>ev("document.querySelector('#alert-tg-status')?.textContent==='已配置启用' && document.querySelector('#alert-tg-token').value===''"));
-  assert(await ev("document.querySelectorAll('#view-system .panel-collapsible').length===4 && !$('panel-body-sys_alert').hidden && $('panel-body-sys_backup').hidden && $('flux-alert-panel').hidden && $('flux-audit-panel').hidden"));
+  assert(await ev("document.querySelectorAll('#view-system .panel-collapsible').length===4 && !$('panel-body-sys_alert').hidden && $('panel-body-sys_backup').hidden && $('panel-body-sys_brand').hidden && !$('alert-advanced').open && $('flux-alert-panel').hidden && $('flux-audit-panel').hidden && !!document.querySelector('#view-audit #flux-audit-panel') && !!document.querySelector('#view-system #acc-branding-form') && document.querySelector('#page-title').textContent==='系统设置'"));
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=sys_backup]').click()");
   assert(await ev("!$('panel-body-sys_backup').hidden"));
   await ev("document.querySelector('#backup-create-now').click()");
   await until(()=>ev("document.querySelectorAll('#backup-list-rows tr').length===1 && document.querySelector('#backup-list-rows').textContent.includes('.sqlite3.gz')"));
+  await ev("document.querySelector('#backup-list-rows tr button:last-child').click()");
+  assert(await ev("document.querySelectorAll('#backup-list-rows tr').length===1 && document.querySelector('#backup-list-rows tr button:last-child').textContent==='确认删除？无法恢复'"));
   await ev("document.querySelector('#backup-list-rows tr button:last-child').click()");
   await until(()=>ev("document.querySelectorAll('#backup-list-rows tr').length===0"));
   // Admin Audit Log view: category filter, keyword search, target_name & detail summary, zero inline style
@@ -184,7 +185,7 @@ async function main(){
   await ev("document.querySelector('.act-menu-pop [data-node-action=history]').click()");
   await until(()=>ev("document.querySelector('#history-dialog').open && !document.querySelector('.act-menu-pop')"));
   await ev("document.querySelector('#history-dialog [data-close=history-dialog]').click()");
-  assert(await ev("document.querySelectorAll('select').length>=21 && document.querySelectorAll('select:not(.psel-native)').length===0 && document.querySelectorAll('.psel .psel-btn').length===document.querySelectorAll('select').length"));
+  assert(await ev("document.querySelectorAll('select').length>=20 && document.querySelectorAll('select:not(.psel-native)').length===0 && document.querySelectorAll('.psel .psel-btn').length===document.querySelectorAll('select').length"));
   await ev("document.querySelector('#new-node').click()");
   await until(()=>ev("document.querySelector('#enroll-dialog').open && document.querySelector('#install-command').textContent.includes('/enroll.sh | sh -s --')"));
   assert(await ev("!document.querySelector('#install-command').textContent.includes('\\n') && document.querySelector('#preset-auto-publish').checked===true && document.querySelector('#refresh-enrollment').textContent.includes('已执行命令') && getComputedStyle(document.querySelector('#enroll-dialog')).overflow==='hidden'"));
@@ -211,13 +212,13 @@ async function main(){
   await until(()=>ev("!!document.querySelector('#enroll-dialog .psel-pop .psel-opt')"));
   await ev("Array.from(document.querySelectorAll('#enroll-dialog .psel-pop .psel-opt')).find(b=>b.textContent.includes('免费')).click()");
   assert(await ev("document.querySelector('#preset-price-amount').disabled===true && readPriceCombo('preset')==='免费'"));
-  await ev("document.querySelector('[data-enroll-tab=reinstall]').click()");
-  await until(()=>ev("!document.querySelector('#enroll-pane-reinstall').hidden && document.querySelector('#enroll-info').textContent.includes('重装')"));
-  await ev("document.querySelector('[data-enroll-tab=new]').click()");
-  await until(()=>ev("!document.querySelector('#enroll-pane-new').hidden && !document.querySelector('#enroll-info').textContent.includes('选择已有节点')"));
-  await ev("document.querySelector('[data-enroll-tab=reinstall]').click()");
-  await until(()=>ev("!document.querySelector('#enroll-pane-reinstall').hidden"));
-  await ev("document.querySelector('[data-psel-btn=\"enroll-node-select\"]').click()");
+  assert(await ev("!document.querySelector('[data-enroll-tab=reinstall]') && document.querySelector('#enroll-tabs').hidden && document.querySelector('#enroll-title').textContent==='一键添加机器'"));
+  await ev("document.querySelector('#enroll-dialog [data-close=enroll-dialog]').click()");
+  await ev("document.querySelector('#node-rows [data-node-menu]').click()");
+  await until(()=>ev("!!document.querySelector('.act-menu-pop [data-node-action=enrollment]') && !document.querySelector('.act-menu-pop .act-menu-hint')"));
+  await ev("document.querySelector('.act-menu-pop [data-node-action=enrollment]').click()");
+  await until(()=>ev("document.querySelector('#enroll-dialog').open && !document.querySelector('#enroll-pane-reinstall').hidden && document.querySelector('#enroll-pane-new').hidden && document.querySelector('#enroll-tabs').hidden && document.querySelector('#enroll-title').textContent.includes('重装') && document.querySelector('#reinstall-command').textContent.includes('--reinstall') && document.querySelector('#reinstall-warning').textContent.includes('仅可使用一次')"));
+  await ev("document.querySelector('#reinstall-command').textContent=''; document.querySelector('[data-psel-btn=\"enroll-node-select\"]').click()");
   await until(()=>ev("!!document.querySelector('#enroll-dialog .psel-pop .psel-opt')"));
   await ev("Array.from(document.querySelectorAll('#enroll-dialog .psel-pop .psel-opt')).find(b=>b.textContent.includes('现场测试 VPS')).click()");
   await until(()=>ev("!document.querySelector('#generate-enrollment').disabled"));
@@ -226,7 +227,9 @@ async function main(){
   await ev("document.querySelector('#enroll-dialog [data-close=enroll-dialog]').click()");
   await ev("document.querySelector('#node-rows [data-node-action=edit]').click()");
   await until(()=>ev("document.querySelector('#node-dialog').open"));
-  assert(await ev("!document.querySelector('#edit-cn-fast-box') && document.querySelectorAll('input[data-test-chk=\"edit\"]').length===4 && Array.from(document.querySelectorAll('input[data-test-chk=\"edit\"]')).every(b=>{const r=b.getBoundingClientRect();return Math.round(r.width)===16 && Math.round(r.height)===16}) && document.querySelector('#edit-auto-renew').getBoundingClientRect().height<=18 && document.querySelector('[data-tests-preset=\"edit:all\"]').classList.contains('on') && document.querySelector('#edit-tests-count').textContent==='全部启用 4 / 4'"));
+  assert(await ev("!document.querySelector('#edit-more').open"));
+  await ev("document.querySelector('#edit-more summary').click()");
+  assert(await ev("document.querySelector('#edit-more').open && !document.querySelector('#edit-cn-fast-box') && document.querySelectorAll('input[data-test-chk=\"edit\"]').length===4 && Array.from(document.querySelectorAll('input[data-test-chk=\"edit\"]')).every(b=>{const r=b.getBoundingClientRect();return Math.round(r.width)===16 && Math.round(r.height)===16}) && document.querySelector('#edit-auto-renew').getBoundingClientRect().height<=18 && document.querySelector('[data-tests-preset=\"edit:all\"]').classList.contains('on') && document.querySelector('#edit-tests-count').textContent==='全部启用 4 / 4'"));
   await ev("document.querySelector('#edit-price-amount').value='9.9'");
   await ev("document.querySelector('[data-psel-btn=\"edit-price-currency\"]').click()");
   await until(()=>ev("!!document.querySelector('#node-dialog .psel-pop .psel-opt')"));
@@ -239,24 +242,23 @@ async function main(){
   await ev("document.querySelector('#node-form').requestSubmit()");
   await until(()=>ev("!document.querySelector('#node-dialog').open && document.querySelector('#node-rows').textContent.includes('€9.9 / 月') && !!document.querySelector('#node-rows .exp-tag.is-renew') && document.querySelector('#node-rows .exp-tag').textContent.includes('↻') && !!document.querySelector('#node-rows .quota-tag') && document.querySelector('#node-rows').textContent.includes('探针 1/4')"));
   await ev("document.querySelector('#node-rows [data-node-action=edit]').click()");
-  await until(()=>ev("document.querySelector('#node-dialog').open && document.querySelector('#edit-price-amount').value==='9.9' && document.querySelector('#edit-price-currency').value==='€' && document.querySelector('#edit-price-period').value==='/ 月' && document.querySelector('#edit-expiry-mode').value==='date' && document.querySelector('#edit-auto-renew').checked===true && document.querySelector('#edit-renew-cycle').value==='auto' && document.querySelector('#edit-traffic-limit').value==='500' && document.querySelector('#edit-traffic-used').value==='' && document.querySelector('#edit-traffic-used-unit').value==='GB' && !document.querySelector('#edit-traffic-quota-box').hidden && document.querySelector('#edit-traffic-quota-text').textContent.includes('61.01 GB / 500 GB') && document.querySelector('[data-tests-preset=\"edit:nat\"]').classList.contains('on')"));
+  await until(()=>ev("document.querySelector('#node-dialog').open && document.querySelector('#edit-price-amount').value==='9.9' && document.querySelector('#edit-price-currency').value==='€' && document.querySelector('#edit-price-period').value==='/ 月' && document.querySelector('#edit-expiry-mode').value==='date' && document.querySelector('#edit-auto-renew').checked===true && document.querySelector('#edit-renew-cycle').value==='auto' && document.querySelector('#edit-more').open && document.querySelector('#edit-traffic-limit').value==='500' && document.querySelector('#edit-traffic-used').value==='' && document.querySelector('#edit-traffic-used-unit').value==='GB' && !document.querySelector('#edit-traffic-quota-box').hidden && document.querySelector('#edit-traffic-quota-text').textContent.includes('61.01 GB / 500 GB') && document.querySelector('[data-tests-preset=\"edit:nat\"]').classList.contains('on')"));
   await ev("document.querySelector('[data-psel-btn=\"edit-traffic-used-unit\"]').click()");
   await until(()=>ev("!!document.querySelector('#node-dialog .psel-pop .psel-opt')"));
   await ev("Array.from(document.querySelectorAll('#node-dialog .psel-pop .psel-opt')).find(b=>b.textContent.includes('MB')).click()");
   await ev("document.querySelector('#edit-traffic-used').value='381.11'; document.querySelector('#edit-traffic-used').dispatchEvent(new Event('input',{bubbles:true})); document.querySelector('[data-tests-preset=\"edit:all\"]').click(); document.querySelector('#node-form').requestSubmit()");
   await until(()=>ev("!document.querySelector('#node-dialog').open && !document.querySelector('#node-rows').textContent.includes('探针 1/4') && document.querySelector('#node-rows').textContent.includes('381.11 MB/500 GB')"));
-  await ev("document.querySelector('[data-psel-btn=\"status-filter\"]').click()");
-  await until(()=>ev("!!document.querySelector('.psel-pop [role=option]')"));
-  await ev("Array.from(document.querySelectorAll('.psel-pop .psel-opt')).find(b=>b.textContent.includes('在线')).click()");
-  await until(()=>ev("document.querySelector('#status-filter').value==='online' && document.querySelector('[data-psel-btn=\"status-filter\"]').textContent.includes('在线') && !document.querySelector('.psel-pop')"));
-  await ev("document.querySelector('[data-psel-btn=\"status-filter\"]').click()");
-  await until(()=>ev("!!document.querySelector('.psel-pop .psel-opt')"));
-  await ev("Array.from(document.querySelectorAll('.psel-pop .psel-opt')).find(b=>b.textContent.includes('全部状态')).click()");
-  await until(()=>ev("document.querySelector('#status-filter').value==='all' && !document.querySelector('.psel-pop')"));
+  assert(await ev("!document.querySelector('#status-filter') && document.querySelectorAll('#view-nodes .filters > .field').length===3"));
+  await ev("document.querySelector('#stats [data-open-status=offline]').click()");
+  await until(()=>ev("ui.nodeStatus==='offline' && document.querySelector('#stats [data-open-status=offline]').classList.contains('is-active') && $('node-rows').rows.length===0"));
+  await ev("document.querySelector('#stats [data-open-status=online]').click()");
+  await until(()=>ev("ui.nodeStatus==='online' && $('node-rows').rows.length===1"));
+  await ev("document.querySelector('#stats [data-open-status=all]').click()");
+  await until(()=>ev("ui.nodeStatus==='all' && document.querySelector('#stats [data-open-status=all]').classList.contains('is-active')"));
   await ev("document.querySelector('[data-view=targets]').click()");
   await until(()=>ev("!!document.querySelector('[data-psel-btn=\"ipq-cfg-interval\"]')"));
   assert.deepEqual(await ev("[document.querySelector('[data-view=targets] .nav-text')?.textContent.trim(), document.querySelector('#page-title')?.textContent.trim(), document.querySelector('[data-collapse-panel=ipq] h2')?.textContent.trim()]"), ['质量检测', '质量检测', 'IP 质量检测']);
-  assert(await ev("!document.querySelector('#panel-body-ipq').hidden && document.querySelector('#panel-body-speed').hidden && document.querySelector('#panel-body-route').hidden && !document.querySelector('#view-targets #target-rows')"));
+  assert(await ev("document.querySelector('#panel-body-ipq').hidden && document.querySelector('#panel-body-speed').hidden && document.querySelector('#panel-body-route').hidden && !document.querySelector('#view-targets #target-rows')"));
   assert(await ev("document.querySelectorAll('[data-open-task-run]').length===4 && !!document.querySelector('[data-open-task-run=ipquality]') && !!document.querySelector('[data-open-task-run=speedtest]') && !!document.querySelector('[data-open-task-run=route]') && !!document.querySelector('[data-open-task-run=block]')"));
   await ev("document.querySelector('[data-open-task-run=speedtest]').click()");
   await until(()=>ev("document.querySelector('#task-run-dialog').open && document.querySelector('[data-task-kind=speedtest].on') && document.querySelectorAll('#task-node-grid .task-node-card.is-selected').length===1"));
@@ -288,6 +290,8 @@ async function main(){
   await ev("Array.from(document.querySelectorAll('#route-cfg-grid .route-prov-toggle')).find(el=>el.textContent==='江苏').click()");
   await ev("document.querySelector('[data-route-node-pick=all]').click()");
   await until(()=>ev("document.querySelectorAll('#route-cfg-grid .speed-chip.on').length===3 && document.querySelectorAll('#route-cfg-node-chips .ct-chip.on').length===1"));
+  assert(await ev("!document.querySelector('#route-cfg-advanced').open && document.querySelector('#route-cfg-advanced').contains($('route-cfg-outbound'))"));
+  await ev("document.querySelector('#route-cfg-advanced summary').click()");
   await ev("document.querySelector('[data-psel-btn=\"route-cfg-delay\"]').click()");
   await until(()=>ev("!!document.querySelector('.psel-pop .psel-opt')"));
   await ev("Array.from(document.querySelectorAll('.psel-pop .psel-opt')).find(b=>b.textContent.includes('5 分钟')).click()");
@@ -337,7 +341,7 @@ async function main(){
   const tmpTask=await api('/api/admin/targets',{name:'TMP-DEL',category:'custom',protocol:'tcp',target:'127.0.0.1:9',interval_sec:60,node_ids:[id],enabled:true});
   await ev("loadLatencyTargets()");
   await until(()=>ev("document.querySelector('#custom-task-rows')?.textContent.includes('TMP-DEL')"));
-  assert(await ev("(()=>{const row=[...document.querySelectorAll('#custom-task-rows tr')].find(r=>r.textContent.includes('TMP-DEL'));row.querySelector('.danger-link').click();return !document.querySelector('#custom-task-rows').textContent.includes('TMP-DEL') && document.querySelector('#custom-task-rows').textContent.includes('FAC-TW');})()"));
+  assert(await ev("(()=>{const row=[...document.querySelectorAll('#custom-task-rows tr')].find(r=>r.textContent.includes('TMP-DEL'));row.querySelector('.danger-link').click();const armedRow=[...document.querySelectorAll('#custom-task-rows tr')].find(r=>r.textContent.includes('TMP-DEL'));if(armedRow?.querySelector('.danger-link')?.textContent!=='确认删除？历史数据会一起清除')return false;armedRow.querySelector('.danger-link').click();return !document.querySelector('#custom-task-rows').textContent.includes('TMP-DEL') && document.querySelector('#custom-task-rows').textContent.includes('FAC-TW');})()"));
   await until(async()=>!(await api('/api/admin/targets')).targets.some(t=>t.id===tmpTask.id));
   await ev("document.querySelector('[data-ct-view=by-node]').click()");
   await until(()=>ev("!document.querySelector('#custom-by-node-wrap').hidden && !document.querySelector('#ct-node-toolbar').hidden && document.querySelector('#custom-node-list .ct-nrow .ct-mini-tag')?.textContent.includes('FAC-TW') && !document.querySelector('#custom-node-list [data-ct-ov-target]') && document.querySelector('[data-ct-ncount=bound]')?.textContent==='1'"));
@@ -410,12 +414,13 @@ async function main(){
   // Verify 个人中心: profile update, MCP 智能接入 multi-token & client config snippets, password change, one-click random password reset & re-login
   await ev("document.querySelector('#side-user-card').click()");
   await until(()=>ev("!document.querySelector('#view-account').hidden && document.querySelector('#acc-hero-user')?.textContent==='@admin' && document.querySelectorAll('#acc-sessions-list .acc-sess-item.is-current').length===1"));
+  await ev("document.querySelector('#view-account [data-set-theme=dark]').click()");
+  assert(await ev("document.documentElement.dataset.theme==='dark' && localStorage.getItem('pulse.theme')==='dark' && document.querySelector('#view-account [data-set-theme=dark]').classList.contains('on') && document.querySelectorAll('#view-account [data-set-theme].on').length===1"));
+  assert(await ev("document.querySelector('#panel-body-acc_mcp').hidden && document.querySelector('#acc-mcp-panel').classList.contains('is-collapsed') && !document.querySelector('#acc-logout-btn') && !document.querySelector('#acc-cli-box')"));
+  await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=acc_mcp]').click()");
   await until(()=>ev("!document.querySelector('#panel-body-acc_mcp').hidden && document.querySelector('#acc-mcp-http-url')?.textContent.endsWith('/api/admin/mcp') && !!document.querySelector('#acc-mcp-tokens-list .empty') && document.querySelector('#acc-mcp-cfg-code')?.textContent.includes('<YOUR_PMCP_TOKEN>') && !document.querySelector('#acc-mcp-ssh-unavail').hidden && document.querySelectorAll('#view-account [style]').length===0 && document.querySelectorAll('select:not(.psel-native)').length===0"));
   assert(await ev("['mcp_token_create','mcp_token_update','mcp_token_revoke','mcp_auth_failed','mcp_ssh_exec','mcp_ssh_blocked'].every(a=>actionNames.has(a)&&auditCategoryOf(a)==='security') && actionNames.has('mcp_tool_write') && auditCategoryOf('mcp_tool_write')==='system' && auditToneOf('mcp_token_create')==='good' && ['mcp_token_revoke','mcp_auth_failed','mcp_ssh_blocked'].every(a=>auditToneOf(a)==='warn')"));
-  await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=acc_mcp]').click()");
-  assert(await ev("document.querySelector('#panel-body-acc_mcp').hidden && document.querySelector('#acc-mcp-panel').classList.contains('is-collapsed')"));
-  await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=acc_mcp]').click()");
-  assert(await ev("!document.querySelector('#panel-body-acc_mcp').hidden && !document.querySelector('#acc-mcp-panel').classList.contains('is-collapsed')"));
+  assert(await ev("!document.querySelector('#acc-mcp-panel').classList.contains('is-collapsed') && JSON.parse(localStorage.getItem('pulse.admin.collapsed')).acc_mcp===false"));
   await ev("document.querySelector('#acc-mcp-name').value='Claude 主力运维'; document.querySelector('#acc-mcp-create-form').requestSubmit()");
   await until(()=>ev("!document.querySelector('#acc-mcp-secret-box').hidden && /^pmcp_[A-Za-z0-9_-]{43}$/.test(document.querySelector('#acc-mcp-secret-output')?.textContent||'') && document.querySelectorAll('#acc-mcp-tokens-list .acc-mcp-item').length===1"));
   const plainMcpTok=await ev("document.querySelector('#acc-mcp-secret-output').textContent.trim()");
@@ -441,7 +446,7 @@ async function main(){
   await ev("document.querySelector('#acc-mcp-secret-hide').click()");
   assert(await ev(`document.querySelector('#acc-mcp-secret-box').hidden && document.querySelector('#acc-mcp-cfg-code').textContent.includes('<YOUR_PMCP_TOKEN>') && !document.querySelector('#acc-mcp-cfg-code').textContent.includes(${JSON.stringify(plainMcpTok)})`));
   await ev("document.querySelector('[data-mcp-act=revoke]').click()");
-  assert(await ev("document.querySelector('[data-mcp-act=revoke]')?.textContent==='确认吊销' && document.querySelector('[data-mcp-act=revoke]').classList.contains('is-confirming')"));
+  assert(await ev("document.querySelector('[data-mcp-act=revoke]')?.textContent==='确认吊销？客户端将立即断开' && document.querySelector('[data-mcp-act=revoke]').classList.contains('is-confirming')"));
   await ev("document.querySelector('[data-mcp-act=revoke]').click()");
   await until(()=>ev("!!document.querySelector('#acc-mcp-tokens-list .empty') && document.querySelector('#acc-mcp-stat-total')?.textContent==='0' && document.querySelectorAll('#view-account [style]').length===0"));
   await ev("document.querySelector('#acc-display-name').value='运维主号'; document.querySelector('#acc-profile-form').requestSubmit()");
@@ -454,7 +459,7 @@ async function main(){
   await ev(`document.querySelector('#acc-reset-cur-pw').value=${JSON.stringify(changedPw)}; document.querySelector('#acc-reset-form').requestSubmit()`);
   await until(()=>ev("!document.querySelector('#acc-reset-result').hidden && document.querySelector('#acc-reset-output')?.textContent.length>=16"));
   const resetPw=await ev("document.querySelector('#acc-reset-output').textContent.trim()");
-  await ev("document.querySelector('#acc-logout-btn').click()");
+  await ev("document.querySelector('#logout').click()");
   await until(()=>ev("document.querySelector('#login-view')?.hidden===false"));
   assert(await ev("!ui.authenticated && !ui.sseConnected && adminStream===null"));
   await ev(`document.querySelector('#login-username').value='admin'; document.querySelector('#login-password').value=${JSON.stringify(resetPw)}; document.querySelector('#login-form').requestSubmit()`);
@@ -558,8 +563,11 @@ async function main(){
   await ev("runNodeAction('flux-repair', ui.nodes[0], document.createElement('button'))");
   await until(()=>ev("$('notice').textContent.endsWith('Realm 2.9.4 · 审计 Agent 已连接')"));
   await ev("location.hash='fl-settings'");
-  await until(()=>ev("location.hash==='#system' && !$('flux-alert-panel').hidden && !$('flux-alert-settings').hidden && $('flux-audit-rows').textContent.includes('下发链路')"));
-  await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=flux_alert]').click();document.querySelector('.panel-toggle-btn[data-panel-toggle=flux_audit]').click()");
+  await until(()=>ev("location.hash==='#system' && !$('flux-alert-panel').hidden && !$('flux-alert-settings').hidden"));
+  await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=flux_alert]').click()");
+  await ev("location.hash='audit'");
+  await until(()=>ev("!$('view-audit').hidden && !$('flux-audit-panel').hidden && $('flux-audit-rows').textContent.includes('下发链路') && document.querySelectorAll('#view-audit [style]').length===0"));
+  await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=flux_audit]').click()");
   assert(await ev("!$('panel-body-flux_alert').hidden && !$('panel-body-flux_audit').hidden && $('flux-alert-daily-hour').options.length===24 && !$('flux-alert-sync-btn').hidden"));
   assert(await ev("$('flux-audit-rows').rows[0].cells[0].textContent===time('2026-12-16T02:30:00Z')"));
   assert(await ev("!$('flux-alert-save-btn').disabled && $('flux-alert-test-btn').disabled"));
@@ -576,7 +584,7 @@ async function main(){
   await ev("$('flux-alert-save-btn').click();$('flux-audit-cat').value='failed';$('flux-audit-cat').dispatchEvent(new Event('change'))");
   await until(()=>ev("__bridge.alerts?.daily_hour===0 && __bridge.alerts.excluded_nodes.node_offline[0]===42 && $('flux-audit-rows').rows.length===2 && $('flux-audit-rows').textContent.includes('创建节点')"));
   assert.equal(await ev("$('flux-audit-rows').rows[0].cells[1].textContent"), '解锁终端失败');
-  await ev("__bridge.offline=true;loadSystemView()");
+  await ev("__bridge.offline=true;Promise.all([loadSystemView(),loadFluxAudit()])");
   assert(await ev("$('flux-alert-status').textContent.includes('暂不可用') && $('flux-audit-caption').textContent.includes('暂不可用') && $('alert-tg-status').textContent==='已配置启用' && !$('panel-body-sys_backup').hidden"));
   await ev("window.dispatchEvent(new MessageEvent('message',{origin:location.origin,source:$('flux-frame').contentWindow,data:{type:'pulse:open-nodes'}}))");
   await until(()=>ev("location.hash==='#nodes'"));

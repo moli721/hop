@@ -3884,7 +3884,7 @@ def store_enrollment(c: sqlite3.Connection, token: str, now: int, deadline: int,
     """Enforce the pending ticket limit inside the caller's write transaction."""
     c.execute('DELETE FROM quick_enrollments WHERE expires<=?', (now,))
     if c.execute('SELECT count(*) FROM quick_enrollments').fetchone()[0] >= 256:
-        raise Problem(429, '待用接入令牌已满，请稍后重试')
+        raise Problem(429, '未使用的接入命令已达上限，旧命令 15 分钟后自动失效，请稍后再生成')
     blob = json.dumps(preset, ensure_ascii=False) if any(preset.values()) else None
     c.execute('INSERT INTO quick_enrollments(hash,expires,auto_publish,preset_json) VALUES (?,?,?,?)',
               (digest(token), deadline, int(auto_publish), blob))
@@ -4738,7 +4738,7 @@ class Handler(BaseHTTPRequestHandler):
             with self.pulse.connection() as c:
                 tg = load_alert_config(c)['telegram']
             if not isinstance(tg, dict):
-                raise Problem(500, '探针告警配置异常')
+                raise Problem(500, '告警配置读取失败，请在「系统设置」重新保存一次')
             token, chat = tg['bot_token'], tg['chat_id']
             ready = bool(TG_TOKEN_RE.fullmatch(token) and re.fullmatch(r'-?[0-9]{1,19}', chat)
                          and 0 < abs(int(chat)) < 2**63)
@@ -5907,7 +5907,7 @@ class Handler(BaseHTTPRequestHandler):
                     c.execute('BEGIN IMMEDIATE')
                     node=c.execute('SELECT agent_hash FROM nodes WHERE id=?',(nid,)).fetchone()
                     if not node: raise Problem(404,'机器不存在')
-                    if not node['agent_hash']: raise Problem(409,'该节点尚未接入 Agent')
+                    if not node['agent_hash']: raise Problem(409,'该机器尚未接入 Agent，请先在 VPS 执行接入命令')
                     audit(c,'block_trigger',nid)
                 with self.server.live_lock:
                     trig_ts=bump_node_trigger(self.server.block_triggers, nid, now)
@@ -6109,7 +6109,7 @@ class Handler(BaseHTTPRequestHandler):
                     except ValueError as e: raise Problem(400,str(e)) from None
                     with self.server.connection() as c:
                         c.execute('BEGIN IMMEDIATE')
-                        if c.execute('SELECT count(*) FROM observation_targets').fetchone()[0]>=MAX_TARGETS: raise Problem(400,f'观测端点最多支持 {MAX_TARGETS} 个')
+                        if c.execute('SELECT count(*) FROM observation_targets').fetchone()[0]>=MAX_TARGETS: raise Problem(400,f'观测端点最多支持 {MAX_TARGETS} 个，请先删除不用的自定义任务或测速点')
                         if cfg['peer_node_id'] is not None and not c.execute('SELECT 1 FROM nodes WHERE id=?',(cfg['peer_node_id'],)).fetchone(): raise Problem(400,'绑定的目标节点不存在')
                         bind_ids=cfg['node_ids'] or []
                         if cfg['category']=='custom' and bind_ids:
@@ -6345,7 +6345,7 @@ class Handler(BaseHTTPRequestHandler):
                 if mode == 'full':
                     with self.server.connection() as c:
                         if c.execute('SELECT count(*) FROM quick_enrollments WHERE expires>?', (now,)).fetchone()[0] >= 256:
-                            raise Problem(429, '待用接入令牌已满，请稍后重试')
+                            raise Problem(429, '未使用的接入命令已达上限，旧命令 15 分钟后自动失效，请稍后再生成')
                     cfg = validate_flux_enroll_config(ebody.get('flux_config'), allow_auto=True)
                     try:
                         ticket = self._flux_ticket(preset['name'], cfg)
@@ -7064,11 +7064,11 @@ class Handler(BaseHTTPRequestHandler):
             try: addr=public_address(body.get('address'))
             except ValueError: raise Problem(400,'请输入节点的公网单播 IP') from None
             family='ipv'+str(addr.version)
-            if not self.server.bgp_slot.acquire(blocking=False): raise Problem(429,'其他 BGP 查询正在运行')
+            if not self.server.bgp_slot.acquire(blocking=False): raise Problem(429,'另一个 BGP 查询正在进行，请几秒后重试')
             try:
                 with self.server.connection() as c:
                     previous=c.execute('SELECT collected_at FROM node_reports WHERE node_id=? AND kind=? AND family=?',(i,kind,family)).fetchone()
-                    if previous and time.time()-previous[0]<60: raise Problem(429,'此地址族在一分钟内已更新')
+                    if previous and time.time()-previous[0]<60: raise Problem(429,'该地址 1 分钟内已查询过，请稍后再试')
                 data=collect_bgp(str(addr))
                 if not data.get('origins'): raise Problem(502,'RIPE 未返回匹配前缀与起源 AS；已有结果保持不变')
             finally: self.server.bgp_slot.release()
