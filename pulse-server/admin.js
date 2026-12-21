@@ -2168,7 +2168,11 @@ function renderOverviewDashboard() {
   renderOverviewRegions(list);
 }
 function renderNodesSummary() {
-  for (const s of statusNames.keys()) $('stat-' + s).textContent = ui.loaded ? String(ui.nodes.filter(n => n.status === s).length) : '—';
+  for (const s of statusNames.keys()) {
+    const count = ui.nodes.filter(n => n.status === s).length;
+    $('stat-' + s).textContent = ui.loaded ? String(count) : '—';
+    $('stat-' + s).parentElement.classList.toggle('is-zero', ui.loaded && !count);
+  }
   $('stat-total').textContent = ui.loaded ? String(ui.nodes.length) : '—';
   document.querySelectorAll('#stats [data-open-status]').forEach(btn => {
     btn.classList.toggle('is-active', btn.dataset.openStatus === ui.nodeStatus);

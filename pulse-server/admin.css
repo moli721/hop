@@ -1466,3 +1466,4 @@ a{color:inherit}h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,2.4vw,28px);font-wei
 .acc-theme-label{font-size:12.5px;font-weight:660;color:var(--ds-ink-2)}
 .backup-more-pop{width:290px}
 .intl-latency-panel .panel-head{margin-bottom:0;align-items:center}
+.is-zero>.stat-mark,:root[data-theme="dark"] .is-zero>.stat-mark{background:var(--ds-fill);color:var(--ds-ink-3)}
