@@ -386,12 +386,17 @@ class ProbeRunnerTests(unittest.TestCase):
         ):
             with self.subTest(runner=type(runner).__name__):
                 start = time.monotonic()
+                # A clock this test sets itself: worker threads left over from earlier tests may read
+                # time.monotonic while it is patched, and must not use up the times meant for run_if_due.
+                clock = [start]
                 with (patch.object(agent.threading, 'Thread') as thread,
-                      patch.object(agent.time, 'monotonic', side_effect=[start, start + 149, start + 150])):
+                      patch.object(agent.time, 'monotonic', side_effect=lambda: clock[0])):
                     runner.run_if_due(self.url, 'token', config)
                     first = thread.call_args.kwargs['args']
+                    clock[0] = start + 149
                     runner.run_if_due(self.url, 'token', config)
                     self.assertEqual(thread.call_count, 1)
+                    clock[0] = start + 150
                     runner.run_if_due(self.url, 'token', config)
                     self.assertEqual(thread.call_count, 2)
                     second = thread.call_args.kwargs['args']
