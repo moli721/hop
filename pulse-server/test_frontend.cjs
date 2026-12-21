@@ -93,7 +93,7 @@ async function main(){
   // The admin wears the public top bar: same logo, 管理 current, and links back to the public pages that carry this address.
   assert(await ev(`!!document.querySelector('#boot .brand-icon svg') && !!document.querySelector('.side-logo .logo-mark') && !document.querySelector('.topbar') &&
    document.querySelector('.side-logo').getAttribute('aria-label').startsWith('Hop') &&
-   document.querySelector('.side-logo').getAttribute('href').endsWith('#probe&hop-admin='+encodeURIComponent(location.origin))`));
+   document.querySelector('.side-logo').getAttribute('href').endsWith('#monitor&hop-admin='+encodeURIComponent(location.origin))`));
   await until(()=>ev("document.querySelectorAll('#ov-kpi-grid .ov-kpi').length===4 && !!document.querySelector('#ov-load-chart svg') && !!document.querySelector('#ov-bw-chart svg') && !!document.querySelector('#ov-traffic-list .ov-tr-item') && !!document.querySelector('#ov-region-box svg') && document.querySelectorAll('#view-overview [style]').length===0"));
   await until(()=>ev("ui.sseConnected===true && adminStream?.readyState===EventSource.OPEN && new URL(adminStream.url).pathname==='/api/admin/stream' && document.querySelector('#ov-live-label').textContent==='实时' && document.querySelector('#ov-live-pill').tagName==='SPAN'"));
   await checkLive('admin overview SSE',()=>api('/api/agent/heartbeat',{metrics:{
@@ -621,6 +621,7 @@ async function main(){
   const obsNow=Math.floor(Date.now()/1000);
   await api('/api/agent/observations',{latencies:[{target_id:cnTarget.id,family:'ipv4',status:'ok',rtt_ms:18.4,measured_at:obsNow},{target_id:intlTarget.id,family:'ipv4',status:'ok',rtt_ms:42.5,measured_at:obsNow},{target_id:customTask.id,family:'ipv4',status:'ok',rtt_ms:28.5,sent:3,lost:0,measured_at:obsNow-120},{target_id:customTask.id,family:'ipv4',status:'ok',rtt_ms:29.1,sent:3,lost:0,measured_at:obsNow}],traces:[{target_id:cnTarget.id,protocol:'tcp',family:'ipv4',hops:[{hop:1,ip:'59.43.1.1',hostname:'core1.cn2.example.net',whois:'CN2-GIA',asn:4809,org:'中国电信 CN2',location:'广州',loss_pct:0,last_ms:18.4,avg_ms:18.4,best_ms:18.0,wrst_ms:19.1},{hop:2,asn:4809,org:'中国电信 CN2',location:'上海',loss_pct:0,last_ms:21.2,avg_ms:21.2,best_ms:20.8,wrst_ms:21.9}]}]},token);
   await navigate('/');
+  await ev("location.hash='probe'");
   await until(()=>ev("document.querySelector('[data-row-id]')?.textContent.includes('现场测试 VPS')"));
   // Verify zero-CN & zero-Intl default when only custom task is bound: home auto-selects Custom scope, hides CN/Intl scopes & hides Intl tab on node detail
   assert.deepEqual(await ev("[state.scope, !!document.querySelector('[data-setting=scope]'), document.querySelector('.home-custom-pill')?.textContent.includes('FAC-TW')]"), ['自定义', false, true]);
@@ -637,6 +638,7 @@ async function main(){
   await api('/api/admin/latency/cn-display',{items:['四川电信','四川联通','四川移动'],node_ids:[id],interval_sec:5});
   await api('/api/admin/latency/intl-config',{node_ids:[id]});
   await navigate('/');
+  await ev("location.hash='probe'");
   await until(()=>ev("document.querySelector('[data-row-id]')?.textContent.includes('现场测试 VPS') && state.cnDisplay.length===3 && state.intlEnabled===true"));
   await ev("if(state.scope!=='国内')document.querySelector('[data-setting=scope][data-value=国内]')?.click()");
   await until(()=>ev("document.querySelector('[data-row-id]')?.textContent.includes('18.4 ms') && document.querySelectorAll('[data-lat-cell]').length===3"));
@@ -681,6 +683,7 @@ async function main(){
   await until(()=>ev("document.querySelector('#live-obs-pane')?.textContent.includes('18.4ms') && !!document.querySelector('#obs-cnmap-stage')"));
   await checkLatency30d('cn');
   await navigate('/');
+  await ev("location.hash='probe'");
   await until(()=>ev("!!document.querySelector('[data-setting=scope][data-value=国内]')"));
   await ev("document.querySelector('[data-setting=scope][data-value=国内]').click()");
   await until(()=>ev("document.querySelector('[data-row-id]')?.textContent.includes('18.4 ms')"));
@@ -690,6 +693,7 @@ async function main(){
   await until(()=>ev("location.hash.startsWith('#node/') && state.tab==='IP 质量' && !!document.querySelector('#live-block-card') && document.querySelector('#live-block-card').textContent.includes('TCP 阻断') && document.querySelector('#live-block-card').textContent.includes('成都电信') && document.querySelector('#live-block-card').textContent.includes('0 / 4')"));
   assert(await ev("document.querySelectorAll('#live-block-card [style]').length===0 && !document.querySelector('#live-block-card').textContent.includes('198.51.100.88') && !document.querySelector('#live-block-card').textContent.includes('44321') && !document.querySelector('#live-block-card').textContent.includes('2001:db8::66')"));
   await navigate('/');
+  await ev("location.hash='probe'");
   await until(()=>ev("document.querySelector('[data-row-id]')?.textContent.includes('18.4 ms')"));
   assert(await ev("!document.querySelector('#live-kpi-strip,.kpi-card,.probe-deck') && !!document.querySelector('.gr #gr-state') && document.querySelectorAll('.gr [style]').length===0"),'Probe page shows the summary panel instead of the overview cards');
   await ev("location.hash='probe'");
@@ -815,6 +819,7 @@ async function main(){
   await call('Page.reload');
   await until(()=>ev("typeof state!=='undefined' && location.hash.endsWith('/routes') && state.tab==='路由' && document.getElementById('live-obs-pane')?.textContent.includes('AS4809')"));
   await navigate('/');
+  await ev("location.hash='probe'");
   await until(()=>ev("document.querySelector('[data-row-id]')?.textContent.includes('现场测试 VPS')"));
   const pin="document.querySelector('#live-globe-markers [data-map-location=\"country:us\"]')";
   await until(()=>ev(`!!${pin}`));
@@ -948,8 +953,10 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   assert(await ev("document.querySelectorAll('#live-app [style]').length===0"));
   // Verify versioned assets & deferred province-map lazy loading on home page
   await navigate('/');
-  await until(()=>ev("document.querySelector('[data-compare]')!==null"));
+  await until(()=>ev("!!document.querySelector('#km-monitor-root') && document.querySelectorAll('[data-km-node]').length>0"));
   assert(await ev("!document.querySelector('script[src*=\"province-map.js\"]') && !!document.documentElement.dataset.provinceMap && document.querySelector('script[src*=\"live.js?v=\"]')!==null"), 'Expected versioned assets & lazy province-map');
+  await ev("location.hash='probe'");
+  await until(()=>ev("document.querySelector('[data-compare]')!==null"));
   await ev("document.querySelector('[data-compare]').click();location.hash='compare'");
   await until(()=>ev("document.querySelector('#live-app')?.textContent.includes('AS906') && document.querySelector('#live-app')?.textContent.includes('AS3462') && document.querySelector('#live-app')?.textContent.includes('18.4 ms') && document.querySelector('#live-app')?.textContent.includes('€9.9 / 月') && !document.querySelector('#live-app')?.textContent.includes('到期时间')"));
 
@@ -1065,7 +1072,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await openDetailPicker();
   await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
   await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
-  assert(await ev("!document.querySelector('.detail-node-pop') && document.activeElement.matches('[data-detail-sw-toggle]')"));
+  await until(()=>ev("!document.querySelector('.detail-node-pop') && document.activeElement.matches('[data-detail-sw-toggle]')"));
   await openDetailPicker();
   assert(await ev(`(()=>{
    const input=document.querySelector('#detail-node-search'), list=document.querySelector('#detail-node-pop-list');
@@ -1367,6 +1374,18 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   assert.deepEqual(await ev(`[...document.querySelectorAll('[data-km-node="${id}"] .km-pline-name')].map(el=>el.textContent)`),['FAC-TW','FAC-TW-v6']);
   assert(await ev("document.querySelector('[data-km-top=online]').textContent.includes('2/ 2') && document.querySelector('[data-km-top=asset]').textContent.includes('¥') && document.querySelector('#km-board-body').textContent.includes('0.48') && document.querySelector('#km-board-body').textContent.includes('500 GB') && document.querySelector('#km-board-body').textContent.includes('不限流量') && document.querySelector('#km-board-body').textContent.includes('14天') && document.querySelectorAll('.km-card.is-detail .km-pulses .km-pbar').length>=64 && document.querySelectorAll('#live-app [style]').length===0"));
   assert(await ev("!document.querySelector('#live-app').textContent.includes('6.12.113') && !document.querySelector('#live-app').textContent.includes('secret-host') && !document.querySelector('#live-app').textContent.includes('到期')"));
+  // 累计流量 and 每月费用 open their own pages; rows lead to the machine, the back link returns to 监控.
+  assert.deepEqual(await ev("[...document.querySelectorAll('#km-top-summary a.km-top-card')].map(a=>a.getAttribute('href'))"),['#monitor/traffic','#monitor/cost']);
+  await ev("document.querySelector('[data-km-top=traffic]').click()");
+  await until(()=>ev("location.hash==='#monitor/traffic' && document.querySelector('[data-live-nav=monitor]').getAttribute('aria-current')==='page' && document.querySelectorAll('#km-sub-root .kmd-row').length===2 && document.querySelector('#km-sub-root').textContent.includes('今日峰值')"));
+  await ev("document.querySelector('.detail-back-link').click()");
+  await until(()=>ev("location.hash==='#monitor' && !!document.querySelector('#km-monitor-root')"));
+  await ev("document.querySelector('[data-km-top=asset]').click()");
+  await until(()=>ev("location.hash==='#monitor/cost' && document.querySelectorAll('#km-sub-root .kmd-row').length===2 && document.querySelector('#km-sub-root').textContent.includes('每月费用') && !document.querySelector('#live-app').textContent.includes('到期') && document.querySelectorAll('#live-app [style]').length===0"));
+  await ev(`document.querySelector('#km-sub-root .kmd-row[data-kmd-href="#node/${id}"] .kmd-num').click()`);
+  await until(()=>ev(`location.hash==='#node/${id}' && document.querySelector('.live-detail-head a.muted')?.getAttribute('href')==='#monitor'`));
+  await ev("location.hash='monitor'");
+  await until(()=>ev("document.querySelectorAll('[data-km-node]').length===2"));
   // Switch across all 4 layouts: standard -> mini -> list -> detail
   // Layouts sit in the toolbar; which latency the cards show is in the 延迟 menu.
   const pickMonitorView=async attr=>{

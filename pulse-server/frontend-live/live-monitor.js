@@ -436,6 +436,133 @@
     return `${fr.toFixed(1)}%`;
   }
 
+  const GO_ICON = '<svg class="km-top-go" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+  const fmtCny = v => `¥ ${v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  // Today's traffic and peaks are counted per Beijing day on the server, so show its clock and date.
+  const bjClock = sec => (Number.isFinite(sec) && sec > 0
+    ? new Date(sec * 1000).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false })
+    : '');
+  const bjToday = () => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', weekday: 'short' }).format(new Date());
+
+  function subPageShell(kind, inner, ctx) {
+    const nodes = ctx.state.nodes || [];
+    const body = nodes.length
+      ? inner
+      : `<div class="km-empty"><h3>${ctx.state.loading ? '正在读取机器…' : '还没有公开的机器'}</h3></div>`;
+    return `<div class="km-page kmd-page" id="km-sub-root" data-km-sub="${kind}">
+      <div class="detail-top-bar kmd-top"><a href="#monitor" class="muted detail-back-link">← 返回监控</a></div>
+      ${body}
+    </div>`;
+  }
+
+  const numCell = (label, main, sub = '') => `<td class="kmd-num" data-label="${label}"><b>${main}</b>${sub ? `<small>${sub}</small>` : ''}</td>`;
+  const nameCell = (n, ctx) => `<td class="km-td-node"><a class="kmd-name" href="#node/${n.id}">${ctx.flag(n)}<strong>${esc(n.name)}</strong></a></td>`;
+
+  function renderTrafficDetail(ctx) {
+    const nodes = ctx.state.nodes || [];
+    let upAll = 0;
+    let dnAll = 0;
+    let peakUp = null;
+    let peakDn = null;
+    const rows = nodes.map(n => {
+      const ts = n.traffic_summary || null;
+      const up = ts && Number.isFinite(ts.today_tx_bytes) ? ts.today_tx_bytes : 0;
+      const dn = ts && Number.isFinite(ts.today_rx_bytes) ? ts.today_rx_bytes : 0;
+      upAll += up;
+      dnAll += dn;
+      const pu = ts && Number.isFinite(ts.peak_tx_bps) ? { v: ts.peak_tx_bps, at: ts.peak_tx_at, n } : null;
+      const pd = ts && Number.isFinite(ts.peak_rx_bps) ? { v: ts.peak_rx_bps, at: ts.peak_rx_at, n } : null;
+      if (pu && (!peakUp || pu.v > peakUp.v)) peakUp = pu;
+      if (pd && (!peakDn || pd.v > peakDn.v)) peakDn = pd;
+      const tot = nodeTotals(n);
+      return { n, up, dn, pu, pd, total: tot.tx + tot.rx };
+    }).sort((a, b) => (b.up + b.dn) - (a.up + a.dn) || b.total - a.total || a.n.name.localeCompare(b.n.name, 'zh-CN'));
+    const today = splitBytesParts(upAll + dnAll);
+    const peakLine = (dir, p) => `<div class="kmd-peak"><span>${dir}</span><b>${p ? esc(fmtBytes(p.v, true)) : '—'}</b><small>${p ? esc([p.n.name, bjClock(p.at)].filter(Boolean).join(' · ')) : '今天还没有数据'}</small></div>`;
+    const peakCell = (label, p) => numCell(label, p ? esc(fmtBytes(p.v, true)) : '—', p ? esc(bjClock(p.at)) : '');
+    const inner = `<section class="kmd-hero">
+        <article class="km-top-card kmd-card">
+          <div class="km-top-head"><span>今日流量</span><span class="kmd-meta">${esc(bjToday())}</span></div>
+          <div class="km-top-val"><strong>${esc(today.num)}</strong><small>${esc(today.unit)}</small></div>
+          <div class="km-top-sub">↑ ${esc(fmtBytes(upAll))} · ↓ ${esc(fmtBytes(dnAll))}</div>
+        </article>
+        <article class="km-top-card kmd-card">
+          <div class="km-top-head"><span>今日峰值</span></div>
+          <div class="kmd-peaks">${peakLine('↑ 上行', peakUp)}${peakLine('↓ 下行', peakDn)}</div>
+        </article>
+      </section>
+      <div class="kmd-list-head"><h2>机器明细</h2><span>${rows.length} 台</span></div>
+      <div class="km-table-card"><table class="km-table kmd-table">
+        <thead><tr><th class="km-th-node">机器</th><th>今日流量</th><th>上行峰值</th><th>下行峰值</th><th>累计流量</th></tr></thead>
+        <tbody>${rows.map(r => `<tr class="km-trow kmd-row" data-kmd-href="#node/${r.n.id}">
+          ${nameCell(r.n, ctx)}
+          ${numCell('今日流量', esc(fmtBytes(r.up + r.dn)), `↑ ${esc(fmtBytes(r.up))} · ↓ ${esc(fmtBytes(r.dn))}`)}
+          ${peakCell('上行峰值', r.pu)}
+          ${peakCell('下行峰值', r.pd)}
+          ${numCell('累计流量', esc(fmtBytes(r.total)))}
+        </tr>`).join('')}</tbody>
+      </table></div>`;
+    return subPageShell('traffic', inner, ctx);
+  }
+
+  function renderCostDetail(ctx) {
+    const nodes = ctx.state.nodes || [];
+    let month = 0;
+    let paid = 0;
+    let free = 0;
+    let unpriced = 0;
+    const rates = new Map();
+    const rows = nodes.map(n => {
+      const cny = ctx.priceMonthlyCny(n.price);
+      if (cny === null) unpriced++;
+      else if (cny === 0) free++;
+      else {
+        paid++;
+        month += cny;
+        const cur = ctx.priceCurrency(n.price);
+        if (cur) rates.set(cur.code, cur.rate);
+      }
+      return { n, cny };
+    }).sort((a, b) => (b.cny ?? -1) - (a.cny ?? -1) || a.n.name.localeCompare(b.n.name, 'zh-CN'));
+    const [whole, cents] = month.toFixed(2).split('.');
+    const facts = [['每年', fmtCny(month * 12)], ['付费', `${paid} 台`]];
+    if (free) facts.push(['免费', `${free} 台`]);
+    if (unpriced) facts.push(['未标价', `${unpriced} 台`]);
+    const shareCell = cny => {
+      if (!(cny > 0) || !(month > 0)) return numCell('占比', '—');
+      const pct = cny / month * 100;
+      return `<td class="kmd-num" data-label="占比"><span class="kmd-share"><svg class="kmd-bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="6" rx="3"/><rect class="is-fill" width="${Math.max(2, pct).toFixed(1)}" height="6" rx="3"/></svg><b>${pct.toFixed(1)}%</b></span></td>`;
+    };
+    const priceCell = r => (r.cny === 0
+      ? '<td class="kmd-num" data-label="价格"><span class="kmd-free">免费</span></td>'
+      : numCell('价格', esc(r.n.price || '—')));
+    const inner = `<section class="kmd-hero is-one">
+        <article class="km-top-card kmd-card kmd-cost">
+          <div>
+            <div class="km-top-head"><span>每月费用</span></div>
+            <div class="km-top-val kmd-money"><small>¥</small><strong>${esc(Number(whole).toLocaleString('zh-CN'))}</strong><small>.${esc(cents)}</small></div>
+          </div>
+          <dl class="kmd-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+        </article>
+      </section>
+      <div class="kmd-list-head"><h2>费用明细</h2><span>${rows.length} 台</span></div>
+      <div class="km-table-card"><table class="km-table kmd-table is-cost">
+        <thead><tr><th class="km-th-node">机器</th><th>价格</th><th>折合每月</th><th>占比</th></tr></thead>
+        <tbody>${rows.map(r => `<tr class="km-trow kmd-row" data-kmd-href="#node/${r.n.id}">
+          ${nameCell(r.n, ctx)}
+          ${priceCell(r)}
+          ${numCell('折合每月', r.cny > 0 ? esc(fmtCny(r.cny)) : '—')}
+          ${shareCell(r.cny)}
+        </tr>`).join('')}</tbody>
+      </table></div>
+      ${rates.size ? `<div class="kmd-note"><span>汇率</span><span>${[...rates].map(([c, v]) => `${c} ¥${v.toFixed(v < 0.1 ? 3 : 2)}`).join(' · ')}</span></div>` : ''}`;
+    return subPageShell('cost', inner, ctx);
+  }
+
+  function renderSubPage(ctx) {
+    return ctx.sub === 'traffic' ? renderTrafficDetail(ctx) : ctx.sub === 'cost' ? renderCostDetail(ctx) : '';
+  }
+
   /* Top 4 Komari Summary Cards (Online Nodes | Live Bandwidth | Cumulative Traffic | Asset Overview). */
   function renderTopSummary(nodes, ctx) {
     const total = nodes.length;
@@ -476,7 +603,7 @@
     const grandTotal = totRx + totTx;
     const trParts = splitBytesParts(grandTotal, false);
     // Monthly total in CNY at live rates: the one figure no machine card shows.
-    const costStr = paidCount || freeCount ? `¥ ${monthlyCny.toFixed(2)}` : '—';
+    const costStr = paidCount || freeCount ? fmtCny(monthlyCny) : '—';
 
     return `<section class="km-top-grid" id="km-top-summary" aria-label="总览">
       <article class="km-top-card" data-km-top="online">
@@ -488,15 +615,15 @@
         <div class="km-top-val" data-km-slot="top-bw-val"><strong>${esc(bwParts.num)}</strong><small>${esc(bwParts.unit)}</small></div>
         <div class="km-top-foot" data-km-slot="top-bw-foot"><span class="km-top-sub"><span>↑ ${esc(fmtBytes(sumTx, true))}</span> · <span>↓ ${esc(fmtBytes(sumRx, true))}</span></span></div>
       </article>
-      <article class="km-top-card" data-km-top="traffic">
-        <div class="km-top-head"><span>累计流量</span></div>
+      <a class="km-top-card is-link" data-km-top="traffic" href="#monitor/traffic">
+        <div class="km-top-head"><span>累计流量</span>${GO_ICON}</div>
         <div class="km-top-val" data-km-slot="top-tr-val"><strong>${esc(trParts.num)}</strong><small>${esc(trParts.unit)}</small></div>
         <div class="km-top-foot" data-km-slot="top-tr-foot"><span class="km-top-sub"><span>↑ ${esc(fmtBytes(totTx))}</span> · <span>↓ ${esc(fmtBytes(totRx))}</span></span>${todayAll > 0 ? `<b class="km-top-state">今日 ${esc(fmtBytes(todayAll))}</b>` : ''}</div>
-      </article>
-      <article class="km-top-card" data-km-top="asset">
-        <div class="km-top-head"><span>每月费用</span></div>
+      </a>
+      <a class="km-top-card is-link" data-km-top="asset" href="#monitor/cost">
+        <div class="km-top-head"><span>每月费用</span>${GO_ICON}</div>
         <div class="km-top-val" data-km-slot="top-asset-val"><strong>${esc(costStr)}</strong></div>
-      </article>
+      </a>
     </section>`;
   }
 
@@ -985,6 +1112,7 @@
   }
 
   function renderMonitorView(ctx, onAsyncPulses) {
+    if (ctx.sub) return renderSubPage(ctx);
     const nodes = ctx.state.nodes || [];
     const regions = buildRegions(nodes, ctx);
     const rows = filterAndSortNodes(nodes, ctx);
@@ -1014,6 +1142,14 @@
   }
 
   function patchLive(ctx, onAsyncPulses) {
+    const subRoot = document.getElementById('km-sub-root');
+    if (subRoot) {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = renderSubPage(ctx).trim();
+      const next = tpl.content.firstElementChild;
+      if (next && next.dataset.kmSub === subRoot.dataset.kmSub && next.innerHTML !== subRoot.innerHTML) subRoot.innerHTML = next.innerHTML;
+      return true;
+    }
     const root = document.getElementById('km-monitor-root');
     if (!root) return false;
     ensureActivePulses(ctx, onAsyncPulses);
@@ -1060,6 +1196,11 @@
 
   /* Delegate clicks belonging to #monitor controls; returns true if handled. */
   function handleClick(e, ctx, callbacks) {
+    const row = e.target.closest?.('[data-kmd-href]');
+    if (row && !e.target.closest('a')) {
+      location.hash = row.dataset.kmdHref;
+      return true;
+    }
     const btn = e.target.closest?.('button');
     if (km.openMenu && !e.target.closest?.('.km-dd-wrap')) {
       km.openMenu = '';

@@ -36,12 +36,12 @@ const PulseTheme = (() => {
 })();
 
 // ── 侧栏标志：打开前台 ─────────────────────────────────────────────
-// The link carries this admin address after the route (#probe&hop-admin=…), so the public pages
+// The link carries this admin address after the route (#monitor&hop-admin=…), so the public pages
 // can show 管理 in this browser without the server ever publishing where the admin lives.
 (() => {
   const logo = document.querySelector('.side-logo');
   if (!logo) return;
-  logo.href = logo.getAttribute('href') + '#probe&hop-admin=' + encodeURIComponent(window.location.origin);
+  logo.href = logo.getAttribute('href') + '#monitor&hop-admin=' + encodeURIComponent(window.location.origin);
 })();
 
 const $ = id => document.getElementById(id);
@@ -3944,7 +3944,7 @@ $('login-form').addEventListener('submit', e => {
 $('open-forgot-dialog')?.addEventListener('click', () => open('forgot-dialog'));
 $('copy-forgot-cmd')?.addEventListener('click', () => copyElement($('forgot-cmd-text'), $('forgot-cmd-text').textContent, '重置密码命令已复制。'));
 $('side-user-card')?.addEventListener('click', () => setView('account', true));
-$('logout').addEventListener('click', e => busy(e.currentTarget, async () => { await api('/api/admin/session/logout', {body:{}}); window.location.assign('/#probe'); }));
+$('logout').addEventListener('click', e => busy(e.currentTarget, async () => { await api('/api/admin/session/logout', {body:{}}); window.location.assign('/'); }));
 $('refresh').addEventListener('click', e => busy(e.currentTarget, async () => {
   if (ui.view === 'audit') await loadAuditView();
   else if (ui.view === 'latency') await loadLatencyTargets();

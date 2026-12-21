@@ -1,7 +1,7 @@
 'use strict';
 /* Published inventory only. No measurements are inferred from the directory. */
 const live$=id=>document.getElementById(id);
-// The admin top bar links here with its own address after the route (#probe&hop-admin=…).
+// The admin top bar links here with its own address after the route (#monitor&hop-admin=…).
 // Keep it for 管理 only when it is this site or one of its subdomains, then drop it from the address.
 (()=>{
  const m=location.hash.match(/&hop-admin=([^&]*)/);
@@ -62,7 +62,7 @@ function flag(n){
  return liveFlagSvg(r,'live-flag',23,16)||`<span class="live-flag-fallback" aria-label="地区">${liveEsc(r?r.toUpperCase():'⌖')}</span>`;
 }
 const DEFAULT_SITE_BRAND={site_name:'Hop',deck_enabled:true,deck_title:'实时脉冲',deck_tag1:'自建节点',deck_tag2:'网络探针',deck_bubble:'仅供参考'};
-const state={nodes:[],loading:true,error:'',updated:null,siteBrand:{...DEFAULT_SITE_BRAND},cnDisplay:[],cnDisplayPairs:[],cnDisplayProvinces:[],intlEnabled:false,tempSite:'',q:'',location:'',group:'',status:'',sort:'default',sortDir:'asc',serverSort:{mode:'auto',by:'group_region',dir:'asc'},family:'IPv4',window:'全天',site:'',scope:'国内',compare:[],cmpOpen:false,cmpQ:'',cmpLoc:'',cmpGroup:'',origin:'',carrier:'',dest:'',destFamily:'IPv4',relays:[],relayFamily:{},routeMode:'顺序串联',view:'table',homeView:'probe',manual:[],manualSaved:false,drag:null,tab:'概览',detailPickerOpen:false,detailPickerQuery:'',openMenu:'',openKpi:''};
+const state={nodes:[],loading:true,error:'',updated:null,siteBrand:{...DEFAULT_SITE_BRAND},cnDisplay:[],cnDisplayPairs:[],cnDisplayProvinces:[],intlEnabled:false,tempSite:'',q:'',location:'',group:'',status:'',sort:'default',sortDir:'asc',serverSort:{mode:'auto',by:'group_region',dir:'asc'},family:'IPv4',window:'全天',site:'',scope:'国内',compare:[],cmpOpen:false,cmpQ:'',cmpLoc:'',cmpGroup:'',origin:'',carrier:'',dest:'',destFamily:'IPv4',relays:[],relayFamily:{},routeMode:'顺序串联',view:'table',homeView:'monitor',manual:[],manualSaved:false,drag:null,tab:'概览',detailPickerOpen:false,detailPickerQuery:'',openMenu:'',openKpi:''};
 function parseCnDisplayItem(item){
  if(typeof item!=='string')return null;
  for(const car of ['电信','联通','移动']){
@@ -256,7 +256,7 @@ const nodeHref=n=>'#node/'+n.id;
 const linkNode=n=>`<a class="lu-node-name" href="${nodeHref(n)}">${flag(n)}<span><b>${liveEsc(n.name)}</b><small>${liveEsc(liveText(n.provider))}</small></span></a>`;
 const pick=n=>`<button type="button" class="btn sm lu-pick ${state.compare.includes(n.id)?'is-picked':''}" data-compare="${n.id}" aria-pressed="${state.compare.includes(n.id)}" ${!state.compare.includes(n.id)&&state.compare.length>=5?'disabled':''}>${state.compare.includes(n.id)?'✓ 已选':'＋ 对比'}</button>`;
 const unknown=(note='未采集')=>`<span class="uncollected">—<small>${note}</small></span>`;
-const routeFromHash=()=>{const h=location.hash.slice(1);const m=h.match(/^node\/([1-9]\d*)(?:\/([a-z0-9_-]+))?$/i);if(m){const slug=(m[2]||'').toLowerCase();return {view:'node',id:Number(m[1]),tab:slug?(DETAIL_SLUG_TO_TAB[slug]||'概览'):null};}if(!h)return {view:state.homeView==='monitor'?'monitor':'probe'};return {view:['probe','monitor','compare','network'].includes(h)?h:'probe'};};
+const routeFromHash=()=>{const h=location.hash.slice(1);const m=h.match(/^node\/([1-9]\d*)(?:\/([a-z0-9_-]+))?$/i);if(m){const slug=(m[2]||'').toLowerCase();return {view:'node',id:Number(m[1]),tab:slug?(DETAIL_SLUG_TO_TAB[slug]||'概览'):null};}if(h==='monitor/traffic'||h==='monitor/cost')return {view:'monitor',sub:h.slice(8)};return {view:['probe','monitor','compare','network'].includes(h)?h:'monitor'};};
 const provinces=['北京','天津','河北','山西','内蒙古','辽宁','吉林','黑龙江','上海','江苏','浙江','安徽','福建','江西','山东','河南','湖北','湖南','广东','广西','海南','重庆','四川','贵州','云南','西藏','陕西','甘肃','青海','宁夏','新疆'];
 const LIVE_PREFS_KEY='pulse.live.prefs.v2';
 const ALLOWED_LIVE_SORTS=new Set(['default','best','ct','cu','cm','name','location','price','manual']);
@@ -698,6 +698,14 @@ function nodeCarrierRtt(n,carrier){
 }
 function nodeBestCnRtt(n){return Math.min(nodeCarrierRtt(n,'电信'),nodeCarrierRtt(n,'联通'),nodeCarrierRtt(n,'移动'));}
 const LIVE_PRICE_RATES={'¥':1,'￥':1,'CN¥':1,RMB:1,CNY:1,'$':7.2,'＄':7.2,USD:7.2,'€':7.8,EUR:7.8,'£':9.1,GBP:9.1,'HK$':0.92,HKD:0.92,'NT$':0.22,TWD:0.22,'JP¥':0.048,JPY:0.048};
+// The currency a price is written in and its rate to CNY; null for prices already in CNY.
+const LIVE_PRICE_CODES={'$':'USD','＄':'USD',USD:'USD','€':'EUR',EUR:'EUR','£':'GBP',GBP:'GBP','HK$':'HKD',HKD:'HKD','NT$':'TWD',TWD:'TWD','JP¥':'JPY',JPY:'JPY'};
+function livePriceCurrency(raw){
+ const s=typeof raw==='string'?raw.trim():'';
+ const m=s.match(/^(HK\$|NT\$|JP¥|CN¥|RMB|CNY|USD|EUR|GBP|HKD|TWD|JPY|[¥￥$＄€£])?\s*[0-9]/i);
+ const code=m&&m[1]?LIVE_PRICE_CODES[m[1].toUpperCase()]||LIVE_PRICE_CODES[m[1]]:null;
+ return code?{code,rate:LIVE_PRICE_RATES[code]}:null;
+}
 function livePriceMonthlyCny(raw){
  const s=typeof raw==='string'?raw.trim():'';
  if(!s)return null;
@@ -2007,6 +2015,8 @@ function monitorCtx(){
   nodeCountryLabel,
   nodeLacksIpv6,
   priceMonthlyCny:livePriceMonthlyCny,
+  priceCurrency:livePriceCurrency,
+  sub:routeFromHash().sub||'',
   offlineLabel,
   provGroups:HOME_PROV_GROUPS,
  };
@@ -2111,7 +2121,7 @@ function clampOpenPopups(){
  }
 }
 function rerenderNetwork(){if(routeFromHash().view==='network'&&!window.LiveObs?.obs.netMenu&&!live$('relay-dialog')?.open){live$('live-app').innerHTML=networkPage();clampOpenPopups();}}
-function render(){const r=routeFromHash();const navActive=r.view==='node'?(state.homeView==='monitor'?'monitor':'probe'):r.view;document.querySelectorAll('[data-live-nav]').forEach(a=>{const yes=a.dataset.liveNav===navActive;a.classList.toggle('on',yes);if(yes)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
+function render(){const r=routeFromHash();if((r.view==='monitor'||r.view==='probe')&&state.homeView!==r.view){state.homeView=r.view;saveLivePrefs();}const navActive=r.view==='node'?(state.homeView==='monitor'?'monitor':'probe'):r.view;document.querySelectorAll('[data-live-nav]').forEach(a=>{const yes=a.dataset.liveNav===navActive;a.classList.toggle('on',yes);if(yes)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
  if(r.view==='probe')renderProbePage();
  else live$('live-app').innerHTML=r.view==='node'?detailPage(nodeById(r.id)):r.view==='monitor'?monitorPage():r.view==='compare'?window.LiveCompare.render():networkPage();
  clampOpenPopups();const history=live$('live-history-body');if(history)requestHistory(r.id,currentRange);if(r.view==='probe'){patchProbePanel();scheduleGlobe();}else stopGlobeLoop();if(r.view!=='network')window.LiveObs?.stopPeerPoll();if(r.view==='node'){fillReports();fillObsPane();fillOverviewLatency(r.id);fillBenchmarks(r.id);}if(r.view==='network'&&window.LiveObs){window.LiveObs.syncPeerProbes(networkCtx(),rerenderNetwork);window.LiveObs.fetchMatrix().then(()=>{if(routeFromHash().view==='network'){rerenderNetwork();window.LiveObs.syncPeerProbes(networkCtx(),rerenderNetwork);}});}}
@@ -2745,10 +2755,8 @@ document.addEventListener('dragover',e=>{if(state.drag===null)return;const r=e.t
 document.addEventListener('drop',e=>{if(state.drag===null)return;const r=e.target.closest('[data-row-id]');if(!r)return;e.preventDefault();const b=r.getBoundingClientRect();moveVisible(state.drag,+r.dataset.rowId,e.clientY>b.top+b.height/2);state.drag=null;clearDragStyles();});
 document.addEventListener('dragend',()=>{state.drag=null;clearDragStyles();document.querySelectorAll('.sort-source').forEach(x=>x.classList.remove('sort-source'));});
 let pendingHashTab='';
-window.addEventListener('hashchange',()=>{setDetailPicker(false);window.LiveMonitor?.closeMenus();const rawH=location.hash.slice(1);if(rawH==='monitor'&&state.homeView!=='monitor'){state.homeView='monitor';saveLivePrefs();}else if(rawH==='probe'&&state.homeView!=='probe'){state.homeView='probe';saveLivePrefs();}const r=routeFromHash();if(r.view!=='compare')window.LiveCompare.leave();state.tab=pendingHashTab||r.tab||'概览';pendingHashTab='';render();window.scrollTo(0,0);});
+window.addEventListener('hashchange',()=>{setDetailPicker(false);window.LiveMonitor?.closeMenus();const r=routeFromHash();if(r.view!=='compare')window.LiveCompare.leave();state.tab=pendingHashTab||r.tab||'概览';pendingHashTab='';render();window.scrollTo(0,0);});
 window.LiveObs?.syncFromSite(state.site,state.family,state.window);
-if(location.hash==='#monitor'&&state.homeView!=='monitor'){state.homeView='monitor';saveLivePrefs();}
-else if(location.hash==='#probe'&&state.homeView!=='probe'){state.homeView='probe';saveLivePrefs();}
 window.LiveCompare.init({
  state,liveEsc,liveText,nodeById,flag,liveFlagSvg,displayLocation,nodeCountryCode,nodeLacksIpv6,
  livePriceMonthlyCny,shortMemSpec,shortDiskSpec,KNOWN_ASNS,ipqNormalizeScore,ipqTypeZh,ipqMediaDisplay,
