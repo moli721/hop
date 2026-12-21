@@ -43,11 +43,15 @@
 :root[data-theme] .live-nav a.on{background:var(--ds-accent);color:var(--ds-accent-ink);font-weight:600;box-shadow:none}
 :root[data-theme] .live-nav a.on svg{opacity:1}
 .live-nav a[hidden]{display:none!important}
-/* Top right: 管理 and the theme switch share one pill, built like the main nav so both bars line up. */
+/* Top right: the theme switch and the arrow into the admin share one pill, built like the main nav so both bars line up.
+   The arrow opens to its name on hover; a tap goes straight in. */
 :root[data-theme] .topright{gap:2px;padding:4px;border-radius:var(--ds-r-pill);background:var(--ds-card)}
-.live-admin-link{display:inline-flex;align-items:center;height:36px;padding:0 16px;border-radius:var(--ds-r-pill);color:var(--ds-ink-2);font-size:14px;font-weight:500;text-decoration:none}
-.live-admin-link:hover{background:var(--ds-fill);color:var(--ds-ink)}
-.live-admin-link[hidden]{display:none}
+.live-admin{display:inline-flex;align-items:center;height:36px;border-radius:var(--ds-r-pill);color:var(--ds-ink-2);font-size:14px;font-weight:500;text-decoration:none;white-space:nowrap}
+.live-admin svg{flex:none;margin:0 9px}
+.live-admin span{max-width:0;overflow:hidden;opacity:0;transition:max-width .24s cubic-bezier(.2,.8,.2,1),padding .24s cubic-bezier(.2,.8,.2,1),opacity .18s}
+.live-admin:hover,.live-admin:focus-visible{background:var(--ds-fill);color:var(--ds-ink)}
+@media (hover:hover){.live-admin:hover span,.live-admin:focus-visible span{max-width:5em;padding-left:14px;opacity:1}}
+@media (prefers-reduced-motion:reduce){.live-admin span{transition:none}}
 :root[data-theme] .live-theme-toggle{display:inline-grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:none;color:var(--ds-ink-2);cursor:pointer}
 :root[data-theme] .live-theme-toggle:hover{color:var(--ds-ink);background:var(--ds-fill)}
 .live-theme-toggle .i-sun,:root[data-theme="dark"] .live-theme-toggle .i-moon{display:none}
@@ -171,8 +175,6 @@
  :root[data-theme] .live-nav{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);width:100%;margin-left:0}
  :root[data-theme] .live-nav a{justify-content:center;gap:5px;padding:0 6px;font-size:13.5px}
 }
-/* With 管理 shown, five links share one row on the narrowest phones: drop the icons there. */
-@media (max-width:380px){:root[data-theme] .live-nav:has(a[data-live-admin]:not([hidden])) a svg{display:none}}
 /* Detail pages: one popover look for the route protocol list and the chart options, empty and failed
    panels say what happened in one line and offer the one thing to do */
 #live-app .rt-proto-pop{padding:6px;border:0;border-radius:var(--ds-r-inner);background:var(--ds-card);box-shadow:var(--ds-pop);color:var(--ds-ink)}

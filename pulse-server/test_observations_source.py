@@ -13,6 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 import agent
 import observations
@@ -390,6 +391,19 @@ class ObservationUnitTests(unittest.TestCase):
                 finally:
                     srv.shutdown()
                     th.join(5)
+
+    def test_split_admin_hides_front_entrance(self):
+        """With a separate admin address the public page drops its way into the admin."""
+        with tempfile.TemporaryDirectory() as tmp:
+            pub = Path(tmp) / 'public'
+            pub.mkdir()
+            (pub / 'index.html').write_text('<a class="live-admin" data-live-admin href="/admin">管理后台</a>', encoding='utf-8')
+            for admin_url, shown in ((None, True), ('https://kx.example.com:8443', False)):
+                with mock.patch.dict(os.environ, {'PULSE_SERVE_PUBLIC_DIR': str(pub)}), PulseServer(
+                    ('127.0.0.1', 0), Path(tmp) / f'front-{shown}.sqlite3', secrets.token_urlsafe(32),
+                    'https://kx.example.com', auto_seed_cn=False, admin_url=admin_url,
+                ) as srv:
+                    self.assertEqual(b'data-live-admin href="/admin"' in srv.assets['/'], shown)
 
     def test_split_admin_origin_and_public_links(self):
         """Split admin origin enforces strict Origin checks and rewrites public links."""

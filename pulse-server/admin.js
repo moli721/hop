@@ -35,15 +35,6 @@ const PulseTheme = (() => {
   return { apply, getPref: () => pref, getTheme: () => document.documentElement.dataset.theme || 'light', syncButtons };
 })();
 
-// ── 侧栏标志：打开前台 ─────────────────────────────────────────────
-// The link carries this admin address after the route (#monitor&hop-admin=…), so the public pages
-// can show 管理 in this browser without the server ever publishing where the admin lives.
-(() => {
-  const logo = document.querySelector('.side-logo');
-  if (!logo) return;
-  logo.href = logo.getAttribute('href') + '#monitor&hop-admin=' + encodeURIComponent(window.location.origin);
-})();
-
 const $ = id => document.getElementById(id);
 const ui = {
   fluxEnabled: false, fluxOnline: null, fluxNodes: [],

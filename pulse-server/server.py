@@ -1224,6 +1224,8 @@ class PulseServer(ThreadingHTTPServer):
         if self.admin_url != self.public_url:
             front_attr = f'data-public-front href="{self.public_url}/"'.encode('utf-8')
             self.assets['/admin'] = self.assets['/admin'].replace(b'data-public-front href="/"', front_attr)
+            # A separate admin address stays private: the public page drops its way into the admin.
+            self.assets['/'] = self.assets['/'].replace(b'data-live-admin href="/admin"', b'data-live-admin hidden')
         self.reset_cli_cmd = f'python3 {ROOT / "server.py"} reset-password'
         self.assets['/admin'] = self.assets['/admin'].replace(
             b'__PULSE_RESET_CMD__', self.reset_cli_cmd.encode('utf-8')

@@ -90,10 +90,10 @@ async function main(){
   await ev(`document.querySelector('#login-username').value='admin';document.querySelector('#login-password').value=${JSON.stringify(key)};document.querySelector('#login-form').requestSubmit()`);
   await until(()=>ev("document.querySelector('#app-shell')?.hidden===false && document.querySelector('#side-user-name')?.textContent==='admin'"));
   await checkBrand('Hop · 机器管理');
-  // The admin wears the public top bar: same logo, 管理 current, and links back to the public pages that carry this address.
+  // The admin wears the public top bar: same logo, and the logo goes back to the public pages on this site.
   assert(await ev(`!!document.querySelector('#boot .brand-icon svg') && !!document.querySelector('.side-logo .logo-mark') && !document.querySelector('.topbar') &&
    document.querySelector('.side-logo').getAttribute('aria-label').startsWith('Hop') &&
-   document.querySelector('.side-logo').getAttribute('href').endsWith('#monitor&hop-admin='+encodeURIComponent(location.origin))`));
+   document.querySelector('.side-logo').getAttribute('href')==='/'`));
   await until(()=>ev("document.querySelectorAll('#ov-kpi-grid .ov-kpi').length===4 && !!document.querySelector('#ov-load-chart svg') && !!document.querySelector('#ov-bw-chart svg') && !!document.querySelector('#ov-traffic-list .ov-tr-item') && !!document.querySelector('#ov-region-box svg') && document.querySelectorAll('#view-overview [style]').length===0"));
   await until(()=>ev("ui.sseConnected===true && adminStream?.readyState===EventSource.OPEN && new URL(adminStream.url).pathname==='/api/admin/stream' && document.querySelector('#ov-live-label').textContent==='实时' && document.querySelector('#ov-live-pill').tagName==='SPAN'"));
   await checkLive('admin overview SSE',()=>api('/api/agent/heartbeat',{metrics:{
@@ -660,7 +660,7 @@ async function main(){
   assert(await ev("document.documentElement.dataset.theme==='light'"));
   await checkBrand('Hop · VPS 网络观测');
   assert(await ev("!!document.querySelector('.logo svg.logo-mark') && !!document.querySelector('.logo svg.logo-word') && document.querySelector('.logo').getAttribute('aria-label')==='Hop' && !document.querySelector('.live-footer') && !document.body.textContent.includes('折线')"));
-  assert(await ev("document.querySelectorAll('a[href*=\"/admin\"]').length===0 && !document.body.textContent.includes('真实观测') && !document.body.textContent.includes('线上目录') && !document.body.textContent.includes('前往后台管理') && !document.body.textContent.includes('机器管理')"));
+  assert(await ev("[...document.querySelectorAll('a[href*=\"/admin\"]')].map(a=>a.getAttribute('href')).join()==='/admin' && document.querySelector('.topright [data-live-admin]')?.getAttribute('aria-label')==='管理后台' && !document.body.textContent.includes('真实观测') && !document.body.textContent.includes('线上目录') && !document.body.textContent.includes('前往后台管理') && !document.body.textContent.includes('机器管理')"));
   // Verify home custom latency scope pill & jump into node detail custom Ping chart
   assert(await ev("!!document.querySelector('[data-setting=scope][data-value=自定义]')"));
   await ev("document.querySelector('[data-setting=scope][data-value=自定义]').click()");
@@ -714,7 +714,7 @@ async function main(){
      clipped,aligned:innerWidth>900?main.right<=side.left+1:main.bottom<=side.top+1,
      styles:document.querySelectorAll('#live-app [style],.lu-directory [style]').length,
      forbidden:/折线|真实观测|线上目录|前往后台管理|机器管理|到期时间|近7天/.test(document.body.textContent) ||
-      !!document.querySelector('a[href*="/admin"]')
+      !!document.querySelector('#live-app a[href*="/admin"]')
     };
    })()`);
    assert.deepEqual(layout,{viewport:width,overflow:false,clipped:[],aligned:true,styles:0,forbidden:false});

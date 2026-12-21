@@ -1,21 +1,6 @@
 'use strict';
 /* Published inventory only. No measurements are inferred from the directory. */
 const live$=id=>document.getElementById(id);
-// The admin top bar links here with its own address after the route (#monitor&hop-admin=…).
-// Keep it for 管理 only when it is this site or one of its subdomains, then drop it from the address.
-(()=>{
- const m=location.hash.match(/&hop-admin=([^&]*)/);
- if(m){
-  history.replaceState(null,'',location.pathname+location.search+location.hash.replace(m[0],''));
-  let u=null;try{u=new URL(decodeURIComponent(m[1]));}catch{}
-  const host=location.hostname,parts=host.split('.');
-  const base=/^[\d.]+$|^\[/.test(host)||parts.length<=2?host:parts.slice(1).join('.');
-  if(u&&/^https?:$/.test(u.protocol)&&(u.hostname===host||u.hostname.endsWith('.'+base))){try{localStorage.setItem('hop.admin',u.origin);}catch{}}
- }
- let admin='';try{admin=localStorage.getItem('hop.admin')||'';}catch{}
- const link=document.querySelector('[data-live-admin]');
- if(link&&/^https?:\/\/[^/]+$/.test(admin)){link.href=admin+'/admin';link.hidden=false;}
-})();
 // A static keyframe effect keeps measured geometry off inline style attributes.
 const liveGeometry=new WeakMap();
 function positionLiveElement(el,geometry){
