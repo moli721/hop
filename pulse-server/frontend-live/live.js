@@ -399,7 +399,13 @@ function syncGlobeMarkers(markers,places,origin){
   g.spot=spot||fallback||'t';
   g.quiet=!spot&&!must;
   g.place=mapTagSpot(g.quiet?(fallback||'t'):g.spot,g.x,g.y,w,h);
-  if(!g.quiet)taken.push(g.place.rect);
+  if(!g.quiet){
+   // A label that must show but fits no spot is pushed back inside the visible map.
+   const r=g.place.rect;
+   const dx=Math.max(vx0+4-r[0],Math.min(0,vx1-4-(r[0]+r[2]))), dy=Math.max(vy0+4-r[1],Math.min(0,vy1-4-(r[1]+r[3])));
+   if(dx||dy)g.place={...g.place,ax:g.place.ax+dx,ay:g.place.ay+dy,rect:[r[0]+dx,r[1]+dy,r[2],r[3]],far:true};
+   taken.push(g.place.rect);
+  }
   if(spot)mapTagSpots.set(g.key,spot);
  }
  const leaders=world.querySelector('.dmap-leaders');
@@ -985,15 +991,15 @@ function cardCustomBody(n){
  const moreNote=list.length>3?` · 共 ${list.length} 项`:'';
  return `<div class="lc-tri-grid is-c${Math.min(3,list.length)}">${boxes}</div><div class="lc-tri-legend">ms · 自定义任务${moreNote}${anyLoss?' · 标色 = 丢包 ≥ 1%':''}</div>`;
 }
+const cardBody=n=>n.status==='offline'?'<div class="lc-empty-box">恢复上报后显示延迟</div>':state.scope==='自定义'?cardCustomBody(n):state.scope==='国际'?cardIntlBody(n):cardCnBody(n);
 function renderNodeCard(n,idx,total,gripHtml){
  const hwSpec=`${shortCpuSpec(n)} · ${shortMemSpec(n)} · ${shortDiskSpec(n)}`;
- const briefRes=[n.hardware?.vcpu?`${n.hardware.vcpu}C`:'',shortMemSpec(n)!=='—'?shortMemSpec(n):'',shortDiskSpec(n)!=='—'?shortDiskSpec(n):''].filter(Boolean).join(' · ');
  const scopeOpts=activeHomeScopes();
- const bodyHtml=!scopeOpts.length?'':n.status==='offline'?'<div class="lc-empty-box">恢复上报后显示延迟</div>':(state.scope==='自定义'?cardCustomBody(n):state.scope==='国际'?cardIntlBody(n):cardCnBody(n));
+ const bodyHtml=!scopeOpts.length?'':cardBody(n);
  const bodyWrap=bodyHtml?`<div class="lc-body">${bodyHtml}</div>`:'';
  const blkHtml=blockPillsHtml(n,true);
  const fallbackTag=n.group_name?`<span class="lc-meta-pill">${liveEsc(n.group_name)}</span>`:(n.provider?`<span class="lc-meta-pill">${liveEsc(n.provider)}</span>`:'');
- return `<article class="lu-node-card lc-card" data-row-id="${n.id}"><div class="lc-head"><a class="lc-title-link" href="${nodeHref(n)}"><i class="lc-st-dot is-${liveEsc(n.status)}" title="${liveEsc(statusLabel(n))}" aria-hidden="true"></i>${flag(n)}<strong class="lc-name">${liveEsc(n.name)}</strong><span class="lc-sep" aria-hidden="true">|</span><span class="lc-sub">${liveEsc(displayLocation(n))}</span></a>${offlineTag(n)}<div class="lc-head-ops">${gripHtml}${pick(n)}</div></div>${bodyWrap}<div class="lc-meta-block"><div class="lc-price-row"><div class="lc-price-main"><span class="lc-price">${formatCardPriceHtml(n.price)}</span></div>${briefRes?`<span class="lc-res-brief">${liveEsc(briefRes)}</span>`:''}</div><p class="lc-hw-line" title="${liveEsc(hwSpec)}">${liveEsc(hwSpec)}</p></div><div class="lc-foot"><div class="lc-foot-left">${blkHtml||fallbackTag}</div><a class="lc-detail-link" href="${nodeHref(n)}">详情 ›</a></div></article>`;
+ return `<article class="lu-node-card lc-card" data-row-id="${n.id}"><div class="lc-head"><a class="lc-title-link" href="${nodeHref(n)}"><i class="lc-st-dot is-${liveEsc(n.status)}" title="${liveEsc(statusLabel(n))}" aria-hidden="true"></i>${flag(n)}<strong class="lc-name">${liveEsc(n.name)}</strong><span class="lc-sep" aria-hidden="true">|</span><span class="lc-sub">${liveEsc(displayLocation(n))}</span></a>${offlineTag(n)}<div class="lc-head-ops">${gripHtml}${pick(n)}</div></div>${bodyWrap}<div class="lc-meta-block"><div class="lc-price-row"><div class="lc-price-main"><span class="lc-price">${formatCardPriceHtml(n.price)}</span></div></div><p class="lc-hw-line" title="${liveEsc(hwSpec)}">${liveEsc(hwSpec)}</p></div><div class="lc-foot"><div class="lc-foot-left">${blkHtml||fallbackTag}</div><a class="lc-detail-link" href="${nodeHref(n)}">详情 ›</a></div></article>`;
 }
 function listRows(rows){
  if(!rows.length)return empty(state.loading?'正在读取机器…':state.error?'节点读取未完成':state.nodes.length?'没有匹配的节点':'暂未发布机器');
@@ -2201,11 +2207,25 @@ function applyLiveLatencyDelta(n,ll){
  }
  return changed;
 }
+function patchProbeRowStatusDom(n){
+ const row=document.querySelector(`${state.view==='card'?'.lc-card':'tr'}[data-row-id="${n.id}"]`);
+ if(!row)return;
+ const tag=row.querySelector('.status-tag');
+ if(tag)tag.outerHTML=badge(n);
+ const dot=row.querySelector('.lc-st-dot');
+ if(dot){dot.className=`lc-st-dot is-${n.status}`;dot.title=statusLabel(n);}
+ const off=row.querySelector('.live-off-tag'), nextOff=offlineTag(n);
+ if(off?.outerHTML!==(nextOff||undefined)){
+  off?.remove();
+  if(nextOff)row.querySelector('.lc-title-link,.lu-node-name')?.insertAdjacentHTML('afterend',nextOff);
+ }
+ patchProbeRowLatencyDom(n);
+}
 function patchProbeRowLatencyDom(n){
  if(state.view==='card'){
   const bodyEl=document.querySelector(`.lc-card[data-row-id="${n.id}"] .lc-body`);
   if(!bodyEl)return;
-  const nextHtml=state.scope==='自定义'?cardCustomBody(n):state.scope==='国际'?cardIntlBody(n):cardCnBody(n);
+  const nextHtml=cardBody(n);
   if(bodyEl.innerHTML!==nextHtml)bodyEl.innerHTML=nextHtml;
   return;
  }
@@ -2362,18 +2382,10 @@ function applyLiveSnapshot(data){
    scheduleGlobe();
    const upEl=live$('live-updated');
    if(upEl)upEl.textContent='更新于 '+state.updated.toLocaleTimeString();
-   if(statusChanged&&!state.openMenu&&state.drag===null){
+   if(statusChanged&&state.status&&!state.openMenu&&state.drag===null){
     rerenderList();
    }else{
-    if(statusChanged){
-     for(const n of state.nodes){
-      const row=document.querySelector(`${state.view==='card'?'.lc-card':'tr'}[data-row-id="${n.id}"]`);
-      const tag=row?.querySelector('.status-tag');
-      if(tag)tag.outerHTML=badge(n);
-      const dot=row?.querySelector('.lc-st-dot');
-      if(dot){dot.className=`lc-st-dot is-${n.status}`;dot.title=statusLabel(n);}
-     }
-    }
+    if(statusChanged)for(const n of state.nodes)patchProbeRowStatusDom(n);
     if(latChangedNodes.length&&!state.openMenu&&state.drag===null){
      for(const n of latChangedNodes)patchProbeRowLatencyDom(n);
     }

@@ -662,6 +662,8 @@ async function main(){
   await ev("location.hash='probe'");
   await until(()=>ev(publicStreamOpen+" && !loading && location.hash==='#probe' && !!document.querySelector('tr [data-lat-cell=cu]')"));
   const checkProbeLayout=async width=>{
+   // The map re-places its labels on the next frames after a resize.
+   await ev("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(r,120))))");
    const layout=await ev(`(()=>{
     const panel=document.querySelector('.gr');
     const main=panel.querySelector('.gr-main').getBoundingClientRect(),side=panel.querySelector('.gr-status').getBoundingClientRect();
@@ -700,7 +702,7 @@ async function main(){
   assert(await ev(`(()=>{
    const saved={nodes:state.nodes,scope:state.scope,site:state.site,family:state.family,window:state.window};
    const link=document.querySelector('#probe-fastest'),ms=()=>link.querySelector('em')?.textContent;
-   const node=(id,ms)=>({id,name:'N'+id,status:'online',location:'US',
+   const node=(id,ms)=>({id,name:'N'+id,status:'online',location:'US',cn_enabled:true,
     network_summary:{cn:{四川:{电信:{ipv4:{all:{last_ms:ms},peak:{median_ms:201}}}}},
      intl:{EU:{ipv6:{median_ms:121}}},custom:[{target_id:5,last_ms:32}]}});
    try{

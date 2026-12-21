@@ -1467,6 +1467,7 @@
  #live-app .km-page .km-top-val small{font-size:13px}
  #live-app .km-page .km-top-foot{flex-wrap:wrap;gap:6px}
  #live-app .km-page .km-top-sub{white-space:normal;overflow:visible}
+ #live-app .km-page .km-top-sub>span{white-space:nowrap}
 }
 /* Mini and list views: the same rule as the cards. Latency and uptime read in ink; only a failing
    line turns red, only real packet loss turns amber. */

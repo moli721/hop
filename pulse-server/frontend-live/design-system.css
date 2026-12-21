@@ -119,7 +119,7 @@
 #live-app .nhead .muted:hover{color:var(--ds-ink)}
 #live-app .live-kv{background:var(--ds-fill);border:0;border-radius:var(--ds-r-inner)}
 #live-app .live-kv small{color:var(--ds-ink-2)}
-#live-app .ov-lat-car{color:var(--ds-ink-2)}
+#live-app .ov-lat-car,#live-app .ov-lat-val span,#live-app .ov-lat-loss{color:var(--ds-ink-2)}
 #live-app .ov-prov-btn,#live-app .ov-prov-btn *,#live-app .mon-pin-ico{color:var(--ds-ink-2)}
 #live-app .ov-prov-btn:hover,#live-app .ov-prov-btn:hover *{color:var(--ds-ink)}
 #live-app .live-kv b{color:var(--ds-ink)}
@@ -132,6 +132,7 @@
 #live-app .status-tag.online{background:var(--ds-ctl);color:var(--ds-ink)}
 #live-app .status-tag.online i{background:var(--ds-accent)}
 #live-app .detail-node-sw{border:0;background:var(--ds-card);color:var(--ds-ink)}
+#live-app .live-tabs{border-bottom-color:var(--ds-line)}
 #live-app .live-tabs>button{color:var(--ds-ink-2)}
 #live-app .live-tabs>button:hover{color:var(--ds-ink)}
 #live-app .live-tabs>button.on{color:var(--ds-ink);border-bottom-color:var(--ds-ink);font-weight:600}

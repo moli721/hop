@@ -70,7 +70,6 @@
 .lc-price{display:inline-flex;align-items:baseline;gap:3px;color:#112620;font-variant-numeric:tabular-nums}
 .lc-price strong{font:800 20px/1.15 var(--mono);letter-spacing:-.03em}
 .lc-price small{font-size:12px;font-weight:600;color:#6c837a}
-.lc-res-brief{font:600 12px var(--mono);color:#506a61;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .lc-hw-line{margin:0;font:500 11.5px/1.4 var(--mono);color:#738a81;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:100%}
 .lc-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid #f0f5f2;min-width:0}
 .lc-foot-left{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
@@ -1085,7 +1084,6 @@
 :root[data-theme="dark"] .lc-title-link:hover .lc-name,:root[data-theme="dark"] .lc-detail-link:hover{color:#6ee7b7}
 :root[data-theme="dark"] .lc-sep{color:#31433c}
 :root[data-theme="dark"] .lc-sub,:root[data-theme="dark"] .lc-tri-top,:root[data-theme="dark"] .lc-price small,:root[data-theme="dark"] .lc-hw-line,:root[data-theme="dark"] .lc-tri-legend,:root[data-theme="dark"] .lc-detail-link{color:#8fa49c}
-:root[data-theme="dark"] .lc-res-brief{color:#b7cac2}
 :root[data-theme="dark"] .lc-tri-box,:root[data-theme="dark"] .lc-empty-box{background:#1a2521;border-color:#263630}
 :root[data-theme="dark"] .lc-tri-box.is-btn:hover{background:#21302b;border-color:#3a564b}
 :root[data-theme="dark"] .lc-tri-box.is-loss{background:rgba(244,63,94,.08);border-color:rgba(251,113,133,.28)}
@@ -1150,7 +1148,6 @@
   .lc-spark{height:22px;margin:2px 0 5px}
   .lc-route-pill{padding:2px 6px;font-size:10px}
   .lc-price strong{font-size:18.5px}
-  .lc-res-brief{font-size:11.5px}
   .lc-hw-line{font-size:11px}
   .detail-top-bar{position:relative}
   .detail-sw-dd{position:static}
@@ -1345,7 +1342,6 @@
 #live-app .probe-page .lc-price{color:var(--ds-ink)}
 #live-app .probe-page .lc-price strong{font-family:inherit;font-size:22px;font-weight:600;letter-spacing:-.02em}
 #live-app .probe-page .lc-price small{color:var(--ds-ink-2)}
-#live-app .probe-page .lc-res-brief{font-family:inherit;font-size:13px;font-weight:500;color:var(--ds-ink)}
 #live-app .probe-page .lc-foot,#live-app .probe-page .lc-meta-block{border-top-color:color-mix(in srgb,var(--ds-ink) 7%,transparent)}
 #live-app .probe-page .lc-empty-box{background:var(--ds-card);border:0;color:var(--ds-ink-2)}
 #live-app .probe-page .lc-detail-link{color:var(--ds-ink-2)}
@@ -1383,4 +1379,3 @@
 
 @media(max-width:900px){#live-app .probe-page .gr-legend{width:100%;max-width:320px}}
 /* The hardware line already carries cores, memory and disk; don't print them twice. */
-#live-app .lc-meta-block:has(.lc-hw-line) .lc-res-brief{display:none}

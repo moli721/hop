@@ -527,12 +527,12 @@
       <article class="km-top-card" data-km-top="bw">
         <div class="km-top-head"><span>实时带宽</span></div>
         <div class="km-top-val is-amber" data-km-slot="top-bw-val"><strong>${esc(bwParts.num)}</strong><small>${esc(bwParts.unit)}</small></div>
-        <div class="km-top-foot" data-km-slot="top-bw-foot"><span class="km-top-sub">↑ ${esc(fmtBytes(sumTx, true))} · ↓ ${esc(fmtBytes(sumRx, true))}</span><b class="km-top-state ${bwState[1]}">${bwState[0]}</b></div>
+        <div class="km-top-foot" data-km-slot="top-bw-foot"><span class="km-top-sub"><span>↑ ${esc(fmtBytes(sumTx, true))}</span> · <span>↓ ${esc(fmtBytes(sumRx, true))}</span></span><b class="km-top-state ${bwState[1]}">${bwState[0]}</b></div>
       </article>
       <article class="km-top-card" data-km-top="traffic" title="${esc(`累计总量 ${fmtBytes(grandTotal)} · 今日累计 ${fmtBytes(todayAll)}`)}">
         <div class="km-top-head"><span>累计流量</span><span class="km-top-ico" aria-hidden="true"><svg viewBox="0 0 18 18" width="15" height="15" fill="currentColor"><rect x="2" y="10" width="3" height="6" rx="1"/><rect x="7.5" y="6" width="3" height="10" rx="1"/><rect x="13" y="2" width="3" height="14" rx="1"/></svg></span></div>
         <div class="km-top-val" data-km-slot="top-tr-val"><strong>${esc(trParts.num)}</strong><small>${esc(trParts.unit)}</small></div>
-        <div class="km-top-foot" data-km-slot="top-tr-foot"><span class="km-top-sub">↑ ${esc(fmtBytes(totTx))} · ↓ ${esc(fmtBytes(totRx))}</span><b class="km-top-state tone-info">${esc(todayNote)}</b></div>
+        <div class="km-top-foot" data-km-slot="top-tr-foot"><span class="km-top-sub"><span>↑ ${esc(fmtBytes(totTx))}</span> · <span>↓ ${esc(fmtBytes(totRx))}</span></span><b class="km-top-state tone-info">${esc(todayNote)}</b></div>
       </article>
       <article class="km-top-card" data-km-top="asset">
         <div class="km-top-head"><span>资产概览</span><span class="km-top-ico" aria-hidden="true"><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="7.6"/><path d="M7.6 6.8L10 9.8l2.4-3M7.3 10.2h5.4M7.6 12.4h4.8M10 9.8v4.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
