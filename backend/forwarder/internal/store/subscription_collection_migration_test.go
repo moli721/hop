@@ -119,7 +119,7 @@ func TestSharedMembershipMigrationKeepsMembers(t *testing.T) {
 		INSERT INTO subscription_members SELECT 1,id,node_id,protocol,5,6 FROM singbox_users`); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.DB().Exec(`UPDATE schema_version SET version=?`, len(migrations)-1); e != nil {
+	if _, e = s.DB().Exec(`UPDATE schema_version SET version=101`); e != nil {
 		t.Fatal(e)
 	}
 	s.Close()
