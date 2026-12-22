@@ -134,6 +134,13 @@ class PersistentTransportTests(unittest.TestCase):
         self.assertEqual(self.server.accepted_tcp_connections, 3)
         self.assertEqual([r[0] for r in self.server.requests], ['/302', '/ok', '/large', '/ok'])
 
+    def test_fetch_over_one_address_family(self):
+        # Error pages are answers too; -1 means that there was none.
+        self.assertEqual([agent._fetch(self.url + '/', family=family)[0] for family in (None, 'ipv4', 'ipv6')], [501, 501, -1])
+        self.assertIsNone(agent._fetch_json(self.url + '/'))
+        self.assertEqual(agent._fetch_json(self.url + '/ok', {'a': 1}, family='ipv4'), {'ok': True})
+        self.assertEqual(self.server.requests[-1][2], {'a': 1})
+
     def test_http_and_json_errors(self):
         for path, message, retry in (
             ('/401', 'HTTP 401: enrollment token or stored agent credential was rejected.', False),
@@ -548,12 +555,9 @@ class ProbeTests(unittest.TestCase):
             self.assertFalse(agent.detect_public_ipv6())
 
     def test_fetch_geo_info_parses_and_redacts_ip(self):
-        fake_resp = Mock()
-        fake_resp.read.return_value = (
-            b'{"ip":"203.0.113.9","country":"US","region":"California","city":"El Segundo","loc":"33.9192,-118.4165"}'
-        )
-        with patch.object(agent.urllib.request, 'urlopen', return_value=contextlib.nullcontext(fake_resp)):
-            info = agent.fetch_geo_info(timeout=1.0)
+        answer = {'ip': '203.0.113.9', 'country': 'US', 'region': 'California', 'city': 'El Segundo', 'loc': '33.9192,-118.4165'}
+        with patch.object(agent, '_fetch_json', return_value=answer):
+            info = agent.fetch_geo_info()
         self.assertEqual(info['country_code'], 'US')
         self.assertEqual(info['city'], 'El Segundo')
         self.assertAlmostEqual(info['lat'], 33.9192)

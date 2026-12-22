@@ -84,11 +84,6 @@ class AgentError(Exception):
         self.retry = retry
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def base_url(value):
     if not isinstance(value, str) or any(ord(c) < 33 or ord(c) == 127 for c in value):
         raise AgentError("Invalid server URL. Enter the base HTTPS URL.")
@@ -222,6 +217,58 @@ def deliver(url, token, path, payload, attempts=3):
                 break
         if attempt < attempts:
             time.sleep(2 * attempt)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+# Binding a connection to one of these leaves it only the addresses of that family.
+_ANY_ADDRESS = {'ipv4': ('0.0.0.0', 0), 'ipv6': ('::', 0), None: None}
+
+
+class _FamilyHandler(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
+    def __init__(self, family):
+        super().__init__()
+        self.source = _ANY_ADDRESS[family]
+
+    def http_open(self, req):
+        return self.do_open(http.client.HTTPConnection, req, source_address=self.source)
+
+    def https_open(self, req):
+        return self.do_open(http.client.HTTPSConnection, req, source_address=self.source)
+
+
+def _open(url, *, family=None, data=None, headers=None, timeout=8.0, redirects=True):
+    """Open a web address directly, without a proxy, over one address family when asked."""
+    handlers = [_FamilyHandler(family), urllib.request.ProxyHandler({})] + ([] if redirects else [NoRedirect()])
+    request = urllib.request.Request(url, data=data, headers={'User-Agent': 'HopAgent/' + VERSION, **(headers or {})})
+    return urllib.request.build_opener(*handlers).open(request, timeout=timeout)
+
+
+def _fetch(url, limit=MAX_JSON, **options):
+    """(status, headers, final address, text) of a page, also when it is an error page; status -1 without an answer."""
+    try:
+        try:
+            response = _open(url, **options)
+        except urllib.error.HTTPError as err:
+            response = err
+        with response:
+            return response.status, response.headers, response.geturl(), response.read(limit).decode('utf-8', 'ignore')
+    except (OSError, ValueError, http.client.HTTPException):
+        return -1, {}, url, ''
+
+
+def _fetch_json(url, payload=None, **options):
+    """The JSON a service answers with, or None; sends `payload` as JSON when there is one."""
+    if payload is not None:
+        options.update(data=json.dumps(payload).encode(), headers={'Content-Type': 'application/json'})
+    status, _, _, text = _fetch(url, **options)
+    try:
+        return json.loads(text) if 200 <= status < 300 else None
+    except (ValueError, RecursionError):
+        return None
 
 
 def _compute_initial_due_mono(now_mono, now_epoch, startup_delay, interval, last_run_at=0, stagger_sec=0):
@@ -426,54 +473,41 @@ def _clean_geo_text(value, limit=80):
 
 def _parse_geo_coord(value, limit):
     try:
-        v = float(value)
+        degrees = float(value)
     except (TypeError, ValueError):
         return None
-    if not (-limit <= v <= limit):
-        return None
-    return round(v, 4)
+    return round(degrees, 4) if -limit <= degrees <= limit else None
 
 
-def fetch_geo_info(timeout=4.0):
-    """Fetch redacted public egress geolocation (never returns the IP address)."""
-    sources = (
-        'https://ipinfo.io/json',
-        'https://ipwho.is/',
-        'https://get.geojs.io/v1/ip/geo.json',
-    )
-    ctx = ssl.create_default_context()
-    for url in sources:
-        try:
-            req = urllib.request.Request(url, headers={'User-Agent': f'hop-agent/{VERSION}'})
-            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-                raw = resp.read(16384)
-            data = json.loads(raw.decode('utf-8'))
-            if not isinstance(data, dict) or data.get('success') is False:
-                continue
-            cc = _clean_geo_text(data.get('country_code') or data.get('country'), 2).upper()
-            if len(cc) != 2 or not cc.isalpha():
-                continue
-            lat = _parse_geo_coord(data.get('latitude'), 90.0)
-            lon = _parse_geo_coord(data.get('longitude'), 180.0)
-            if (lat is None or lon is None) and isinstance(data.get('loc'), str) and ',' in data['loc']:
-                parts = data['loc'].split(',', 1)
-                lat = _parse_geo_coord(parts[0].strip(), 90.0)
-                lon = _parse_geo_coord(parts[1].strip(), 180.0)
-            if lat is None or lon is None:
-                continue
-            country = _clean_geo_text(data.get('country') if len(str(data.get('country') or '')) > 2 else '', 60)
-            region = _clean_geo_text(data.get('region'), 60)
-            city = _clean_geo_text(data.get('city'), 60)
-            return {
-                'country_code': cc,
-                'country': country,
-                'region': region,
-                'city': city,
-                'lat': lat,
-                'lon': lon,
-            }
-        except (OSError, ValueError, urllib.error.URLError):
+def fetch_geo_info():
+    """Where this machine's connections appear to come from. Never includes the address itself."""
+    for url in ('https://ipinfo.io/json', 'https://ipwho.is/', 'https://get.geojs.io/v1/ip/geo.json'):
+        data = _fetch_json(url, timeout=4.0)
+        if not isinstance(data, dict):
             continue
+        code = _ipq_cc(data.get('country_code') or data.get('country'))
+        latitude, longitude = data.get('latitude'), data.get('longitude')
+        if latitude is None and isinstance(data.get('loc'), str):
+            latitude, _, longitude = data['loc'].partition(',')
+        latitude, longitude = _parse_geo_coord(latitude, 90), _parse_geo_coord(longitude, 180)
+        if code and latitude is not None and longitude is not None:
+            return {
+                'country_code': code,
+                'country': _clean_geo_text(data.get('country'), 60) if data.get('country_code') else '',
+                'region': _clean_geo_text(data.get('region'), 60),
+                'city': _clean_geo_text(data.get('city'), 60),
+                'lat': latitude,
+                'lon': longitude,
+            }
+    return None
+
+
+def _public_ip(family):
+    """The address this machine is seen with from outside, or None."""
+    for url in (f'https://api{family[-1]}.ipify.org', f'https://{family}.icanhazip.com', 'https://ifconfig.co/ip'):
+        status, _, _, text = _fetch(url, 256, family=family, timeout=5.0)
+        if status == 200 and _safe_target_ip(text) and (':' in text) == (family == 'ipv6'):
+            return str(_ip(text))
     return None
 
 
@@ -1337,20 +1371,6 @@ def _merge_hop_geo(dst_hops, src_hops):
                 h[k] = ref[k]
 
 
-def _get_public_ipv4(timeout=5.0):
-    ctx = ssl.create_default_context()
-    for src in ('https://api4.ipify.org', 'https://ipv4.icanhazip.com'):
-        try:
-            req = urllib.request.Request(src, headers={'User-Agent': f'hop-agent/{VERSION}'})
-            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-                ip_s = resp.read(128).decode('ascii', errors='ignore').strip()
-            if _safe_target_ip(ip_s, allow_loopback=False) and ':' not in ip_s:
-                return ip_s
-        except (OSError, ValueError, urllib.error.URLError):
-            continue
-    return ''
-
-
 def _extract_cn_probes_stream(resp, max_bytes=16_777_216):
     """Stream-filter a top-level JSON array response and parse only CN probe objects (<200 KB RAM)."""
     probes = []
@@ -1419,7 +1439,7 @@ def _trace_outbound(send, targets, own_geo):
 
 def _collect_globalping_outbound(clean_targets, self_geo=None):
     """Run free public Globalping MTR from China 3-carrier probes to this VPS (masks own prefix)."""
-    my_ip = _get_public_ipv4()
+    my_ip = _public_ip('ipv4')
     if not my_ip:
         return []
     cn_map = {}
@@ -1611,11 +1631,8 @@ def _read_linux_tcp_info(sock):
     return rtt_ms, retrans_pkt
 
 
-def _speed_http_get(url_str, timeout=8.0):
-    ctx = ssl.create_default_context()
-    req = urllib.request.Request(url_str, headers={'User-Agent': _SPEED_UA_DALVIK})
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-        return resp.read(262_144).decode('utf-8', errors='replace')
+def _speed_http_get(url, timeout, data=None):
+    return _fetch(url, headers={'User-Agent': _SPEED_UA_DALVIK}, timeout=timeout, data=data)[3]
 
 
 _SPEED_CTRL_COOLDOWN_UNTIL = 0.0
@@ -1648,7 +1665,7 @@ def _speed_match_candidates(region, city, carrier, family='ipv4', fallback_endpo
                 if isinstance(arr, list) and arr:
                     servers = arr
                     break
-            except (OSError, ValueError, urllib.error.URLError):
+            except ValueError:
                 continue
         if not servers:
             # Circuit-break unreachable/rate-limited dispatch controllers for 5 minutes
@@ -1720,11 +1737,7 @@ def _speed_enqueue(host_ip, port, wait_seconds=12.0):
             f'&model=Android&imei={urllib.parse.quote(imei)}&time={ts}'
             f'&app={_SPEED_APP}&token={tok}&pkg={_SPEED_PKG}'
         )
-        try:
-            body = _speed_http_get(qurl, timeout=5.0).strip()
-        except (OSError, urllib.error.URLError):
-            time.sleep(1.0)
-            continue
+        body = _speed_http_get(qurl, timeout=5.0).strip()
         if body.startswith('1') and len(body) > 2:
             return body[2:]
         if body.startswith('-1'):
@@ -1735,17 +1748,7 @@ def _speed_enqueue(host_ip, port, wait_seconds=12.0):
 
 def _speed_dequeue(host_ip, port, key):
     addr = _format_host_port(host_ip, port)
-    try:
-        req = urllib.request.Request(
-            f'http://{addr}/speed/dovalid?key={urllib.parse.quote(key)}',
-            data=b'',
-            headers={'User-Agent': _SPEED_UA_DALVIK, 'Content-Type': 'application/x-www-form-urlencoded'},
-            method='POST',
-        )
-        with urllib.request.urlopen(req, timeout=4.0):
-            pass
-    except (OSError, urllib.error.URLError):
-        pass
+    _speed_http_get(f'http://{addr}/speed/dovalid?key={urllib.parse.quote(key)}', timeout=4.0, data=b'')
 
 
 def _speed_run_upload(host_ip, port, key, duration=10, fallback_rtt=None):
@@ -1983,101 +1986,15 @@ _IPQ_IQIYI_MOD_MAP = {
 }
 
 
-def _ipq_connect_socket(host, port, af, timeout):
-    """Open a TCP socket strictly restricted to the requested address family."""
-    last_err = OSError('No matching address')
-    for fam, socktype, proto, _, sa in socket.getaddrinfo(host, port, af, socket.SOCK_STREAM):
-        sock = None
-        try:
-            sock = socket.socket(fam, socktype, proto)
-            sock.settimeout(timeout)
-            sock.connect(sa)
-            return sock
-        except OSError as err:
-            last_err = err
-            if sock is not None:
-                try:
-                    sock.close()
-                except OSError:
-                    pass
-    raise last_err
-
-
-def _ipq_make_opener(af, follow_redirects=True):
-    """Build a urllib opener bound to a single IP address family (IPv4 or IPv6)."""
-    ctx = ssl.create_default_context()
-
-    class _FamHTTPConn(http.client.HTTPConnection):
-        def connect(self):
-            self.sock = _ipq_connect_socket(self.host, self.port, af, self.timeout)
-
-    class _FamHTTPSConn(http.client.HTTPSConnection):
-        def connect(self):
-            raw = _ipq_connect_socket(self.host, self.port, af, self.timeout)
-            self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
-
-    class _FamHTTPHandler(urllib.request.HTTPHandler):
-        def http_open(self, req):
-            return self.do_open(_FamHTTPConn, req)
-
-    class _FamHTTPSHandler(urllib.request.HTTPSHandler):
-        def https_open(self, req):
-            return self.do_open(_FamHTTPSConn, req, context=ctx)
-
-    handlers = [_FamHTTPHandler(), _FamHTTPSHandler(), urllib.request.ProxyHandler({})]
-    if not follow_redirects:
-        handlers.append(NoRedirect())
-    return urllib.request.build_opener(*handlers)
-
-
-def _ipq_fetch(url, af, *, headers=None, timeout=8.0, max_bytes=360000, follow_redirects=True, data=None):
-    """Execute a bounded HTTP(S) request on a single IP family."""
-    if _TINY_MEM_HOST and max_bytes > 131072:
-        max_bytes = 131072
-    hdr = {
+def _ipq_fetch(url, family='ipv4', *, headers=None, timeout=8.0, max_bytes=360000):
+    """Like _fetch, looking like a browser."""
+    headers = {
         'User-Agent': _IPQ_UA,
         'Accept': 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.9',
+        **(headers or {}),
     }
-    if headers:
-        hdr.update(headers)
-    req = urllib.request.Request(url, data=data, headers=hdr)
-    opener = _ipq_make_opener(af, follow_redirects=follow_redirects)
-    try:
-        with opener.open(req, timeout=timeout) as resp:
-            raw = resp.read(max_bytes)
-            return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.geturl(), raw.decode('utf-8', 'ignore')
-    except urllib.error.HTTPError as err:
-        try:
-            body = err.read(min(max_bytes, 120000)).decode('utf-8', 'ignore')
-        except Exception:
-            body = ''
-        hdrs = {k.lower(): v for k, v in err.headers.items()} if err.headers else {}
-        return err.code, hdrs, err.geturl() or url, body
-    except Exception:
-        return -1, {}, url, ''
-
-
-def _ipq_detect_public_ip(family):
-    """Detect the node's own public unicast IPv4 or IPv6 address locally."""
-    af = socket.AF_INET6 if family == 'ipv6' else socket.AF_INET
-    urls = (
-        ('https://api6.ipify.org', 'https://ipv6.icanhazip.com', 'https://ifconfig.co/ip')
-        if family == 'ipv6'
-        else ('https://api4.ipify.org', 'https://ipv4.icanhazip.com', 'https://ifconfig.co/ip')
-    )
-    for u in urls:
-        st, _, _, body = _ipq_fetch(u, af, timeout=5.0, max_bytes=256)
-        if st != 200 or not body:
-            continue
-        cand = body.strip().splitlines()[0].strip()
-        try:
-            addr = ipaddress.ip_address(cand)
-        except ValueError:
-            continue
-        if ((family == 'ipv4' and addr.version == 4) or (family == 'ipv6' and addr.version == 6)) and addr.is_global:
-            return str(addr)
-    return None
+    return _fetch(url, min(max_bytes, 131072) if _TINY_MEM_HOST else max_bytes, family=family, headers=headers, timeout=timeout)
 
 
 def _ipq_clean_text(val, max_len=80):
@@ -2162,7 +2079,7 @@ def _ipq_parse_scamalytics(html):
     return out
 
 
-def _ipq_collect_intel(ip_str, af, api_keys=None):
+def _ipq_collect_intel(ip_str, api_keys=None):
     """Query multiple free public + optional free-key intelligence databases concurrently."""
     enc_ip = urllib.parse.quote(ip_str, safe='')
     keys = api_keys if isinstance(api_keys, dict) else {}
@@ -2174,7 +2091,6 @@ def _ipq_collect_intel(ip_str, af, api_keys=None):
     def _q_ipinfo():
         st, _, _, body = _ipq_fetch(
             f'https://ipinfo.io/widget/demo/{enc_ip}',
-            socket.AF_INET,
             headers={'Referer': 'https://ipinfo.io/', 'Origin': 'https://ipinfo.io'},
             timeout=8.0,
         )
@@ -2186,11 +2102,11 @@ def _ipq_collect_intel(ip_str, af, api_keys=None):
         return {}
 
     def _q_scam():
-        st, _, _, body = _ipq_fetch(f'https://scamalytics.com/ip/{enc_ip}', socket.AF_INET, timeout=9.0, max_bytes=220000)
+        st, _, _, body = _ipq_fetch(f'https://scamalytics.com/ip/{enc_ip}', timeout=9.0, max_bytes=220000)
         return _ipq_parse_scamalytics(body) if st == 200 else {}
 
     def _q_dbip():
-        st, _, _, body = _ipq_fetch(f'https://api.db-ip.com/v2/free/{enc_ip}', socket.AF_INET, timeout=8.0, max_bytes=32000)
+        st, _, _, body = _ipq_fetch(f'https://api.db-ip.com/v2/free/{enc_ip}', timeout=8.0, max_bytes=32000)
         data = {}
         if st == 200 and body:
             try:
@@ -2203,7 +2119,7 @@ def _ipq_collect_intel(ip_str, af, api_keys=None):
         q = f'https://api.ip2location.io/?ip={enc_ip}'
         if k_ip2loc:
             q += '&key=' + urllib.parse.quote(k_ip2loc, safe='')
-        st, _, _, body = _ipq_fetch(q, socket.AF_INET, timeout=8.0, max_bytes=64000)
+        st, _, _, body = _ipq_fetch(q, timeout=8.0, max_bytes=64000)
         if st == 200 and body:
             try:
                 return json.loads(body)
@@ -2217,7 +2133,6 @@ def _ipq_collect_intel(ip_str, af, api_keys=None):
         url = f'https://api.abuseipdb.com/api/v2/check?ipAddress={enc_ip}&maxAgeInDays=90'
         st, _, _, body = _ipq_fetch(
             url,
-            socket.AF_INET,
             headers={'Key': k_abuse, 'Accept': 'application/json'},
             timeout=8.0,
             max_bytes=32000,
@@ -2231,7 +2146,7 @@ def _ipq_collect_intel(ip_str, af, api_keys=None):
 
     def _q_ip_api():
         url = f'http://ip-api.com/json/{enc_ip}?fields=status,countryCode,regionName,city,timezone,isp,org,as,hosting,proxy,mobile'
-        st, _, _, body = _ipq_fetch(url, socket.AF_INET, timeout=8.0, max_bytes=16000)
+        st, _, _, body = _ipq_fetch(url, timeout=8.0, max_bytes=16000)
         if st == 200 and body:
             try:
                 d = json.loads(body)
@@ -2241,7 +2156,7 @@ def _ipq_collect_intel(ip_str, af, api_keys=None):
         return {}
 
     def _q_ipwhois():
-        st, _, _, body = _ipq_fetch(f'https://ipwho.is/{enc_ip}', socket.AF_INET, timeout=8.0, max_bytes=32000)
+        st, _, _, body = _ipq_fetch(f'https://ipwho.is/{enc_ip}', timeout=8.0, max_bytes=32000)
         if st == 200 and body:
             try:
                 d = json.loads(body)
@@ -2254,7 +2169,7 @@ def _ipq_collect_intel(ip_str, af, api_keys=None):
         q = f'https://api.ipapi.is/?q={enc_ip}'
         if k_ipapi:
             q += '&key=' + urllib.parse.quote(k_ipapi, safe='')
-        st, _, _, body = _ipq_fetch(q, socket.AF_INET, timeout=8.0, max_bytes=64000)
+        st, _, _, body = _ipq_fetch(q, timeout=8.0, max_bytes=64000)
         if st == 200 and body:
             try:
                 return json.loads(body)
@@ -2265,7 +2180,6 @@ def _ipq_collect_intel(ip_str, af, api_keys=None):
     def _q_proxycheck():
         st, _, _, body = _ipq_fetch(
             f'https://proxycheck.io/v2/{enc_ip}?vpn=1&asn=1&risk=1',
-            socket.AF_INET,
             timeout=8.0,
             max_bytes=32000,
         )
@@ -2282,7 +2196,6 @@ def _ipq_collect_intel(ip_str, af, api_keys=None):
         meta = {'country': None, 'rir': None}
         st, _, _, body = _ipq_fetch(
             f'https://stat.ripe.net/data/whois/data.json?resource={enc_ip}',
-            socket.AF_INET,
             timeout=9.0,
             max_bytes=524288,
         )
@@ -2303,7 +2216,7 @@ def _ipq_collect_intel(ip_str, af, api_keys=None):
             except ValueError:
                 pass
         if not meta['country']:
-            st2, _, _, body2 = _ipq_fetch(f'https://rdap.org/ip/{enc_ip}', socket.AF_INET, timeout=8.0, max_bytes=120000)
+            st2, _, _, body2 = _ipq_fetch(f'https://rdap.org/ip/{enc_ip}', timeout=8.0, max_bytes=120000)
             if st2 == 200 and body2:
                 try:
                     j2 = json.loads(body2)
@@ -2349,15 +2262,15 @@ def _ipq_collect_intel(ip_str, af, api_keys=None):
     return results
 
 
-def _ipq_probe_media(af, primary_cc):
+def _ipq_probe_media(family, primary_cc):
     """Probe major streaming, AI, local regional media, and platform region identifiers."""
     media = {}
     local_media = {}
     platforms = {}
 
     def _m_netflix():
-        st1, h1, u1, _ = _ipq_fetch('https://www.netflix.com/title/81280792', af, timeout=8.0, max_bytes=32000)
-        st2, h2, u2, _ = _ipq_fetch('https://www.netflix.com/title/80018499', af, timeout=8.0, max_bytes=32000)
+        st1, h1, u1, _ = _ipq_fetch('https://www.netflix.com/title/81280792', family, timeout=8.0, max_bytes=32000)
+        st2, h2, u2, _ = _ipq_fetch('https://www.netflix.com/title/80018499', family, timeout=8.0, max_bytes=32000)
         orig_url = h1.get('x-originating-url') or h2.get('x-originating-url') or u1 or u2 or ''
         m = re.search(r'netflix\.com/([a-z]{2})(?:-[a-z]{2})?/title/', orig_url, re.I)
         cc = _ipq_cc(m.group(1)) if m else ('US' if (st1 == 200 or st2 == 200) else None)
@@ -2373,7 +2286,7 @@ def _ipq_probe_media(af, primary_cc):
         return {'Status': st_lbl, 'Region': cc, 'Type': typ}
 
     def _m_tiktok():
-        st, _, _, body = _ipq_fetch('https://www.tiktok.com/explore', af, timeout=8.0, max_bytes=200000)
+        st, _, _, body = _ipq_fetch('https://www.tiktok.com/explore', family, timeout=8.0, max_bytes=200000)
         if st == -1:
             return None
         m = re.search(r'"region":"([A-Z]{2})"', body)
@@ -2384,7 +2297,7 @@ def _ipq_probe_media(af, primary_cc):
         return {'Status': 'No', 'Region': None, 'Type': None}
 
     def _m_disney():
-        st, _, u, body = _ipq_fetch('https://www.disneyplus.com/', af, timeout=8.0, max_bytes=120000)
+        st, _, u, body = _ipq_fetch('https://www.disneyplus.com/', family, timeout=8.0, max_bytes=120000)
         if st == -1:
             return None
         low = body.lower()
@@ -2398,7 +2311,7 @@ def _ipq_probe_media(af, primary_cc):
         return {'Status': 'No', 'Region': None, 'Type': None}
 
     def _m_youtube():
-        st, _, _, body = _ipq_fetch('https://www.youtube.com/premium', af, timeout=8.0, max_bytes=420000)
+        st, _, _, body = _ipq_fetch('https://www.youtube.com/premium', family, timeout=8.0, max_bytes=420000)
         if st == -1:
             return None, None
         m = (
@@ -2414,7 +2327,7 @@ def _ipq_probe_media(af, primary_cc):
         return {'Status': 'No', 'Region': cc, 'Type': None}, cc
 
     def _m_prime():
-        st, _, _, body = _ipq_fetch('https://www.primevideo.com/', af, timeout=8.0, max_bytes=420000)
+        st, _, _, body = _ipq_fetch('https://www.primevideo.com/', family, timeout=8.0, max_bytes=420000)
         if st == -1:
             return None
         m = re.search(r'"currentTerritory":"([A-Z]{2})"', body) or re.search(r'"territory":"([A-Z]{2})"', body)
@@ -2426,7 +2339,7 @@ def _ipq_probe_media(af, primary_cc):
         return {'Status': 'No', 'Region': cc, 'Type': None}
 
     def _m_reddit():
-        st, _, _, body = _ipq_fetch('https://www.reddit.com/', af, timeout=8.0, max_bytes=64000)
+        st, _, _, body = _ipq_fetch('https://www.reddit.com/', family, timeout=8.0, max_bytes=64000)
         if st == -1:
             return None
         low = body.lower()
@@ -2435,10 +2348,10 @@ def _ipq_probe_media(af, primary_cc):
         return {'Status': 'Block', 'Region': None, 'Type': None}
 
     def _m_chatgpt():
-        st_t, _, _, trace = _ipq_fetch('https://chatgpt.com/cdn-cgi/trace', af, timeout=7.0, max_bytes=4096)
+        st_t, _, _, trace = _ipq_fetch('https://chatgpt.com/cdn-cgi/trace', family, timeout=7.0, max_bytes=4096)
         m_loc = re.search(r'loc=([A-Z]{2})', trace)
         cc = _ipq_cc(m_loc.group(1)) if m_loc else None
-        st_a, _, _, body_a = _ipq_fetch('https://api.openai.com/compliance/cookie_requirements', af, timeout=7.0, max_bytes=16000)
+        st_a, _, _, body_a = _ipq_fetch('https://api.openai.com/compliance/cookie_requirements', family, timeout=7.0, max_bytes=16000)
         if st_t == -1 and st_a == -1:
             return None
         low = body_a.lower()
@@ -2450,20 +2363,20 @@ def _ipq_probe_media(af, primary_cc):
         return {'Status': 'No', 'Region': cc, 'Type': None}
 
     def _m_claude():
-        st_t, _, _, trace = _ipq_fetch('https://claude.ai/cdn-cgi/trace', af, timeout=7.0, max_bytes=4096)
+        st_t, _, _, trace = _ipq_fetch('https://claude.ai/cdn-cgi/trace', family, timeout=7.0, max_bytes=4096)
         m_loc = re.search(r'loc=([A-Z]{2})', trace)
         cc = _ipq_cc(m_loc.group(1)) if m_loc else None
         if st_t == -1:
             return None
         if cc and cc in _IPQ_CLAUDE_BLOCKED_CC:
             return {'Status': 'No', 'Region': cc, 'Type': None}
-        st_l, _, u_l, body_l = _ipq_fetch('https://claude.ai/login', af, timeout=7.0, max_bytes=32000)
+        st_l, _, u_l, body_l = _ipq_fetch('https://claude.ai/login', family, timeout=7.0, max_bytes=32000)
         if 'unavailable' in u_l.lower() or 'app unavailable' in body_l.lower() or st_l == 451:
             return {'Status': 'No', 'Region': cc, 'Type': None}
         return {'Status': 'Yes', 'Region': cc, 'Type': None}
 
     def _m_gemini():
-        st, _, u, body = _ipq_fetch('https://gemini.google.com/', af, timeout=8.0, max_bytes=180000)
+        st, _, u, body = _ipq_fetch('https://gemini.google.com/', family, timeout=8.0, max_bytes=180000)
         if st == -1:
             return None
         low = body.lower()
@@ -2478,7 +2391,7 @@ def _ipq_probe_media(af, primary_cc):
         return {'Status': 'No', 'Region': cc, 'Type': None}
 
     def _m_google_search():
-        st, _, u, body = _ipq_fetch('https://www.google.com/search?q=test', af, timeout=8.0, max_bytes=120000)
+        st, _, u, body = _ipq_fetch('https://www.google.com/search?q=test', family, timeout=8.0, max_bytes=120000)
         if st == -1:
             return None
         low = body.lower()
@@ -2489,11 +2402,11 @@ def _ipq_probe_media(af, primary_cc):
         return {'Status': 'Captcha', 'Region': None, 'Type': None}
 
     def _p_apple():
-        st, _, _, body = _ipq_fetch('https://gspe1-ssl.ls.apple.com/pep/gcc', af, timeout=6.0, max_bytes=64)
+        st, _, _, body = _ipq_fetch('https://gspe1-ssl.ls.apple.com/pep/gcc', family, timeout=6.0, max_bytes=64)
         return _ipq_cc(body) if st == 200 else None
 
     def _p_iqiyi():
-        st, _, _, body = _ipq_fetch('https://www.iq.com/', af, timeout=7.0, max_bytes=180000)
+        st, _, _, body = _ipq_fetch('https://www.iq.com/', family, timeout=7.0, max_bytes=180000)
         if st != 200:
             return None
         m = re.search(r'mod=([a-z]{2,3})', body)
@@ -2502,21 +2415,21 @@ def _ipq_probe_media(af, primary_cc):
         return None
 
     def _p_bing():
-        st, _, _, body = _ipq_fetch('https://www.bing.com/', af, timeout=7.0, max_bytes=180000)
+        st, _, _, body = _ipq_fetch('https://www.bing.com/', family, timeout=7.0, max_bytes=180000)
         if st != 200:
             return None
         m = re.search(r'Region:"([A-Z]{2})"', body) or re.search(r'\bcc=([A-Z]{2})\b', body)
         return _ipq_cc(m.group(1)) if m else None
 
     def _p_gplay():
-        st, _, _, body = _ipq_fetch('https://play.google.com/store/apps', af, timeout=7.0, max_bytes=200000)
+        st, _, _, body = _ipq_fetch('https://play.google.com/store/apps', family, timeout=7.0, max_bytes=200000)
         if st != 200:
             return None
         m = re.search(r'\bgl=([A-Z]{2})\b', body) or re.search(r'"countryCode":"([A-Z]{2})"', body)
         return _ipq_cc(m.group(1)) if m else primary_cc
 
     def _p_steam():
-        st, _, _, body = _ipq_fetch('https://store.steampowered.com/app/730/', af, timeout=8.0, max_bytes=200000)
+        st, _, _, body = _ipq_fetch('https://store.steampowered.com/app/730/', family, timeout=8.0, max_bytes=200000)
         if st != 200:
             return None
         m = re.search(r'priceCurrency["\']\s*content=["\']([A-Z]{3})', body) or re.search(r'"currency":"([A-Z]{3})"', body)
@@ -2524,7 +2437,7 @@ def _ipq_probe_media(af, primary_cc):
 
     def _p_netflix_cdn():
         url = f'https://api.fast.com/netflix/speedtest/v2?https=true&token={_IPQ_FAST_TOKEN}&urlCount=1'
-        st, _, _, body = _ipq_fetch(url, af, timeout=7.0, max_bytes=32000)
+        st, _, _, body = _ipq_fetch(url, family, timeout=7.0, max_bytes=32000)
         if st != 200 or not body:
             return None
         try:
@@ -2580,7 +2493,7 @@ def _ipq_probe_media(af, primary_cc):
     }
 
     def _probe_local(key, display, url, markers):
-        st, _, _, body = _ipq_fetch(url, af, timeout=7.0, max_bytes=80000)
+        st, _, _, body = _ipq_fetch(url, family, timeout=7.0, max_bytes=80000)
         if st == -1:
             return None
         if key == 'Abema':
@@ -2769,7 +2682,6 @@ _IPQ_NAMED_DNSBL = (
 
 def _ipq_probe_mail(ip_str, family):
     """Check outbound TCP port 25 connectivity and concurrent DNSBL status."""
-    af = socket.AF_INET6 if family == 'ipv6' else socket.AF_INET
     mx_targets = (
         ('Gmail', 'gmail-smtp-in.l.google.com'),
         ('Outlook', 'outlook-com.olc.protection.outlook.com'),
@@ -2779,11 +2691,7 @@ def _ipq_probe_mail(ip_str, family):
 
     def _test_mx(host):
         try:
-            sock = _ipq_connect_socket(host, 25, af, 3.0)
-            try:
-                sock.close()
-            except OSError:
-                pass
+            socket.create_connection((host, 25), 3.0, source_address=_ANY_ADDRESS[family]).close()
             return True
         except OSError:
             return False
@@ -2833,11 +2741,10 @@ def _ipq_probe_mail(ip_str, family):
 
 def _collect_ip_quality(family, api_keys=None):
     """Run full pure-Python IP quality inspection for one address family (ipv4/ipv6)."""
-    ip_str = _ipq_detect_public_ip(family)
+    ip_str = _public_ip(family)
     if not ip_str:
         return None
-    af = socket.AF_INET6 if family == 'ipv6' else socket.AF_INET
-    intel = _ipq_collect_intel(ip_str, af, api_keys=api_keys)
+    intel = _ipq_collect_intel(ip_str, api_keys=api_keys)
 
     ipinfo = intel.get('ipinfo') or {}
     scam = intel.get('scam') or {}
@@ -3028,7 +2935,7 @@ def _collect_ip_quality(family, api_keys=None):
     ip_type = next(iter(usage_types.values()), None)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-        fut_media = ex.submit(_ipq_probe_media, af, primary_cc)
+        fut_media = ex.submit(_ipq_probe_media, family, primary_cc)
         fut_mail = ex.submit(_ipq_probe_mail, ip_str, family)
         media, local_media, platforms = fut_media.result(timeout=25.0)
         mail, named_hits = fut_mail.result(timeout=20.0)
@@ -3595,7 +3502,7 @@ def _collect_bgp(ip_str, family):
 @_heavy()
 def run_bgp(send, cfg):
     for family in ('ipv4', 'ipv6'):
-        ip = _ipq_detect_public_ip(family)
+        ip = _public_ip(family)
         report = _collect_bgp(ip, family) if ip else None
         if report:
             send('/api/agent/bgp', {'family': family, 'report': report})
@@ -3742,7 +3649,7 @@ class PeerProbeRunner:
 
 def public_ips():
     """{family: address} this machine is reached at."""
-    return {family: ip for family in _families() if (ip := _ipq_detect_public_ip(family))}
+    return {family: ip for family in _families() if (ip := _public_ip(family))}
 
 
 def heartbeat(url, token, metrics=None, extra=None, *, config_rev=None, include_meta=True):
