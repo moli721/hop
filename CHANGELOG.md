@@ -2,6 +2,24 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [2.0.0] - 2026-12-22
+
+Upgrading from 1.x takes one extra step. Run [`deploy/upgrade-from-v1.sh`](deploy/upgrade-from-v1.sh) as root, first on the server running Hop and then on every other machine that forwards traffic; [the upgrade guide](docs/guide/backup-and-upgrade.md) has the commands. It backs up first and keeps all data, nodes, subscription links and traffic counts. Forwarding and proxy nodes disconnect for a few seconds while it runs.
+
+### Changed
+- Everything is called Hop now. The forwarding part is no longer a separate program with its own name: it is Hop's forwarding service, and its services, folders and settings on your machines are named `hop-forwarder`. Settings that started with `PULSE_` or `FLUXLITE_` start with `HOP_`.
+- The code is arranged as `backend`, `frontend`, `agent` and `deploy`, and the large files are split by what they do.
+- You need to log in once more after upgrading, and the light or dark choice goes back to following your system.
+- Tools for AI assistants are named `hop_…` instead of `pulse_…` and `fluxlite_…`. Webhooks are signed in the `X-Hop-Signature` header.
+
+### Added
+- Creating the first proxy node on a machine installs sing-box there. It used to fail unless you had installed sing-box yourself.
+
+### Fixed
+- A new machine is registered under its own public address. Behind a reverse proxy it could be registered under the panel's internal address, so the panel could not log in to it and creating a node on it failed. If a machine shows an address starting with `172.`, edit it and enter its public address.
+- Login records show the visitor's address instead of the panel's internal one, so failed logins from elsewhere no longer count against you.
+- When the panel cannot log in to a machine, the message is in Chinese and says which address it tried.
+
 ## [1.7.2] - 2026-12-22
 
 ### Changed
