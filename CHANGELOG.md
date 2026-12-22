@@ -4,7 +4,7 @@ All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率
 
 ## [2.1.0] - 2026-12-22
 
-The program does the same with about a fifth less code. Nothing you use has been removed. Upgrading needs no extra steps, also from 1.4 to 1.7 once you have followed [the 2.0 upgrade guide](docs/guide/backup-and-upgrade.md). Update the agent on your machines from the Machines page afterwards.
+The program does the same with nearly a quarter less code. Nothing you use has been removed. Upgrading needs no extra steps, also from 1.4 to 1.7 once you have followed [the 2.0 upgrade guide](docs/guide/backup-and-upgrade.md). Update the agent on your machines from the Machines page afterwards.
 
 ### Changed
 - Hop uses much less of the server's processor while idle. Checking itself every 15 seconds used to cost more than everything else it did.
@@ -21,7 +21,6 @@ The program does the same with about a fifth less code. Nothing you use has been
 ### Fixed
 - When many connections arrive at the same moment, for example several visitors opening the page together, they all get through. Some used to be dropped and tried again a second later.
 - On a machine without IPv6, the International tab keeps saying so instead of switching to "no data" after a refresh.
-- The agent runs on Python 3.8 and 3.9 again.
 
 ## [2.0.0] - 2026-12-22
 
