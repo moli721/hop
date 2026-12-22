@@ -2,21 +2,22 @@
 from __future__ import annotations
 
 import base64
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 import datetime as dt
 import hashlib
 import ipaddress
 import json
 import os
-from pathlib import Path
 import re
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 from hop.backups import forwarder_db_for
+
 
 VALID_ADDRESS_FAMILIES = frozenset({'ipv4', 'ipv6', 'dual'})
 VALID_BATCH_ACTIONS = frozenset({

@@ -8,7 +8,7 @@ from hop.catalogs.speed import SPEED_CONFIG_SETTING_KEY
 from hop.checks.route_settings import load_route_config, save_route_config
 from hop.forwarding.bridge import ensure_forwarder_bridge_schema
 from hop.forwarding.singbox import ensure_singbox_profile_schema
-from hop.mcp.server import ensure_mcp_schema
+from hop.mcp.access import ensure_mcp_schema
 from hop.monitoring.latency_rollup import ensure_rollup_schema
 from hop.monitoring.traffic_ledger import TRAFFIC_LEDGER_SCHEMA, ensure_traffic_columns_and_backfill
 from hop.nodes.fields import auto_group_from_geo

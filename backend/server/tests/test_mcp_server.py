@@ -18,6 +18,7 @@ from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from hop.mcp import server as mcp_server
+from hop.mcp.access import MCP_RATE_IP_MAX, MCP_TOKEN_RE
 from hop.mcp import ssh as mcp_ssh
 from hop import server
 from hop.accounts import digest
@@ -766,7 +767,7 @@ class McpServerTestCase(unittest.TestCase):
 
     def test_dual_domain_404_isolation_crud_hashing_stdio_download_and_rate_limit(self) -> None:
         tid, plain_tok, item = self._create_mcp_token('Cursor 排障密钥', scope='write', allow_ssh=True)
-        self.assertTrue(mcp_server.MCP_TOKEN_RE.fullmatch(plain_tok))
+        self.assertTrue(MCP_TOKEN_RE.fullmatch(plain_tok))
         self.assertIn('…', item['token_prefix'])
 
         # Plaintext token MUST NEVER exist anywhere in SQLite
@@ -862,7 +863,7 @@ class McpServerTestCase(unittest.TestCase):
         # Independent brute-force rate limiter triggers 429 after 15 bad attempts from an IP
         _, valid_tok, _ = self._create_mcp_token('ValidAfterBrute')
         bad_ip_hdr = {'X-Real-IP': '203.0.113.77'}
-        for _ in range(mcp_server.MCP_RATE_IP_MAX):
+        for _ in range(MCP_RATE_IP_MAX):
             c401, _, _ = self._mcp_rpc('pmcp_' + '0' * 43, 'ping', extra_headers=bad_ip_hdr)
             self.assertEqual(c401, 401)
         c429, h429, _ = self._mcp_rpc(valid_tok, 'ping', extra_headers=bad_ip_hdr)
