@@ -12,7 +12,6 @@
 
 ```bash
 # Shell 脚本语法校验
-sh -n install.sh
 sh -n agent/install.sh
 sh -n agent/uninstall.sh
 sh -n agent/update.sh

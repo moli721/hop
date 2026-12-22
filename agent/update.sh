@@ -1,5 +1,6 @@
 #!/bin/sh
-# Update the installed Hop collector without enrolling again.
+# Update the installed Hop collector without enrolling again. On the machine, as root:
+#   (umask 077; t=$(mktemp) || exit; trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsS https://hop.example.com/update-agent.sh -o "$t" && sh "$t" --system)
 # Supports systemd (--system / --user) and OpenRC (--system).
 set -eu
 umask 077
@@ -100,30 +101,8 @@ if [ "$1" = '--system' ]; then
   chown hopagent:hopagent "$dir" "$dir/agent.py" "$backup" 2>/dev/null || true
   chmod 0755 "$dir" 2>/dev/null || true
 fi
-cap_and_mem=$("$py_bin" - <<'PY'
-from pathlib import Path
-ok = True
-try:
-    for line in Path('/proc/self/status').read_text(encoding='ascii', errors='ignore').splitlines():
-        if line.startswith('CapBnd:'):
-            ok = bool(int(line.split()[1], 16) & (1 << 13))
-            break
-except Exception:
-    ok = True
-tiny = False
-for p in ('/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes'):
-    try:
-        raw = Path(p).read_text(encoding='ascii').strip()
-        if raw.isdigit() and 0 < int(raw) <= 200 * 1024 * 1024:
-            tiny = True
-            break
-    except Exception:
-        pass
-print(('1' if ok else '0') + ':' + ('1' if tiny else '0'))
-PY
-)
-has_cap_raw=${cap_and_mem%:*}
-is_tiny_mem=${cap_and_mem#*:}
+bounding=$(awk '/^CapBnd:/ {print $2}' /proc/self/status 2>/dev/null || true)
+has_cap_raw=$((0x${bounding:-2000} >> 13 & 1))
 if [ "$1" = '--system' ] && [ "$has_cap_raw" = "1" ] && ! command -v mtr >/dev/null 2>&1; then
   if command -v apt-get >/dev/null 2>&1; then
     DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
@@ -135,27 +114,6 @@ if [ "$1" = '--system' ] && [ "$has_cap_raw" = "1" ] && ! command -v mtr >/dev/n
   elif command -v apk >/dev/null 2>&1; then
     apk add --no-cache mtr >/dev/null 2>&1 || true
   fi
-fi
-if [ "$1" = '--system' ] && [ "$has_cap_raw" = "1" ] && [ "$is_tiny_mem" = "0" ]; then
-  case "$(uname -m)" in
-    x86_64|amd64) nt_arch=amd64; nt_sum=9f219ba91318a3e1534bd28c661ef8019da42825ed48257035c508962d007271 ;;
-    aarch64|arm64) nt_arch=arm64; nt_sum=aeab456e2f8aebd62cd1dd2d6458d2ec57b38f5d707e196bab41f999ff898810 ;;
-    *) nt_arch= ;;
-  esac
-  nt_dst="$dir/nexttrace-1.7.6"
-  if [ -n "$nt_arch" ] && command -v sha256sum >/dev/null 2>&1 \
-     && ! { [ -f "$nt_dst" ] && [ "$(sha256sum "$nt_dst" | cut -d' ' -f1)" = "$nt_sum" ]; }; then
-    nt_tmp=$(mktemp) || nt_tmp=
-    if [ -n "$nt_tmp" ]; then
-      if curl --proto '=https' -fsSL --connect-timeout 10 --max-time 120 "https://github.com/nxtrace/NTrace-core/releases/download/v1.7.6/nexttrace-tiny_linux_$nt_arch" -o "$nt_tmp" \
-         && [ "$(sha256sum "$nt_tmp" | cut -d' ' -f1)" = "$nt_sum" ]; then
-        install -m 0755 "$nt_tmp" "$nt_dst" || true
-      fi
-      rm -f -- "$nt_tmp"
-    fi
-  fi
-elif [ "$1" = '--system' ]; then
-  rm -f -- "$dir/nexttrace-1.7.6" /var/lib/hop-agent/nexttrace-1.7.6 2>/dev/null || true
 fi
 if [ "$1" = '--system' ] && [ "$init_sys" = "systemd" ]; then
   unit_changed=0
