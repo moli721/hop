@@ -60,6 +60,8 @@ def _sqlite_setting(name: str, default: int) -> int:
 
 class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
     daemon_threads = True
+    # One page opens many connections at once; the default of 5 drops part of the burst.
+    request_queue_size = 256
     bgp_slot = BoundedSemaphore(1)
 
     @property
