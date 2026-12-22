@@ -1,8 +1,7 @@
 'use strict';
 window.LiveCompare=(()=>{
 const $=live$;
-const obs=window.LiveObs;
-let ctx,state,latGen=0,matGen=0,matrixPending=false,latTimer=0,chartModel=null;
+let latGen=0,matGen=0,matrixPending=false,latTimer=0,chartModel=null;
 const ui={
  family:'ipv4',range:'24h',prov:'',carrier:'电信',manualScope:false,
  metric:'latency',smooth:false,hidden:new Set(),
@@ -12,7 +11,7 @@ const ranges={live:'实时','4h':'4h','24h':'24h','7d':'7d','30d':'30d'};
 const families={ipv4:'IPv4',ipv6:'IPv6'};
 const ms=v=>Number.isFinite(v)?v.toFixed(1)+' ms':'—';
 const pct=v=>Number.isFinite(v)?v.toFixed(1)+'%':'—';
-const flag=cc=>ctx.liveFlagSvg(String(cc||'').toLowerCase(),'live-flag',23,16);
+const countryFlag=cc=>liveFlagSvg(String(cc||'').toLowerCase(),'live-flag',23,16);
 const swatch=i=>`<i class="cmp-sw cmp-sw-${i}" aria-hidden="true"></i>`;
 
 // Only display public labels. A user-defined label may itself contain an address.
@@ -22,12 +21,10 @@ function esc(value){
  const ipv4=/(?:^|[^\w.])(?:\d{1,3}\.){3}\d{1,3}(?:$|[^\w.])/;
  // IPv6 has eight groups or a compressed run (::). Ordinary clock times have neither.
  const ipv6=/(?:^|[^\w:])(?:(?:[\da-f]{1,4}:){7}[\da-f]{1,4}|[\da-f:]*::[\da-f:]*)(?:$|[^\w:])/i;
- return ctx.liveEsc(privateLabel.test(text)||ipv4.test(text)||ipv6.test(text)?'—':text);
+ return liveEsc(privateLabel.test(text)||ipv4.test(text)||ipv6.test(text)?'—':text);
 }
 
-function init(context){
- ctx=context;
- state=ctx.state;
+function init(){
  ui.family=(state.family||'ipv4').toLowerCase();
  compactChart.addEventListener('change',()=>{
   if($('cmp-chart-svg'))patchChart(compareNodes().map(stats));
@@ -49,7 +46,7 @@ function leave(){
 const cnRegionCache=new Map(),cnInflight=new Map(),cnError=new Set();
 const cnKey=id=>`${id}:${ui.prov}:${ui.range}:${ui.family}`;
 const fresh=entry=>entry&&Date.now()-entry.at<30000;
-const active=slot=>ctx.routeFromHash().view==='compare'&&$(slot);
+const active=slot=>routeFromHash().view==='compare'&&$(slot);
 const requestOptions={credentials:'same-origin',cache:'no-store',redirect:'error'};
 function fetchRegion(missing){
  const {prov,range,family}=ui;
@@ -63,7 +60,7 @@ function fetchRegion(missing){
   for(const {id,key} of missing){
    if(!Array.isArray(nodes[id])){cnError.add(key);continue;}
    const targets=nodes[id];
-   for(const t of targets)t.points=obs.unpackPoints(t.points);
+   for(const t of targets)t.points=LiveObs.unpackPoints(t.points);
    cnRegionCache.delete(key);
    cnRegionCache.set(key,{targets,now,window_seconds,at});
   }
@@ -122,25 +119,12 @@ async function hydrateLatency(ns=compareNodes(),force=false){
 }
 
 const reportsCache=new Map(),benchmarksCache=new Map(),intlStatsCache=new Map();
-async function fetchDetail(key,url,cache){
- const entry=cache.get(key)||{};
- if(entry.pending)return entry.pending;
- if(entry.data&&fresh(entry))return;
- cache.set(key,entry);
- entry.pending=fetch(url,requestOptions)
-  .then(r=>{
-   if(!r.ok)throw Error(`HTTP ${r.status}`);
-   return r.json();
-  })
-  .then(data=>{entry.data=data;entry.at=Date.now();})
-  .finally(()=>{delete entry.pending;});
- return entry.pending;
-}
+const fetchDetail=(key,url,cache)=>cachedFetch(cache,key,url,30000);
 function details({id}){
  const key=`${id}:${ui.family}`;
  return {
   intl:intlStatsCache.get(key)?.data,
-  speedtests:obs.obs.speedCache.get(key)?.data,
+  speedtests:LiveObs.obs.speedCache.get(key)?.data,
   reports:reportsCache.get(id)?.data,
   benchmarks:benchmarksCache.get(id)?.data
  };
@@ -152,7 +136,7 @@ async function hydrateMatrix(ns=compareNodes()){
   if(intl_enabled){
    jobs.push(fetchDetail(`${id}:${family}`,`${base}/latency?range=24h&family=${family}&scope=intl&fmt=v2&points=0`,intlStatsCache));
   }
-  jobs.push(obs.fetchSpeedtests(id,family),fetchDetail(id,`${base}/reports`,reportsCache),
+  jobs.push(LiveObs.fetchSpeedtests(id,family),fetchDetail(id,`${base}/reports`,reportsCache),
    fetchDetail(id,`${base}/benchmarks`,benchmarksCache));
  }
  await Promise.allSettled(jobs);
@@ -168,24 +152,24 @@ function hydrate(ns=compareNodes()){
 
 
 function compareFilters(){
- const countries=ctx.publishedCountries(),groups=ctx.publishedGroups();
+ const countries=publishedCountries(),groups=publishedGroups();
  if(countries.length<2&&!groups.length)return '';
  const labels=new Set(countries.flatMap(c=>[c.label.toLowerCase(),c.code]));
  const chip=(attr,value,active,content)=>`<button type="button" class="cmp-filter ${active?'is-active':''}" data-cmp-${attr}="${esc(value)}" aria-pressed="${active}">${content}</button>`;
  return chip('filter','',!state.cmpLoc&&!state.cmpGroup,'全部')+
-  countries.map(c=>chip('loc',c.key,state.cmpLoc===c.key,`${ctx.flag(c.sample)}<span>${esc(c.label)}</span><small>${c.count}</small>`)).join('')+
+  countries.map(c=>chip('loc',c.key,state.cmpLoc===c.key,`${flag(c.sample)}<span>${esc(c.label)}</span><small>${c.count}</small>`)).join('')+
   groups.filter(g=>!labels.has(g.name.toLowerCase())).map(g=>chip('group',g.name,state.cmpGroup===g.name,`<span>${esc(g.name)}</span><small>${g.count}</small>`)).join('');
 }
 function compareOptions(){
- const nodes=ctx.matchingNodes(state.cmpQ,state.cmpLoc,state.cmpGroup);
+ const nodes=matchingNodes(state.cmpQ,state.cmpLoc,state.cmpGroup);
  return nodes.map(n=>{
   const picked=state.compare.includes(n.id),atLimit=!picked&&state.compare.length>=5;
-  const place=ctx.displayLocation(n),info=[n.provider,place].filter(x=>x&&x!=='—').join(' · ')||place;
-  const bestMs=ctx.bestProbeLatency(n);
+  const place=displayLocation(n),info=[n.provider,place].filter(x=>x&&x!=='—').join(' · ')||place;
+  const bestMs=bestProbeLatency(n);
   return `<button type="button" class="cmp-opt ${picked?'is-picked':''} ${atLimit?'is-disabled':''}" role="option" aria-selected="${picked}" data-cmp-pick="${n.id}" ${atLimit?'disabled':''}>
-   <span class="cmp-chk" aria-hidden="true">${picked?'✓':''}</span><i class="lc-st-dot is-${esc(n.status)}" aria-hidden="true"></i>${ctx.flag(n)}
+   <span class="cmp-chk" aria-hidden="true">${picked?'✓':''}</span><i class="lc-st-dot is-${esc(n.status)}" aria-hidden="true"></i>${flag(n)}
    <span class="cmp-opt-info"><b>${esc(n.name)}</b><small>${esc(info)}</small></span>
-   <span class="cmp-opt-meta">${Number.isFinite(bestMs)?`<em class="cmp-opt-ms">${Math.round(bestMs)}ms</em>`:''}${n.price?`<span class="cmp-opt-price">${esc(ctx.liveText(n.price))}</span>`:''}</span>
+   <span class="cmp-opt-meta">${Number.isFinite(bestMs)?`<em class="cmp-opt-ms">${Math.round(bestMs)}ms</em>`:''}${n.price?`<span class="cmp-opt-price">${esc(liveText(n.price))}</span>`:''}</span>
   </button>`;
  }).join('')||'<div class="cmp-pop-empty">没有匹配的机器</div>';
 }
@@ -210,7 +194,7 @@ function compareLabel(count){
  return `${count>=5?'管理已选':'＋ 添加机器'} <span class="cmp-caret" aria-hidden="true">▾</span>`;
 }
 const compareClear='<button type="button" class="btn" id="clear-compare">清空</button>';
-const compareNodes=()=>state.compare.map(ctx.nodeById).filter(Boolean);
+const compareNodes=()=>state.compare.map(nodeById).filter(Boolean);
 function setCompareOpen(open){
  const toggle=$('cmp-add-toggle');
  if(!toggle)return;
@@ -224,7 +208,7 @@ function setCompareOpen(open){
   return;
  }
  if(!$('cmp-search'))toggle.insertAdjacentHTML('afterend',comparePopover());
- ctx.clampOpenPopups();
+ clampOpenPopups();
 }
 function updateCompareSearch(input){
  state.cmpQ=input.value;
@@ -288,7 +272,7 @@ function provinceOpen(open){
   return;
  }
  wrap.insertAdjacentHTML('beforeend',provincePopover('cmp-prov-pop','选择省份','data-cmp-pick-prov',ui.prov));
- ctx.clampOpenPopups();
+ clampOpenPopups();
 }
 function anyCompareCn(ns){
  return (state.cnDisplayPairs||[]).length>0&&ns.some(n=>n.cn_enabled);
@@ -301,8 +285,8 @@ function deckBody(ns){
    <button type="button" class="btn pri" data-cmp-open>＋ 选择对比机器</button></div>`;
  }
  return `<div class="cmp-picked-bar">
-  ${ns.map((n,i)=>`<span class="cmp-chip cmp-slot-${i}">${swatch(i)}${live(n,'dot')}${ctx.flag(n)}
-   <span class="cmp-chip-info"><a class="cmp-chip-name" href="#node/${n.id}">${esc(n.name)}</a><small>${esc(ctx.displayLocation(n))}${n.price?' · '+esc(ctx.liveText(n.price)):''}</small></span>
+  ${ns.map((n,i)=>`<span class="cmp-chip cmp-slot-${i}">${swatch(i)}${live(n,'dot')}${flag(n)}
+   <span class="cmp-chip-info"><a class="cmp-chip-name" href="#node/${n.id}">${esc(n.name)}</a><small>${esc(displayLocation(n))}${n.price?' · '+esc(liveText(n.price)):''}</small></span>
    <button type="button" class="cmp-chip-x" data-compare="${n.id}" aria-label="移除 ${esc(n.name)}">×</button></span>`).join('')}
   ${ns.length<5?`<button type="button" class="cmp-chip-add" data-cmp-open>＋ 继续添加</button>`:''}
  </div>${anyCompareCn(ns)?scopeBar(ns):''}`;
@@ -378,7 +362,7 @@ function patchSelection(refreshDirectory=false){
  const wasOpen=!!document.querySelector('.cmp-prov-pop');
  $('cmp-body').innerHTML=deckBody(ns);
  if(wasOpen)provinceOpen(true);
- ctx.clampOpenPopups();
+ clampOpenPopups();
  patchStatsAndChart(ns);
  patchMatrix(ns);
  hydrate(ns);
@@ -398,18 +382,18 @@ function liveValue(n,key){
   case 'dot':return '';
   case 'status':{
    const minutes=Math.floor(n.uptime_seconds/60);
-   const uptime=n.uptime_seconds==null?ctx.seen(n):`${Math.floor(minutes/1440)}天 ${Math.floor(minutes/60)%24}时 ${minutes%60}分`;
-   return `${ctx.statusLabel(n)} · ${n.status==='online'?uptime:ctx.seen(n)}`;
+   const uptime=n.uptime_seconds==null?seen(n):`${Math.floor(minutes/1440)}天 ${Math.floor(minutes/60)%24}时 ${minutes%60}分`;
+   return `${statusLabel(n)} · ${n.status==='online'?uptime:seen(n)}`;
   }
   case 'cpu':return `CPU ${pct(m.cpu_percent)} · steal ${pct(m.cpu_steal_percent)} · iowait ${pct(m.cpu_iowait_percent)}`;
   case 'mem':{
    const used=m.memory_used_bytes,total=m.memory_total_bytes??n.hardware?.memory_bytes;
-   return `${ctx.bytes(used)} / ${ctx.bytes(total)}${total&&Number.isFinite(used)?' ('+pct(100*used/total)+')':''}`;
+   return `${bytes(used)} / ${bytes(total)}${total&&Number.isFinite(used)?' ('+pct(100*used/total)+')':''}`;
   }
-  case 'bw':return `↓ ${ctx.shortRate(m.rx_bytes_per_second)} · ↑ ${ctx.shortRate(m.tx_bytes_per_second)}`;
+  case 'bw':return `↓ ${shortRate(m.rx_bytes_per_second)} · ↑ ${shortRate(m.tx_bytes_per_second)}`;
   case 'traffic':{
-   const today=traffic?ctx.bytes((traffic.today_rx_bytes||0)+(traffic.today_tx_bytes||0)):'—';
-   return `今日 ${today}${quota?' · '+ctx.bytes(quota.used_bytes)+' / '+ctx.bytes(quota.limit_bytes)+' ('+pct(quota.usage_pct)+')':''}`;
+   const today=traffic?bytes((traffic.today_rx_bytes||0)+(traffic.today_tx_bytes||0)):'—';
+   return `今日 ${today}${quota?' · '+bytes(quota.used_bytes)+' / '+bytes(quota.limit_bytes)+' ('+pct(quota.usage_pct)+')':''}`;
   }
   case 'lat-last':{
    const pulse=summary(n),sample=cnTarget(n.id)?.stats;
@@ -424,7 +408,7 @@ function liveClass(n,key){
  return '';
 }
 function live(n,key){
- return `<span data-cmp-live="${key}:${n.id}" class="${liveClass(n,key)}">${ctx.liveEsc(liveValue(n,key))}</span>`;
+ return `<span data-cmp-live="${key}:${n.id}" class="${liveClass(n,key)}">${liveEsc(liveValue(n,key))}</span>`;
 }
 
 // Neither event path may replace a row, a picker option or the chart.
@@ -450,7 +434,7 @@ function stats(n,i){
  // A cache miss is already pending during the first render, before hydration.
  const loading=!data&&!error;
  return {n,i,data,loading,error,points,avg:s.avg_ms,median:s.median_ms,p95:s.p95_ms,jitter:s.jitter_ms,loss:s.fail_rate,
-  noV6:!loading&&ui.family==='ipv6'&&ctx.nodeLacksIpv6(n)&&!points.length};
+  noV6:!loading&&ui.family==='ipv6'&&nodeLacksIpv6(n)&&!points.length};
 }
 function statCard(rows){
  const ranked=rows.filter(r=>Number.isFinite(r.median)).sort((a,b)=>a.median-b.median);
@@ -494,12 +478,12 @@ function chartCard(rows){
  const x=at=>left+(at-start)/span*(right-left);
  const series=rows.filter(r=>!ui.hidden.has(r.n.id)).map(({i,n,points})=>{
   const samples=points.filter(p=>p.at>=start&&p.at<=end);
-  const raw=samples.filter(p=>loss||Number.isFinite(p.rtt_ms)).map(p=>({at:p.at,rtt:loss?obs.lossOf(p):p.rtt_ms}));
-  const drawn=obs.cutPeakValues(raw,ui.smooth);
+  const raw=samples.filter(p=>loss||Number.isFinite(p.rtt_ms)).map(p=>({at:p.at,rtt:loss?LiveObs.lossOf(p):p.rtt_ms}));
+  const drawn=LiveObs.cutPeakValues(raw,ui.smooth);
   return {i,n,samples,raw,drawn};
  });
  const max=series.reduce((m,s)=>s.drawn.reduce((v,d)=>Math.max(v,d),m),0);
- const limit=loss?obs.lossAxisTop(max):obs.niceAxisTop(max);
+ const limit=loss?LiveObs.lossAxisTop(max):LiveObs.niceAxisTop(max);
  const y=v=>bottom-v/limit*(bottom-top);
  chartModel={series,start,span,x,y,loss,left,right,width};
  const svg=[];
@@ -516,7 +500,7 @@ function chartCard(rows){
  }
  for(const [index,{i,samples,raw,drawn}] of series.entries()){
   const strip=5+index*6;
-  const losses=samples.filter(p=>obs.lossOf(p)>0).map(p=>`M${x(p.at).toFixed(2)},${strip}v4`).join('');
+  const losses=samples.filter(p=>LiveObs.lossOf(p)>0).map(p=>`M${x(p.at).toFixed(2)},${strip}v4`).join('');
   svg.push(`<g class="cmp-slot-${i}">
    <line x1="${left}" x2="${right}" y1="${strip+2}" y2="${strip+2}" stroke="currentColor" stroke-width="3" opacity=".15"/>
    <path d="${losses}" stroke="#ef4444" stroke-width="2"/>
@@ -659,15 +643,15 @@ function matrix(ns) {
     const cores = n => n.hardware?.vcpu ?? Number(n.specs?.match(/(\d+)\s*(?:v?cpu|核|c\b)/i)?.[1]);
     section('基本配置与实时遥测');
     row('商家 / 分组', n => [esc(n.provider), n.group_name && pill(n.group_name)].filter(Boolean).join(' '));
-    row('地区', n => esc(ctx.displayLocation(n)));
-    row('账单价格', n => esc(ctx.liveText(n.price)), 'min', n => ctx.livePriceMonthlyCny(n.price));
+    row('地区', n => esc(displayLocation(n)));
+    row('账单价格', n => esc(liveText(n.price)), 'min', n => livePriceMonthlyCny(n.price));
     row('系统环境', n => esc(n.os || '未采集'));
     row('处理器型号', n => esc(n.hardware?.cpu_model || n.specs?.split('·')[0].trim() || '未采集'));
     row('CPU 核心', n => cores(n) ? `${fmt(cores(n))} vCPU` : '', 'max', cores);
-    row('内存容量', n => esc(ctx.shortMemSpec(n)), 'max', n => n.hardware?.memory_bytes ?? n.metrics?.memory_total_bytes);
-    row('存储容量', n => esc(ctx.shortDiskSpec(n)), 'max', n => n.hardware?.root_disk_bytes ?? n.metrics?.root_disk_total_bytes);
+    row('内存容量', n => esc(shortMemSpec(n)), 'max', n => n.hardware?.memory_bytes ?? n.metrics?.memory_total_bytes);
+    row('存储容量', n => esc(shortDiskSpec(n)), 'max', n => n.hardware?.root_disk_bytes ?? n.metrics?.root_disk_total_bytes);
     row('网络协议栈', n => {
-      if (ctx.nodeLacksIpv6(n)) return pill('纯 IPv4');
+      if (nodeLacksIpv6(n)) return pill('纯 IPv4');
       const dual = n.ipv6_egress === true || Object.values(n.network_summary?.cn || {}).some(cars =>
         Object.values(cars).some(c => Number.isFinite(c.ipv6?.all?.median_ms)));
       return dual ? `${pill('IPv4', 'is-ok')} ${pill('IPv6', 'is-ok')} 公网双栈` : `${pill('IPv4')} ${pill('IPv6 未确认')}`;
@@ -714,10 +698,10 @@ function matrix(ns) {
       const b = bgp[i];
       const transit = new Set([...(b.top_asns || []).map(x => x.asn), ...(b.paths || []).flatMap(p => p.as_path || [])]);
       const names = [...transit].filter(a => Number.isInteger(a) && !b.origins?.includes(a))
-        .map(a => ctx.KNOWN_ASNS[a]?.[0]).filter(Boolean);
+        .map(a => KNOWN_ASNS[a]?.[0]).filter(Boolean);
       return names.slice(0, 5).map(esc).join(' · ');
     });
-    row('IP 封锁检测', n => n.block_summary?.map(s => pill(`v${s.family} ${ctx.blockShortLabel(s)}`, ctx.blockTone(s.kind))).join(' '));
+    row('IP 封锁检测', n => n.block_summary?.map(s => pill(`v${s.family} ${blockShortLabel(s)}`, blockTone(s.kind))).join(' '));
   }
 
   function speeds(direction) {
@@ -789,12 +773,12 @@ function matrix(ns) {
       const d = reports[i], info = d.info || d;
       const native = info.country && info.registered_country && (
         info.country === info.registered_country ? pill('原生 IP', 'is-ok') : pill('广播 IP', 'is-warn'));
-      const type = ctx.ipqTypeZh(info.ip_type || Object.values(d.usage_types || {})[0]);
+      const type = ipqTypeZh(info.ip_type || Object.values(d.usage_types || {})[0]);
       return [native, type && pill(type), info.asn && `AS${esc(info.asn)}`, esc(info.country),
         d.fallback && pill(d.fallback.toUpperCase())].filter(Boolean).join(' ');
     });
     const risk = reports.map(d => {
-      const scores = Object.values(d.scores || {}).map(ctx.ipqNormalizeScore).filter(Number.isFinite);
+      const scores = Object.values(d.scores || {}).map(ipqNormalizeScore).filter(Number.isFinite);
       if (!scores.length) return null;
       const high = Math.max(...scores);
       const badge = high <= 10 ? pill('极低风险', 'is-ok') : high <= 25 ? pill('低风险', 'is-ok')
@@ -821,9 +805,9 @@ function matrix(ns) {
     }
     function unlock(v) {
       if (!v?.status) return '';
-      const [label, tone] = ctx.ipqMediaDisplay(v.status);
+      const [label, tone] = ipqMediaDisplay(v.status);
       const badge = pill(label, {good:'is-ok', warn:'is-warn', bad:'is-bad'}[tone]);
-      return [badge, v.country && `[${esc(v.country)}]`, esc(ctx.ipqMediaTypeZh(v.type))].filter(Boolean).join(' ');
+      return [badge, v.country && `[${esc(v.country)}]`, esc(ipqMediaTypeZh(v.type))].filter(Boolean).join(' ');
     }
     for (const [key, label = key] of services) {
       row(label, (_, i) => {
@@ -858,7 +842,7 @@ function matrix(ns) {
       if (!choices.length) continue;
       // Never compare different carriers across nodes within a single row.
       const selected = choices.find(c => c.car === carrier) || choices.sort((a, b) => b.size - a.size)[0];
-      latencyRow(`${flag('CN')} ${esc(region)} (${esc(selected.car)})`, selected.stats, true);
+      latencyRow(`${countryFlag('CN')} ${esc(region)} (${esc(selected.car)})`, selected.stats, true);
       if (++count === 10) break;
     }
     if (!count) empty('暂无国内延迟样本');
@@ -886,7 +870,7 @@ function matrix(ns) {
     const current = filters.has(selected) ? selected : 'all';
     const attr = aws ? 'data-cmp-aws-filter' : 'data-cmp-intl-group';
     const chips = [...filters].map(value => {
-      const text = value === 'all' ? '全部' : `${aws ? flag(value) : ''}${esc(value)}`;
+      const text = value === 'all' ? '全部' : `${aws ? countryFlag(value) : ''}${esc(value)}`;
       return `<button type="button" ${attr}="${esc(value)}" class="${current === value ? 'on' : ''}" aria-pressed="${current === value}">${text}</button>`;
     });
     rows.push(`<tr class="cmp-sub-row"><th colspan="${columns}">${fold}${open ? `<div class="cmp-filters">${chips.join('')}</div>` : ''}</th></tr>`);
@@ -894,7 +878,7 @@ function matrix(ns) {
     if (!targets.size) return empty('暂无延迟样本');
     for (const {item, filter, stats} of targets.values()) {
       if (current !== 'all' && current !== filter) continue;
-      latencyRow(`${item.country ? flag(item.country) : ''} ${esc(item.name)}`, stats);
+      latencyRow(`${item.country ? countryFlag(item.country) : ''} ${esc(item.name)}`, stats);
     }
   }
 
@@ -928,9 +912,9 @@ function matrix(ns) {
   const buttons = Object.entries(tabs).map(([key, label]) =>
     `<button type="button" data-cmp-sec="${key}" class="${sec === key ? 'on' : ''}" aria-pressed="${sec === key}">${label}</button>`);
   const headings = ns.map((n, i) => `<th scope="col" class="cmp-col-head cmp-slot-${i}">
-    <div class="cmp-col-title">${flag(ctx.nodeCountryCode(n))}<a href="#node/${n.id}">${esc(n.name)} <span aria-hidden="true">›</span></a>
+    <div class="cmp-col-title">${countryFlag(nodeCountryCode(n))}<a href="#node/${n.id}">${esc(n.name)} <span aria-hidden="true">›</span></a>
     <button type="button" class="cmp-chip-x" data-compare="${n.id}" aria-label="移除 ${esc(n.name)}">×</button></div>
-    <small>${esc([n.provider, ctx.displayLocation(n)].filter(Boolean).join(' · '))}</small></th>`);
+    <small>${esc([n.provider, displayLocation(n)].filter(Boolean).join(' · '))}</small></th>`);
   return `<section class="card live-card cmp-matrix-card">
     <header class="cmp-section-head"><div><h3>详细对比</h3><small>青绿圆点（<span class="cmp-accent">●</span>）代表该项量化对比中表现更优</small></div>
     <div class="cmp-tools cmp-tabs">${buttons.join('')}</div></header>
@@ -956,7 +940,7 @@ function handleClick(target){
  if(!t)return false;
  const d=t.dataset;
  if(t.id==='clear-compare'||d.compare!==undefined){
-  ctx.changeCompare(t.id==='clear-compare'?null:Number(d.compare));
+  changeCompare(t.id==='clear-compare'?null:Number(d.compare));
   return true;
  }
  if(!t.closest('.cmp-page'))return false;
@@ -978,8 +962,8 @@ function handleClick(target){
     chip.setAttribute('aria-pressed',String(chip===t));
    }
    patchCompareOptions(true);
-  }else if(d.cmpPick)ctx.changeCompare(Number(d.cmpPick));
-  else if(d.cmpClear!==undefined)ctx.changeCompare(null);
+  }else if(d.cmpPick)changeCompare(Number(d.cmpPick));
+  else if(d.cmpClear!==undefined)changeCompare(null);
  }else if(d.cmpProvToggle!==undefined)provinceOpen(t.getAttribute('aria-expanded')!=='true');
  else if(d.cmpRange||d.cmpFamily){
   if(d.cmpRange)ui.range=d.cmpRange;

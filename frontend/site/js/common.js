@@ -51,3 +51,29 @@ function tabList(attr,items,current,cls,label=''){
  return `<div class="${cls}" role="tablist"${label?` aria-label="${label}"`:''}>${items.map(([value,text])=>`<button type="button" role="tab" aria-selected="${value===current}" ${attr}="${liveEsc(value)}" class="${value===current?'on':''}">${liveEsc(text)}</button>`).join('')}</div>`;
 }
 const FAMILY_ITEMS=[['ipv4','IPV4'],['ipv6','IPV6']];
+
+/* One request per address at a time: a pane reopened while its request is still running waits for
+ that request. A failed refresh keeps the last good answer. */
+const inflight=new Map();
+async function cachedFetch(cache,key,url,ttl,force,unpack=data=>data){
+ if(inflight.has(url))return inflight.get(url);
+ const prev=cache.get(key);
+ if(!force&&prev&&!prev.error&&Date.now()-prev.at<ttl)return prev;
+ const good=prev?.data?prev:null;
+ cache.set(key,{at:Date.now(),...good,loading:true});
+ const job=(async()=>{
+  try{
+   const r=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',headers:good?.etag?{'If-None-Match':good.etag}:{}});
+   if(r.status===304&&good)cache.set(key,{...good,at:Date.now()});
+   else if(!r.ok)throw Error(`HTTP ${r.status}`);
+   else cache.set(key,{at:Date.now(),etag:r.headers.get('ETag')||'',data:unpack(await r.json())});
+  }catch{
+   cache.set(key,good||{at:Date.now(),error:true});
+  }finally{
+   inflight.delete(url);
+  }
+  return cache.get(key);
+ })();
+ inflight.set(url,job);
+ return job;
+}

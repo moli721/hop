@@ -149,32 +149,6 @@ function intlFlagHtml(cc){
 const AWS_CONTINENT_ORDER=['亚洲','北美','欧洲','大洋洲 · 中东 · 非洲 · 南美'];
 
 /* ---------- Fetching ---------- */
-/* One request per address at a time: a pane reopened while its request is still running waits for
-   that request. A failed refresh keeps the last good answer. */
-const inflight=new Map();
-async function cachedFetch(cache,key,url,ttl,force,unpack=data=>data){
-  if(inflight.has(url))return inflight.get(url);
-  const prev=cache.get(key);
-  if(!force&&prev&&!prev.error&&Date.now()-prev.at<ttl)return prev;
-  const good=prev?.data?prev:null;
-  cache.set(key,{at:Date.now(),...good,loading:true});
-  const job=(async()=>{
-    try{
-      const r=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',headers:good?.etag?{'If-None-Match':good.etag}:{}});
-      if(r.status===304&&good)cache.set(key,{...good,at:Date.now()});
-      else if(!r.ok)throw Error(`HTTP ${r.status}`);
-      else cache.set(key,{at:Date.now(),etag:r.headers.get('ETag')||'',data:unpack(await r.json())});
-    }catch{
-      cache.set(key,good||{at:Date.now(),error:true});
-    }finally{
-      inflight.delete(url);
-    }
-    return cache.get(key);
-  })();
-  inflight.set(url,job);
-  return job;
-}
-
 const latKey=(nodeId,range,family,scope)=>`${nodeId}:${range}:${family}:${scope}`;
 function unpackPoints(arr){
   if(!Array.isArray(arr))return [];
