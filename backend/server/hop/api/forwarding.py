@@ -20,7 +20,6 @@ from hop.forwarding.nodes import (
     create_forwarder_asset, forwarder_admin_data, link_forwarder_node, validate_forwarder_enroll_config,
     validate_forwarder_node_update,
 )
-from hop.forwarding.orchestrator import ReservationTimeoutError
 from hop.monitoring.alerts import TG_TOKEN_RE, load_alert_config
 from hop.nodes.agents import ONLINE_SECONDS, REGISTER_SECONDS, parse_semver
 from hop.nodes.enrollment import build_monitor_install_shell, enrollment_preset, store_enrollment
@@ -467,10 +466,7 @@ class ForwardingApi(Request):
                              'WHERE monitor_node_id=?', (nid,)).fetchone()
         if link is None:
             return
-        try:
-            self.app.forwarder_orchestrator.wait_for_nodes(frozenset({int(link[0])}), timeout=35.0)
-        except ReservationTimeoutError as exc:
-            raise Problem(504, str(exc)) from exc
+        self.app.forwarder_orchestrator.wait_for_nodes(frozenset({link[0]}), timeout=35.0)
         try:
             result = self.app.forwarder_bridge.delete_node(link[0], force=bool(body.get('force_forwarder')),
                                                          auto_force_unreachable=True)

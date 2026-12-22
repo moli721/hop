@@ -16,24 +16,18 @@ from hop.api.targets import TargetsApi
 from hop.errors import Problem
 from hop.forwarding.bridge import ForwarderBridgeError
 from hop.forwarding.nodes import redact_forwarder_text
-from hop.forwarding.proxy import (
-    handle_forwarder_proxy, is_internal_bridge_path, resolve_forwarder_proxy_route,
-)
+from hop.forwarding.proxy import ForwarderRequest, resolve_forwarder_path
 
 
 class Handler(PublicApi, AgentApi, AccountApi, NodesApi, ChecksApi, TargetsApi, SettingsApi, ForwardingApi):
     def dispatch(self):
         path=self.path.split('?',1)[0]
         method=self.command
-        if is_internal_bridge_path(path):
-            raise Problem(404,'页面或接口不存在')
         if self.app.forwarder_bridge.enabled:
-            forwarder_route = resolve_forwarder_proxy_route(
-                path,
-                has_public_asset=(path in self.server.public_bundle_assets),
-            )
-            if forwarder_route is not None:
-                return handle_forwarder_proxy(self, forwarder_route)
+            forwarded = resolve_forwarder_path(
+                path, has_public_asset=path in self.server.public_bundle_assets)
+            if forwarded is not None:
+                return ForwarderRequest(self, *forwarded).dispatch()
         if method in ('GET','HEAD') and path in self.server.public_bundle_assets:
             blob, mime = self.server.public_bundle_assets[path]
             return self.send_blob(200, blob, f'{mime}; charset=utf-8', cache='public, max-age=31536000, immutable')

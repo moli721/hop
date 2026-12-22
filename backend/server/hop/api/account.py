@@ -17,7 +17,7 @@ from hop.api.routes import route
 from hop.audit import audit
 from hop.errors import Problem
 from hop.forwarding.bridge import ForwarderBridgeError
-from hop.forwarding.proxy import is_public_only_host
+from hop.forwarding.proxy import refuse_public_host
 from hop.nodes.fields import text
 from hop.paths import RESET_PASSWORD_COMMAND
 
@@ -208,22 +208,19 @@ class AccountApi(Request):
     @route('*', '/api/admin/mcp', own_auth=True)
     @route('*', '/api/mcp')
     def mcp_messages(self):
-        if is_public_only_host(self):
-            raise Problem(404, '页面或接口不存在')
+        refuse_public_host(self)
         return self.app.mcp_runtime.handle_http(self)
 
     @route('*', '/api/admin/mcp/stdio.py', own_auth=True)
     def mcp_stdio_script(self):
-        if is_public_only_host(self):
-            raise Problem(404, '页面或接口不存在')
+        refuse_public_host(self)
         return self.app.mcp_runtime.handle_stdio_download(self)
 
     @route('*', '/api/admin/mcp/tokens(?:/.*)?', own_auth=True)
     def mcp_tokens(self):
         path = self.path.split('?', 1)[0]
         method = self.command
-        if is_public_only_host(self):
-            raise Problem(404, '页面或接口不存在')
+        refuse_public_host(self)
         self.admin_auth()
         return self.app.mcp_runtime.handle_admin_tokens(self, path, method)
 

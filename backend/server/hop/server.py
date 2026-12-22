@@ -71,7 +71,7 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
     def __init__(self, address, db, admin=None, public_url='http://127.0.0.1:8080', *, fast_lane: bool | None = None, auto_seed_cn=None, admin_url=None, admin_username='admin', admin_password=None, telegram_api_base=TELEGRAM_API_BASE, forwarder_bridge: ForwarderBridgeClient | None = None, geo_lookup_fn=None):
         self.db = str(db)
         self.forwarder_bridge = ForwarderBridgeClient() if forwarder_bridge is None else forwarder_bridge
-        self.forwarder_tunnels = ForwarderTunnelTracker(self)
+        self.forwarder_tunnels = ForwarderTunnelTracker()
         self.forwarder_orchestrator = ForwarderRouteOrchestrator(
             self.forwarder_bridge,
             audit_callback=self._record_forwarder_async_audit,

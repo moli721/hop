@@ -19,7 +19,6 @@ from hop.errors import Problem
 from hop.forwarding.bridge import ForwarderBridgeError
 from hop.forwarding.nodes import redact_forwarder_text
 from hop.forwarding.orchestrator import ReservationTimeoutError
-from hop.forwarding.proxy import is_public_only_host
 from hop.mcp.access import (
     DUMMY_MCP_TOKEN_HASH, MAX_MCP_TOKENS, MCP_RATE_IP_MAX, MCP_TOKEN_RE, McpAuthRateLimiter,
     McpSessionStore, clean_token_name, serialize_token_row,
@@ -233,9 +232,6 @@ class McpRuntime(MonitoringTools, ForwardingTools, ManageTools, ToolList):
     def handle_http(self, handler: Any) -> None:
         """Handle /api/admin/mcp and /api/mcp according to MCP Streamable HTTP specification."""
 
-        if is_public_only_host(handler):
-            raise Problem(404, '页面或接口不存在')
-
         origins = handler.headers.get_all('Origin', [])
         if origins:
             if len(origins) != 1 or not self._is_allowed_origin(origins[0]):
@@ -431,8 +427,6 @@ class McpRuntime(MonitoringTools, ForwardingTools, ManageTools, ToolList):
     def handle_stdio_download(self, handler: Any) -> None:
         """Serve hop_mcp_stdio.py via either admin session cookie or rate-limited MCP Bearer token."""
 
-        if is_public_only_host(handler):
-            raise Problem(404, '页面或接口不存在')
         if handler.command not in ('GET', 'HEAD'):
             self._send_json(
                 handler,
@@ -495,9 +489,6 @@ class McpRuntime(MonitoringTools, ForwardingTools, ManageTools, ToolList):
 
     def handle_admin_tokens(self, handler: Any, path: str, method: str) -> None:
         """Handle /api/admin/mcp/tokens* CRUD endpoints inside authenticated admin scope."""
-
-        if is_public_only_host(handler):
-            raise Problem(404, '页面或接口不存在')
 
         if path == '/api/admin/mcp/tokens' and method == 'GET':
             with self.server.connection() as c:
@@ -878,6 +869,11 @@ class McpRuntime(MonitoringTools, ForwardingTools, ManageTools, ToolList):
                 {'ok': False, 'code': exc.code, 'error': exc.message, **exc.extra},
                 is_error=True,
             )
+        except ReservationTimeoutError as exc:
+            return self._wrap_tool_output(
+                {'ok': False, 'code': 'reservation_timeout', 'error': exc.message},
+                is_error=True,
+            )
         except Problem as exc:
             return self._wrap_tool_output(
                 {'ok': False, 'code': f'http_{exc.code}', 'error': exc.message},
@@ -890,11 +886,6 @@ class McpRuntime(MonitoringTools, ForwardingTools, ManageTools, ToolList):
                     'code': exc.code or f'forwarder_{exc.status}',
                     'error': redact_forwarder_text(str(exc)),
                 },
-                is_error=True,
-            )
-        except ReservationTimeoutError as exc:
-            return self._wrap_tool_output(
-                {'ok': False, 'code': 'reservation_timeout', 'error': str(exc)},
                 is_error=True,
             )
         except ValueError as exc:

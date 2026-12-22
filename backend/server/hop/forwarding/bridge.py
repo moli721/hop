@@ -1,6 +1,7 @@
 """Private bridge between Hop and its forwarder. No public serializers depend on this module."""
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import hmac
 import ipaddress
@@ -15,7 +16,18 @@ import urllib.parse
 import urllib.request
 from collections import defaultdict
 from http.client import HTTPException
-from typing import Any
+from typing import Any, Callable
+
+
+def parse_time(raw: object) -> dt.datetime | None:
+    """Read a time as the forwarding engine writes it; Go's zero time stands for "never"."""
+    if not isinstance(raw, str) or raw.startswith('0001-'):
+        return None
+    try:
+        at = dt.datetime.fromisoformat(raw.strip())
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=dt.timezone.utc)
 
 
 class ForwarderBridgeError(Exception):
@@ -52,31 +64,36 @@ class ForwarderBridgeClient:
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         self._lock = threading.Lock()
         self._cache: tuple[float, dict] | None = None
-        self.on_session_revoked: Any = None
+        self.on_session_revoked: Callable[[str], None] = lambda token: None
 
     @property
     def enabled(self) -> bool:
         """Only a configured shared secret activates integration."""
         return bool(self.secret.strip())
 
-    def _request_raw(self, method: str, path: str, payload: dict | None = None,
-                     *, timeout: float = 3.0) -> object:
-        """Send one signed request, translating failures into a stable error type."""
-        if not self.enabled:
-            raise ForwarderBridgeError(400, '转发服务桥接未启用')
+    @property
+    def address(self) -> tuple[str, int]:
+        """Where the forwarding engine listens."""
+        parsed = urllib.parse.urlsplit(self.base_url)
+        return parsed.hostname or '127.0.0.1', parsed.port or 7800
+
+    def _send(self, method: str, path: str, payload: dict | None = None, *,
+              signed: bool = True, session_token: str = '', timeout: float = 3.0) -> Any:
+        """Send one request, translating failures into a stable error type."""
         try:
-            body = (b'' if payload is None else
+            body = (None if payload is None else
                     json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
-            req = urllib.request.Request(self.base_url + '/api/internal' + path,
-                                         data=body if payload is not None else None, method=method)
-            ts = str(int(time.time()))
-            body_hash = hashlib.sha256(body).hexdigest()
-            canonical = f'{ts}\n{method.upper()}\n{req.selector}\n{body_hash}'.encode('utf-8')
-            sig = hmac.new(self.secret.encode('utf-8'), canonical, hashlib.sha256).hexdigest()
-            req.add_header('X-Hop-Bridge-Ts', ts)
-            req.add_header('X-Hop-Bridge-Sig', sig)
-            if payload is not None:
+            req = urllib.request.Request(self.base_url + path, data=body, method=method)
+            if body is not None:
                 req.add_header('Content-Type', 'application/json')
+            if session_token:
+                req.add_header('Cookie', f'hop_forwarder_session={session_token}')
+            if signed:
+                ts = str(int(time.time()))
+                canonical = f'{ts}\n{method}\n{req.selector}\n{hashlib.sha256(body or b"").hexdigest()}'
+                sig = hmac.new(self.secret.encode('utf-8'), canonical.encode('utf-8'), hashlib.sha256)
+                req.add_header('X-Hop-Bridge-Ts', ts)
+                req.add_header('X-Hop-Bridge-Sig', sig.hexdigest())
             try:
                 with self._opener.open(req, timeout=timeout) as response:
                     return json.load(response)
@@ -89,62 +106,43 @@ class ForwarderBridgeClient:
                 if not isinstance(error, dict):
                     error = {}
                 raise ForwarderBridgeError(exc.code, str(error.get('error') or exc.reason),
-                                      str(error.get('code') or '')) from exc
+                                           str(error.get('code') or '')) from exc
         except (OSError, HTTPException, ValueError, RecursionError) as exc:
             raise ForwarderBridgeError(502, f'转发服务暂不可用：{exc}') from exc
 
-    def _request(self, method: str, path: str, payload: dict | None = None,
-                 *, timeout: float = 3.0) -> dict:
-        """Enforce the object contract for all endpoints except the audit stream."""
-        result = self._request_raw(method, path, payload, timeout=timeout)
-        if not isinstance(result, dict):
+    def _request(self, method: str, path: str, payload: dict | None = None, *,
+                 timeout: float = 3.0, answer: type = dict) -> Any:
+        """Call one endpoint that only Hop may use."""
+        if not self.enabled:
+            raise ForwarderBridgeError(400, '转发服务桥接未启用')
+        result = self._send(method, '/api/internal' + path, payload, timeout=timeout)
+        if not isinstance(result, answer):
             raise ForwarderBridgeError(502, '转发服务响应格式错误')
         return result
 
-    def _public_json(self, method: str, path: str, payload: dict | None = None,
-                     *, session_token: str = '', timeout: float = 3.0) -> tuple[int, dict]:
-        """Call a regular loopback forwarder API endpoint without HMAC headers."""
-        body = (None if payload is None else
-                json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
-        req = urllib.request.Request(self.base_url + path, data=body, method=method)
-        if payload is not None:
-            req.add_header('Content-Type', 'application/json')
-        if session_token:
-            req.add_header('Cookie', f'hop_forwarder_session={session_token}')
-        try:
-            with self._opener.open(req, timeout=timeout) as resp:
-                data = json.load(resp)
-                return resp.status, data if isinstance(data, dict) else {}
-        except urllib.error.HTTPError as exc:
-            with exc:
-                try:
-                    err = json.load(exc)
-                except ValueError:
-                    err = {}
-            return exc.code, err if isinstance(err, dict) else {}
-        except (OSError, HTTPException, ValueError) as exc:
-            raise ForwarderBridgeError(502, f'转发服务暂不可用：{exc}') from exc
+    def _setup_needed(self) -> bool:
+        return bool(self._send('GET', '/api/setup/status', signed=False, timeout=2.5).get('setup_needed'))
 
     def ensure_initialized(self, username: str = 'admin', password: str | None = None) -> bool:
         """Provision the initial forwarder operator account when its database is still empty."""
         if not self.enabled:
             return False
-        status, info = self._public_json('GET', '/api/setup/status', timeout=2.5)
-        if status != 200 or not info.get('setup_needed'):
-            return status == 200
+        if not self._setup_needed():
+            return True
         uname = (username or '').strip()
         if len(uname) < 3:
             uname = 'admin'
-        candidates: list[str] = []
-        if isinstance(password, str) and len(password) >= 12 and password != uname:
-            candidates.append(password)
-        candidates.append(secrets.token_urlsafe(18))
-        for cand in candidates:
-            code, _ = self._public_json(
-                'POST', '/api/setup', {'username': uname, 'password': cand}, timeout=5.0,
-            )
-            if code in (200, 201, 409):
-                return True
+        candidates = [secrets.token_urlsafe(18)]
+        if password and len(password) >= 12 and password != uname:
+            candidates.insert(0, password)
+        for candidate in candidates:
+            try:
+                self._send('POST', '/api/setup', {'username': uname, 'password': candidate},
+                           signed=False, timeout=5.0)
+            except ForwarderBridgeError as exc:
+                if exc.status != 409:
+                    continue
+            return True
         return False
 
     def sync_password(self, username: str, current_password: str, next_password: str,
@@ -153,21 +151,13 @@ class ForwarderBridgeClient:
         if not self.enabled or len(next_password) < 12:
             return False
         try:
-            status, info = self._public_json('GET', '/api/setup/status', timeout=2.0)
-            if status == 200 and info.get('setup_needed'):
+            if self._setup_needed():
                 return self.ensure_initialized(username, next_password)
-            tok = session_token
-            if not tok:
-                sso = self.issue_sso(fallback_username=username, fallback_password=next_password)
-                tok = str(sso.get('token') or '')
-            if not tok:
-                return False
-            code, _ = self._public_json(
-                'POST', '/api/password',
-                {'current': current_password, 'next': next_password},
-                session_token=tok, timeout=4.0,
-            )
-            return code == 200
+            token = session_token or self.issue_sso(
+                fallback_username=username, fallback_password=next_password).get('token')
+            self._send('POST', '/api/password', {'current': current_password, 'next': next_password},
+                       signed=False, session_token=token, timeout=4.0)
+            return True
         except ForwarderBridgeError:
             return False
 
@@ -177,19 +167,13 @@ class ForwarderBridgeClient:
         try:
             return self._request('POST', '/sso/issue')
         except ForwarderBridgeError as exc:
-            if exc.status == 404:
-                if self.ensure_initialized(fallback_username, fallback_password):
-                    return self._request('POST', '/sso/issue')
+            if exc.status == 404 and self.ensure_initialized(fallback_username, fallback_password):
+                return self._request('POST', '/sso/issue')
             raise
 
     def revoke_sso(self, token: str) -> None:
         """Revoke the panel session presented by the browser."""
-        cb = self.on_session_revoked
-        if callable(cb):
-            try:
-                cb(token)
-            except Exception:
-                pass
+        self.on_session_revoked(token)
         self._request('POST', '/sso/revoke', {'token': token})
 
     def list_nodes(self, force_refresh: bool = False) -> dict:
@@ -242,7 +226,7 @@ class ForwarderBridgeClient:
 
     def get_enroll_ticket(self, forwarder_token: str) -> dict:
         path = '/enroll/ticket/' + urllib.parse.quote(forwarder_token, safe='')
-        return self._request('GET', path, timeout=3.0)
+        return self._request('GET', path)
 
     def create_node_ssh(self, payload: dict) -> dict:
         return self._mutate('POST', '/nodes', self._with_origin(payload), timeout=110.0)
@@ -270,10 +254,10 @@ class ForwarderBridgeClient:
                             {'bot_token': bot_token, 'chat_id': chat_id}, timeout=15.0)
 
     def list_audit(self, limit: int = 200) -> list[dict]:
-        result = self._request_raw('GET', f'/audit?limit={int(limit)}')
-        if not isinstance(result, list) or any(not isinstance(row, dict) for row in result):
-            raise ForwarderBridgeError(502, '转发服务审计日志格式错误')
-        return result
+        rows = self._request('GET', f'/audit?limit={limit}', answer=list)
+        if any(not isinstance(row, dict) for row in rows):
+            raise ForwarderBridgeError(502, '转发服务响应格式错误')
+        return rows
 
     def create_reenroll_ticket(self, forwarder_node_id: int) -> dict:
         """Issue a replacement command for an existing machine."""

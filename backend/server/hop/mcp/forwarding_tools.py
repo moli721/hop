@@ -9,8 +9,7 @@ from urllib.parse import quote as url_quote
 
 from hop.forwarding.nodes import forwarder_admin_data, redact_forwarder_text
 from hop.forwarding.orchestrator import (
-    RESERVATION_WAIT_TIMEOUT, ReservationTimeoutError, extract_input_nodes, extract_name_key,
-    extract_route_nodes, is_deployable_changed, is_old_route_unhealthy, sanitize_read_payload,
+    extract_input_nodes, extract_name_key, extract_route_nodes, sanitize_read_payload,
 )
 from hop.mcp.arguments import ToolError
 from hop.monitoring.traffic_ledger import format_bytes_human
@@ -404,20 +403,13 @@ class ForwardingTools:
                     'quota_bytes': quota_bytes,
                     'quota_reset_day': int(args.get('quota_reset_day', 1)),
                 }
-                req_nodes = extract_input_nodes(route_input)
-                req_name_key = extract_name_key(route_input)
-                queued_apply = False
-
-                with orch.reserve(req_nodes, name_key=req_name_key):
+                with orch.reserve(extract_input_nodes(route_input), name_key=extract_name_key(route_input)):
                     st, created = self._forwarder_loopback('POST', '/api/routes', route_input, session_token=tok)
                     self._forwarder_expect_ok(st, created, ok_codes=(200, 201), action_label='创建转发链路')
                     if not isinstance(created, dict) or type(created.get('id')) is not int:
                         raise ToolError('转发服务返回链路格式异常', code='forwarder_bad_response')
                     rid = int(created['id'])
-                    if created.get('enabled') is True:
-                        actual_nodes = extract_route_nodes(created) or req_nodes
-                        orch.enqueue_auto_apply(rid, str(created.get('name') or name), actual_nodes, session_token='')
-                        queued_apply = True
+                    queued_apply = orch.route_saved(created, route_input)
 
                 # CRITICAL: wait_apply MUST run AFTER exiting orchestrator.reserve() to avoid self-deadlock
                 apply_meta: dict[str, Any] = {'auto_apply': 'queued' if queued_apply else 'skipped'}
@@ -484,27 +476,13 @@ class ForwardingTools:
                     'quota_bytes': next_quota,
                     'quota_reset_day': int(args.get('quota_reset_day', old_route.get('quota_reset_day') or 1)),
                 }
-                old_nodes = extract_route_nodes(old_route)
-                new_req_nodes = extract_input_nodes(route_input)
-                lock_nodes = old_nodes | new_req_nodes
-                req_name_key = extract_name_key(route_input)
-                queued_apply = False
-
-                with orch.reserve(lock_nodes, name_key=req_name_key):
+                lock_nodes = extract_route_nodes(old_route) | extract_input_nodes(route_input)
+                with orch.reserve(lock_nodes, name_key=extract_name_key(route_input)):
                     if orch.is_deleting(rid):
                         raise ToolError(f'链路 #{rid} 已删除', code='route_not_found')
                     ust, updated = self._forwarder_loopback('PUT', f'/api/routes/{rid}', route_input, session_token=tok)
                     self._forwarder_expect_ok(ust, updated, ok_codes=(200,), action_label='修改转发链路')
-                    assert isinstance(updated, dict)
-                    if updated.get('enabled') is True:
-                        if is_deployable_changed(old_route, updated) or is_old_route_unhealthy(old_route):
-                            actual_nodes = extract_route_nodes(updated) or new_req_nodes or old_nodes
-                            orch.enqueue_auto_apply(
-                                rid, str(updated.get('name') or route_input['name']), actual_nodes, session_token=''
-                            )
-                            queued_apply = True
-                    else:
-                        orch.cancel_pending_apply(rid, clear_error=True)
+                    queued_apply = orch.route_saved(updated, route_input, old=old_route)
 
                 # Wait outside reserve() lock
                 apply_meta = {'auto_apply': 'queued' if queued_apply else 'skipped'}
@@ -537,17 +515,12 @@ class ForwardingTools:
                 return {'ok': True, 'action': 'delete', 'deleted_route_id': rid, 'async_scheduled': True}
 
             if action in ('apply', 'start', 'stop', 'verify'):
-                if action == 'apply':
-                    piggyback = orch.join_or_prepare_manual_apply(rid)
-                    if piggyback is not None:
-                        if not piggyback.done.wait(timeout=RESERVATION_WAIT_TIMEOUT):
-                            raise ReservationTimeoutError('同节点前序转发任务仍在执行中，请稍后重试')
-                        self._forwarder_expect_ok(
-                            piggyback.status, piggyback.payload, ok_codes=(200, 207), action_label='下发转发链路'
-                        )
-                        return {'ok': True, 'action': 'apply', 'status': piggyback.status, 'result': piggyback.payload}
-                elif action in ('stop', 'start'):
-                    orch.cancel_pending_apply(rid, clear_error=(action == 'stop'))
+                running = orch.prepare_action(rid, action)
+                if running is not None:
+                    self._forwarder_expect_ok(
+                        running.status, running.payload, ok_codes=(200, 207), action_label='下发转发链路'
+                    )
+                    return {'ok': True, 'action': 'apply', 'status': running.status, 'result': running.payload}
 
                 node_ids = extract_route_nodes(old_route)
                 with orch.reserve(node_ids, all_nodes=not bool(node_ids)):
@@ -556,10 +529,7 @@ class ForwardingTools:
                     ast_code, a_data = self._forwarder_loopback(
                         'POST', f'/api/routes/{rid}/{action}', {}, session_token=tok, timeout=90.0
                     )
-                    if action in ('apply', 'start') and ast_code in (200, 207):
-                        orch.record_manual_apply_outcome(rid, ast_code, a_data)
-                    elif action == 'stop' and ast_code == 200:
-                        orch.cancel_pending_apply(rid, clear_error=True)
+                    orch.action_done(rid, action, ast_code, a_data)
                     self._forwarder_expect_ok(ast_code, a_data, ok_codes=(200, 207), action_label=f'链路 {action}')
 
                 with self.server.connection() as c:
