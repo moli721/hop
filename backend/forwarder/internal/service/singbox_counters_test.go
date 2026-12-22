@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func TestSubscriptionMemberBudgetsAttemptEveryMember(t *testing.T) {
+func TestRunPerUserAttemptsEveryUser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	ids := make([]int64, 32)
@@ -18,7 +18,7 @@ func TestSubscriptionMemberBudgetsAttemptEveryMember(t *testing.T) {
 	}
 	var mu sync.Mutex
 	seen := map[int64]bool{}
-	err := runSubscriptionMembers(ctx, ids, func(child context.Context, id int64) error {
+	err := runPerUser(ctx, ids, func(child context.Context, id int64) error {
 		mu.Lock()
 		seen[id] = true
 		mu.Unlock()

@@ -53,7 +53,7 @@ export function subscriptionInput(name: string, userIDs: number[], candidates: S
   if (userIDs.length < 1 || userIDs.length > 100) throw new Error("请选择 1–100 个已有节点");
   if (new Set(userIDs).size !== userIDs.length) throw new Error("不能重复选择节点");
   for (const id of userIDs) {
-    if (!candidates.some((node) => node.user_id === id && !node.owned)) throw new Error("所选节点已不可用，请刷新后重试");
+    if (!candidates.some((node) => node.user_id === id)) throw new Error("所选节点已不可用，请刷新后重试");
   }
   return { name: trimmed, user_ids: [...userIDs] };
 }

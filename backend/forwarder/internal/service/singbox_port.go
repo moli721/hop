@@ -31,9 +31,6 @@ type SingBoxPortMove struct {
 // the old config, so a bad move leaves the node as it was. Credentials do not
 // change: existing clients only need the new port.
 func (s *Service) ChangeSingBoxPort(ctx context.Context, id int64, port int) (*SingBoxPortMove, error) {
-	if err := s.subscriptionIndependentOnly(ctx, id); err != nil {
-		return nil, err
-	}
 	release, err := s.lockSingBoxAdoption(ctx)
 	if err != nil {
 		return nil, err

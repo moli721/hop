@@ -78,10 +78,3 @@ func removeSingBoxRateLimit(ctx context.Context, client *ssh.Client, id int64) e
 	_, err := sshx.RunCheck(ctx, client, cmd)
 	return err
 }
-
-func rateLimitSummary(u *model.SingBoxUser) string {
-	if u.UploadLimitBps == 0 && u.DownloadLimitBps == 0 {
-		return "未限速"
-	}
-	return strconv.FormatInt(u.UploadLimitBps/1_000_000, 10) + "/" + strconv.FormatInt(u.DownloadLimitBps/1_000_000, 10) + " Mbps"
-}

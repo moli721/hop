@@ -172,12 +172,6 @@ func (b *Bundle) ImportAnyTLSLink(link string, hosts ...string) (*ClientParamete
 	return p, nil
 }
 
-// ValidateOriginalAnyTLSLink checks syntax and settings before acquiring SSH.
-func ValidateOriginalAnyTLSLink(link string) error {
-	_, _, err := parseAnyTLSLink(link)
-	return err
-}
-
 func parseAnyTLSLink(link string) (*url.URL, *ClientParameters, error) {
 	if len(link) == 0 || len(link) > 8192 || strings.TrimSpace(link) != link {
 		return nil, nil, exportError("原链接格式无效")

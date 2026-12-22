@@ -98,7 +98,6 @@ export function Subscriptions() {
   }
 
   async function remove(subscription: Subscription) {
-    if (subscription.mode !== "collection") return;
     if (!await confirm({ title: `删除「${subscription.name}」？`, danger: true, confirmLabel: "删除订阅",
       body: "旧链接将失效，节点关联将解除。不删除机器，节点、服务和密钥均保留；已导入节点仍可连接。" })) return;
     await mutate(async () => {
@@ -197,7 +196,6 @@ export function Subscriptions() {
     <div className="sub-grid">
       {subscriptions.map((subscription, index) => {
         const members = subscriptionMemberDetails(subscription.members, candidates);
-        const legacy = subscription.mode !== "collection";
         return (
           <article key={subscription.id} className={`sub-card tone-${TONE_CYCLE[(index + 1) % TONE_CYCLE.length]}`}>
             <header className="sub-card-head">
@@ -211,7 +209,6 @@ export function Subscriptions() {
               </button>
             </header>
 
-            {legacy && <Banner kind="warn">旧独立额度订阅需要先迁移</Banner>}
             {subscription.link_available === false && <Banner kind="warn">旧订阅需手动重置一次以启用查看；现有地址仍有效</Banner>}
 
             <div className="sub-members">
@@ -224,12 +221,12 @@ export function Subscriptions() {
 
             <div className="sb-actions">
               <div className="sb-actions-main">
-                <button className="btn sm export-btn" disabled={busy || legacy} onClick={() => void viewLink(subscription)}><Link2 size={14} />订阅链接</button>
-                <button className="btn sm" disabled={busy || loading || legacy} onClick={() => setEditor(subscription)}><ListChecks size={14} />编辑节点</button>
+                <button className="btn sm export-btn" disabled={busy} onClick={() => void viewLink(subscription)}><Link2 size={14} />订阅链接</button>
+                <button className="btn sm" disabled={busy || loading} onClick={() => setEditor(subscription)}><ListChecks size={14} />编辑节点</button>
               </div>
               <div className="sb-actions-side">
-                <button className="btn sm ghost icon-action" aria-label="重置订阅链接" title="重置订阅链接（旧链接失效）" disabled={busy || legacy} onClick={() => void resetToken(subscription)}><KeyRound size={15} /></button>
-                <button className="btn sm ghost icon-action danger" aria-label="删除订阅" title="删除订阅" disabled={busy || legacy} onClick={() => void remove(subscription)}><Trash2 size={15} /></button>
+                <button className="btn sm ghost icon-action" aria-label="重置订阅链接" title="重置订阅链接（旧链接失效）" disabled={busy} onClick={() => void resetToken(subscription)}><KeyRound size={15} /></button>
+                <button className="btn sm ghost icon-action danger" aria-label="删除订阅" title="删除订阅" disabled={busy} onClick={() => void remove(subscription)}><Trash2 size={15} /></button>
               </div>
             </div>
           </article>
@@ -329,8 +326,7 @@ function SubscriptionEditor({ subscription, candidates, onSave, onClose }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);
-  const open = candidates.filter((node) => !node.owned);
-  const availableSelection = selected.filter((id) => open.some((node) => node.user_id === id));
+  const availableSelection = selected.filter((id) => candidates.some((node) => node.user_id === id));
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -343,7 +339,7 @@ function SubscriptionEditor({ subscription, candidates, onSave, onClose }: {
     finally { pending.current = false; setBusy(false); }
   }
 
-  const allSelected = open.length > 0 && open.every((node) => availableSelection.includes(node.user_id));
+  const allSelected = candidates.length > 0 && candidates.every((node) => availableSelection.includes(node.user_id));
   const toggle = (id: number) =>
     setSelected(availableSelection.includes(id) ? availableSelection.filter((x) => x !== id) : [...availableSelection, id].slice(0, 100));
   const count = availableSelection.length;
@@ -360,16 +356,16 @@ function SubscriptionEditor({ subscription, candidates, onSave, onClose }: {
         <div className="field">
           <div className="sub-pick-head">
             <span className="field-label">选择节点</span>
-            <span className="sub-pick-count"><b>{count}</b> / {Math.min(100, open.length)} 已选</span>
-            {open.length > 0 && (
-              <button type="button" className="btn sm ghost" onClick={() => setSelected(allSelected ? [] : open.slice(0, 100).map((node) => node.user_id))}>
+            <span className="sub-pick-count"><b>{count}</b> / {Math.min(100, candidates.length)} 已选</span>
+            {candidates.length > 0 && (
+              <button type="button" className="btn sm ghost" onClick={() => setSelected(allSelected ? [] : candidates.slice(0, 100).map((node) => node.user_id))}>
                 {allSelected ? "全不选" : "全选"}
               </button>
             )}
           </div>
-          {!open.length && <p className="field-hint">暂无可用节点，请先去「代理节点」创建。</p>}
+          {!candidates.length && <p className="field-hint">暂无可用节点，请先去「代理节点」创建。</p>}
           <div className="sub-pick" role="group" aria-label="选择节点">
-            {open.map((node) => {
+            {candidates.map((node) => {
               const checked = availableSelection.includes(node.user_id);
               const code = regionOf(node.node_name);
               return (

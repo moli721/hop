@@ -139,20 +139,21 @@ func TestRouteSubject(t *testing.T) {
 	}
 }
 
-func TestAlertMessage(t *testing.T) {
+func TestAlertEventText(t *testing.T) {
 	seen := time.Date(2026, 11, 25, 9, 31, 0, 0, time.UTC)
-	msg := alertMessage([]alertEvent{
+	var parts []string
+	for _, ev := range []alertEvent{
 		{subject: alertSubject{kind: alertNode, name: "DataWave-SG", seen: &seen, routes: []string{"A", "B"}}, failing: true},
 		{subject: alertSubject{kind: alertRoute, name: "CDT-DATA-TW", reasons: []string{"DATA-TW 连不上落地 x:1"}}, failing: true},
 		{subject: alertSubject{kind: alertRoute, name: "Lam-DATA-TW"}, lasted: 95 * time.Minute},
-	})
+	} {
+		parts = append(parts, alertEventText(ev))
+	}
+	msg := strings.Join(parts, "\n\n")
 	want := "🔴 机器掉线：DataWave-SG\n最后在线：11-25 17:31\n受影响链路：A、B\n\n" +
 		"🔴 链路失效：CDT-DATA-TW\n· DATA-TW 连不上落地 x:1\n\n" +
 		"🟢 链路已恢复：Lam-DATA-TW（中断 1 小时 35 分钟）"
 	if msg != want {
 		t.Fatalf("got\n%s\nwant\n%s", msg, want)
-	}
-	if alertMessage(nil) != "" {
-		t.Fatal("empty digest produced a message")
 	}
 }

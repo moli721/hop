@@ -7,13 +7,35 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/service"
 	"github.com/moli721/hop/backend/forwarder/internal/store"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
+
+// seedSubscription stores a subscription holding one node on one machine.
+func seedSubscription(t *testing.T, st *store.Store, hash, secret []byte) *store.Subscription {
+	t.Helper()
+	ctx := context.Background()
+	n := &model.Node{Name: "machine", Host: "192.0.2.10", SSHPort: 22, SSHUser: "root", AuthType: model.AuthPassword, AuthSecret: []byte("x"), PortStart: 10000, PortEnd: 11000}
+	if e := st.CreateNode(ctx, n); e != nil {
+		t.Fatal(e)
+	}
+	now := time.Now()
+	u := &model.SingBoxUser{NodeID: n.ID, Name: "node", Port: 10001, Protocol: model.SingBoxSS2022, Source: model.SingBoxManaged, PeriodStartedAt: now, PeriodEndsAt: now.Add(time.Hour), PeriodDays: 30}
+	if e := st.CreateSingBoxUser(ctx, u); e != nil {
+		t.Fatal(e)
+	}
+	v := &store.Subscription{Name: "saved"}
+	if e := st.CreateSubscription(ctx, v, []int64{u.ID}, hash, secret); e != nil {
+		t.Fatal(e)
+	}
+	return v
+}
 
 func TestSubscriptionLinkHTTP(t *testing.T) {
 	srv, st, h, session := recoveryServer(t)
@@ -29,10 +51,7 @@ func TestSubscriptionLinkHTTP(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	v := &store.Subscription{Name: "saved", Enabled: true, Status: "active"}
-	if e = st.CreateSubscription(ctx, v, hash[:], secret); e != nil {
-		t.Fatal(e)
-	}
+	v := seedSubscription(t, st, hash[:], secret)
 	path := fmt.Sprintf("/api/subscriptions/%d/link", v.ID)
 	if telegramRouteAllowed("GET", path) {
 		t.Fatal("TG link allowed")

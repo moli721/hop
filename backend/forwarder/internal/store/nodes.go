@@ -176,7 +176,7 @@ func (s *Store) UpdateNode(ctx context.Context, n *model.Node) error {
 // reference it, surfacing a clear conflict instead of orphaning hops.
 func (s *Store) DeleteNode(ctx context.Context, id int64) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM subscription_members WHERE node_id=? AND subscription_id IN (SELECT id FROM subscriptions WHERE mode='collection')`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM subscription_members WHERE node_id=?`, id); err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE id = ?`, id)

@@ -5,14 +5,34 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/singbox"
 	"github.com/moli721/hop/backend/forwarder/internal/store"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+func subscriptionTestService(t *testing.T) (*Service, *model.Node) {
+	t.Helper()
+	st, e := store.Open(context.Background(), filepath.Join(t.TempDir(), "db"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { st.Close() })
+	n := &model.Node{Name: "machine", Host: "127.0.0.1", SSHPort: 22, SSHUser: "root", AuthType: model.AuthPassword, AuthSecret: []byte("x"), PortStart: 10000, PortEnd: 10100}
+	if e = st.CreateNode(context.Background(), n); e != nil {
+		t.Fatal(e)
+	}
+	sealer, e := cryptox.NewSealer(bytes.Repeat([]byte{9}, cryptox.MasterKeySize))
+	if e != nil {
+		t.Fatal(e)
+	}
+	return &Service{store: st, sealer: sealer}, n
+}
 
 func collectionUser(t *testing.T, s *Service, nodeID int64, port int) *model.SingBoxUser {
 	t.Helper()
@@ -35,18 +55,8 @@ func TestCollectionLocalLifecycleAndNodePolicy(t *testing.T) {
 	if v.Mode != "collection" {
 		t.Fatal(v)
 	}
-	if e = s.subscriptionIndependentOnly(ctx, u.ID); e != nil {
-		t.Fatal(e)
-	}
 	if _, e = s.UpdateSubscription(ctx, v.ID, SubscriptionPatch{}); !errors.Is(e, ErrSubscriptionPolicy) {
 		t.Fatal(e)
-	}
-	if e = s.store.RecordSubscriptionCounters(ctx, u.ID, 100, 100); e != nil {
-		t.Fatal(e)
-	}
-	got, e := s.store.SubscriptionByID(ctx, v.ID)
-	if e != nil || got.UsedBytes != 0 {
-		t.Fatal(got, e)
 	}
 	u.Name = "renamed"
 	u.BaseQuotaBytes = 10
@@ -77,23 +87,8 @@ func TestCollectionLocalLifecycleAndNodePolicy(t *testing.T) {
 		!strings.Contains(string(result.Content), "DIRECT") || !strings.Contains(string(result.Content), "节点暂不可用") {
 		t.Fatalf("%+v %v", result, e)
 	}
-	// Disabled group state cannot prevent standalone export or per-node controls.
-	v.Enabled = false
-	v.Status = "error"
-	if e = s.store.UpdateSubscription(ctx, v); e != nil {
-		t.Fatal(e)
-	}
 	if _, e = s.ExportSingBoxBundle(ctx, u.ID, n.Host); e != nil {
-		t.Fatal("collection group state blocked standalone export", e)
-	}
-	if e = s.subscriptionStartAllowed(ctx, u.ID); e != nil {
-		t.Fatal(e)
-	}
-	if e = s.reconcileSubscriptions(ctx, func(context.Context, int64) error { t.Fatal("collection stopped a node"); return nil }); e != nil {
-		t.Fatal(e)
-	}
-	if e = s.CollectSubscriptionTraffic(ctx); e != nil {
-		t.Fatal(e)
+		t.Fatal("being in a subscription blocked standalone export", e)
 	}
 	if e = s.DeleteSubscription(ctx, v.ID); e != nil {
 		t.Fatal(e)
@@ -153,20 +148,6 @@ func TestCollectionsShareNodesAndRollBack(t *testing.T) {
 	kept, e := s.store.SubscriptionByID(ctx, all[1].ID)
 	if e != nil || len(kept.Members) != 1 {
 		t.Fatal("deleting one collection emptied another", e)
-	}
-	// A node made for an owned subscription is metered there and stays there.
-	owned := &store.Subscription{Name: "owned", Enabled: true, Status: "active", QuotaBytes: 100}
-	if e = s.store.CreateSubscription(ctx, owned, bytes.Repeat([]byte{7}, 32)); e != nil {
-		t.Fatal(e)
-	}
-	if e = s.store.AddSubscriptionMember(ctx, owned.ID, store.SubscriptionMember{UserID: other.ID, NodeID: n.ID, Protocol: string(other.Protocol)}); e != nil {
-		t.Fatal(e)
-	}
-	if _, _, e = s.CreateSubscription(ctx, SubscriptionInput{Name: "taken", UserIDs: []int64{other.ID}}); !errors.Is(e, store.ErrConflict) {
-		t.Fatal(e)
-	}
-	if candidates, e = s.SubscriptionCandidates(ctx); e != nil || !candidates[1].Owned {
-		t.Fatal(candidates, e)
 	}
 	u.Source = model.SingBoxExternal
 	if e = s.store.UpdateSingBoxUser(ctx, u); e != nil {

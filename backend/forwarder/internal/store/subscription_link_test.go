@@ -4,53 +4,47 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestSubscriptionLinkMigrationAndPersistence(t *testing.T) {
+// A subscription's link survives a restart, stops working once it is reset,
+// and never shows up in what the panel lists.
+func TestSubscriptionCredentialLifecycle(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "saved.db")
 	st, e := Open(ctx, path)
 	if e != nil {
 		t.Fatal(e)
 	}
-	var version int
-	if e = st.DB().QueryRow(`SELECT version FROM schema_version`).Scan(&version); e != nil || version != len(migrations) {
-		t.Fatal("migration version", version, e)
-	}
-	hash := sha256.Sum256([]byte("old-credential"))
-	v := &Subscription{Name: "legacy", Enabled: true, Status: "active"}
-	if e = st.CreateSubscription(ctx, v, hash[:]); e != nil {
-		t.Fatal(e)
-	}
-	if _, e = st.DB().Exec(`ALTER TABLE subscriptions DROP COLUMN token_secret`); e != nil {
-		t.Fatal(e)
-	}
-	if _, e = st.DB().Exec(`UPDATE schema_version SET version=47`); e != nil {
+	ids := seedSingBoxUsers(t, st, "a")
+	old, next := sha256.Sum256([]byte("old")), sha256.Sum256([]byte("next"))
+	v := &Subscription{Name: "saved"}
+	if e = st.CreateSubscription(ctx, v, ids, old[:], []byte("sealed old")); e != nil {
 		t.Fatal(e)
 	}
 	st.Close()
-	st, e = Open(ctx, path)
-	if e != nil {
-		t.Fatal(e)
-	}
-	got, secret, e := st.SubscriptionTokenMaterial(ctx, v.ID)
-	if e != nil || !bytes.Equal(got, hash[:]) || secret != nil {
-		t.Fatal("migration changed legacy", e)
-	}
-	encrypted := []byte("opaque encrypted material")
-	if e = st.ResetSubscriptionToken(ctx, v.ID, hash[:], encrypted); e != nil {
-		t.Fatal(e)
-	}
-	st.Close()
-	st, e = Open(ctx, path)
-	if e != nil {
+	if st, e = Open(ctx, path); e != nil {
 		t.Fatal(e)
 	}
 	defer st.Close()
-	got, secret, e = st.SubscriptionTokenMaterial(ctx, v.ID)
-	if e != nil || !bytes.Equal(got, hash[:]) || !bytes.Equal(secret, encrypted) {
+	hash, secret, e := st.SubscriptionTokenMaterial(ctx, v.ID)
+	if e != nil || !bytes.Equal(hash, old[:]) || string(secret) != "sealed old" {
 		t.Fatal("reopen lost credential", e)
+	}
+	if e = st.ResetSubscriptionToken(ctx, v.ID, next[:], []byte("sealed next")); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = st.SubscriptionByHash(ctx, old[:]); e == nil {
+		t.Fatal("old link remained valid")
+	}
+	got, e := st.SubscriptionByHash(ctx, next[:])
+	if e != nil || got.ID != v.ID || !got.LinkAvailable {
+		t.Fatal(got, e)
+	}
+	if b, _ := json.Marshal(got); strings.Contains(string(b), "token") || strings.Contains(string(b), "hash") || strings.Contains(string(b), "sealed") {
+		t.Fatalf("credential leak %s", b)
 	}
 }

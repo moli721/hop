@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/store"
 	"testing"
 )
@@ -14,13 +13,8 @@ import (
 func TestSubscriptionLinkLifecycle(t *testing.T) {
 	s, n := subscriptionTestService(t)
 	ctx := context.Background()
-	v, token, err := s.createSubscription(ctx, SubscriptionInput{Name: "saved", Entries: []SubscriptionEntry{{NodeID: n.ID, Protocol: model.SingBoxSS2022}}}, func(ctx context.Context, in SingBoxUserInput) (*model.SingBoxUser, error) {
-		hash, secret, e := s.store.SubscriptionTokenMaterial(ctx, in.subscriptionID)
-		if e != nil || len(hash) != 32 || len(secret) == 0 {
-			t.Fatal("secret not durable before provisioning", e)
-		}
-		return nil, nil
-	}, func(context.Context, *store.Subscription) error { return nil })
+	u := collectionUser(t, s, n.ID, 10001)
+	v, token, err := s.CreateSubscription(ctx, SubscriptionInput{Name: "saved", UserIDs: []int64{u.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,9 +49,8 @@ func TestSubscriptionLinkLifecycle(t *testing.T) {
 	if !bytes.Equal(hash, afterHash) || !bytes.Equal(secret, afterSecret) {
 		t.Fatal("failed encryption mutated record")
 	}
-	calls := 0
-	if _, _, e := s.createSubscription(ctx, SubscriptionInput{Name: "fail", Entries: []SubscriptionEntry{{NodeID: n.ID, Protocol: model.SingBoxSS2022}}}, func(context.Context, SingBoxUserInput) (*model.SingBoxUser, error) { calls++; return nil, nil }, nil); e == nil || calls != 0 {
-		t.Fatal("encryption failure provisioned")
+	if _, _, e := s.CreateSubscription(ctx, SubscriptionInput{Name: "fail", UserIDs: []int64{u.ID}}); e == nil {
+		t.Fatal("encryption failure created a subscription")
 	}
 	s.sealer = originalSealer
 	next, e := s.ResetSubscriptionToken(ctx, v.ID)
@@ -73,12 +66,13 @@ func TestSubscriptionLinkLifecycle(t *testing.T) {
 }
 
 func TestSubscriptionLinkLegacyCorruptAndStale(t *testing.T) {
-	s, _ := subscriptionTestService(t)
+	s, n := subscriptionTestService(t)
 	ctx := context.Background()
+	u := collectionUser(t, s, n.ID, 10001)
 	token := "legacy-token"
 	hash := sha256.Sum256([]byte(token))
-	v := &store.Subscription{Name: "legacy", Enabled: true, Status: "active"}
-	if e := s.store.CreateSubscription(ctx, v, hash[:]); e != nil {
+	v := &store.Subscription{Name: "legacy"}
+	if e := s.store.CreateSubscription(ctx, v, []int64{u.ID}, hash[:], nil); e != nil {
 		t.Fatal(e)
 	}
 	if _, e := s.SubscriptionLink(ctx, v.ID); !errors.Is(e, ErrSubscriptionLinkUnavailable) {

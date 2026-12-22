@@ -37,22 +37,17 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 		Name    string  `json:"name"`
 		UserIDs []int64 `json:"user_ids"`
 	}
-	var in service.SubscriptionInput
 	if e := decodeJSON(r, &body); e != nil {
 		writeError(w, 400, "订阅参数无效")
 		return
 	}
-	in.Name, in.UserIDs = body.Name, body.UserIDs
-	v, t, e := s.svc.CreateSubscription(r.Context(), in)
+	v, t, e := s.svc.CreateSubscription(r.Context(), service.SubscriptionInput{Name: body.Name, UserIDs: body.UserIDs})
 	if e != nil {
 		if errors.Is(e, store.ErrConflict) {
-			writeError(w, 409, "有节点已不存在、不是面板创建的，或属于旧版独立额度订阅")
+			writeError(w, 409, "有节点已不存在，或不是面板创建的")
 			return
 		}
-		if v != nil {
-			s.audit(r, "subscription.create_failed", strconv.FormatInt(v.ID, 10), "retained state may require cleanup")
-		}
-		writeError(w, 400, "订阅创建失败，请检查机器、协议和保留的失败记录")
+		writeError(w, 400, "订阅创建失败，请检查名称和所选节点")
 		return
 	}
 	s.audit(r, "subscription.create", strconv.FormatInt(v.ID, 10), "")
@@ -75,13 +70,10 @@ func (s *Server) handleSubscriptionUpdate(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if errors.Is(e, store.ErrConflict) {
-			writeError(w, 409, "有节点已不存在、不是面板创建的，或属于旧版独立额度订阅")
+			writeError(w, 409, "有节点已不存在，或不是面板创建的")
 			return
 		}
-		if v != nil {
-			s.audit(r, "subscription.update_incomplete", strconv.FormatInt(id, 10), "inspect subscription state")
-		}
-		writeError(w, 400, "订阅更新未完成或被额度、到期策略拒绝，请刷新检查")
+		writeError(w, 400, "订阅更新失败，请检查名称和所选节点")
 		return
 	}
 	s.audit(r, "subscription.update", strconv.FormatInt(id, 10), "")
@@ -93,8 +85,7 @@ func (s *Server) handleSubscriptionDelete(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if e := s.svc.DeleteSubscription(r.Context(), id); e != nil {
-		s.audit(r, "subscription.delete_incomplete", strconv.FormatInt(id, 10), "retained members require retry")
-		writeError(w, 409, "订阅删除未完成，保留的专属节点需要重试清理")
+		writeError(w, 409, "订阅删除失败，请刷新后重试")
 		return
 	}
 	s.audit(r, "subscription.delete", strconv.FormatInt(id, 10), "")

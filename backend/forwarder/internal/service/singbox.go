@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -19,8 +20,6 @@ import (
 )
 
 type SingBoxUserInput struct {
-	// Internal ownership is reserved durably before any remote deployment.
-	subscriptionID    int64
 	NodeID            int64                 `json:"node_id"`
 	Name              string                `json:"name"`
 	Protocol          model.SingBoxProtocol `json:"protocol"`
@@ -44,9 +43,6 @@ type SingBoxUserUpdate struct {
 }
 
 func (s *Service) UpdateSingBoxUser(ctx context.Context, id int64, in SingBoxUserUpdate) error {
-	if err := s.subscriptionIndependentOnly(ctx, id); err != nil {
-		return err
-	}
 	u, err := s.store.SingBoxUserByID(ctx, id)
 	if err != nil {
 		return err
@@ -125,9 +121,6 @@ var ErrSingBoxQuotaExhausted = errors.New("sing-box user quota is exhausted; add
 var ErrSingBoxExpired = errors.New("sing-box user connection validity has expired")
 
 func (s *Service) SetSingBoxExpiry(ctx context.Context, id int64, expiresAt time.Time) error {
-	if err := s.subscriptionIndependentOnly(ctx, id); err != nil {
-		return err
-	}
 	expiresAt = expiresAt.UTC()
 	if !expiresAt.IsZero() && !expiresAt.After(time.Now().UTC()) {
 		return fmt.Errorf("connection expiry must be in the future")
@@ -318,12 +311,7 @@ func (s *Service) createSingBoxUser(ctx context.Context, in SingBoxUserInput, op
 		err := rollbackSingBoxCreation(ctx, cause, remoteTouched,
 			func(ctx context.Context) error { return ops.cleanup(ctx, node, u) },
 			func(ctx context.Context) error {
-				var err error
-				if in.subscriptionID > 0 {
-					err = s.store.DeleteSubscriptionMemberAndUser(ctx, u.ID)
-				} else {
-					err = s.store.DeleteSingBoxUser(ctx, u.ID)
-				}
+				err := s.store.DeleteSingBoxUser(ctx, u.ID)
 				removed = err == nil
 				return err
 			},
@@ -352,11 +340,6 @@ func (s *Service) createSingBoxUser(ctx context.Context, in SingBoxUserInput, op
 	}
 	if err := s.store.UpdateSingBoxUser(ctx, u); err != nil {
 		return rollback(err)
-	}
-	if in.subscriptionID > 0 {
-		if err := s.store.AddSubscriptionMember(ctx, in.subscriptionID, store.SubscriptionMember{UserID: u.ID, NodeID: u.NodeID, Protocol: string(u.Protocol)}); err != nil {
-			return rollback(err)
-		}
 	}
 	remoteTouched = true // Even a failed SSH write may have reached the node.
 	if err := ops.deploy(ctx, node, u, bundle); err != nil {
@@ -435,28 +418,8 @@ func (s *Service) AdoptSingBoxUser(ctx context.Context, id int64, quota int64) e
 }
 
 func (s *Service) SetSingBoxEnabled(ctx context.Context, id int64, enabled bool) error {
-	ctx, cancel := context.WithTimeout(ctx, subscriptionMutationTimeout)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	owner, err := s.store.SubscriptionForUser(ctx, id)
-	if err != nil {
-		return err
-	}
-	if owner != nil {
-		release, err := s.lockSubscription(ctx, owner.ID)
-		if err != nil {
-			return err
-		}
-		defer release()
-	}
-	return s.setSingBoxEnabled(ctx, id, enabled)
-}
-func (s *Service) setSingBoxEnabled(ctx context.Context, id int64, enabled bool) error {
-	if enabled {
-		if err := s.subscriptionStartAllowed(ctx, id); err != nil {
-			return err
-		}
-	}
-
 	u, err := s.store.SingBoxUserByID(ctx, id)
 	if err != nil {
 		return err
@@ -495,9 +458,6 @@ func (s *Service) setSingBoxEnabled(ctx context.Context, id int64, enabled bool)
 }
 
 func (s *Service) DeleteSingBoxUser(ctx context.Context, id int64) error {
-	if err := s.subscriptionIndependentOnly(ctx, id); err != nil {
-		return err
-	}
 	u, err := s.store.SingBoxUserByID(ctx, id)
 	if err != nil {
 		return err
@@ -515,9 +475,6 @@ func (s *Service) DeleteSingBoxUser(ctx context.Context, id int64) error {
 }
 
 func (s *Service) AddSingBoxTopUp(ctx context.Context, id, bytes int64) error {
-	if err := s.subscriptionIndependentOnly(ctx, id); err != nil {
-		return err
-	}
 	u, err := s.store.SingBoxUserByID(ctx, id)
 	if err != nil {
 		return err
@@ -539,9 +496,6 @@ func (s *Service) AddSingBoxTopUp(ctx context.Context, id, bytes int64) error {
 }
 
 func (s *Service) ReduceSingBoxQuota(ctx context.Context, id, bytes int64) error {
-	if err := s.subscriptionIndependentOnly(ctx, id); err != nil {
-		return err
-	}
 	u, err := s.store.SingBoxUserByID(ctx, id)
 	if err != nil {
 		return err
@@ -571,9 +525,6 @@ func (s *Service) ReduceSingBoxQuota(ctx context.Context, id, bytes int64) error
 }
 
 func (s *Service) ResetSingBoxUsage(ctx context.Context, id int64) error {
-	if err := s.subscriptionIndependentOnly(ctx, id); err != nil {
-		return err
-	}
 	u, err := s.store.SingBoxUserByID(ctx, id)
 	if err != nil {
 		return err
@@ -592,10 +543,6 @@ func (s *Service) ResetSingBoxUsage(ctx context.Context, id int64) error {
 }
 
 func (s *Service) ExportSingBoxBundle(ctx context.Context, id int64, host string) (map[string]any, error) {
-	if err := s.subscriptionStartAllowed(ctx, id); err != nil {
-		return nil, err
-	}
-
 	u, err := s.store.SingBoxUserByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -684,7 +631,57 @@ func (s *Service) CollectSingBoxTraffic(ctx context.Context) error {
 	return s.collectSingBoxTraffic(ctx, singBoxTrafficOps{unit: s.remoteUnit, counters: s.readSingBoxCounters, online: s.singBoxUserOnline})
 }
 
-// Each member gets an independent bounded deadline. An unreachable machine or
+// runPerUser gives every queued user a share of the deadline. One unreachable
+// SSH peer cannot consume the entire enforcement interval.
+func runPerUser(ctx context.Context, ids []int64, run func(context.Context, int64) error) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	workers := min(8, len(ids))
+	budget := 5 * time.Second
+	if end, ok := ctx.Deadline(); ok {
+		share := time.Until(end) * 4 / 5 / time.Duration((len(ids)+workers-1)/workers)
+		if share < budget {
+			budget = share
+		}
+	}
+	if budget <= 0 {
+		return context.DeadlineExceeded
+	}
+	jobs := make(chan int64)
+	errs := make(chan error, len(ids))
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for id := range jobs {
+				child, cancel := context.WithTimeout(ctx, budget)
+				err := run(child, id)
+				cancel()
+				if err != nil {
+					errs <- err
+				}
+			}
+		}()
+	}
+	for _, id := range ids {
+		jobs <- id
+	}
+	close(jobs)
+	wg.Wait()
+	close(errs)
+	var failed bool
+	for range errs {
+		failed = true
+	}
+	if failed {
+		return errors.New("sing-box user operation incomplete")
+	}
+	return nil
+}
+
+// Each user gets an independent bounded deadline. An unreachable machine or
 // failed stop must not starve another node's quota and expiry enforcement.
 func (s *Service) collectSingBoxTraffic(ctx context.Context, ops singBoxTrafficOps) error {
 	users, err := s.store.ListSingBoxUsers(ctx)
@@ -695,7 +692,7 @@ func (s *Service) collectSingBoxTraffic(ctx context.Context, ops singBoxTrafficO
 	for _, u := range users {
 		ids = append(ids, u.ID)
 	}
-	return runSubscriptionMembers(ctx, ids, func(child context.Context, id int64) error {
+	return runPerUser(ctx, ids, func(child context.Context, id int64) error {
 		u, err := s.store.SingBoxUserByID(child, id)
 		if err != nil {
 			return err
@@ -705,14 +702,6 @@ func (s *Service) collectSingBoxTraffic(ctx context.Context, ops singBoxTrafficO
 }
 
 func (s *Service) collectSingBoxUserTraffic(ctx context.Context, u *model.SingBoxUser, now time.Time, ops singBoxTrafficOps) error {
-	owner, ownerErr := s.store.SubscriptionForUser(ctx, u.ID)
-	if ownerErr != nil {
-		return ownerErr
-	}
-	if owner != nil {
-		return nil
-	}
-
 	if u.Status == model.SingBoxStatusError {
 		return nil
 	}
@@ -740,7 +729,7 @@ func (s *Service) collectSingBoxUserTraffic(ctx context.Context, u *model.SingBo
 		if err := s.store.RollSingBoxPeriod(ctx, u, now); err != nil {
 			return err
 		}
-		if wasQuotaPaused && u.Source == model.SingBoxManaged && s.subscriptionStartAllowed(ctx, u.ID) == nil {
+		if wasQuotaPaused && u.Source == model.SingBoxManaged {
 			node, err := s.store.NodeByID(ctx, u.NodeID)
 			if err != nil {
 				return err
@@ -784,9 +773,6 @@ func (s *Service) collectSingBoxUserTraffic(ctx context.Context, u *model.SingBo
 		} else {
 			s.log.Debug("sing-box online probe failed", "user", u.Name, "error", statusErr)
 		}
-	}
-	if err := s.store.RecordSubscriptionCounters(ctx, u.ID, counters[0], counters[1]); err != nil {
-		return err
 	}
 	updated, err := s.store.RecordSingBoxTraffic(ctx, u.ID, counters[0], counters[1])
 	if err != nil {
@@ -1065,3 +1051,47 @@ func sampleSingBoxCounters(ctx context.Context, client *ssh.Client, id int64) ([
 	return out, nil
 }
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+
+func parseSingBoxCounters(text string, id int64) ([2]int64, error) {
+	var out [2]int64
+	seen := map[string]bool{}
+	for _, line := range strings.Split(text, "\n") {
+		m := singBoxCounterLine.FindStringSubmatch(line)
+		if len(m) != 4 || m[2] != strconv.FormatInt(id, 10) {
+			continue
+		}
+		protocol := ""
+		for _, p := range []string{"tcp", "udp"} {
+			for _, field := range strings.Fields(line) {
+				if field == p {
+					protocol = p
+					break
+				}
+			}
+		}
+		if protocol == "" {
+			return out, errors.New("accounting rule protocol missing")
+		}
+		key := m[3] + ":" + protocol
+		if seen[key] {
+			return out, errors.New("duplicate accounting rule")
+		}
+		seen[key] = true
+		b, e := strconv.ParseInt(m[1], 10, 64)
+		if e != nil || b < 0 {
+			return out, errors.New("invalid accounting counter")
+		}
+		i := 0
+		if m[3] == "out" {
+			i = 1
+		}
+		if b > (1<<63-1)-out[i] {
+			return out, errors.New("accounting counter overflow")
+		}
+		out[i] += b
+	}
+	if len(seen) != 4 {
+		return out, errSingBoxAccountingMissing
+	}
+	return out, nil
+}

@@ -29,24 +29,6 @@ type SubscriptionMember struct {
 	Protocol string `json:"protocol"`
 }
 
-func (v *Subscription) Allowed(now time.Time) bool {
-	return v.Enabled && v.Status == "active" && (v.QuotaBytes == 0 || v.UsedBytes < v.QuotaBytes) && (v.ExpiresAt == nil || now.Before(*v.ExpiresAt))
-}
-func (s *Store) CreateSubscription(ctx context.Context, v *Subscription, hash []byte, secret ...[]byte) error {
-	var sealed []byte
-	if len(secret) > 0 {
-		sealed = secret[0]
-	}
-	v.Mode = "owned"
-	v.LinkAvailable = len(sealed) > 0
-	v.CreatedAt = time.Now().UTC()
-	r, e := s.db.ExecContext(ctx, `INSERT INTO subscriptions(name,enabled,status,quota_bytes,used_bytes,expires_at,created_at,token_hash,token_secret) VALUES(?,?,?,?,0,?,?,?,?)`, v.Name, v.Enabled, v.Status, v.QuotaBytes, v.ExpiresAt, v.CreatedAt, hash, sealed)
-	if e != nil {
-		return e
-	}
-	v.ID, e = r.LastInsertId()
-	return e
-}
 func (s *Store) SubscriptionByID(ctx context.Context, id int64) (*Subscription, error) {
 	v := &Subscription{Members: []SubscriptionMember{}}
 	var expiry sql.NullTime
@@ -111,11 +93,6 @@ func (s *Store) SubscriptionByHash(ctx context.Context, hash []byte) (*Subscript
 	}
 	return s.SubscriptionByID(ctx, id)
 }
-func (s *Store) UpdateSubscription(ctx context.Context, v *Subscription) error {
-	_, e := s.db.ExecContext(ctx, `UPDATE subscriptions SET name=?,enabled=?,status=?,quota_bytes=?,expires_at=? WHERE id=?`, v.Name, v.Enabled, v.Status, v.QuotaBytes, v.ExpiresAt, v.ID)
-	return e
-}
-
 func (s *Store) SetSubscriptionInfoNodes(ctx context.Context, id int64, on bool) error {
 	r, err := s.db.ExecContext(ctx, `UPDATE subscriptions SET info_nodes=? WHERE id=?`, on, id)
 	if err != nil {
@@ -142,99 +119,6 @@ func (s *Store) ResetSubscriptionToken(ctx context.Context, id int64, hash []byt
 	}
 	return checkAffected(r, "subscription", id)
 }
-func (s *Store) AddSubscriptionMember(ctx context.Context, id int64, m SubscriptionMember) error {
-	_, e := s.db.ExecContext(ctx, `INSERT INTO subscription_members(subscription_id,user_id,node_id,protocol) VALUES(?,?,?,?)`, id, m.UserID, m.NodeID, m.Protocol)
-	return e
-}
-func (s *Store) RemoveSubscriptionMember(ctx context.Context, id int64) error {
-	_, e := s.db.ExecContext(ctx, `DELETE FROM subscription_members WHERE user_id=?`, id)
-	return e
-}
-func (s *Store) DeleteSubscription(ctx context.Context, id int64) error {
-	_, e := s.db.ExecContext(ctx, `DELETE FROM subscriptions WHERE id=?`, id)
-	return e
-}
-
-// SubscriptionForUser returns the owned subscription this node was made for, or
-// nil. Collections only list nodes, any number of them the same one, and have
-// no say over how it runs.
-func (s *Store) SubscriptionForUser(ctx context.Context, id int64) (*Subscription, error) {
-	var parent int64
-	e := s.db.QueryRowContext(ctx, `SELECT m.subscription_id FROM subscription_members m JOIN subscriptions s ON s.id=m.subscription_id WHERE m.user_id=? AND s.mode='owned'`, id).Scan(&parent)
-	if errors.Is(e, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if e != nil {
-		return nil, e
-	}
-	return s.SubscriptionByID(ctx, parent)
-}
-
-// RecordSubscriptionCounters owns independent raw baselines: monthly child resets cannot reset lifetime usage.
-func (s *Store) RecordSubscriptionCounters(ctx context.Context, userID, rawIn, rawOut int64) error {
-	if rawIn < 0 || rawOut < 0 {
-		return errors.New("negative counters")
-	}
-	return s.inTx(ctx, func(tx *sql.Tx) error {
-		var id, lastIn, lastOut int64
-		e := tx.QueryRowContext(ctx, `SELECT m.subscription_id,m.last_in,m.last_out FROM subscription_members m JOIN subscriptions s ON s.id=m.subscription_id WHERE m.user_id=? AND s.mode='owned'`, userID).Scan(&id, &lastIn, &lastOut)
-		if errors.Is(e, sql.ErrNoRows) {
-			return nil
-		}
-		if e != nil {
-			return e
-		}
-		di, do := rawIn-lastIn, rawOut-lastOut
-		if di < 0 {
-			di = rawIn
-		}
-		if do < 0 {
-			do = rawOut
-		}
-		const max int64 = 1<<63 - 1
-		delta := di
-		if do > max-delta {
-			delta = max
-		} else {
-			delta += do
-		}
-		if _, e = tx.ExecContext(ctx, `UPDATE subscriptions SET used_bytes=CASE WHEN used_bytes > ? THEN ? ELSE used_bytes+? END WHERE id=?`, max-delta, max, delta, id); e != nil {
-			return e
-		}
-		_, e = tx.ExecContext(ctx, `UPDATE subscription_members SET last_in=?,last_out=? WHERE subscription_id=? AND user_id=?`, rawIn, rawOut, id, userID)
-		return e
-	})
-}
-
-// DeleteSubscriptionMemberAndUser removes ownership and its reserved user together,
-// only after the caller confirmed remote cleanup. A failed DB write retains both.
-func (s *Store) DeleteSubscriptionMemberAndUser(ctx context.Context, id int64) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if _, e := tx.ExecContext(ctx, `DELETE FROM subscription_members WHERE user_id=?`, id); e != nil {
-			return e
-		}
-		_, e := tx.ExecContext(ctx, `DELETE FROM singbox_users WHERE id=?`, id)
-		return e
-	})
-}
-
-// FailSubscriptionMeasurement revokes exports and future starts before any SSH
-// stop is attempted. Unlimited groups do not claim a metered quota guarantee.
-func (s *Store) FailSubscriptionMeasurement(ctx context.Context, userID int64) error {
-	_, e := s.db.ExecContext(ctx, `UPDATE subscriptions SET enabled=0,status='error' WHERE mode='owned' AND quota_bytes>0 AND id IN (SELECT subscription_id FROM subscription_members WHERE user_id=?)`, userID)
-	return e
-}
-
-// MarkSubscriptionStopped records only a verified transition. Never erase an
-// accounting/provisioning error that may have been recorded concurrently.
-func (s *Store) MarkSubscriptionStopped(ctx context.Context, id int64) (bool, error) {
-	res, e := s.db.ExecContext(ctx, `UPDATE subscriptions SET status='stopped' WHERE id=? AND enabled=0 AND status='stopping'`, id)
-	if e != nil {
-		return false, e
-	}
-	n, e := res.RowsAffected()
-	return n == 1, e
-}
 
 // SubscriptionTokenMaterial is internal credential storage, never a JSON response.
 func (s *Store) SubscriptionTokenMaterial(ctx context.Context, id int64) (hash, secret []byte, err error) {
@@ -243,4 +127,145 @@ func (s *Store) SubscriptionTokenMaterial(ctx context.Context, id int64) (hash, 
 		err = ErrNotFound
 	}
 	return
+}
+
+type SubscriptionCandidate struct {
+	UserID   int64  `json:"user_id"`
+	NodeID   int64  `json:"node_id"`
+	Name     string `json:"name"`
+	NodeName string `json:"node_name"`
+	Protocol string `json:"protocol"`
+	Port     int    `json:"port"`
+	// Owned is always false: any node can be in any number of subscriptions.
+	// It stays in the answer for pages that read it.
+	Owned bool `json:"owned"`
+}
+
+func (s *Store) SubscriptionCandidates(ctx context.Context) ([]SubscriptionCandidate, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT u.id,u.node_id,u.name,n.name,u.protocol,u.port FROM singbox_users u JOIN nodes n ON n.id=u.node_id WHERE u.source='managed' ORDER BY u.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SubscriptionCandidate{}
+	for rows.Next() {
+		var v SubscriptionCandidate
+		if err = rows.Scan(&v.UserID, &v.NodeID, &v.Name, &v.NodeName, &v.Protocol, &v.Port); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// A single write transaction takes all selected nodes or none.
+func (s *Store) CreateSubscription(ctx context.Context, v *Subscription, ids []int64, hash, secret []byte) error {
+	if len(ids) < 1 || len(ids) > 100 {
+		return ErrConflict
+	}
+	v.CreatedAt = time.Now().UTC()
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		r, err := tx.ExecContext(ctx, `INSERT INTO subscriptions(name,enabled,status,quota_bytes,used_bytes,created_at,token_hash,token_secret,mode) VALUES(?,1,'active',0,0,?,?,?,'collection')`, v.Name, v.CreatedAt, hash, secret)
+		if err != nil {
+			return err
+		}
+		id, err := r.LastInsertId()
+		if err != nil {
+			return err
+		}
+		members := make([]SubscriptionMember, 0, len(ids))
+		for _, uid := range ids {
+			m, err := addSubscriptionMember(ctx, tx, id, uid)
+			if err != nil {
+				return err
+			}
+			members = append(members, m)
+		}
+		v.ID = id
+		v.Members = members
+		return nil
+	})
+	if err == nil {
+		v.Mode = "collection"
+		v.Enabled = true
+		v.Status = "active"
+		v.LinkAvailable = len(secret) > 0
+	}
+	return err
+}
+
+// addSubscriptionMember puts one panel-made node into a subscription; a node
+// that is missing or external is a conflict.
+func addSubscriptionMember(ctx context.Context, tx *sql.Tx, subscriptionID, uid int64) (SubscriptionMember, error) {
+	var m SubscriptionMember
+	var source string
+	err := tx.QueryRowContext(ctx, `SELECT id,node_id,protocol,source FROM singbox_users WHERE id=?`, uid).Scan(&m.UserID, &m.NodeID, &m.Protocol, &source)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && source != "managed") {
+		return m, ErrConflict
+	}
+	if err != nil {
+		return m, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO subscription_members(subscription_id,user_id,node_id,protocol) VALUES(?,?,?,?)`, subscriptionID, uid, m.NodeID, m.Protocol)
+	return m, err
+}
+
+// SetSubscriptionMembers makes a subscription hold exactly ids: the
+// ones left out are taken out, the new ones added as when it was created. The
+// link stays the same.
+func (s *Store) SetSubscriptionMembers(ctx context.Context, id int64, ids []int64) error {
+	if len(ids) < 1 || len(ids) > 100 {
+		return ErrConflict
+	}
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT user_id FROM subscription_members WHERE subscription_id=?`, id)
+		if err != nil {
+			return err
+		}
+		current := map[int64]bool{}
+		for rows.Next() {
+			var uid int64
+			if err = rows.Scan(&uid); err != nil {
+				rows.Close()
+				return err
+			}
+			current[uid] = true
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return err
+		}
+		keep := make(map[int64]bool, len(ids))
+		for _, uid := range ids {
+			keep[uid] = true
+			if current[uid] {
+				continue
+			}
+			if _, err = addSubscriptionMember(ctx, tx, id, uid); err != nil {
+				return err
+			}
+		}
+		for uid := range current {
+			if keep[uid] {
+				continue
+			}
+			if _, err = tx.ExecContext(ctx, `DELETE FROM subscription_members WHERE subscription_id=? AND user_id=?`, id, uid); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Store) DeleteSubscription(ctx context.Context, id int64) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM subscription_members WHERE subscription_id=?`, id); err != nil {
+			return err
+		}
+		r, err := tx.ExecContext(ctx, `DELETE FROM subscriptions WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
+		return checkAffected(r, "subscription", id)
+	})
 }

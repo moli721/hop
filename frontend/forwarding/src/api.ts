@@ -9,7 +9,6 @@ export interface SubscriptionEntry { node_id: number; protocol: SingBoxProtocol;
 export interface Subscription {
   id: number;
   link_available?: boolean;
-  mode: "collection" | "owned";
   name: string;
   enabled: boolean;
   status: string;
@@ -28,8 +27,6 @@ export interface SubscriptionCandidate {
   node_name: string;
   protocol: SingBoxProtocol;
   port: number;
-  /** 旧版独立额度订阅的专属节点，不能再放进别的订阅。 */
-  owned: boolean;
 }
 export interface SubscriptionInput {
   name: string;

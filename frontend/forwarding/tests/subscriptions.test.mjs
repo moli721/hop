@@ -6,8 +6,8 @@ import { subscriptionFormats, subscriptionInput, subscriptionMemberDetails, subs
 import { telegramTab } from "../src/lib/telegram.ts";
 
 const candidates = [
-  { user_id: 1, node_id: 4, name: "A", node_name: "server", protocol: "trojan", port: 24443, owned: false },
-  { user_id: 2, node_id: 4, name: "B", node_name: "server", protocol: "trojan", port: 24444, owned: true },
+  { user_id: 1, node_id: 4, name: "A", node_name: "server", protocol: "trojan", port: 24443 },
+  { user_id: 2, node_id: 4, name: "B", node_name: "server", protocol: "trojan", port: 24444 },
 ];
 
 test("member details resolve a single node by user ID without adding unrelated candidates", () => {
@@ -64,8 +64,7 @@ test("collection selection accepts only existing unoccupied nodes and trimmed na
   assert.equal(Array.from(subscriptionInput("😀".repeat(64), [1], candidates).name).length, 64);
   assert.throws(() => subscriptionInput("自用", [], candidates));
   assert.throws(() => subscriptionInput("自用", [1, 1], candidates));
-  assert.throws(() => subscriptionInput("自用", [99], candidates));
-  assert.throws(() => subscriptionInput("自用", [2], candidates), /不可用/);
+  assert.throws(() => subscriptionInput("自用", [99], candidates), /不可用/);
   assert.throws(() => subscriptionInput("自用", [NaN], candidates));
   const many = Array.from({ length: 101 }, (_, i) => ({ ...candidates[0], user_id: i + 1 }));
   assert.equal(subscriptionInput("自用", many.slice(0, 100).map(n => n.user_id), many).user_ids.length, 100);
@@ -173,8 +172,6 @@ test("subscription UI exposes member details and four collection actions", () =>
   assert.match(source, /useState<number\[\]>\(\(\) => subscription\?\.members\.map\(\(m\) => m\.user_id\) \?\? \[\]\)/);
   assert.match(source, /aria-checked=\{checked\}/);
   assert.match(source, /cause\.status === 409[\s\S]*await load\(\)/);
-  assert.match(source, /旧独立额度订阅需要先迁移/);
-  assert.match(source, /subscription\.mode !== "collection"/);
   assert.match(source, /节点、服务和密钥均保留/);
 });
 

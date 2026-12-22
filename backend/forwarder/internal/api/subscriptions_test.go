@@ -3,12 +3,10 @@ package api
 import (
 	"context"
 	"crypto/sha256"
-	"github.com/moli721/hop/backend/forwarder/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestSubscriptionHTTPRevocationAndPrivacy(t *testing.T) {
@@ -16,8 +14,9 @@ func TestSubscriptionHTTPRevocationAndPrivacy(t *testing.T) {
 	ctx := context.Background()
 	token := strings.Repeat("A", 43)
 	hash := sha256.Sum256([]byte(token))
-	v := &store.Subscription{Name: "private group", Enabled: false, Status: "stopping", QuotaBytes: 100}
-	if e := st.CreateSubscription(ctx, v, hash[:]); e != nil {
+	v := seedSubscription(t, st, hash[:], nil)
+	next := sha256.Sum256([]byte(strings.Repeat("C", 43)))
+	if e := st.ResetSubscriptionToken(ctx, v.ID, next[:], nil); e != nil {
 		t.Fatal(e)
 	}
 	var first string
@@ -53,16 +52,5 @@ func TestSubscriptionHTTPRevocationAndPrivacy(t *testing.T) {
 	h.ServeHTTP(out, req)
 	if out.Code != http.StatusUnauthorized {
 		t.Fatal("anonymous list allowed")
-	}
-	expiry := time.Now().Add(-time.Hour)
-	v.Enabled = true
-	v.Status = "active"
-	v.ExpiresAt = &expiry
-	if e := st.UpdateSubscription(ctx, v); e != nil {
-		t.Fatal(e)
-	}
-	w = recoveryHTTP(t, h, "GET", "/sub/"+token, "", "192.0.2.6", nil)
-	if w.Code != 404 {
-		t.Fatal("expired token allowed")
 	}
 }

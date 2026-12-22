@@ -355,8 +355,7 @@ func (w *Watcher) trafficLoop(ctx context.Context) {
 // collectTraffic folds every node's byte counters into the stored totals and
 // applies quotas. It reports whether any capped route is near its limit.
 func (w *Watcher) collectTraffic(ctx context.Context) bool {
-	// Each phase owns its deadline. An offline Realm node cannot starve sing-box,
-	// and slow subscription stops cannot consume Realm's enforcement budget.
+	// Each phase owns its deadline. An offline Realm node cannot starve sing-box.
 	realmCtx, realmCancel := context.WithTimeout(ctx, trafficPhaseBudget)
 	if err := w.svc.CollectTraffic(realmCtx); err != nil {
 		w.log.Debug("traffic collection incomplete", "error", err)
@@ -368,16 +367,6 @@ func (w *Watcher) collectTraffic(ctx context.Context) bool {
 	if err != nil {
 		w.log.Error("quota enforcement incomplete", "error", err)
 	}
-	sampleCtx, sampleCancel := context.WithTimeout(ctx, trafficPhaseBudget)
-	if err := w.svc.CollectSubscriptionTraffic(sampleCtx); err != nil {
-		w.log.Debug("subscription traffic collection incomplete", "error", err)
-	}
-	sampleCancel()
-	subscriptionCtx, subscriptionCancel := context.WithTimeout(ctx, trafficPhaseBudget)
-	if err := w.svc.ReconcileSubscriptions(subscriptionCtx); err != nil {
-		w.log.Debug("subscription enforcement incomplete", "error", err)
-	}
-	subscriptionCancel()
 	standaloneCtx, standaloneCancel := context.WithTimeout(ctx, trafficPhaseBudget)
 	if err := w.svc.CollectSingBoxTraffic(standaloneCtx); err != nil {
 		w.log.Debug("sing-box traffic collection incomplete", "error", err)

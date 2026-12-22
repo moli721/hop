@@ -58,8 +58,6 @@ type Service struct {
 	// Adoption briefly stops a node's shared service. This low-frequency
 	// operation is serialized across the panel rather than keeping unbounded
 	// per-node locks, so both duplicate users and different fragments are safe.
-	subscriptionLocksMu sync.Mutex
-	subscriptionLocks   map[int64]*subscriptionLock
 	singBoxAdoptionOnce sync.Once
 	singBoxAdoptionGate chan struct{}
 
@@ -314,16 +312,10 @@ const nodeReachWait = 10 * time.Second
 // needs the machine reachable. With force, only the panel's record goes: for
 // a machine that no longer exists, there is nothing left to clean.
 func (s *Service) DeleteNode(ctx context.Context, id int64, force bool) error {
-	members, guardErr := s.store.ListSingBoxUsersOnNode(ctx, id)
-	if guardErr != nil {
-		return guardErr
+	members, err := s.store.ListSingBoxUsersOnNode(ctx, id)
+	if err != nil {
+		return err
 	}
-	for _, u := range members {
-		if guardErr = s.subscriptionIndependentOnly(ctx, u.ID); guardErr != nil {
-			return guardErr
-		}
-	}
-
 	routes, err := s.store.RoutesOnNode(ctx, id)
 	if err != nil {
 		return err

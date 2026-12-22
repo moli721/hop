@@ -193,7 +193,7 @@ func (s *Store) CompareAndSwapSingBoxConfig(ctx context.Context, id int64, previ
 
 func (s *Store) DeleteSingBoxUser(ctx context.Context, id int64) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM subscription_members WHERE user_id=? AND subscription_id IN (SELECT id FROM subscriptions WHERE mode='collection')`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM subscription_members WHERE user_id=?`, id); err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM singbox_users WHERE id=?`, id)

@@ -48,11 +48,8 @@ func TestSubscriptionHTTPRealExportPipeline(t *testing.T) {
 	}
 	token := strings.Repeat("D", 43)
 	hash := sha256.Sum256([]byte(token))
-	v := &store.Subscription{Name: "friend", Enabled: true, Status: "active"}
-	if e = st.CreateSubscription(ctx, v, hash[:]); e != nil {
-		t.Fatal(e)
-	}
-	if e = st.AddSubscriptionMember(ctx, v.ID, store.SubscriptionMember{UserID: u.ID, NodeID: n.ID, Protocol: "trojan"}); e != nil {
+	v := &store.Subscription{Name: "friend"}
+	if e = st.CreateSubscription(ctx, v, []int64{u.ID}, hash[:], nil); e != nil {
 		t.Fatal(e)
 	}
 	h := srv.Handler()

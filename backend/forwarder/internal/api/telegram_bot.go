@@ -448,21 +448,6 @@ func (s *Server) sendTelegramReply(ctx context.Context, cfg telegramConfig, chat
 	return s.sendTelegramRich(ctx, cfg, chatID, 0, text, keyboard, false)
 }
 
-// notifyTelegramRich sends an HTML message with buttons to the bound account.
-func (s *Server) notifyTelegramRich(ctx context.Context, text string, buttons telegramButtons) error {
-	s.telegram.mu.Lock()
-	err := s.telegram.load(ctx)
-	cfg := s.telegram.cfg
-	s.telegram.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	if !cfg.canNotify() {
-		return nil
-	}
-	return s.sendTelegramRich(ctx, cfg, cfg.BoundUserID, 0, text, buttons.markup(), true)
-}
-
 // sendTelegramRich sends a message, or replaces the one editID names, as
 // plain text or as HTML whose dynamic parts the caller has escaped.
 func (s *Server) sendTelegramRich(ctx context.Context, cfg telegramConfig, chatID, editID int64, text string, keyboard map[string]any, asHTML bool) error {

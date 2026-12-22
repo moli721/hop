@@ -281,14 +281,6 @@ func routeSubject(r *model.Route, nodes map[int64]*model.Node, now time.Time) al
 	return sub
 }
 
-func alertMessage(events []alertEvent) string {
-	parts := make([]string, 0, len(events))
-	for _, ev := range events {
-		parts = append(parts, alertEventText(ev))
-	}
-	return strings.Join(parts, "\n\n")
-}
-
 func alertEventText(ev alertEvent) string {
 	var b strings.Builder
 	sub := ev.subject

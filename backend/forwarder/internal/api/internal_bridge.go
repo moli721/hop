@@ -494,8 +494,6 @@ func (s *Server) handleBridgeDelete(w http.ResponseWriter, r *http.Request) {
 			writeErrorCode(w, http.StatusConflict, "node_unreachable", err.Error())
 		case errors.Is(err, service.ErrNodeInUse), errors.Is(err, store.ErrConflict):
 			writeErrorCode(w, http.StatusConflict, "node_in_use", err.Error())
-		case errors.Is(err, service.ErrSubscriptionPolicy):
-			writeErrorCode(w, http.StatusConflict, "subscription_policy", err.Error())
 		case errors.Is(err, store.ErrNotFound):
 			writeErrorCode(w, http.StatusNotFound, "node_not_found", err.Error())
 		default:
