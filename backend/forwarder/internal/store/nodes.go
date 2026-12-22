@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -81,35 +80,9 @@ func (s *Store) CreateNode(ctx context.Context, n *model.Node) error {
 	return nil
 }
 
-// NodeByID returns one node.
-func (s *Store) NodeByID(ctx context.Context, id int64) (*model.Node, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+nodeColumns+` FROM nodes WHERE id = ?`, id)
-	n, err := scanNode(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("node %d: %w", id, ErrNotFound)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("scan node: %w", err)
-	}
-	return n, nil
-}
-
-// NodeByName returns one node by its unique name.
-func (s *Store) NodeByName(ctx context.Context, name string) (*model.Node, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+nodeColumns+` FROM nodes WHERE name = ?`, name)
-	n, err := scanNode(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("node %q: %w", name, ErrNotFound)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("scan node: %w", err)
-	}
-	return n, nil
-}
-
-// ListNodes returns manual order, falling back to name for unsorted nodes.
-func (s *Store) ListNodes(ctx context.Context) ([]*model.Node, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+nodeColumns+` FROM nodes ORDER BY sort_order IS NULL, sort_order, name, id`)
+// queryNodes returns the nodes a WHERE or ORDER BY picks.
+func (s *Store) queryNodes(ctx context.Context, tail string, args ...any) ([]*model.Node, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+nodeColumns+` FROM nodes `+tail, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query nodes: %w", err)
 	}
@@ -124,6 +97,34 @@ func (s *Store) ListNodes(ctx context.Context) ([]*model.Node, error) {
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+// oneOf takes a lookup by a unique key and turns no match into ErrNotFound.
+func oneOf[T any](found []*T, err error, what string, key any) (*T, error) {
+	if err != nil {
+		return nil, err
+	}
+	if len(found) == 0 {
+		return nil, fmt.Errorf(what+": %w", key, ErrNotFound)
+	}
+	return found[0], nil
+}
+
+// NodeByID returns one node.
+func (s *Store) NodeByID(ctx context.Context, id int64) (*model.Node, error) {
+	found, err := s.queryNodes(ctx, `WHERE id = ?`, id)
+	return oneOf(found, err, "node %d", id)
+}
+
+// NodeByName returns one node by its unique name.
+func (s *Store) NodeByName(ctx context.Context, name string) (*model.Node, error) {
+	found, err := s.queryNodes(ctx, `WHERE name = ?`, name)
+	return oneOf(found, err, "node %q", name)
+}
+
+// ListNodes returns manual order, falling back to name for unsorted nodes.
+func (s *Store) ListNodes(ctx context.Context) ([]*model.Node, error) {
+	return s.queryNodes(ctx, `ORDER BY sort_order IS NULL, sort_order, name, id`)
 }
 
 // RenameNode changes the display name without writing back a potentially
@@ -241,22 +242,7 @@ func (s *Store) UsedPortsOnNode(ctx context.Context, nodeID int64, excludeRouteI
 
 // NodesReferencing returns nodes that use the given node as their jump host.
 func (s *Store) NodesReferencing(ctx context.Context, viaID int64) ([]*model.Node, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+nodeColumns+` FROM nodes WHERE via_node_id = ? ORDER BY name`, viaID)
-	if err != nil {
-		return nil, fmt.Errorf("query dependents: %w", err)
-	}
-	defer rows.Close()
-
-	var out []*model.Node
-	for rows.Next() {
-		n, err := scanNode(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan node: %w", err)
-		}
-		out = append(out, n)
-	}
-	return out, rows.Err()
+	return s.queryNodes(ctx, `WHERE via_node_id = ? ORDER BY name`, viaID)
 }
 
 func nullInt64(v *int64) any {

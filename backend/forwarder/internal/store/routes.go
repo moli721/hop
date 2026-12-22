@@ -61,52 +61,12 @@ func insertHops(ctx context.Context, tx *sql.Tx, hops []model.RouteHop) error {
 	return nil
 }
 
-// RouteByID returns a route with its hops loaded in order.
-func (s *Store) RouteByID(ctx context.Context, id int64) (*model.Route, error) {
-	row := s.db.QueryRowContext(ctx, `
-		SELECT id, name, slug, target, protocol, enabled, listen_ipv6,
-			quota_bytes, quota_reset_day, quota_paused_at, created_at, updated_at
-		FROM routes WHERE id = ?`, id)
+const routeColumns = `id, name, slug, target, protocol, enabled, listen_ipv6,
+	quota_bytes, quota_reset_day, quota_paused_at, created_at, updated_at`
 
-	r, err := scanRoute(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("route %d: %w", id, ErrNotFound)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("scan route: %w", err)
-	}
-	if err := s.loadHops(ctx, r); err != nil {
-		return nil, err
-	}
-	return r, nil
-}
-
-// RouteBySlug returns a route by its internal identifier.
-func (s *Store) RouteBySlug(ctx context.Context, slug string) (*model.Route, error) {
-	row := s.db.QueryRowContext(ctx, `
-		SELECT id, name, slug, target, protocol, enabled, listen_ipv6,
-			quota_bytes, quota_reset_day, quota_paused_at, created_at, updated_at
-		FROM routes WHERE slug = ?`, slug)
-
-	r, err := scanRoute(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("route %q: %w", slug, ErrNotFound)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("scan route: %w", err)
-	}
-	if err := s.loadHops(ctx, r); err != nil {
-		return nil, err
-	}
-	return r, nil
-}
-
-// ListRoutes returns every route with hops loaded.
-func (s *Store) ListRoutes(ctx context.Context) ([]*model.Route, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, slug, target, protocol, enabled, listen_ipv6,
-			quota_bytes, quota_reset_day, quota_paused_at, created_at, updated_at
-		FROM routes ORDER BY sort_order IS NULL, sort_order, name, id`)
+// queryRoutes returns the routes a WHERE or ORDER BY picks, with hops loaded.
+func (s *Store) queryRoutes(ctx context.Context, tail string, args ...any) ([]*model.Route, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+routeColumns+` FROM routes `+tail, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query routes: %w", err)
 	}
@@ -131,46 +91,26 @@ func (s *Store) ListRoutes(ctx context.Context) ([]*model.Route, error) {
 	return out, nil
 }
 
-// RoutesOnNode returns routes that traverse the given node.
-//
-// The column list has to match scanRoute exactly. It did not when the quota
-// columns were added: this query kept its original eight while scanRoute grew
-// to eleven, so it failed with a Scan arity error the moment a node actually
-// had a route — which is precisely when DeleteNode calls it to refuse the
-// delete. The refusal still happened, but as an incomprehensible SQL error
-// instead of "node in use by 2 route(s)".
-func (s *Store) RoutesOnNode(ctx context.Context, nodeID int64) ([]*model.Route, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT r.id, r.name, r.slug, r.target, r.protocol, r.enabled, r.listen_ipv6,
-			r.quota_bytes, r.quota_reset_day, r.quota_paused_at,
-			r.created_at, r.updated_at
-		FROM routes r
-		JOIN route_hops h ON h.route_id = r.id
-		WHERE h.node_id = ?
-		GROUP BY r.id
-		ORDER BY r.name`, nodeID)
-	if err != nil {
-		return nil, fmt.Errorf("query routes on node: %w", err)
-	}
-	defer rows.Close()
+// RouteByID returns a route with its hops loaded in order.
+func (s *Store) RouteByID(ctx context.Context, id int64) (*model.Route, error) {
+	found, err := s.queryRoutes(ctx, `WHERE id = ?`, id)
+	return oneOf(found, err, "route %d", id)
+}
 
-	var out []*model.Route
-	for rows.Next() {
-		r, err := scanRoute(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan route: %w", err)
-		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, r := range out {
-		if err := s.loadHops(ctx, r); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+// RouteBySlug returns a route by its internal identifier.
+func (s *Store) RouteBySlug(ctx context.Context, slug string) (*model.Route, error) {
+	found, err := s.queryRoutes(ctx, `WHERE slug = ?`, slug)
+	return oneOf(found, err, "route %q", slug)
+}
+
+// ListRoutes returns every route with hops loaded.
+func (s *Store) ListRoutes(ctx context.Context) ([]*model.Route, error) {
+	return s.queryRoutes(ctx, `ORDER BY sort_order IS NULL, sort_order, name, id`)
+}
+
+// RoutesOnNode returns routes that traverse the given node.
+func (s *Store) RoutesOnNode(ctx context.Context, nodeID int64) ([]*model.Route, error) {
+	return s.queryRoutes(ctx, `WHERE id IN (SELECT route_id FROM route_hops WHERE node_id = ?) ORDER BY name`, nodeID)
 }
 
 // UpdateRoute replaces a route's fields and hops atomically.
