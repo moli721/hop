@@ -181,8 +181,8 @@ async function main(){
   await ev("document.querySelector('#node-sort-dir').click()");
   await until(()=>ev("document.querySelector('#node-sort-dir').textContent.includes('升序') && ui.nodeSort.dir==='asc'"));
   assert(await ev("(()=>{const r=document.querySelector('#node-rows tr');if(!r)return false;const flagOk=!!r.querySelector('.profile-cell .flag-badge[data-country-code=\"US\"] svg');const tags=[...r.querySelectorAll('.profile-cell .proto-tag')].map(e=>e.textContent.trim());const agentTxt=r.querySelector('.cell-agent')?.textContent||'';const host=ui.nodes[0]?.hostname||'';const opsBtns=r.querySelectorAll('.cell-ops button').length;const va=getComputedStyle(r.querySelector('td')).verticalAlign;return flagOk&&tags.includes('IPv4')&&tags.includes('IPv6')&&!agentTxt.includes('IPv6')&&(!host||!agentTxt.includes(host))&&opsBtns===3&&va==='middle';})()"));
-  await ev("document.querySelector('#node-rows [data-node-menu]').click()");
-  await until(()=>ev("!!document.querySelector('.act-menu-pop [data-node-action=history]') && !!document.querySelector('.act-menu-pop [data-node-action=route]') && !!document.querySelector('.act-menu-pop [data-node-action=delete]')"));
+  // A refresh of the list closes an open menu, so open it again until it stays.
+  await until(()=>ev("document.querySelector('.act-menu-pop') || document.querySelector('#node-rows [data-node-menu]').click(); !!document.querySelector('.act-menu-pop [data-node-action=history]') && !!document.querySelector('.act-menu-pop [data-node-action=route]') && !!document.querySelector('.act-menu-pop [data-node-action=delete]')"));
   await ev("document.querySelector('.act-menu-pop [data-node-action=history]').click()");
   await until(()=>ev("document.querySelector('#history-dialog').open && !document.querySelector('.act-menu-pop')"));
   await ev("document.querySelector('#history-dialog [data-close=history-dialog]').click()");
@@ -216,8 +216,7 @@ async function main(){
   assert(await ev("!document.querySelector('[data-enroll-tab=reinstall]') && document.querySelector('#enroll-tabs').hidden && document.querySelector('#enroll-title').textContent==='一键添加机器'"));
   // Wait for the dialog's close event: it clears the pending command, so the next one must start after it.
   await ev("new Promise(r=>{const d=document.querySelector('#enroll-dialog');d.addEventListener('close',()=>setTimeout(r,0),{once:true});d.querySelector('[data-close=enroll-dialog]').click();})");
-  await ev("document.querySelector('#node-rows [data-node-menu]').click()");
-  await until(()=>ev("!!document.querySelector('.act-menu-pop [data-node-action=enrollment]') && !document.querySelector('.act-menu-pop .act-menu-hint')"));
+  await until(()=>ev("document.querySelector('.act-menu-pop') || document.querySelector('#node-rows [data-node-menu]').click(); !!document.querySelector('.act-menu-pop [data-node-action=enrollment]') && !document.querySelector('.act-menu-pop .act-menu-hint')"));
   await ev("document.querySelector('.act-menu-pop [data-node-action=enrollment]').click()");
   await until(()=>ev("document.querySelector('#enroll-dialog').open && !document.querySelector('#enroll-pane-reinstall').hidden && document.querySelector('#enroll-pane-new').hidden && document.querySelector('#enroll-tabs').hidden && document.querySelector('#enroll-title').textContent.includes('重装') && document.querySelector('#reinstall-command').textContent.includes('--reinstall') && document.querySelector('#reinstall-warning').textContent.includes('仅可使用一次')"));
   await ev("document.querySelector('#reinstall-command').textContent=''; document.querySelector('[data-psel-btn=\"enroll-node-select\"]').click()");
@@ -991,8 +990,8 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await ev(`document.querySelector('[data-net-pick-dest$=":${id2}"]').click()`);
   await until(()=>ev("document.querySelector('.net-seg.probing')!==null && document.querySelector('#live-app')?.textContent.includes('测量中')"));
   // Node 1 heartbeats to pull the queued peer probe and reports 30.3ms ICMP
-  const hbPull=await api('/api/agent/heartbeat',{hostname:'test-node-1',os:'Linux 6.6',agent_version:'2.6.0',ipv6_configured:false,public_ips:{ipv4:'127.0.0.1'}},st1.token);
-  assert(Array.isArray(hbPull.peer_probes)&&hbPull.peer_probes.length===1,'Expected 1 queued peer probe');
+  // The page says it is measuring before its request has reached the server.
+  const hbPull=await until(async()=>{const h=await api('/api/agent/heartbeat',{hostname:'test-node-1',os:'Linux 6.6',agent_version:'2.6.0',ipv6_configured:false,public_ips:{ipv4:'127.0.0.1'}},st1.token);return h.peer_probes?.length===1&&h});
   await checkLive('network peer probe SSE',()=>api('/api/agent/peer-probe',{results:[{
    probe_id:hbPull.peer_probes[0].probe_id,dst_id:id2,family:'ipv4',status:'ok',rtt_ms:30.3,loss_pct:0,method:'icmp',error:''
   }]},st1.token),`document.querySelector('.chain-head')?.textContent.includes('48.7ms') &&
