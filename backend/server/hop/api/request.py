@@ -6,11 +6,14 @@ import hashlib
 import hmac
 import json
 import re
+import shutil
 import time
+from contextlib import contextmanager
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, NamedTuple, cast
+from urllib.parse import parse_qs
 
 from hop.accounts import TOKEN_RE, digest
 from hop.client_address import client_ip
@@ -18,6 +21,32 @@ from hop.errors import Problem
 
 if TYPE_CHECKING:
     from hop.server import HopServer
+
+JSON_TYPE = 'application/json; charset=utf-8'
+
+
+class EncodedJson(NamedTuple):
+    """An answer encoded once, so that serving it from a cache costs neither JSON nor gzip work."""
+    raw: bytes
+    gzipped: bytes | None
+    etag: str | None
+
+
+def _json_bytes(payload) -> bytes:
+    return json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode()
+
+
+def encode_json(payload) -> EncodedJson:
+    raw = _json_bytes(payload)
+    return EncodedJson(raw, gzip.compress(raw, compresslevel=5) if len(raw) > 1400 else None, weak_etag(raw))
+
+
+def valid_or_400(check, *args, **kwargs):
+    """Run a validator and answer its ValueError text as a bad request."""
+    try:
+        return check(*args, **kwargs)
+    except ValueError as e:
+        raise Problem(400, str(e)) from None
 
 
 def weak_etag(raw_bytes: bytes) -> str:
@@ -56,46 +85,50 @@ class Request(BaseHTTPRequestHandler):
         sec_csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
         if allow_same_origin_frame:
             sec_csp += "; frame-src 'self';"
-        cookies = [cookie] if isinstance(cookie, str) else cookie or ()
-        if code == 200 and etag and self.command in ('GET', 'HEAD') and _etag_matches(etag, self.headers.get('If-None-Match')):
-            self.send_response(304)
-            for k, v in {
-                'ETag': etag,
-                'Cache-Control': cache,
-                'Vary': 'Accept-Encoding',
-                'X-Content-Type-Options': 'nosniff',
-                'Referrer-Policy': 'no-referrer',
-                'Content-Security-Policy': sec_csp,
-            }.items():
-                self.send_header(k, v)
-            for item in cookies:
-                self.send_header('Set-Cookie', item)
-            self.end_headers()
-            return
-        encoding=None
-        if len(body)>1400 and kind.startswith('application/json') and 'gzip' in (self.headers.get('Accept-Encoding') or '').lower():
-            # Large observation payloads (1-minute latency, routes) compress ~8-10x;
-            # without this slow cross-border links truncated multi-MB JSON mid-stream.
-            body=precompressed_gzip if precompressed_gzip is not None else gzip.compress(body,compresslevel=5)
-            encoding='gzip'
-        self.send_response(code)
-        for k,v in {'Content-Type':kind,'Content-Length':str(len(body)),'Cache-Control':cache,'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':sec_csp}.items():
-            self.send_header(k,v)
+        headers = {
+            'Cache-Control': cache,
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer',
+            'Content-Security-Policy': sec_csp,
+        }
         if etag:
-            self.send_header('ETag', etag)
-        if encoding:
-            self.send_header('Content-Encoding',encoding)
-            self.send_header('Vary','Accept-Encoding')
-        elif etag:
-            self.send_header('Vary','Accept-Encoding')
-        for item in cookies:
+            headers.update({'ETag': etag, 'Vary': 'Accept-Encoding'})
+        if code == 200 and etag and self.command in ('GET', 'HEAD') and _etag_matches(etag, self.headers.get('If-None-Match')):
+            code, body = 304, None
+        else:
+            if len(body) > 1400 and kind.startswith('application/json') and 'gzip' in (self.headers.get('Accept-Encoding') or '').lower():
+                # Large observation payloads (1-minute latency, routes) compress ~8-10x;
+                # without this slow cross-border links truncated multi-MB JSON mid-stream.
+                body = precompressed_gzip or gzip.compress(body, compresslevel=5)
+                headers.update({'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding'})
+            headers.update({'Content-Type': kind, 'Content-Length': str(len(body))})
+        self.send_response(code)
+        for name, value in headers.items():
+            self.send_header(name, value)
+        for item in [cookie] if isinstance(cookie, str) else cookie or ():
             self.send_header('Set-Cookie', item)
         self.end_headers()
-        if self.command != 'HEAD':
+        if body is not None and self.command != 'HEAD':
             self.wfile.write(body)
 
     def reply(self, code, payload, cookie=None):
-        self.send_blob(code,json.dumps(payload,ensure_ascii=False,separators=(',',':')).encode(), 'application/json; charset=utf-8',cookie)
+        self.send_blob(code, _json_bytes(payload), JSON_TYPE, cookie)
+
+    def reply_encoded(self, answer: EncodedJson) -> None:
+        self.send_blob(200, answer.raw, JSON_TYPE, precompressed_gzip=answer.gzipped, etag=answer.etag)
+
+    @contextmanager
+    def transaction(self):
+        """A database connection holding the write lock; everything is undone when the request fails."""
+        with self.server.connection() as c:
+            c.execute('BEGIN IMMEDIATE')
+            yield c
+
+    def query_args(self) -> dict[str, list[str]]:
+        try:
+            return parse_qs(self.path.partition('?')[2], keep_blank_values=True, max_num_fields=8)
+        except ValueError:
+            raise Problem(400, '观测参数过多') from None
 
     def send_file_download(self, file_path: Path, download_name: str, media_type: str) -> None:
         safe_name = re.sub(r'[^A-Za-z0-9._-]', '_', download_name)[:120] or 'download.bin'
@@ -113,11 +146,7 @@ class Request(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.end_headers()
         with file_path.open('rb') as f:
-            while True:
-                chunk = f.read(65536)
-                if not chunk:
-                    break
-                self.wfile.write(chunk)
+            shutil.copyfileobj(f, self.wfile)
 
     def body(self, max_size=8192):
         lengths=self.headers.get_all('Content-Length',[])
