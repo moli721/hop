@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as tmp:
         old.execute("INSERT INTO nodes(name,provider,location,specs,price) VALUES ('旧节点','','旧机房','','')")
     with HopServer(('127.0.0.1',0),db,admin,'http://127.0.0.1') as server:
         url=f'http://127.0.0.1:{server.server_port}'; server.public_url=url
-        t=threading.Thread(target=server.serve_forever,daemon=True); t.start()
+        t=threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True); t.start()
         try:
             def req(path,body=None,key=None,status=200):
                 h={} if key is None else {'Authorization':'Bearer '+key}

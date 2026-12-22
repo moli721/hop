@@ -443,7 +443,7 @@ class TestExecuteNodeSshWebSocket(unittest.TestCase):
         self.hop_db.touch()
         self.fwd_db = self.base_dir / 'forwarder' / 'forwarder.db'
         self.fwd_srv = _MockForwarderServer(self.fwd_db)
-        self.fwd_thread = threading.Thread(target=self.fwd_srv.serve_forever, daemon=True)
+        self.fwd_thread = threading.Thread(target=self.fwd_srv.serve_forever, args=(0.01,), daemon=True)
         self.fwd_thread.start()
 
         self.bridge = ForwarderBridgeClient(
@@ -601,7 +601,7 @@ class TestExecuteNodeSshWebSocket(unittest.TestCase):
 
         # Pure mock server without local forwarder.db file:
         no_db_srv = _MockForwarderServer(None)
-        th = threading.Thread(target=no_db_srv.serve_forever, daemon=True)
+        th = threading.Thread(target=no_db_srv.serve_forever, args=(0.01,), daemon=True)
         th.start()
         try:
             other_dir = self.base_dir / 'isolated'
@@ -746,7 +746,7 @@ class TestHopMcpStdioBridge(unittest.TestCase):
 
     def setUp(self) -> None:
         self.http_srv = _MockMcpHttpServer()
-        self.thread = threading.Thread(target=self.http_srv.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.http_srv.serve_forever, args=(0.01,), daemon=True)
         self.thread.start()
         self.url = f'http://127.0.0.1:{self.http_srv.server_port}/api/admin/mcp'
         self.secret_tok = 'pmcp_secret_unit_test_token_999999'

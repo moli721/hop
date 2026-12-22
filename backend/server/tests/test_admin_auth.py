@@ -34,7 +34,7 @@ class AdminAuthAccountTests(unittest.TestCase):
                 self.assertTrue(any(c.isdigit() for c in init_pw))
                 self.assertFalse(any(c in '0O1lI' for c in init_pw))
 
-                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
                 th.start()
                 try:
                     def make_client():

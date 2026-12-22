@@ -110,7 +110,7 @@ class AutoRenewIntegrationTests(unittest.TestCase):
             with HopServer(('127.0.0.1', 0), db, None, 'http://127.0.0.1', admin_password=admin_pw) as srv:
                 base = f'http://127.0.0.1:{srv.server_port}'
                 srv.public_url = base
-                t = threading.Thread(target=srv.serve_forever, daemon=True)
+                t = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
                 t.start()
                 try:
                     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))

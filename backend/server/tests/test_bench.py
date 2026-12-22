@@ -62,7 +62,7 @@ class BenchmarkAndIpqConfigTests(unittest.TestCase):
             srv = HopServer(('127.0.0.1', 0), db, admin_key, 'http://127.0.0.1', auto_seed_cn=False)
             base = f'http://127.0.0.1:{srv.server_port}'
             srv.public_url = base
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
             t.start()
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             try:

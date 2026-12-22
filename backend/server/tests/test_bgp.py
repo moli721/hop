@@ -183,7 +183,7 @@ class TestSource(unittest.TestCase):
             admin_key = 'A' * 43
             srv = server.HopServer(('127.0.0.1', 0), db, admin_key, 'https://demo.example', auto_seed_cn=False)
             port = srv.server_address[1]
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
             t.start()
             try:
                 base = f'http://127.0.0.1:{port}'

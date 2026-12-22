@@ -119,7 +119,7 @@ class ZstaticCatalogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / 'hop.sqlite3'
             srv = HopServer(('127.0.0.1', 0), db, admin_key, 'http://127.0.0.1:1', auto_seed_cn=True)
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
             t.start()
             base = f'http://127.0.0.1:{srv.server_port}'
             try:

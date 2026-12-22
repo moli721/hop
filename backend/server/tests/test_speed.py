@@ -155,7 +155,7 @@ class SpeedtestApiTests(unittest.TestCase):
         self.base = f'http://127.0.0.1:{self.srv.server_port}'
         self.srv.public_url = self.base
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.srv.serve_forever, args=(0.01,), daemon=True)
         self.thread.start()
 
     def tearDown(self):

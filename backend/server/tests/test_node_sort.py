@@ -35,7 +35,7 @@ class NodeSortTests(unittest.TestCase):
         )
         self.base = f'http://127.0.0.1:{self.srv.server_address[1]}'
         self.srv.public_url = self.base
-        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.srv.serve_forever, args=(0.01,), daemon=True)
         self.thread.start()
         self.cj = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cj))

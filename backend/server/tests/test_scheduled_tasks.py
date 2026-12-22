@@ -63,7 +63,7 @@ def run_tests() -> None:
         db_path = Path(tmp) / 'hop.sqlite3'
         server = HopServer(('127.0.0.1', 0), db_path, admin_key, 'http://127.0.0.1', auto_seed_cn=False)
         base = f'http://127.0.0.1:{server.server_port}'
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
         thread.start()
         try:
             n1, tok1 = _enroll_node(base, admin_key, 'Node-Alpha')

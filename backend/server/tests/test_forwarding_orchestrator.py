@@ -492,7 +492,7 @@ class ForwarderOrchestratorTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.fwd = StatefulMockForwarder()
-        self.fwd_thread = threading.Thread(target=self.fwd.serve_forever, daemon=True)
+        self.fwd_thread = threading.Thread(target=self.fwd.serve_forever, args=(0.01,), daemon=True)
         self.fwd_thread.start()
         self.bridge = ForwarderBridgeClient(
             base_url=f'http://127.0.0.1:{self.fwd.server_port}',
@@ -510,7 +510,7 @@ class ForwarderOrchestratorTests(unittest.TestCase):
             forwarder_bridge=self.bridge,
         )
         self.app.public_url = f'http://127.0.0.1:{self.app.server_port}'
-        self.hop_thread = threading.Thread(target=self.app.serve_forever, daemon=True)
+        self.hop_thread = threading.Thread(target=self.app.serve_forever, args=(0.01,), daemon=True)
         self.hop_thread.start()
         self.cookie = 'hop_forwarder_session=valid_session_tok'
 

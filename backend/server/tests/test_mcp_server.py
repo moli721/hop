@@ -462,7 +462,7 @@ class McpServerTestCase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.db_path = Path(self.tmp.name) / 'hop.sqlite3'
         self.fwd = McpDummyForwarder()
-        self.fwd_thread = threading.Thread(target=self.fwd.serve_forever, daemon=True)
+        self.fwd_thread = threading.Thread(target=self.fwd.serve_forever, args=(0.01,), daemon=True)
         self.fwd_thread.start()
 
         self.bridge = ForwarderBridgeClient(
@@ -482,7 +482,7 @@ class McpServerTestCase(unittest.TestCase):
             auto_seed_cn=False,
             forwarder_bridge=self.bridge,
         )
-        self.srv_thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.srv_thread = threading.Thread(target=self.srv.serve_forever, args=(0.01,), daemon=True)
         self.srv_thread.start()
         self.port = self.srv.server_port
         self.admin_cookie = self._login_admin()

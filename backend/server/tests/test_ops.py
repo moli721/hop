@@ -113,7 +113,7 @@ class OpsFeaturesTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.db_path = Path(self.tmp.name) / 'hop.sqlite3'
         self.sink = _MockSinkServer()
-        self.sink_thread = Thread(target=self.sink.serve_forever, daemon=True)
+        self.sink_thread = Thread(target=self.sink.serve_forever, args=(0.01,), daemon=True)
         self.sink_thread.start()
         self.sink_url = f'http://127.0.0.1:{self.sink.server_port}'
         self.srv = HopServer(
@@ -129,7 +129,7 @@ class OpsFeaturesTest(unittest.TestCase):
         self.base_url = f'http://127.0.0.1:{self.srv.server_port}'
         self.srv.public_url = self.base_url
         self.srv.alert_dispatcher.public_url = self.base_url
-        self.srv_thread = Thread(target=self.srv.serve_forever, daemon=True)
+        self.srv_thread = Thread(target=self.srv.serve_forever, args=(0.01,), daemon=True)
         self.srv_thread.start()
         code, headers, _ = _req(
             self.base_url,
@@ -753,7 +753,7 @@ class OpsFeaturesTest(unittest.TestCase):
             auto_seed_cn=False,
             telegram_api_base=self.sink_url,
         )
-        self.srv_thread = Thread(target=self.srv.serve_forever, daemon=True)
+        self.srv_thread = Thread(target=self.srv.serve_forever, args=(0.01,), daemon=True)
         self.srv_thread.start()
         self.assertTrue(wait_for_latency_purge(self.srv))
         with self.srv.connection() as c:

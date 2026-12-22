@@ -519,7 +519,7 @@ class SingBoxProxyIntegrationTests(unittest.TestCase):
         self.fwd_db = root / 'forwarder' / 'forwarder.db'
 
         self.fwd = MockSingBoxForwarder(self.fwd_db)
-        self.fwd_thread = threading.Thread(target=self.fwd.serve_forever, daemon=True)
+        self.fwd_thread = threading.Thread(target=self.fwd.serve_forever, args=(0.01,), daemon=True)
         self.fwd_thread.start()
         self.addCleanup(self.fwd.server_close)
         self.addCleanup(self.fwd.shutdown)
@@ -550,7 +550,7 @@ class SingBoxProxyIntegrationTests(unittest.TestCase):
                 'INSERT INTO forwarder_node_links(monitor_node_id,forwarder_node_id,sync_name,linked_at) VALUES(1,10,1,1000)'
             )
 
-        self.hop_thread = threading.Thread(target=self.app.serve_forever, daemon=True)
+        self.hop_thread = threading.Thread(target=self.app.serve_forever, args=(0.01,), daemon=True)
         self.hop_thread.start()
         self.addCleanup(self.app.server_close)
         self.addCleanup(self.app.shutdown)

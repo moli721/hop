@@ -171,7 +171,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
     def test_end_to_end_ledger_persistence_quota_pause_and_nat_test_selection(self) -> None:
         _FakeTelegramHandler.messages.clear()
         tg_srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), _FakeTelegramHandler)
-        tg_thread = threading.Thread(target=tg_srv.serve_forever, daemon=True)
+        tg_thread = threading.Thread(target=tg_srv.serve_forever, args=(0.01,), daemon=True)
         tg_thread.start()
         tg_base = f'http://127.0.0.1:{tg_srv.server_port}'
 
@@ -186,7 +186,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                     auto_seed_cn=True,
                     telegram_api_base=tg_base,
                 ) as srv:
-                    t = threading.Thread(target=srv.serve_forever, daemon=True)
+                    t = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
                     t.start()
                     try:
                         base = f'http://127.0.0.1:{srv.server_port}'
@@ -385,7 +385,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                 'https://hop.example.invalid',
                 auto_seed_cn=True,
             ) as srv:
-                t = threading.Thread(target=srv.serve_forever, daemon=True)
+                t = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
                 t.start()
                 try:
                     base = f'http://127.0.0.1:{srv.server_port}'
@@ -655,7 +655,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                 'https://hop.example.invalid',
                 auto_seed_cn=True,
             ) as srv:
-                t = threading.Thread(target=srv.serve_forever, daemon=True)
+                t = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
                 t.start()
                 try:
                     base = f'http://127.0.0.1:{srv.server_port}'

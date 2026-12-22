@@ -133,7 +133,7 @@ class ObservationUnitTests(unittest.TestCase):
             with HopServer(('127.0.0.1', 0), db, admin, 'http://127.0.0.1') as srv:
                 url = f'http://127.0.0.1:{srv.server_port}'
                 srv.public_url = url
-                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
                 th.start()
                 try:
                     def api(path, body=None, key=None, status=200):
@@ -256,7 +256,7 @@ class ObservationUnitTests(unittest.TestCase):
             with HopServer(('127.0.0.1', 0), db, admin, 'http://127.0.0.1') as srv:
                 url = f'http://127.0.0.1:{srv.server_port}'
                 srv.public_url = url
-                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
                 th.start()
                 try:
                     def api(path, body=None, key=None, status=200):
@@ -419,7 +419,7 @@ class ObservationUnitTests(unittest.TestCase):
                 auto_seed_cn=False,
                 admin_url='https://kx.example.com:8443',
             ) as srv:
-                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
                 th.start()
                 base = f'http://127.0.0.1:{srv.server_port}'
                 try:
@@ -473,7 +473,7 @@ class ObservationUnitTests(unittest.TestCase):
             with HopServer(('127.0.0.1', 0), db, admin, 'http://127.0.0.1', auto_seed_cn=False) as srv:
                 url = f'http://127.0.0.1:{srv.server_port}'
                 srv.public_url = url
-                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
                 th.start()
                 try:
                     def api(path, body=None, key=None, status=200):
@@ -691,7 +691,7 @@ class ObservationUnitTests(unittest.TestCase):
             with server.HopServer(('127.0.0.1', 0), db, admin, 'http://127.0.0.1:18082') as srv:
                 port = srv.server_address[1]
                 srv.public_url = f'http://127.0.0.1:{port}'
-                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
                 th.start()
                 try:
                     def api(path, body=None, token=None, status=200):
@@ -806,7 +806,7 @@ class ObservationUnitTests(unittest.TestCase):
             with HopServer(('127.0.0.1', 0), db_path, admin, 'http://127.0.0.1', auto_seed_cn=False) as srv:
                 port = srv.server_port
                 srv.public_url = f'http://127.0.0.1:{port}'
-                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th = threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True)
                 th.start()
                 try:
                     def api(path, body=None, token=None, status=None):
@@ -938,7 +938,7 @@ class CustomTargetOrderTests(unittest.TestCase):
                                self.admin, auto_seed_cn=False)
         self.addCleanup(self.srv.server_close)
         self.srv.public_url = f'http://127.0.0.1:{self.srv.server_port}'
-        thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        thread = threading.Thread(target=self.srv.serve_forever, args=(0.01,), daemon=True)
         thread.start()
         self.addCleanup(thread.join, 5)
         self.addCleanup(self.srv.shutdown)
@@ -1123,7 +1123,7 @@ class CompareLatencyTests(unittest.TestCase):
                                secrets.token_urlsafe(32), auto_seed_cn=False)
         self.addCleanup(self.srv.server_close)
         self.srv.public_url = f'http://127.0.0.1:{self.srv.server_port}'
-        thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        thread = threading.Thread(target=self.srv.serve_forever, args=(0.01,), daemon=True)
         thread.start()
         self.addCleanup(thread.join, 5)
         self.addCleanup(self.srv.shutdown)
