@@ -20,6 +20,8 @@ def dispatch(self):
 
 if __name__ == "__main__":
     Handler.dispatch=dispatch
+    # A page load opens more connections at once than the default queue of 5 holds; the rest are refused.
+    HopServer.request_queue_size=128
 
     root=Path(__file__).parents[1]/'site'/'public'
     with HopServer(('127.0.0.1',0),sys.argv[1],os.environ['HOP_TEST_KEY'],'http://127.0.0.1') as app:
