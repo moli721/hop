@@ -8,6 +8,7 @@ from hop.api.account import AccountApi
 from hop.api.agent import AgentApi
 from hop.api.checks import ChecksApi
 from hop.api.forwarding import ForwardingApi
+from hop.api.mcp import McpApi
 from hop.api.nodes import NodesApi
 from hop.api.public import PublicApi
 from hop.api.routes import RouteTable
@@ -16,10 +17,10 @@ from hop.api.targets import TargetsApi
 from hop.errors import Problem
 from hop.forwarding.bridge import ForwarderBridgeError
 from hop.forwarding.nodes import redact_forwarder_text
-from hop.forwarding.proxy import ForwarderRequest, resolve_forwarder_path
+from hop.forwarding.proxy import ForwarderRequest, refuse_public_host, resolve_forwarder_path
 
 
-class Handler(PublicApi, AgentApi, AccountApi, NodesApi, ChecksApi, TargetsApi, SettingsApi, ForwardingApi):
+class Handler(PublicApi, AgentApi, AccountApi, McpApi, NodesApi, ChecksApi, TargetsApi, SettingsApi, ForwardingApi):
     def dispatch(self):
         path=self.path.split('?',1)[0]
         method=self.command
@@ -41,6 +42,8 @@ class Handler(PublicApi, AgentApi, AccountApi, NodesApi, ChecksApi, TargetsApi, 
                 cache='public, max-age=31536000, immutable'
             return self.send_blob(200,self.server.assets[path],kind+'; charset=utf-8',cache=cache,
                                   allow_same_origin_frame=path == '/admin')
+        if path.startswith(('/api/admin/mcp', '/api/mcp')):
+            refuse_public_host(self)
         found = ROUTES.find(method, path)
         if path.startswith('/api/admin/') and not (found and found.own_auth):
             self.admin_auth()

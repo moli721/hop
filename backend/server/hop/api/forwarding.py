@@ -15,7 +15,9 @@ from hop.api.routes import route
 from hop.audit import audit
 from hop.checks.tasks import bump_node_trigger
 from hop.errors import Problem
-from hop.forwarding.bridge import ForwarderBridgeError, reconcile_forwarder_links
+from hop.forwarding.bridge import (
+    ForwarderBridgeError, delete_linked_forwarder_node, reconcile_forwarder_links,
+)
 from hop.forwarding.nodes import (
     create_forwarder_asset, forwarder_admin_data, link_forwarder_node, validate_forwarder_enroll_config,
     validate_forwarder_node_update,
@@ -452,30 +454,13 @@ class ForwardingApi(Request):
     def _forwarder_delete_guard(self, nid: int, body: dict) -> Iterator[None]:
         """Exclude automatic and manual rebinding until the local delete is committed."""
         with self.app.forwarder_link_lock:
-            self._delete_forwarder_first(nid, body)
+            if body.get('confirm') is not True:
+                raise Problem(400, '需要确认删除')
+            if body.get('also_delete_forwarder', True) is not False:
+                try:
+                    delete_linked_forwarder_node(self.app, nid, force=bool(body.get('force_forwarder')))
+                except ForwarderBridgeError as exc:
+                    if exc.code in ('node_in_use', 'forwarder_delete_failed'):
+                        raise
+                    raise Problem(502, f'转发服务删除失败，已保留本地机器：{exc.message}') from exc
             yield
-
-    def _delete_forwarder_first(self, nid: int, body: dict) -> None:
-        """Hold the link lock, never the heartbeat or SQLite writer lock, during remote deletion."""
-        if body.get('confirm') is not True:
-            raise Problem(400, '需要确认删除')
-        if body.get('also_delete_forwarder', True) is False:
-            return
-        with self.app.connection() as c:
-            link = c.execute('SELECT forwarder_node_id FROM forwarder_node_links JOIN nodes ON id=monitor_node_id '
-                             'WHERE monitor_node_id=?', (nid,)).fetchone()
-        if link is None:
-            return
-        self.app.forwarder_orchestrator.wait_for_nodes(frozenset({link[0]}), timeout=35.0)
-        try:
-            result = self.app.forwarder_bridge.delete_node(link[0], force=bool(body.get('force_forwarder')),
-                                                         auto_force_unreachable=True)
-            if result.get('ok') is not True:
-                raise Problem(502, '转发服务未确认删除，已保留本地机器')
-        except ForwarderBridgeError as exc:
-            if exc.status == 404 and exc.code == 'node_not_found':
-                return
-            if exc.status == 409:
-                raise Problem(409, f'该机器在转发服务中仍挂载着链路或订阅，请先解除后再删除：{exc.message}') from exc
-            raise Problem(502, f'转发服务删除失败，已保留本地机器：{exc.message}') from exc
-

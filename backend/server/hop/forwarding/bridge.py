@@ -407,3 +407,27 @@ def reconcile_forwarder_links(conn: sqlite3.Connection, forwarder_nodes: list[di
 def build_unified_install_command(forwarder_cmd: str, monitor_cmd: str) -> str:
     """Start Hop only after the forwarding installer reports success."""
     return f'{forwarder_cmd.strip()} && {monitor_cmd.strip()}'
+
+
+def delete_linked_forwarder_node(server: Any, nid: int, *, force: bool) -> None:
+    """Take a machine off the forwarding service before Hop forgets it.
+
+    Hold the link lock meanwhile, never the heartbeat or SQLite writer lock.
+    """
+    with server.connection() as c:
+        link = c.execute('SELECT forwarder_node_id FROM forwarder_node_links JOIN nodes ON id=monitor_node_id '
+                         'WHERE monitor_node_id=?', (nid,)).fetchone()
+    if link is None:
+        return
+    server.forwarder_orchestrator.wait_for_nodes(frozenset({link[0]}), timeout=35.0)
+    try:
+        result = server.forwarder_bridge.delete_node(link[0], force=force, auto_force_unreachable=True)
+    except ForwarderBridgeError as exc:
+        if exc.status == 404 and exc.code == 'node_not_found':
+            return
+        if exc.status == 409:
+            raise ForwarderBridgeError(
+                409, f'该机器在转发服务中仍挂载着链路或订阅，请先解除后再删除：{exc.message}', 'node_in_use') from exc
+        raise
+    if result.get('ok') is not True:
+        raise ForwarderBridgeError(502, '转发服务未确认删除，已保留本地机器', 'forwarder_delete_failed')

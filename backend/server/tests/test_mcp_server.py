@@ -929,6 +929,16 @@ class McpServerTestCase(unittest.TestCase):
         self.assertEqual(trow['last_tool'], 'hop_cluster_overview')
         self.assertIsNotNone(trow['last_used_at'])
 
+    def test_null_arguments_count_as_left_out(self) -> None:
+        _, tok, _ = self._create_mcp_token()
+        for tool, names in (
+            ('hop_traffic_quota_report', ('days', 'node_id', 'expiring_within_days')),
+            ('hop_recommend_nodes', ('scenario', 'carrier', 'min_remaining_gb', 'top_k')),
+            ('hop_audit_alerts_query', ('include_audit', 'action_filter', 'node_id', 'limit')),
+        ):
+            self.assertEqual(
+                self._call_tool(tok, tool, dict.fromkeys(names)).keys(), self._call_tool(tok, tool, {}).keys(), tool)
+
     # ------------------------------------------------------------------
     # 5. End-to-End Verification of All 18 Golden Tools + Orchestrator & SSH
     # ------------------------------------------------------------------

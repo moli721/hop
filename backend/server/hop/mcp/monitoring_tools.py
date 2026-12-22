@@ -166,8 +166,7 @@ class MonitoringTools:
         cutoff = now - history_hours * 3600
 
         with self.server.connection() as c:
-            row = self._resolve_monitor_node(c, node_id=args.get('node_id'), name=args.get('name'))
-            assert row is not None
+            row = self._need_node(c, args.get('node_id'), args.get('name'))
             nid = int(row['id'])
             with self.server.live_lock:
                 live_snap = {nid: list(self.server.live_telemetry.get(nid, ()))}
@@ -305,8 +304,7 @@ class MonitoringTools:
                     detail['nodes'] = filtered_nodes
                 return {'ok': True, 'mode': 'compare', **detail}
 
-            row = self._resolve_monitor_node(c, node_id=args.get('node_id'), name=args.get('name'))
-            assert row is not None
+            row = self._need_node(c, args.get('node_id'), args.get('name'))
             nid = int(row['id'])
             detail = build_node_latency_detail(
                 c,
@@ -360,8 +358,7 @@ class MonitoringTools:
         families = ('ipv4', 'ipv6') if family == 'all' else (family,)
 
         with self.server.connection() as c:
-            row = self._resolve_monitor_node(c, node_id=args.get('node_id'), name=args.get('name'))
-            assert row is not None
+            row = self._need_node(c, args.get('node_id'), args.get('name'))
             nid = int(row['id'])
 
             out: dict[str, Any] = {
@@ -433,8 +430,7 @@ class MonitoringTools:
 
         with self.server.connection() as c:
             if has_single:
-                row = self._resolve_monitor_node(c, node_id=args.get('node_id'), name=args.get('name'))
-                assert row is not None
+                row = self._need_node(c, args.get('node_id'), args.get('name'))
                 nid = int(row['id'])
                 rep_rows = c.execute(
                     'SELECT kind, family, collected_at, payload FROM node_reports WHERE node_id=? ORDER BY kind, family',
@@ -586,7 +582,7 @@ class MonitoringTools:
 
         with self.server.connection() as c:
             if single_nid is not None:
-                self._resolve_monitor_node(c, node_id=int(single_nid))
+                self._need_node(c, single_nid)
             ledger = query_daily_traffic_ledger(c, days=days, node_id=single_nid, now_ts=now)
             rows = c.execute(
                 'SELECT id, name, provider, location, group_name, price, expires_at, auto_renew, renew_cycle, traffic_config_json '
@@ -989,10 +985,9 @@ class MonitoringTools:
             out['forwarder_audit'] = [forwarder_admin_data(row) for row in raw_fa[:limit]]
 
         if include_traffic_audit and self.server.forwarder_bridge.enabled:
-            with self._forwarder_session() as tok:
-                tst, tdata = self._forwarder_loopback('GET', '/api/traffic-audit?page=1', session_token=tok)
-                if tst == 200 and isinstance(tdata, dict):
-                    items = (tdata.get('items') or [])[:limit]
-                    out['traffic_audit'] = {**tdata, 'items': items}
+            with self._forwarder_session() as engine:
+                traffic_audit = engine.read('/api/traffic-audit?page=1', dict)
+            if traffic_audit is not None:
+                out['traffic_audit'] = {**traffic_audit, 'items': (traffic_audit.get('items') or [])[:limit]}
 
         return out
