@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 from hop.mcp import server as mcp_server
 from hop.mcp.access import MCP_RATE_IP_MAX, MCP_TOKEN_RE
 from hop.mcp import ssh as mcp_ssh
+from hop.mcp.tool_list import TOOLS
 from hop import server
 from hop.accounts import digest
 from hop.forwarding.nodes import link_forwarder_node
@@ -612,10 +613,9 @@ class McpServerTestCase(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_tool_registry_json_schemas_strict_multi_client_compatibility(self) -> None:
-        tools = self.srv.mcp_runtime._tools
-        self.assertEqual(len(tools), 18)
+        self.assertEqual(len(TOOLS), 18)
         tiers = {'read': 0, 'write': 0, 'ssh': 0}
-        for tool in tools:
+        for tool in TOOLS:
             tiers[tool['tier']] += 1
             schema = tool['inputSchema']
             self.assertEqual(schema.get('type'), 'object', tool['name'])

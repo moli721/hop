@@ -20,7 +20,7 @@ from hop.mcp.arguments import ToolError, validate_tool_arguments
 from hop.mcp.forwarding_tools import ForwardingTools
 from hop.mcp.manage_tools import ManageTools
 from hop.mcp.monitoring_tools import MonitoringTools
-from hop.mcp.tool_list import ToolList
+from hop.mcp.tool_list import TOOLS
 from hop.request_body import read_request_body
 
 SUPPORTED_MCP_VERSIONS: tuple[str, ...] = ('2025-06-18', '2025-03-26', '2024-11-05')
@@ -65,15 +65,14 @@ def rpc_error(req_id: Any, code: int, message: str) -> dict[str, Any]:
     return {'jsonrpc': '2.0', 'id': req_id, 'error': {'code': code, 'message': message}}
 
 
-class McpRuntime(MonitoringTools, ForwardingTools, ManageTools, ToolList):
+class McpRuntime(MonitoringTools, ForwardingTools, ManageTools):
     """The 18 tools and the protocol around them."""
 
     def __init__(self, hop_server: Any) -> None:
         self.server = hop_server
         self.rate_limiter = McpKeyLimit(hop_server)
         self.session_store = McpSessionStore()
-        self._tools: tuple[dict[str, Any], ...] = self._build_tool_registry()
-        self._tool_map: dict[str, dict[str, Any]] = {t['name']: t for t in self._tools}
+        self._tools = {tool['name']: tool for tool in TOOLS}
 
     def _is_allowed_origin(self, origins: list[str]) -> bool:
         """Only Hop's own pages and pages on this very computer may call from a browser."""
@@ -200,7 +199,7 @@ class McpRuntime(MonitoringTools, ForwardingTools, ManageTools, ToolList):
         if method == 'tools/list':
             return {'tools': [
                 {key: tool[key] for key in ('name', 'description', 'inputSchema', 'annotations')}
-                for tool in self._tools if _refused_tier(tool, token) is None
+                for tool in TOOLS if _refused_tier(tool, token) is None
             ]}
         if method == 'tools/call':
             if not isinstance(params, dict):
@@ -210,9 +209,9 @@ class McpRuntime(MonitoringTools, ForwardingTools, ManageTools, ToolList):
                 raise RpcError(-32602, 'Invalid params: 缺少工具名称 name')
             if args is not None and not isinstance(args, dict):
                 raise RpcError(-32602, 'Invalid params: arguments 须为 JSON 对象')
-            if name not in self._tool_map:
+            if name not in self._tools:
                 raise RpcError(-32602, f'未知的 MCP 工具：{name}')
-            return self._call_tool(self._tool_map[name], args or {}, token['id'], client_ip)
+            return self._call_tool(self._tools[name], args or {}, token['id'], client_ip)
         raise RpcError(-32601, f'Method not found: {method}')
 
     def _call_tool(self, tool: dict[str, Any], args: dict[str, Any], token_id: int, client_ip: str) -> dict[str, Any]:
@@ -220,7 +219,8 @@ class McpRuntime(MonitoringTools, ForwardingTools, ManageTools, ToolList):
             token = self._admit_tool_call(tool, token_id, client_ip)
             validate_tool_arguments(tool['inputSchema'], args)
             given = {name: value for name, value in args.items() if value is not None}
-            payload = tool['handler'](given, token)
+            answer = getattr(self, tool['name'].replace('hop_', '_tool_', 1))
+            payload = answer(given, token)
             is_error = bool(payload.pop('_mcp_is_error', False))
         except (ToolError, Problem, ForwarderBridgeError, ValueError) as exc:
             payload, is_error = _failure(exc), True
