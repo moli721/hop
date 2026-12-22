@@ -1,3 +1,0 @@
-@media(max-width:900px){.topin{gap:10px;flex-wrap:wrap}.nav{display:flex;margin-left:0;order:3;width:100%}.nav a{flex:1;text-align:center}.topright{gap:4px}.wrap{padding:0 12px 90px}.card{padding:16px}.card-h{flex-wrap:wrap}.card-h .right{margin-left:0;width:100%}.nhead{padding-top:18px}.tabs{gap:22px}.dock .muted{display:none}.tilemap{grid-template-columns:repeat(6,1fr)}.mini .big{font-size:19px}}
-button:focus-visible,a:focus-visible{outline:3px solid #99d7c2;outline-offset:3px}
-input[type=checkbox],input[type=range]{accent-color:#0d6b5b}

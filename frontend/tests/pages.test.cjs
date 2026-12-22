@@ -667,7 +667,7 @@ async function main(){
   await ev("document.querySelector('[data-setting=scope][data-value=自定义]').click()");
   await until(()=>ev("document.querySelector('.home-custom-pill')?.textContent.includes('FAC-TW') && document.querySelector('.home-custom-pill')?.textContent.includes('29.1 ms') && !document.body.textContent.includes('127.0.0.1')"));
   await ev("document.querySelector('.home-custom-pill').click()");
-  await until(()=>ev("location.hash.startsWith('#node/') && state.tab==='延迟' && document.querySelector('#live-obs-pane .mon-custom-card')!==null && document.querySelector('#mon-chart-svg')!==null && document.querySelector('#live-obs-pane').textContent.includes('FAC-TW') && document.querySelector('#live-obs-pane [data-obs-lat-source=cn]')!==null"));
+  await until(()=>ev("location.hash.startsWith('#node/') && state.tab==='延迟' && document.querySelector('#live-obs-pane [data-obs-custom-toggle]')!==null && document.querySelector('#mon-chart-svg')!==null && document.querySelector('#live-obs-pane').textContent.includes('FAC-TW') && document.querySelector('#live-obs-pane [data-obs-lat-source=cn]')!==null"));
   const checkLatency30d=async scope=>{
    assert.equal(await ev("document.querySelectorAll('.mon-range-tabs [data-obs-lat-range]').length"),5,scope+' latency tab count');
    assert(await ev(`!document.querySelector('[data-obs-lat-range="6h"]')`),scope+' must not offer 6h');
@@ -825,7 +825,7 @@ async function main(){
   const pin="document.querySelector('#live-globe-markers [data-map-location=\"country:us\"]')";
   await until(()=>ev(`!!${pin}`));
   assert(await ev(`${pin}.title.includes('美国')&&${pin}.title.includes('机房城市未填写')`));
-  assert(await ev("mapKey('US')==='country:us' && mapKey('美国')==='country:us' && mapKey('US / Los Angeles')==='city:洛杉矶' && mapKey('未知机房')===''"));
+  assert(await ev("nodePlace({location:'US'}).key==='country:us' && nodePlace({location:'美国'}).key==='country:us' && nodePlace({location:'US / Los Angeles'}).key==='city:洛杉矶' && nodePlace({location:'未知机房'})===null"));
   await ev(`${pin}.click()`);
   await until(()=>ev("state.location==='country:us' && document.querySelectorAll('[data-row-id]').length===1"));
   await ev("document.querySelector('.lu-node-name').click()");
@@ -928,7 +928,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await until(()=>ev("document.getElementById('live-obs-pane')?.textContent.includes('AWS 东京') && document.querySelectorAll('.obs-qcell').length>=10"));
   await ev("document.querySelector('[data-detail-tab=路由]').click()");
   await until(()=>ev("document.getElementById('live-obs-pane')?.textContent.includes('AS4809') && document.getElementById('live-obs-pane')?.textContent.includes('CN2 GIA') && document.getElementById('live-obs-pane')?.textContent.includes('线路变化记录') && document.getElementById('live-obs-pane')?.textContent.includes('59.43.1.1') && !!document.querySelector('.rt-hop-tbl .rt-net.premium') && !!document.querySelector('.rt-hop-tbl .rt-host')"));
-  assert(await ev("document.querySelectorAll('#live-obs-pane select').length===0 && !!document.querySelector('[data-obs-route-prov-toggle]') && !!document.querySelector('[data-obs-route-dir=outbound]')"));
+  assert(await ev("document.querySelectorAll('#live-obs-pane select').length===0 && !!document.querySelector('[data-obs-menu=routeProv]') && !!document.querySelector('[data-obs-route-dir=outbound]')"));
   await ev("document.querySelector('[data-obs-route-mode=asn]').click()");
   await until(()=>ev("document.getElementById('live-obs-pane')?.textContent.includes('×2')"));
   execFileSync(python,['-c',`import sqlite3,sys,json,datetime
@@ -974,7 +974,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await api('/api/agent/heartbeat',{hostname:'test-node-1',os:'Linux 6.6',agent_version:'2.6.0',ipv6_configured:false,public_ips:{ipv4:'127.0.0.1'}},st1.token);
 
   await ev("location.hash='network'");
-  await until(()=>ev(`Number(document.querySelector('#net-dest')?.dataset.availCount)>=2 && document.querySelectorAll('#live-app select').length===0`));
+  await until(()=>ev(`!!document.querySelector('#net-dest') && state.nodes.length>=2 && document.querySelectorAll('#live-app select').length===0`));
   await ev("document.querySelector('[data-net-menu-toggle^=\"origin:\"]').click()");
   await until(()=>ev("!!document.querySelector('[data-net-pick-origin$=\":四川\"]')"));
   await ev("document.querySelector('[data-net-pick-origin$=\":四川\"]').click()");
@@ -1493,7 +1493,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await navigate('/');
   await until(()=>ev("document.querySelector('#live-app')?.textContent.includes('还没有公开的机器')"));
   await ev("location.hash='network'");
-  await until(()=>ev("Number(document.querySelector('#net-dest')?.dataset.availCount)===0"));
+  await until(()=>ev("!!document.querySelector('#net-dest') && state.nodes.length===0"));
 
   // Exercise both directions of custom task assignment with two online nodes.
   await api('/api/agent/heartbeat',{ipv6_configured:true,public_ips:{ipv4:'127.0.0.1',ipv6:'::1'}},st1.token);

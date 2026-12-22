@@ -5,18 +5,18 @@
 :root {
   --km-card-bg: #ffffff;
   --km-card-border: #e5ebf0;
-  --km-card-hover: #b8d8ca;
-  --km-card-shadow: 0 2px 6px rgba(15, 34, 28, 0.035), 0 10px 24px rgba(15, 34, 28, 0.035);
+  --km-card-hover: #cfcfcd;
+  --km-card-shadow: 0 2px 6px rgba(30,30,28, 0.035), 0 10px 24px rgba(30,30,28, 0.035);
   --km-sub-bg: #f6f8fa;
-  --km-ink: #111b22;
-  --km-ink-soft: #4e626e;
-  --km-muted: #7c8f9b;
+  --km-ink: #1a1a18;
+  --km-ink-soft: #5f5f5d;
+  --km-muted: #8c8c8a;
   --km-hair: #edf1f5;
   --km-seg-off: #e5eaf0;
   --km-pbar-empty: #e3e8ee;
   --km-tag-bg: #eef2f6;
-  --km-tag-ink: #475b68;
-  --km-price-bg: #e4f7ed;
+  --km-tag-ink: #585856;
+  --km-price-bg: #f1f1ef;
   --km-price-border: #bce8d0;
   --km-price-ink: #0c7c4e;
 }
@@ -684,7 +684,7 @@
   height: 6px;
 }
 .km-meter-track { fill: var(--km-seg-off); }
-.km-meter-fill { fill: #3a3c39; }
+.km-meter-fill { fill: #3b3b39; }
 .km-meter-fill.is-warn { fill: #f2a43a; }
 .km-meter-fill.is-bad { fill: #d2382f; }
 

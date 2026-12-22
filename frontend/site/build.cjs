@@ -62,39 +62,6 @@ function minifyCss(css) {
   return out.trim() + '\n';
 }
 
-const toLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-const toSrgb = (c) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
-
-// The original pages are tinted green down to their greys. Hop's greys are neutral, so every
-// greenish or bluish grey becomes the plain one of the same lightness. Real colours (saturated
-// greens, chart lines, map levels) stay. Done here rather than in the files, which follow upstream.
-function neutralGreys(css) {
-  const plain = (r, g, b) => {
-    const [lr, lg, lb] = [r, g, b].map((v) => toLinear(v / 255));
-    const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
-    const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
-    const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
-    const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
-    const bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
-    const chroma = Math.hypot(a, bb);
-    const hue = (Math.atan2(bb, a) * 180 / Math.PI + 360) % 360;
-    if (chroma < 0.004 || chroma > 0.055 || hue < 120 || hue > 240) return null;
-    const v = Math.round(toSrgb((0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s) ** 3) * 255);
-    return [v, v, Math.max(0, v - 2)];
-  };
-  return css
-    .replace(/#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![0-9a-z_-])/gi, (hex) => {
-      let h = hex.slice(1);
-      if (h.length < 6) h = [...h].map((c) => c + c).join('');
-      const grey = plain(...[0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)));
-      return grey ? `#${grey.map((v) => v.toString(16).padStart(2, '0')).join('')}${h.slice(6)}` : hex;
-    })
-    .replace(/(rgba?\()\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/gi, (all, open, r, g, b) => {
-      const grey = plain(+r, +g, +b);
-      return grey ? open + grey.join(',') : all;
-    });
-}
-
 function buildJs(src, file) {
   const normalized = src.replace(/\r\n/g, '\n');
   // Compile check guarantees zero syntax regressions before shipping release assets.
@@ -105,7 +72,7 @@ function buildJs(src, file) {
 function emitAsset(fromDir, toDir, file) {
   const raw = fs.readFileSync(path.join(fromDir, file), 'utf8');
   const out = file.endsWith('.css')
-    ? minifyCss(file === 'design-system.css' ? raw : neutralGreys(raw))
+    ? minifyCss(raw)
     : file.endsWith('.js')
       ? buildJs(raw, file)
       : raw;

@@ -67,9 +67,9 @@
 .cmp-tabs button.on,.seg.tight.cmp-seg>button.on,.seg.tight.cmp-seg [data-cmp-prov-toggle].on{
   color:var(--green-d);
   background:var(--card);
-  box-shadow:0 1px 4px #0e35291a;
+  box-shadow:0 1px 4px #2d2d2b1a;
 }
-:root[data-theme="dark"] .cmp-tabs button.on{background:#24322d}
+:root[data-theme="dark"] .cmp-tabs button.on{background:#2e2e2c}
 .cmp-tools .btn.on{background:var(--green-l);border-color:var(--green);color:var(--green-d)}
 
 /* Picker and empty state */
@@ -80,9 +80,9 @@
 .cmp-pop{
   position:absolute;right:0;top:calc(100% + 8px);z-index:45;width:min(430px,calc(100vw - 28px));
   background:var(--card);color:var(--ink);border:1px solid var(--live-hair);border-radius:15px;
-  box-shadow:0 16px 40px #0a342724,0 3px 8px #0a34270a
+  box-shadow:0 16px 40px #2c2c2a24,0 3px 8px #2c2c2a0a
 }
-:root[data-theme="dark"] .cmp-pop{border-color:#32463e;box-shadow:0 18px 48px #0009}
+:root[data-theme="dark"] .cmp-pop{border-color:#41413f;box-shadow:0 18px 48px #0009}
 .cmp-pop-search-wrap{position:relative;padding:12px}
 .cmp-search{position:relative;display:block}
 .cmp-search>span{position:absolute;left:11px;top:50%;transform:translateY(-50%);font-size:20px;color:var(--live-muted);pointer-events:none}
@@ -197,7 +197,7 @@
   padding:12px;
   background:var(--card);
   border:1px solid var(--live-hair);
-  box-shadow:0 6px 26px #0a342729;
+  box-shadow:0 6px 26px #2c2c2a29;
   border-radius:12px;
   font-size:12px;
 }
