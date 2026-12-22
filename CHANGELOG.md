@@ -2,6 +2,27 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [2.1.0] - 2026-12-22
+
+The program does the same with about a fifth less code. Nothing you use has been removed. Upgrading needs no extra steps, also from 1.4 to 1.7 once you have followed [the 2.0 upgrade guide](docs/guide/backup-and-upgrade.md). Update the agent on your machines from the Machines page afterwards.
+
+### Changed
+- Hop uses much less of the server's processor while idle. Checking itself every 15 seconds used to cost more than everything else it did.
+- Latency history opens faster, most of all when it was viewed a moment before.
+- A new check interval reaches a machine at once instead of after the previous one has run out.
+- The agent tries up to three times to send the result of a route trace, benchmark, IP quality, BGP or reachability check. It used to throw the result away after one failed attempt.
+- When one website does not answer during an IP quality check, only its own line is missing. The rest of the result is kept.
+- The forwarding service no longer has pages of its own when it is opened directly on its internal port. Use Forwarding in Hop, or the Telegram panel.
+
+### Removed
+- The setting `HOP_FORWARDER_PROXY_PORT`, which opened a second port for the forwarding pages and was never documented. The main port serves the same addresses.
+- The database of the separate forwarding program that existed before Hop 1.4 can no longer be opened directly.
+
+### Fixed
+- When many connections arrive at the same moment, for example several visitors opening the page together, they all get through. Some used to be dropped and tried again a second later.
+- On a machine without IPv6, the International tab keeps saying so instead of switching to "no data" after a refresh.
+- The agent runs on Python 3.8 and 3.9 again.
+
 ## [2.0.0] - 2026-12-22
 
 Upgrading from 1.x takes one extra step. Run [`deploy/upgrade-from-v1.sh`](deploy/upgrade-from-v1.sh) as root, first on the server running Hop and then on every other machine that forwards traffic; [the upgrade guide](docs/guide/backup-and-upgrade.md) has the commands. It backs up first and keeps all data, nodes, subscription links and traffic counts. Forwarding and proxy nodes disconnect for a few seconds while it runs.
