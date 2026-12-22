@@ -302,33 +302,34 @@ def load_state(path):
     return base_url(data.get('url')), check_token(data.get('token'))
 
 
+def _read(path, limit=-1):
+    """Text of a file under /proc, /sys or /etc; empty when it cannot be read."""
+    try:
+        with open(path, encoding='utf-8', errors='replace') as fp:
+            return fp.read(limit)
+    except OSError:
+        return ''
+
+
+def _read_int(path):
+    text = _read(path, 64).strip()
+    return int(text) if text.isdigit() else None
+
+
 def uptime_seconds():
     try:
-        with open('/proc/uptime', encoding='ascii') as fp:
-            return max(0, int(float(fp.read(128).split()[0])))
-    except (OSError, ValueError, IndexError, OverflowError):
-        try:
-            return max(0, int(time.clock_gettime(time.CLOCK_BOOTTIME)))
-        except (AttributeError, OSError):
-            if os.name == 'nt':
-                import ctypes
-                tick_count = ctypes.windll.kernel32.GetTickCount64
-                tick_count.restype = ctypes.c_uint64
-                return tick_count() // 1000
-            return max(0, int(time.monotonic() - START))
+        return int(float(_read('/proc/uptime', 128).split()[0]))
+    except (IndexError, ValueError):
+        return int(time.monotonic() - START)
 
 
 def ipv6_configured():
     # Only inspect local interface configuration; no DNS, sockets or probes.
-    try:
-        with open('/proc/net/if_inet6', encoding='ascii') as fp:
-            for line in fp:
-                words = line.split()
-                # Linux scope 00: globally scoped IPv6, not loopback or link-local.
-                if len(words) == 6 and words[3] == '00' and words[5] != 'lo':
-                    return True
-    except OSError:
-        pass
+    for line in _read('/proc/net/if_inet6').splitlines():
+        words = line.split()
+        # Linux scope 00: globally scoped IPv6, not loopback or link-local.
+        if len(words) == 6 and words[3] == '00' and words[5] != 'lo':
+            return True
     return False
 
 
@@ -452,196 +453,101 @@ _CGROUP_MEM_CEILING = 1 << 56
 
 
 def _parse_cpuset_count(text):
-    """Count distinct logical CPUs in a Linux cpuset range string such as '0-3,6'."""
-    count = 0
-    for chunk in (text or '').strip().split(','):
-        chunk = chunk.strip()
-        if not chunk:
-            continue
-        if '-' in chunk:
-            lo_s, _, hi_s = chunk.partition('-')
-            if lo_s.isdigit() and hi_s.isdigit():
-                lo, hi = int(lo_s), int(hi_s)
-                if 0 <= lo <= hi <= 4096:
-                    count += hi - lo + 1
-                    continue
-            return None
-        elif chunk.isdigit():
-            count += 1
-        else:
-            return None
-    return count if count > 0 else None
+    """Number of CPUs in a Linux cpuset list such as '0-3,6', or None."""
+    try:
+        spans = [[int(cpu) for cpu in chunk.split('-')] for chunk in text.split(',') if chunk.strip()]
+    except ValueError:
+        return None
+    return sum(span[-1] - span[0] + 1 for span in spans) or None
 
 
-def _cgroup_vcpu_limit(cgroup_root='/sys/fs/cgroup'):
-    """Return effective container vCPU ceiling from cgroup v2/v1 cpuset and CFS quota, or None."""
-    root = Path(cgroup_root)
+def _cgroup_vcpu_limit(root='/sys/fs/cgroup'):
+    """CPUs a container may use according to its cgroup (v2 or v1) CPU set and quota, or None."""
     limits = []
-    for rel in ('cpuset.cpus.effective', 'cpuset.cpus', 'cpuset/cpuset.effective_cpus', 'cpuset/cpuset.cpus'):
-        try:
-            cnt = _parse_cpuset_count((root / rel).read_text(encoding='ascii')[:256])
-            if cnt:
-                limits.append(cnt)
-                break
-        except OSError:
-            continue
-    try:
-        parts = (root / 'cpu.max').read_text(encoding='ascii')[:128].split()
-        if len(parts) == 2 and parts[0] != 'max' and parts[0].isdigit() and parts[1].isdigit():
-            quota, period = int(parts[0]), int(parts[1])
-            if quota > 0 and period > 0:
-                limits.append(max(1, (quota + period - 1) // period))
-    except OSError:
-        pass
-    try:
-        q_raw = (root / 'cpu/cpu.cfs_quota_us').read_text(encoding='ascii')[:64].strip()
-        p_raw = (root / 'cpu/cpu.cfs_period_us').read_text(encoding='ascii')[:64].strip()
-        if q_raw.isdigit() and p_raw.isdigit():
-            quota, period = int(q_raw), int(p_raw)
-            if quota > 0 and period > 0:
-                limits.append(max(1, (quota + period - 1) // period))
-    except OSError:
-        pass
-    return min(limits) if limits else None
+    for name in ('cpuset.cpus.effective', 'cpuset.cpus', 'cpuset/cpuset.effective_cpus', 'cpuset/cpuset.cpus'):
+        count = _parse_cpuset_count(_read(f'{root}/{name}'))
+        if count:
+            limits.append(count)
+            break
+    for quota in (_read(f'{root}/cpu.max').split(),
+                  [_read(f'{root}/cpu/cpu.cfs_quota_us').strip(), _read(f'{root}/cpu/cpu.cfs_period_us').strip()]):
+        if len(quota) == 2 and quota[0].isdigit() and quota[1].isdigit() and int(quota[1]) > 0:
+            limits.append(max(1, math.ceil(int(quota[0]) / int(quota[1]))))
+    return min(limits, default=None)
 
 
-def _cgroup_memory_bounds(cgroup_root='/sys/fs/cgroup'):
-    """Read container cgroup v2/v1 (used_bytes, limit_bytes) when a finite memory limit is active."""
-    root = Path(cgroup_root)
-    # cgroup v2
-    try:
-        max_raw = (root / 'memory.max').read_text(encoding='ascii')[:64].strip()
-        if max_raw.isdigit():
-            limit = int(max_raw)
-            if 0 < limit < _CGROUP_MEM_CEILING:
-                cur_raw = (root / 'memory.current').read_text(encoding='ascii')[:64].strip()
-                cur = int(cur_raw) if cur_raw.isdigit() else None
-                inactive_file = 0
-                try:
-                    for line in (root / 'memory.stat').read_text(encoding='ascii')[:16384].splitlines():
-                        k, _, v = line.partition(' ')
-                        if k == 'inactive_file' and v.strip().isdigit():
-                            inactive_file = int(v.strip())
-                            break
-                except OSError:
-                    pass
-                used = min(limit, max(0, cur - inactive_file)) if cur is not None else None
-                return used, limit
-    except OSError:
-        pass
-    # cgroup v1
-    try:
-        lim_raw = (root / 'memory/memory.limit_in_bytes').read_text(encoding='ascii')[:64].strip()
-        if lim_raw.isdigit():
-            limit = int(lim_raw)
-            if 0 < limit < _CGROUP_MEM_CEILING:
-                use_raw = (root / 'memory/memory.usage_in_bytes').read_text(encoding='ascii')[:64].strip()
-                cur = int(use_raw) if use_raw.isdigit() else None
-                inactive_file = 0
-                try:
-                    for line in (root / 'memory/memory.stat').read_text(encoding='ascii')[:16384].splitlines():
-                        k, _, v = line.partition(' ')
-                        if k in ('total_inactive_file', 'inactive_file') and v.strip().isdigit():
-                            inactive_file = int(v.strip())
-                            if k == 'total_inactive_file':
-                                break
-                except OSError:
-                    pass
-                used = min(limit, max(0, cur - inactive_file)) if cur is not None else None
-                return used, limit
-    except OSError:
-        pass
+def _cgroup_memory_bounds(root='/sys/fs/cgroup'):
+    """(used, limit) in bytes when a container's cgroup (v2 or v1) caps its memory, else (None, None)."""
+    for limit_file, used_file, stat_file in (
+        ('memory.max', 'memory.current', 'memory.stat'),
+        ('memory/memory.limit_in_bytes', 'memory/memory.usage_in_bytes', 'memory/memory.stat'),
+    ):
+        limit = _read_int(f'{root}/{limit_file}')
+        if limit and limit < _CGROUP_MEM_CEILING:
+            used = _read_int(f'{root}/{used_file}')
+            if used is not None:
+                # v1 lists the group's own figure first and the total including its children after it.
+                cache = re.findall(r'^(?:total_)?inactive_file (\d+)', _read(f'{root}/{stat_file}'), re.M)
+                used = min(limit, max(0, used - int(cache[-1] if cache else 0)))
+            return used, limit
     return None, None
 
 
-def detect_os_label(os_release_paths=('/etc/os-release', '/usr/lib/os-release')):
-    """Build a concise OS label including Linux distribution version when available (e.g. Alpine/Debian/Ubuntu)."""
-    kernel = ' '.join((platform.system(), platform.release())).strip()
-    if sys.platform != 'linux':
-        return kernel
-    fields = {}
-    for p in os_release_paths:
-        try:
-            raw = Path(p).read_text(encoding='utf-8', errors='replace')[:8192]
-        except OSError:
-            continue
-        for line in raw.splitlines():
-            line = line.strip()
-            if not line or line.startswith('#') or '=' not in line:
-                continue
-            k, _, v = line.partition('=')
-            v = v.strip()
-            if len(v) >= 2 and v[0] == v[-1] and v[0] in ('"', "'"):
-                v = v[1:-1]
-            fields[k.strip()] = v.strip()
-        if fields:
-            break
-    if not fields:
-        return kernel
-    distro_id = fields.get('ID', '').lower()
-    ver_id = fields.get('VERSION_ID', '')
-    name = fields.get('NAME', '')
-    pretty = fields.get('PRETTY_NAME', '')
-    label = ''
-    if distro_id == 'alpine' and ver_id:
-        short_ver = '.'.join(ver_id.split('.')[:2])
-        label = f'Alpine {short_ver}'
-    elif distro_id == 'debian' and ver_id:
-        label = f'Debian {ver_id}'
-    elif distro_id == 'ubuntu' and ver_id:
-        label = f'Ubuntu {ver_id}'
-    elif name and ver_id and ver_id not in name:
-        label = f'{name} {ver_id}'
-    else:
-        label = pretty or name
-    label = ' '.join(label.split()).strip()
-    if not label:
-        return kernel
-    if platform.release():
-        full = f'{label} ({platform.release()})'
-        return full[:150]
-    return label[:150]
+def detect_os_label():
+    """Distribution and kernel, such as 'Alpine 3.24 (6.12.1-0-lts)'."""
+    try:
+        info = platform.freedesktop_os_release()
+    except (OSError, ValueError):
+        return f'{platform.system()} {platform.release()}'
+    distro, version = info['ID'].lower(), info.get('VERSION_ID', '')
+    name = {'alpine': 'Alpine', 'debian': 'Debian', 'ubuntu': 'Ubuntu'}.get(distro, info['NAME'])
+    if distro == 'alpine':
+        version = '.'.join(version.split('.')[:2])
+    label = f'{name} {version}' if version and version not in name else info['PRETTY_NAME']
+    return f"{' '.join(label.split())} ({platform.release()})"[:150]
 
 
-def discover_hardware(cgroup_root='/sys/fs/cgroup'):
-    host_cpus = os.cpu_count()
-    out = {'vcpu': host_cpus, 'arch': platform.machine()[:32]}
+def _meminfo(path='/proc/meminfo'):
+    """The sizes in /proc/meminfo, in bytes."""
+    return {key: int(kib) * 1024 for key, kib in re.findall(r'^(\w+):\s+(\d+) kB$', _read(path), re.M)}
+
+
+def memory_usage(path='/proc/meminfo', cgroup_root='/sys/fs/cgroup'):
+    """(used, total) bytes of memory, as far as a container's limit allows."""
+    info = _meminfo(path)
+    total, free = info.get('MemTotal'), info.get('MemAvailable')
+    used = total - free if total is not None and free is not None and free <= total else None
+    capped, limit = _cgroup_memory_bounds(cgroup_root)
+    if limit and (total is None or limit < total):
+        total = limit
+        used = min(used, limit) if capped is None and used is not None else capped
+    return used, total
+
+
+def root_disk_usage():
+    try:
+        disk = shutil.disk_usage('/')
+    except OSError:
+        return None, None
+    return disk.used, disk.total
+
+
+def discover_hardware():
+    out = {'vcpu': os.cpu_count(), 'arch': platform.machine()[:32]}
     if sys.platform != 'linux':
         return out
-    cg_cpus = _cgroup_vcpu_limit(cgroup_root)
-    if cg_cpus and (not host_cpus or cg_cpus < host_cpus):
-        out['vcpu'] = cg_cpus
-    try:
-        with open('/proc/cpuinfo', encoding='utf-8', errors='replace') as fp:
-            for line in fp:
-                key, _, value = line.partition(':')
-                if key.strip().lower() in ('model name', 'hardware', 'cpu model') and value.strip():
-                    out['cpu_model'] = ' '.join(value.split())[:150]
-                    break
-    except OSError:
-        pass
-    try:
-        with open('/proc/meminfo', encoding='ascii') as fp:
-            for line in fp:
-                if line.startswith('MemTotal:'):
-                    out['memory_bytes'] = int(line.split()[1]) * 1024
-                    break
-    except (OSError, IndexError, ValueError):
-        pass
-    _, cg_mem_limit = _cgroup_memory_bounds(cgroup_root)
-    if cg_mem_limit and (not out.get('memory_bytes') or cg_mem_limit < out['memory_bytes']):
-        out['memory_bytes'] = cg_mem_limit
-    try:
-        info = os.statvfs('/')
-        out['root_disk_bytes'] = info.f_blocks * info.f_frsize or None
-    except OSError:
-        pass
-    return out
+    out['vcpu'] = min(filter(None, (out['vcpu'], _cgroup_vcpu_limit())), default=None)
+    model = re.search(r'^(?:model name|hardware|cpu model)[ \t]*:[ \t]*(\S.*)', _read('/proc/cpuinfo'), re.M | re.I)
+    if model:
+        out['cpu_model'] = ' '.join(model[1].split())[:150]
+    sizes = {'memory_bytes': memory_usage()[1], 'root_disk_bytes': root_disk_usage()[1]}
+    return out | {key: size for key, size in sizes.items() if size}
+
 
 HARDWARE = discover_hardware()
 OS_LABEL = detect_os_label()
-_LOW_MEM_HOST = bool(HARDWARE.get('memory_bytes') and HARDWARE['memory_bytes'] < 384 * 1024 * 1024)
-_TINY_MEM_HOST = bool(HARDWARE.get('memory_bytes') and HARDWARE['memory_bytes'] <= 200 * 1024 * 1024)
+_LOW_MEM_HOST = 0 < HARDWARE.get('memory_bytes', 0) < 384 * 1024 * 1024
+_TINY_MEM_HOST = 0 < HARDWARE.get('memory_bytes', 0) <= 200 * 1024 * 1024
 _LOW_MEM_HEAVY_LOCK = threading.Lock()
 
 
@@ -686,108 +592,45 @@ def _cap_net_raw_bounded(status_path='/proc/self/status'):
 
 
 def cpu_times(path='/proc/stat'):
-    try:
-        with open(path, encoding='ascii') as fp:
-            row = fp.readline(1024).split()
-        if len(row) >= 5 and row[0] == 'cpu':
-            # Linux already includes guest/guest_nice in user/nice.
-            values = tuple(map(int, row[1:9]))
-            if all(v >= 0 for v in values):
-                return values
-    except (OSError, ValueError):
-        pass
-    return None
+    """The kernel's tick counters: user, nice, system, idle, iowait, irq, softirq, steal."""
+    row = _read(path, 1024).split('\n', 1)[0].split()
+    # The guest columns after these are already included in user and nice.
+    return tuple(map(int, row[1:9])) if len(row) >= 9 and row[0] == 'cpu' else None
 
 
 def cpu_breakdown(before, after):
-    if before is None or after is None or len(before) != len(after):
+    """(busy, waiting for the disk, stolen by the host) in percent between two samples."""
+    if before is None or after is None:
         return None, None, None
-    elapsed = tuple(b - a for a, b in zip(before, after))
+    elapsed = [b - a for a, b in zip(before, after)]
     ticks = sum(elapsed)
-    if ticks <= 0 or any(n < 0 for n in elapsed):
+    if ticks <= 0 or min(elapsed) < 0:
         return None, None, None
-    idle = sum(elapsed[3:5])
-    usage = round((ticks - idle) / ticks * 100, 3)
-    iowait = round(elapsed[4] / ticks * 100, 3) if len(elapsed) >= 5 else None
-    steal = round(elapsed[7] / ticks * 100, 3) if len(elapsed) >= 8 else None
-    return usage, iowait, steal
-
-
-def cpu_delta(before, after):
-    return cpu_breakdown(before, after)[0]
-
-
-def memory_usage(path='/proc/meminfo', cgroup_root=None):
-    values = {}
-    try:
-        with open(path, encoding='ascii') as fp:
-            for line in fp:
-                key, _, value = line.partition(':')
-                if key in ('MemTotal', 'MemAvailable'):
-                    parts = value.split()
-                    if len(parts) == 2 and parts[1] == 'kB' and parts[0].isdigit():
-                        values[key] = int(parts[0]) * 1024
-                    if len(values) == 2:
-                        break
-    except (OSError, ValueError):
-        return None, None
-    total, free = values.get('MemTotal'), values.get('MemAvailable')
-    used = total - free if total is not None and free is not None and free <= total else None
-    cg_dir = cgroup_root if cgroup_root is not None else ('/sys/fs/cgroup' if path == '/proc/meminfo' else None)
-    if cg_dir is not None:
-        cg_used, cg_limit = _cgroup_memory_bounds(cg_dir)
-        if cg_limit is not None and (total is None or cg_limit < total):
-            total = cg_limit
-            if cg_used is not None:
-                used = cg_used
-            elif used is not None and used > total:
-                used = total
-    return used, total
-
-
-def root_disk_usage():
-    try:
-        info = os.statvfs('/')
-        unit = info.f_frsize or info.f_bsize
-        if unit > 0 and 0 <= info.f_bfree <= info.f_blocks:
-            return (info.f_blocks - info.f_bfree) * unit, info.f_blocks * unit
-    except (OSError, AttributeError):
-        pass
-    return None, None
+    idle, iowait, steal = elapsed[3], elapsed[4], elapsed[7]
+    return tuple(round(part / ticks * 100, 3) for part in (ticks - idle - iowait, iowait, steal))
 
 
 def load_average_1m(path='/proc/loadavg'):
     try:
-        with open(path, encoding='ascii') as fp:
-            val = float(fp.read(64).split()[0])
-        return round(val, 2) if math.isfinite(val) and 0 <= val <= 65536 else None
-    except (OSError, ValueError, IndexError):
-        try:
-            val = float(os.getloadavg()[0])
-            return round(val, 2) if math.isfinite(val) and 0 <= val <= 65536 else None
-        except (AttributeError, OSError):
-            return None
+        load = float(_read(path, 64).split()[0])
+    except (IndexError, ValueError):
+        return None
+    return round(load, 2) if 0 <= load <= 65536 else None
 
 
 def net_counters(path='/proc/net/dev'):
+    """{interface: (received, sent)} in bytes since boot, or None."""
+    lines = _read(path).splitlines()
+    if len(lines) < 2:
+        return None
     result = {}
     try:
-        with open(path, encoding='ascii') as fp:
-            if not fp.readline() or not fp.readline():
-                return None
-            for line in fp:
-                name, sep, fields = line.rpartition(':')
-                name = name.strip()
-                if not sep or not name:
-                    return None
-                if name == 'lo':
-                    continue
-                values = fields.split()
-                rx, tx = int(values[0]), int(values[8])
-                if rx < 0 or tx < 0:
-                    return None
-                result[name] = (rx, tx)
-    except (OSError, IndexError, ValueError):
+        for line in lines[2:]:
+            name, _, fields = line.rpartition(':')
+            values = fields.split()
+            if name.strip() != 'lo':
+                result[name.strip()] = (int(values[0]), int(values[8]))
+    except (IndexError, ValueError):
         return None
     return result
 
@@ -804,32 +647,29 @@ def net_delta(before, after, elapsed):
 
 class HostMetrics:
     def __init__(self):
-        self.cpu = self.net = self.net_time = None
+        self.cpu = self.net = None
+        self.net_time = 0
 
     def sample(self):
-        cpu, net = cpu_times(), net_counters()
-        now = time.monotonic()
-        cpu_percent, cpu_iowait_percent, cpu_steal_percent = cpu_breakdown(self.cpu, cpu)
-        rx, tx = net_delta(self.net, net, now - self.net_time if self.net_time is not None else 0)
-        total_rx = sum(v[0] for v in net.values()) if net else None
-        total_tx = sum(v[1] for v in net.values()) if net else None
+        cpu, net, now = cpu_times(), net_counters(), time.monotonic()
+        busy, iowait, steal = cpu_breakdown(self.cpu, cpu)
+        rx, tx = net_delta(self.net, net, now - self.net_time)
         self.cpu, self.net, self.net_time = cpu, net, now
         used_mem, total_mem = memory_usage()
         used_disk, total_disk = root_disk_usage()
-        load_1 = load_average_1m()
         return {
-            'cpu_percent': cpu_percent,
-            'cpu_iowait_percent': cpu_iowait_percent,
-            'cpu_steal_percent': cpu_steal_percent,
-            'load_1': load_1,
+            'cpu_percent': busy,
+            'cpu_iowait_percent': iowait,
+            'cpu_steal_percent': steal,
+            'load_1': load_average_1m(),
             'memory_used_bytes': used_mem,
             'memory_total_bytes': total_mem,
             'root_disk_used_bytes': used_disk,
             'root_disk_total_bytes': total_disk,
             'rx_bytes_per_second': rx,
             'tx_bytes_per_second': tx,
-            'rx_total_bytes': total_rx,
-            'tx_total_bytes': total_tx,
+            'rx_total_bytes': sum(v[0] for v in net.values()) if net else None,
+            'tx_total_bytes': sum(v[1] for v in net.values()) if net else None,
         }
 
 

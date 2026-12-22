@@ -250,13 +250,12 @@ class MetricsTests(unittest.TestCase):
             p.write_text('cpu 5 2 10 22 4 0 0 2 20 21\ncpu0 3 2 1 5\n')
             before = agent.cpu_times(p)
             self.assertEqual(before, (5, 2, 10, 22, 4, 0, 0, 2))
-            self.assertIsNone(agent.cpu_delta(None, before))
-            self.assertIsNone(agent.cpu_delta(before, before))
-            self.assertEqual(agent.cpu_delta(before, (5, 2, 10, 25, 4, 0, 0, 2)), 0)
-            self.assertEqual(agent.cpu_delta(before, (8, 2, 10, 24, 5, 0, 0, 2)), 50)
-            self.assertIsNone(agent.cpu_delta(before, (8, 2, 10, 25, 3, 0, 0, 2)))
+            self.assertIsNone(agent.cpu_breakdown(None, before)[0])
+            self.assertIsNone(agent.cpu_breakdown(before, before)[0])
+            self.assertEqual(agent.cpu_breakdown(before, (5, 2, 10, 25, 4, 0, 0, 2))[0], 0)
+            self.assertEqual(agent.cpu_breakdown(before, (8, 2, 10, 24, 5, 0, 0, 2))[0], 50)
+            self.assertIsNone(agent.cpu_breakdown(before, (8, 2, 10, 25, 3, 0, 0, 2))[0])
             self.assertEqual(agent.cpu_breakdown(before, (8, 2, 10, 24, 5, 0, 0, 4)), (62.5, 12.5, 25.0))
-            self.assertEqual(agent.cpu_breakdown((0, 0, 0, 1), (0, 0, 0, 2)), (0.0, None, None))
 
     def test_memory_and_disk(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -280,17 +279,20 @@ class MetricsTests(unittest.TestCase):
             (cg / 'cpuset.cpus.effective').write_text('0-1,6\n')
             (cg / 'cpu.max').write_text('200000 100000\n')
             self.assertEqual(agent._cgroup_vcpu_limit(cg), 2)
-            os_rel = pathlib.Path(tmp) / 'os-release'
-            os_rel.write_text('NAME="Alpine Linux"\nID=alpine\nVERSION_ID=3.24.3\nPRETTY_NAME="Alpine Linux v3.24"\n')
-            with (patch.object(agent.sys, 'platform', 'linux'),
-                  patch.object(agent.platform, 'release', return_value='7.0.14-26-pve')):
-                self.assertEqual(agent.detect_os_label((os_rel,)), 'Alpine 3.24 (7.0.14-26-pve)')
+            for release, label in (
+                ({'NAME': 'Alpine Linux', 'ID': 'alpine', 'VERSION_ID': '3.24.3', 'PRETTY_NAME': 'Alpine Linux v3.24'}, 'Alpine 3.24'),
+                ({'NAME': 'Debian GNU/Linux', 'ID': 'debian', 'VERSION_ID': '12', 'PRETTY_NAME': 'Debian GNU/Linux 12 (bookworm)'}, 'Debian 12'),
+                ({'NAME': 'Rocky Linux', 'ID': 'rocky', 'VERSION_ID': '9.4', 'PRETTY_NAME': 'Rocky Linux 9.4 (Blue Onyx)'}, 'Rocky Linux 9.4'),
+                ({'NAME': 'Arch Linux', 'ID': 'arch', 'PRETTY_NAME': 'Arch Linux'}, 'Arch Linux'),
+            ):
+                with (patch.object(agent.platform, 'freedesktop_os_release', return_value=release),
+                      patch.object(agent.platform, 'release', return_value='7.0.14-26-pve')):
+                    self.assertEqual(agent.detect_os_label(), label + ' (7.0.14-26-pve)')
             lavg = pathlib.Path(tmp) / 'loadavg'
             lavg.write_text('0.42 0.18 0.09 1/128 4321\n')
             self.assertEqual(agent.load_average_1m(lavg), 0.42)
             lavg.write_text('-1.0 0.0 0.0\n')
-            with patch.object(agent.os, 'getloadavg', side_effect=OSError('unavailable'), create=True):
-                self.assertIsNone(agent.load_average_1m(lavg))
+            self.assertIsNone(agent.load_average_1m(lavg))
         info = SimpleNamespace(f_frsize=4096, f_bsize=8192, f_blocks=5, f_bfree=5, f_bavail=4)
         with patch.object(agent.os, 'statvfs', return_value=info, create=True) as stat:
             self.assertEqual(agent.root_disk_usage(), (0, 20480))
@@ -307,7 +309,7 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(agent.net_delta({'eth0': (1, 1)}, {'eth1': (2, 2)}, 30), (None, None))
 
     def test_collector_preserves_null_and_zero(self):
-        with (patch.object(agent, 'cpu_times', side_effect=[(0, 0, 0, 1), (0, 0, 0, 2)]),
+        with (patch.object(agent, 'cpu_times', side_effect=[(0, 0, 0, 1, 0, 0, 0, 0), (0, 0, 0, 2, 0, 0, 0, 0)]),
               patch.object(agent, 'net_counters', return_value={'eth0': (1, 2)}),
               patch.object(agent.time, 'monotonic', side_effect=[1, 31]),
               patch.object(agent, 'memory_usage', return_value=(0, 1024)),
@@ -324,8 +326,8 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(a['rx_total_bytes'], 1)
         self.assertEqual(a['tx_total_bytes'], 2)
         self.assertEqual(b['cpu_percent'], 0)
-        self.assertIsNone(b['cpu_iowait_percent'])
-        self.assertIsNone(b['cpu_steal_percent'])
+        self.assertEqual(b['cpu_iowait_percent'], 0)
+        self.assertEqual(b['cpu_steal_percent'], 0)
         self.assertEqual(b['rx_bytes_per_second'], 0)
         self.assertEqual(b['tx_bytes_per_second'], 0)
         self.assertEqual(b['rx_total_bytes'], 1)
