@@ -825,7 +825,7 @@ async function main(){
   const pin="document.querySelector('#live-globe-markers [data-map-location=\"country:us\"]')";
   await until(()=>ev(`!!${pin}`));
   assert(await ev(`${pin}.title.includes('美国')&&${pin}.title.includes('机房城市未填写')`));
-  assert(await ev("mapKey('US')==='country:us' && mapKey('美国')==='country:us' && mapKey('US / Los Angeles')==='city:洛杉矶' && mapKey('未知机房')===''"));
+  assert(await ev("nodePlace({location:'US'}).key==='country:us' && nodePlace({location:'美国'}).key==='country:us' && nodePlace({location:'US / Los Angeles'}).key==='city:洛杉矶' && nodePlace({location:'未知机房'})===null"));
   await ev(`${pin}.click()`);
   await until(()=>ev("state.location==='country:us' && document.querySelectorAll('[data-row-id]').length===1"));
   await ev("document.querySelector('.lu-node-name').click()");
