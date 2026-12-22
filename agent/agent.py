@@ -77,7 +77,6 @@ _SPEED_UA_DALVIK = 'Dalvik/2.1.0 (Linux; U; Android 14; NE2210 Build/TP1A.220624
 _SPEED_UA_BROWSER = 'Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.4896.60 Safari/537.36'
 _SPEED_UA_UPLOAD = 'Dalvik/1.6.0 (Linux; U; Android 4.2.2; GT-I9505 Build/JDQ39)'
 _SPEED_BOUNDARY = '00content0boundary00'
-_TCP_INFO_OPT = getattr(socket, 'TCP_INFO', 11)
 
 
 class AgentError(Exception):
@@ -1182,333 +1181,172 @@ def _speed_md5(text):
     return hashlib.md5(text.encode('utf-8')).hexdigest()
 
 
-def _speed_enqueue_token(imei, ts, bandwidth):
-    h1 = _speed_md5(f'model=Android&imei={imei}')
-    h2 = _speed_md5(f'stime={ts}&band={bandwidth}&rand={_SPEED_SALT}')
-    return _speed_md5(h1 + h2)
-
-
-def _format_host_port(host, port):
-    if ':' in host and not host.startswith('['):
-        return f'[{host}]:{port}'
-    return f'{host}:{port}'
-
-
 def _read_linux_tcp_info(sock):
-    """Read kernel TCP RTT (ms) and cumulative retransmitted packets via TCP_INFO."""
-    if sys.platform != 'linux':
+    """(round trip in ms, packets sent again) of a connection as the Linux kernel counts them."""
+    if not hasattr(socket, 'TCP_INFO'):
         return None, None
     try:
-        buf = sock.getsockopt(socket.IPPROTO_TCP, _TCP_INFO_OPT, 256)
+        info = sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 256)
     except OSError:
         return None, None
-    rtt_ms = None
-    retrans_pkt = None
-    if len(buf) >= 72:
-        rtt_us = struct.unpack_from('I', buf, 68)[0]
-        if 0 < rtt_us < 60_000_000:
-            rtt_ms = round(rtt_us / 1000.0, 2)
-    if len(buf) >= 104:
-        retrans_pkt = int(struct.unpack_from('I', buf, 100)[0])
-    return rtt_ms, retrans_pkt
+    rtt_us = struct.unpack_from('I', info, 68)[0] if len(info) >= 72 else 0
+    retransmitted = struct.unpack_from('I', info, 100)[0] if len(info) >= 104 else None
+    return round(rtt_us / 1000, 2) if 0 < rtt_us < 60_000_000 else None, retransmitted
 
 
-def _speed_http_get(url, timeout, data=None):
-    return _fetch(url, headers={'User-Agent': _SPEED_UA_DALVIK}, timeout=timeout, data=data)[3]
+_speed_directory_retry_at = 0.0
+_SPEED_NODE_CACHE = {}  # {(region, carrier): servers the directory last named}
 
 
-_SPEED_CTRL_COOLDOWN_UNTIL = 0.0
-_SPEED_NODE_CACHE: dict[str, list[tuple[str, int]]] = {}
+def _speed_match_candidates(target):
+    """Up to three test servers of the target's carrier that can be reached: [(address, port, connect ms)]."""
+    global _speed_directory_retry_at
+    region, city, carrier = target['region'], target['city'], target['carrier']
 
+    def usable(nodes):
+        return [(str(_ip(ip)), int(port)) for ip, port in nodes
+                if _safe_target_ip(ip) and str(port).isdigit() and 0 < int(port) < 65536]
 
-def _speed_match_candidates(region, city, carrier, family='ipv4', fallback_endpoints=None, max_candidates=3):
-    """Discover up to max_candidates reachable CAICT carrier speedtest endpoints with TCP handshake RTT."""
-    global _SPEED_CTRL_COOLDOWN_UNTIL
-    cache_key = f'{region}:{carrier}:{family}'
-    ipv6_flag = '1' if family == 'ipv6' else '0'
-    qs = urllib.parse.urlencode({
-        'ip': '2001:4860:4860::8888' if family == 'ipv6' else '1.1.1.1',
-        'network': '4',
-        'province': region,
-        'city': city,
-        'wifioper': carrier,
-        'mobileoperid': '',
-        'ipv6': ipv6_flag,
-        'model': 'Android',
-        'pkg': _SPEED_PKG,
-    })
-    servers = []
-    now_mono = time.monotonic()
-    if now_mono >= _SPEED_CTRL_COOLDOWN_UNTIL:
+    def is_match(server):
+        name = str(server.get('hostname'))
+        return carrier in name and (city in name or region in name or server.get('pname') == region)
+
+    if time.monotonic() >= _speed_directory_retry_at:
+        query = urllib.parse.urlencode({
+            'ip': '1.1.1.1', 'network': '4', 'province': region, 'city': city, 'wifioper': carrier,
+            'mobileoperid': '', 'ipv6': '0', 'model': 'Android', 'pkg': _SPEED_PKG})
         for base in _SPEED_CTRL_SERVERS:
-            try:
-                body = _speed_http_get(f'{base}/dataServer/mobilematch_many.php?{qs}', timeout=4.0)
-                arr = json.loads(body)
-                if isinstance(arr, list) and arr:
-                    servers = arr
-                    break
-            except ValueError:
-                continue
-        if not servers:
-            # Circuit-break unreachable/rate-limited dispatch controllers for 5 minutes
-            # so remaining targets switch directly to cached/fallback carrier endpoints.
-            _SPEED_CTRL_COOLDOWN_UNTIL = time.monotonic() + 300.0
-
-    ordered_cands: list[tuple[str, int]] = []
-    seen_cands: set[tuple[str, int]] = set()
-
-    def _add_cand(host_ip, port):
-        try:
-            ip_s = str(host_ip or '').strip()
-            p_i = int(port or 0)
-        except (TypeError, ValueError):
-            return
-        if not ip_s or not 1 <= p_i <= 65535:
-            return
-        if not _safe_target_ip(ip_s, allow_loopback=False):
-            return
-        pair = (ip_s, p_i)
-        if pair not in seen_cands:
-            seen_cands.add(pair)
-            ordered_cands.append(pair)
-
-    if servers:
-        for prefer in (True, False):
-            for item in servers:
-                if not isinstance(item, dict):
-                    continue
-                hname = str(item.get('hostname') or '')
-                matched = (carrier in hname) and (city in hname or region in hname or str(item.get('pname') or '') == region)
-                if matched == prefer:
-                    _add_cand(item.get('hostip'), item.get('port'))
-        if ordered_cands:
-            _SPEED_NODE_CACHE[cache_key] = ordered_cands[:4]
-
-    for pair in _SPEED_NODE_CACHE.get(cache_key, ()):
-        _add_cand(pair[0], pair[1])
-    if family == 'ipv4' and isinstance(fallback_endpoints, (list, tuple)):
-        for ep in fallback_endpoints:
-            if isinstance(ep, (list, tuple)) and len(ep) == 2:
-                _add_cand(ep[0], ep[1])
-
-    reachable: list[tuple[str, int, float]] = []
-    limit = max(1, int(max_candidates))
-    for host_ip, port in ordered_cands:
-        try:
-            t0 = time.monotonic()
-            with socket.create_connection((host_ip, port), timeout=2.5):
-                hand_ms = round((time.monotonic() - t0) * 1000.0, 2)
-            reachable.append((host_ip, port, hand_ms))
-            if len(reachable) >= limit:
+            servers = _fetch_json(f'{base}/dataServer/mobilematch_many.php?{query}', headers={'User-Agent': _SPEED_UA_DALVIK}, timeout=4.0)
+            if servers and isinstance(servers, list):
+                servers.sort(key=is_match, reverse=True)
+                named = usable((server.get('hostip'), server.get('port')) for server in servers)
+                if named:
+                    _SPEED_NODE_CACHE[region, carrier] = named
                 break
-        except OSError:
-            continue
+        else:
+            # The other targets go straight to the servers that are already known.
+            _speed_directory_retry_at = time.monotonic() + 300
+    reachable = []
+    for ip, port in dict.fromkeys(_SPEED_NODE_CACHE.get((region, carrier), []) + usable(target.get('endpoints') or ())):
+        connect_ms = _tcp_rtt(ip, port, timeout=2.5)
+        if connect_ms is not None:
+            reachable.append((ip, port, round(connect_ms, 2)))
+            if len(reachable) == 3:
+                break
     return reachable
 
 
-def _speed_enqueue(host_ip, port, wait_seconds=12.0):
+def _speed_ask(host_ip, port, query, **options):
+    return _fetch(f'http://{host_ip}:{port}/speed/dovalid?{query}', headers={'User-Agent': _SPEED_UA_DALVIK}, **options)[3]
+
+
+def _speed_enqueue(host_ip, port):
+    """Queue for a place on a test server; the key that opens it, or None when the server is full."""
     imei = f'86{random.randint(10**12, 10**13 - 1)}'
-    bandwidth = 1000
-    addr = _format_host_port(host_ip, port)
-    deadline = time.monotonic() + wait_seconds
+    deadline = time.monotonic() + 12.0
     while time.monotonic() < deadline:
-        ts = str(int(time.time()))
-        tok = _speed_enqueue_token(imei, ts, bandwidth)
-        qurl = (
-            f'http://{addr}/speed/dovalid?key=&flag=true&bandwidth={bandwidth}'
-            f'&model=Android&imei={urllib.parse.quote(imei)}&time={ts}'
-            f'&app={_SPEED_APP}&token={tok}&pkg={_SPEED_PKG}'
-        )
-        body = _speed_http_get(qurl, timeout=5.0).strip()
-        if body.startswith('1') and len(body) > 2:
-            return body[2:]
-        if body.startswith('-1'):
+        now = int(time.time())
+        token = _speed_md5(_speed_md5(f'model=Android&imei={imei}') + _speed_md5(f'stime={now}&band=1000&rand={_SPEED_SALT}'))
+        answer = _speed_ask(host_ip, port, f'key=&flag=true&bandwidth=1000&model=Android&imei={imei}&time={now}'
+                                           f'&app={_SPEED_APP}&token={token}&pkg={_SPEED_PKG}', timeout=5.0).strip()
+        if answer.startswith('1') and len(answer) > 2:
+            return answer[2:]
+        if answer.startswith('-1'):
             return None
         time.sleep(1.0)
     return None
 
 
 def _speed_dequeue(host_ip, port, key):
-    addr = _format_host_port(host_ip, port)
-    _speed_http_get(f'http://{addr}/speed/dovalid?key={urllib.parse.quote(key)}', timeout=4.0, data=b'')
+    _speed_ask(host_ip, port, f'key={urllib.parse.quote(key)}', timeout=4.0, data=b'')
 
 
-def _speed_run_upload(host_ip, port, key, duration=10, fallback_rtt=None):
-    """Single-thread upload (VPS -> CN = return path) with per-second Mbps & TCP_INFO."""
-    addr = _format_host_port(host_ip, port)
-    fn = time.strftime('SPEED_%Y%m%d_%H%M%S.000', time.gmtime())
-    header = (
+def _speed_run_upload(host_ip, port, key, duration, connect_ms):
+    """This machine to China: the return path."""
+    name = time.strftime('SPEED_%Y%m%d_%H%M%S.000', time.gmtime())
+    return _speed_transfer(
+        host_ip, port, duration, connect_ms,
         f'POST /speed/doAnalsLoad.do HTTP/1.1\r\nConnection: close\r\nCache-Control: no-cache\r\n'
         f'Charset: UTF-8\r\nKey: {key}\r\nContent-Type: multipart/form-data;boundary={_SPEED_BOUNDARY}\r\n'
-        f'User-Agent: {_SPEED_UA_UPLOAD}\r\nHost: {addr}\r\nAccept-Encoding: gzip\r\n'
+        f'User-Agent: {_SPEED_UA_UPLOAD}\r\nHost: {host_ip}:{port}\r\nAccept-Encoding: gzip\r\n'
         f'Content-Length: 900000000\r\n\r\n--{_SPEED_BOUNDARY}\r\n'
-        f'Content-Disposition: form-data; name="upload";filename="{fn}"\r\n\r\n'
-    ).encode('ascii')
-    payload = os.urandom(32768)
-    per_sec = []
-    rtt_ms = fallback_rtt
-    retrans_pkt = None
-    sock = None
-    try:
-        sock = socket.create_connection((host_ip, port), timeout=8.0)
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        sock.settimeout(3.0)
-        sock.sendall(header)
-        last_t = time.monotonic()
-        hard_deadline = last_t + duration + 4.0
-        sec_bytes = 0
-        while len(per_sec) < duration and time.monotonic() < hard_deadline:
-            try:
-                sent = sock.send(payload)
-            except OSError:
-                break
-            if sent <= 0:
-                break
-            sec_bytes += sent
-            now = time.monotonic()
-            if now - last_t >= 1.0:
-                per_sec.append(round(sec_bytes * 8.0 / 1_000_000.0 / (now - last_t), 2))
-                sec_bytes = 0
-                last_t = now
-        if sec_bytes > 0 and len(per_sec) < duration:
-            dt = max(0.25, time.monotonic() - last_t)
-            per_sec.append(round(sec_bytes * 8.0 / 1_000_000.0 / dt, 2))
-        k_rtt, k_retrans = _read_linux_tcp_info(sock)
-        if k_rtt is not None:
-            rtt_ms = k_rtt
-        retrans_pkt = k_retrans
-    except OSError:
-        pass
-    finally:
-        if sock is not None:
-            try:
-                sock.close()
-            except OSError:
-                pass
-    if not per_sec:
-        return {'status': 'failed', 'per_sec': [], 'avg_mbps': None, 'max_mbps': None, 'tcp_rtt_ms': rtt_ms, 'retrans_pkt': None}
-    return {
-        'status': 'ok',
-        'per_sec': per_sec,
-        'avg_mbps': round(sum(per_sec) / len(per_sec), 2),
-        'max_mbps': round(max(per_sec), 2),
-        'tcp_rtt_ms': rtt_ms,
-        'retrans_pkt': retrans_pkt,
-    }
+        f'Content-Disposition: form-data; name="upload";filename="{name}"\r\n\r\n',
+        payload=os.urandom(32768))
 
 
-def _speed_run_download(host_ip, port, key, duration=10, fallback_rtt=None):
-    """Single-thread download (CN -> VPS = outbound path) with per-second Mbps & TCP_INFO."""
-    addr = _format_host_port(host_ip, port)
-    req_bytes = (
+def _speed_run_download(host_ip, port, key, duration, connect_ms):
+    """China to this machine: the outbound path."""
+    return _speed_transfer(
+        host_ip, port, duration, connect_ms,
         f'GET /speed/File(1G).dl?r={int(time.time())}&key={key} HTTP/1.1\r\n'
-        f'Accept: */*\r\nConnection: close\r\nUser-Agent: {_SPEED_UA_BROWSER}\r\nHost: {addr}\r\n\r\n'
-    ).encode('ascii')
-    per_sec = []
-    rtt_ms = fallback_rtt
-    sock = None
+        f'Accept: */*\r\nConnection: close\r\nUser-Agent: {_SPEED_UA_BROWSER}\r\nHost: {host_ip}:{port}\r\n\r\n')
+
+
+def _speed_transfer(host_ip, port, duration, connect_ms, request, payload=None):
+    """Move data over one connection, up when there is a payload and down otherwise, and note the Mbps of every second."""
+    per_sec, rtt_ms, retransmitted = [], None, None
     try:
-        sock = socket.create_connection((host_ip, port), timeout=8.0)
-        sock.settimeout(3.0)
-        sock.sendall(req_bytes)
-        buf = b''
-        body_extra = 0
-        while b'\r\n\r\n' not in buf and len(buf) < 8192:
-            chunk = sock.recv(4096)
-            if not chunk:
-                break
-            buf += chunk
-        sep = buf.find(b'\r\n\r\n')
-        if sep >= 0:
-            body_extra = len(buf) - (sep + 4)
-        last_t = time.monotonic()
-        hard_deadline = last_t + duration + 4.0
-        sec_bytes = body_extra
-        while len(per_sec) < duration and time.monotonic() < hard_deadline:
-            try:
-                chunk = sock.recv(65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            sec_bytes += len(chunk)
-            now = time.monotonic()
-            if now - last_t >= 1.0:
-                per_sec.append(round(sec_bytes * 8.0 / 1_000_000.0 / (now - last_t), 2))
-                sec_bytes = 0
-                last_t = now
-        if sec_bytes > 0 and len(per_sec) < duration:
-            dt = max(0.25, time.monotonic() - last_t)
-            per_sec.append(round(sec_bytes * 8.0 / 1_000_000.0 / dt, 2))
-        k_rtt, _ = _read_linux_tcp_info(sock)
-        if k_rtt is not None:
-            rtt_ms = k_rtt
+        with socket.create_connection((host_ip, port), timeout=8.0) as sock:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            sock.settimeout(3.0)
+            sock.sendall(request.encode('ascii'))
+            head = b''
+            while not payload and b'\r\n\r\n' not in head and len(head) < 8192 and (chunk := sock.recv(4096)):
+                head += chunk
+            moved = len(head.partition(b'\r\n\r\n')[2])
+            second_began = time.monotonic()
+            deadline = second_began + duration + 4.0
+            while len(per_sec) < duration and time.monotonic() < deadline:
+                try:
+                    amount = sock.send(payload) if payload else len(sock.recv(65536))
+                except OSError:
+                    break  # what was measured so far still counts
+                if not amount:
+                    break
+                moved += amount
+                elapsed = time.monotonic() - second_began
+                if elapsed >= 1.0:
+                    per_sec.append(round(moved * 8 / 1_000_000 / elapsed, 2))
+                    second_began += elapsed
+                    moved = 0
+            if moved and len(per_sec) < duration:
+                per_sec.append(round(moved * 8 / 1_000_000 / max(0.25, time.monotonic() - second_began), 2))
+            rtt_ms, retransmitted = _read_linux_tcp_info(sock)
     except OSError:
         pass
-    finally:
-        if sock is not None:
-            try:
-                sock.close()
-            except OSError:
-                pass
-    if not per_sec:
-        return {'status': 'failed', 'per_sec': [], 'avg_mbps': None, 'max_mbps': None, 'tcp_rtt_ms': rtt_ms, 'retrans_pkt': None}
+    return _speed_result(per_sec, rtt_ms or connect_ms, retransmitted if payload else None)
+
+
+def _speed_result(per_sec, rtt_ms, retransmitted=None):
     return {
-        'status': 'ok',
+        'status': 'ok' if per_sec else 'failed',
         'per_sec': per_sec,
-        'avg_mbps': round(sum(per_sec) / len(per_sec), 2),
-        'max_mbps': round(max(per_sec), 2),
+        'avg_mbps': round(sum(per_sec) / len(per_sec), 2) if per_sec else None,
+        'max_mbps': max(per_sec, default=None),
         'tcp_rtt_ms': rtt_ms,
-        'retrans_pkt': None,
+        'retrans_pkt': retransmitted if per_sec else None,
     }
 
 
-def _speed_measure_target(target, duration=10, family='ipv4'):
-    """Measure one public CN carrier target with automatic failover across backup carrier endpoints."""
-    now_ep = int(time.time())
-    name = target['name']
-    cands = _speed_match_candidates(
-        target['region'],
-        target['city'],
-        target['carrier'],
-        family=family,
-        fallback_endpoints=target.get('endpoints'),
-        max_candidates=3,
-    )
-    if not cands:
-        return [
-            {'target': name, 'direction': 'return', 'status': 'failed', 'per_sec': [], 'avg_mbps': None, 'max_mbps': None, 'tcp_rtt_ms': None, 'retrans_pkt': None, 'measured_at': now_ep},
-            {'target': name, 'direction': 'outbound', 'status': 'failed', 'per_sec': [], 'avg_mbps': None, 'max_mbps': None, 'tcp_rtt_ms': None, 'retrans_pkt': None, 'measured_at': now_ep},
-        ]
-
-    best_hand_ms = None
-    last_pair = None
-    for idx, (host_ip, port, hand_ms) in enumerate(cands):
-        best_hand_ms = hand_ms if best_hand_ms is None else min(best_hand_ms, hand_ms)
-        wait_sec = 9.0 if idx + 1 < len(cands) else 12.0
-        key = _speed_enqueue(host_ip, port, wait_seconds=wait_sec)
+def _speed_measure_target(target, duration, family='ipv4'):
+    """Both directions to one carrier, on the first of its servers that has room and moves any data."""
+    results = None
+    servers = _speed_match_candidates(target)
+    for host_ip, port, connect_ms in servers:
+        key = _speed_enqueue(host_ip, port)
         if not key:
             continue
         try:
-            ret_res = _speed_run_upload(host_ip, port, key, duration=duration, fallback_rtt=hand_ms)
-            out_res = _speed_run_download(host_ip, port, key, duration=duration, fallback_rtt=hand_ms)
+            results = [run(host_ip, port, key, duration, connect_ms) for run in (_speed_run_upload, _speed_run_download)]
         finally:
             _speed_dequeue(host_ip, port, key)
-        done_ep = int(time.time())
-        last_pair = [
-            {'target': name, 'direction': 'return', 'measured_at': done_ep, **ret_res},
-            {'target': name, 'direction': 'outbound', 'measured_at': done_ep, **out_res},
-        ]
-        if ret_res.get('status') == 'ok' or out_res.get('status') == 'ok':
-            return last_pair
-
-    if last_pair is not None:
-        return last_pair
-    done_ep = int(time.time())
-    return [
-        {'target': name, 'direction': 'return', 'status': 'failed', 'per_sec': [], 'avg_mbps': None, 'max_mbps': None, 'tcp_rtt_ms': best_hand_ms, 'retrans_pkt': None, 'measured_at': done_ep},
-        {'target': name, 'direction': 'outbound', 'status': 'failed', 'per_sec': [], 'avg_mbps': None, 'max_mbps': None, 'tcp_rtt_ms': best_hand_ms, 'retrans_pkt': None, 'measured_at': done_ep},
-    ]
+        if any(result['status'] == 'ok' for result in results):
+            break
+    if not results:
+        results = [_speed_result([], min((connect_ms for _, _, connect_ms in servers), default=None))] * 2
+    measured_at = int(time.time())
+    return [{'target': target['name'], 'direction': direction, 'measured_at': measured_at, **result}
+            for direction, result in zip(('return', 'outbound'), results)]
 
 
 @_heavy()

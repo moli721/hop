@@ -366,9 +366,6 @@ class SpeedTests(unittest.TestCase):
         class Line:
             """A connection that moves 1 MB per 0.1 s."""
             def __init__(self, address, timeout=None):
-                if address[0] == '8.8.4.4':
-                    raise OSError('refused')
-                clock[0] += 0.02
                 self.sent = b''
                 self.first = True
                 connections.append(self)
@@ -402,6 +399,7 @@ class SpeedTests(unittest.TestCase):
             '/speed/dovalid?key=KEY': 'ok',
         }
         with (web(routes) as asked, patch.object(agent.socket, 'create_connection', Line),
+              patch.object(agent, '_tcp_rtt', lambda ip, port, timeout: None if ip == '8.8.4.4' else 20.0),
               patch.object(agent.time, 'monotonic', lambda: clock[0]), patch.object(agent.time, 'sleep')):
             rows = agent._speed_measure_target(self.TARGET, duration=3)
         for row in rows:
@@ -416,11 +414,11 @@ class SpeedTests(unittest.TestCase):
         validated = [url for url, _ in asked if 'dovalid' in url]
         self.assertEqual([url.split('/')[2] for url in validated], ['9.9.9.9:80', '8.8.8.8:8080', '8.8.8.8:8080'])
         self.assertRegex(validated[1], r'key=&flag=true&bandwidth=1000&model=Android&imei=86\d{13}&time=\d+&app=globalspeed&token=[0-9a-f]{32}&pkg=com\.cnspeedtest\.globalspeed$')
-        upload, download = [c.sent.decode() for c in connections if c.sent]
+        upload, download = [c.sent.decode() for c in connections]
         self.assertTrue(upload.startswith('POST /speed/doAnalsLoad.do HTTP/1.1\r\n'))
         self.assertIn('\r\nKey: KEY\r\n', upload)
         self.assertRegex(download, r'^GET /speed/File\(1G\)\.dl\?r=\d+&key=KEY HTTP/1\.1\r\n')
-        with (web({}), patch.object(agent.socket, 'create_connection', side_effect=OSError), patch.object(agent.time, 'sleep')):
+        with web({}), patch.object(agent, '_tcp_rtt', return_value=None), patch.object(agent.time, 'sleep'):
             rows = agent._speed_measure_target(self.TARGET, duration=3)
         self.assertEqual([(r['direction'], r['status'], r['per_sec'], r['avg_mbps'], r['tcp_rtt_ms']) for r in rows],
                          [('return', 'failed', [], None, None), ('outbound', 'failed', [], None, None)])
