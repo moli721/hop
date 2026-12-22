@@ -13,7 +13,7 @@ from http.server import ThreadingHTTPServer
 from threading import BoundedSemaphore, Event, Lock, RLock, Thread
 from urllib.parse import urlsplit
 
-from hop.accounts import digest, ensure_admin_account
+from hop.accounts import LoginLimit, digest, ensure_admin_account
 from hop.api.handler import Handler
 from hop.audit import audit
 from hop.catalogs.intl import builtin_intl_targets, sync_intl_targets
@@ -112,9 +112,7 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
                 if fb_origin in known_origins and not fb_sp.path.rstrip('/'):
                     self.forwarder_bridge.public_url = f'{self.admin_url}/fl'
         self.initial_credentials: tuple[str, str] | None = None
-        self.login_failures: dict[str, list[float]] = {}
-        self.global_login_failures: list[float] = []
-        self.last_login_alert_at: float = 0.0
+        self.login_limit = LoginLimit(self)
         self.live_telemetry = {}
         self.speed_triggers = {}
         self.ipquality_triggers = {}

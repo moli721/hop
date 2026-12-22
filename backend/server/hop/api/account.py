@@ -7,9 +7,7 @@ import sqlite3
 import time
 
 from hop.accounts import (
-    DUMMY_PASSWORD_HASH, LOGIN_ALERT_COOLDOWN, LOGIN_ALERT_GLOBAL_ATTEMPTS, LOGIN_ALERT_IP_ATTEMPTS,
-    LOGIN_GLOBAL_MAX_ATTEMPTS, LOGIN_GLOBAL_WINDOW, LOGIN_RATE_MAX_ATTEMPTS, LOGIN_RATE_WINDOW,
-    SESSION_SECONDS, digest, generate_admin_password, hash_password, secret, summarize_user_agent,
+    DUMMY_PASSWORD_HASH, SESSION_SECONDS, digest, generate_admin_password, hash_password, secret, summarize_user_agent,
     validate_admin_password, validate_admin_username, verify_password,
 )
 from hop.api.request import Request
@@ -23,73 +21,9 @@ from hop.paths import RESET_PASSWORD_COMMAND
 
 
 class AccountApi(Request):
-    def _check_login_rate(self, ip: str) -> None:
-        now_m = time.monotonic()
-        with self.server.live_lock:
-            hist = [ts for ts in self.server.login_failures.get(ip, []) if now_m - ts < LOGIN_RATE_WINDOW]
-            self.server.login_failures[ip] = hist
-            if len(hist) >= LOGIN_RATE_MAX_ATTEMPTS:
-                wait_sec = max(1, int(LOGIN_RATE_WINDOW - (now_m - hist[0])))
-                raise Problem(429, f'尝试次数过多，请 {wait_sec} 秒后再试')
-            g_hist = [ts for ts in self.server.global_login_failures if now_m - ts < LOGIN_GLOBAL_WINDOW]
-            self.server.global_login_failures = g_hist
-            if len(g_hist) >= LOGIN_GLOBAL_MAX_ATTEMPTS:
-                wait_sec = max(1, int(min(60, LOGIN_GLOBAL_WINDOW - (now_m - g_hist[0]))))
-                raise Problem(429, f'系统登录保护已触发，请 {wait_sec} 秒后再试')
-
-    def _record_login_failure(self, ip: str, username: str = '') -> None:
-        now_m = time.monotonic()
-        should_alert = False
-        with self.server.live_lock:
-            hist = [ts for ts in self.server.login_failures.get(ip, []) if now_m - ts < LOGIN_RATE_WINDOW]
-            hist.append(now_m)
-            self.server.login_failures[ip] = hist
-            ip_cnt = len(hist)
-            if len(self.server.login_failures) > 512:
-                stale = [k for k, v in self.server.login_failures.items() if not v or now_m - v[-1] >= LOGIN_RATE_WINDOW]
-                for k in stale:
-                    self.server.login_failures.pop(k, None)
-            g_hist = [ts for ts in self.server.global_login_failures if now_m - ts < LOGIN_GLOBAL_WINDOW]
-            g_hist.append(now_m)
-            self.server.global_login_failures = g_hist
-            g_cnt = len(g_hist)
-            if (ip_cnt >= LOGIN_ALERT_IP_ATTEMPTS or g_cnt >= LOGIN_ALERT_GLOBAL_ATTEMPTS) and (
-                self.server.last_login_alert_at == 0.0 or now_m - self.server.last_login_alert_at >= LOGIN_ALERT_COOLDOWN
-            ):
-                self.server.last_login_alert_at = now_m
-                should_alert = True
-        safe_user = (username or '').strip()[:32]
-        if ip_cnt in (1, LOGIN_ALERT_IP_ATTEMPTS, LOGIN_RATE_MAX_ATTEMPTS):
-            try:
-                with self.server.connection() as c:
-                    c.execute('BEGIN IMMEDIATE')
-                    audit(
-                        c,
-                        'login_failed',
-                        target_name=safe_user or 'admin',
-                        detail=f'来源 IP {ip} · 近 5 分钟失败 {ip_cnt} 次',
-                    )
-            except sqlite3.Error:
-                pass
-        if should_alert:
-            self.server.alert_dispatcher.enqueue(
-                event_type='admin_login_bruteforce',
-                rule_key='',
-                node_id=None,
-                node_name='',
-                title='⚠️ 管理后台连续登录失败告警',
-                lines=[
-                    f'来源地址：{ip}',
-                    f'尝试账号：{safe_user or "未填写"}',
-                    f'失败统计：该 IP 近 5 分钟连续失败 {ip_cnt} 次（全局累计 {g_cnt} 次）',
-                    '系统已自动启用限流防爆破保护。若非本人操作，请检查管理端口访问情况。',
-                ],
-                extra={'ip': ip, 'ip_failures': ip_cnt, 'global_failures': g_cnt},
-            )
-
-    def _clear_login_failures(self, ip: str) -> None:
-        with self.server.live_lock:
-            self.server.login_failures.pop(ip, None)
+    def _login_failed(self, ip: str, username: str = '') -> None:
+        name = username.strip()[:32]
+        self.app.login_limit.record(ip, target_name=name or 'admin', who=(f'尝试账号：{name or "未填写"}',))
 
     def _account_summary(self, c: sqlite3.Connection) -> dict:
         row = c.execute(
@@ -148,12 +82,14 @@ class AccountApi(Request):
     def login(self):
         self.check_origin()
         ip = self.client_ip()
-        self._check_login_rate(ip)
+        refusal = self.app.login_limit.refusal(ip)
+        if refusal:
+            raise Problem(429, refusal[1])
         payload = self.body()
         raw_user = payload.get('username')
         raw_pass = payload.get('password')
         if not isinstance(raw_user, str) or not isinstance(raw_pass, str):
-            self._record_login_failure(ip)
+            self._login_failed(ip)
             raise Problem(401, '请输入账号和密码')
         uname = raw_user.strip()
         now = int(time.time())
@@ -165,9 +101,9 @@ class AccountApi(Request):
             else:
                 verify_password(raw_pass, DUMMY_PASSWORD_HASH)
             if not matched:
-                self._record_login_failure(ip, uname)
+                self._login_failed(ip, uname)
                 raise Problem(401, '账号或密码错误')
-            self._clear_login_failures(ip)
+            self.app.login_limit.clear_ip(ip)
             c.execute('BEGIN IMMEDIATE')
             token = self._rotate_session(c, now, clear_all=False)
             c.execute('UPDATE admin_accounts SET last_login_at=?, last_login_ip=? WHERE id=1', (now, ip))
