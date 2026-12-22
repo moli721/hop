@@ -81,14 +81,20 @@ CREATE INDEX IF NOT EXISTS alert_logs_at_idx ON alert_logs(at DESC);
 '''
 
 
+def stored_dict(raw: str | dict | None) -> dict:
+    """A JSON object from a text column; empty when there is none or it cannot be read."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
 def read_setting(c: sqlite3.Connection, key: str) -> dict:
     """A JSON object from app_settings; empty when it was never saved or cannot be read."""
     row = c.execute('SELECT value FROM app_settings WHERE key=?', (key,)).fetchone()
-    try:
-        value = json.loads(row[0]) if row else None
-    except ValueError:
-        value = None
-    return value if isinstance(value, dict) else {}
+    return stored_dict(row[0]) if row else {}
 
 
 def write_setting(c: sqlite3.Connection, key: str, value: dict | str) -> None:
