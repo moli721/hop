@@ -191,7 +191,7 @@
 :root[data-theme="dark"] #live-app .obs-cnmap{border:0;background:var(--ds-fill);box-shadow:none}
 #live-app .chain-add-btn{color:var(--ds-ink)}
 #live-app .net-land{fill:var(--ds-fill-2);stroke:var(--ds-card)}
-#live-app .nm-origin{background:var(--ds-ink)}
+#live-app :is(.nm-origin,.stop-dot.origin){border-color:var(--ds-ink);background:var(--ds-ink)}
 #live-app .net-dot-origin{fill:var(--ds-ink);stroke:var(--ds-card)}
 #live-app .obs-prov.cn-lv0{fill:var(--ds-fill-2)}
 #live-app .obs-rank-row.is-sel td:first-child b{color:var(--ds-ink)}

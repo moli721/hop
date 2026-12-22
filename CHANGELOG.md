@@ -2,6 +2,11 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [1.7.1] - 2026-12-22
+
+### Fixed
+- On the Network page, the dot in front of the starting point is visible in dark mode.
+
 ## [1.7.0] - 2026-12-22
 
 ### Added
