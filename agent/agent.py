@@ -1952,339 +1952,186 @@ def run_ip_quality(send, cfg):
             send('/api/agent/ipquality', {'family': family, 'report': report})
 
 
-def _bench_sysbench_cpu():
-    """Run single-core and multi-core CPU benchmark via sysbench (with Python fallback)."""
-    sb = shutil.which('sysbench')
-    vcpus = max(1, os.cpu_count() or 1)
-    if sb:
-        def _run_sb(threads):
-            p = subprocess.run(
-                [sb, 'cpu', '--cpu-max-prime=20000', '--time=4', f'--threads={threads}', 'run'],
-                capture_output=True, text=True, timeout=20,
-            )
-            m = re.search(r'events per second:\s*([0-9]+(?:\.[0-9]+)?)', p.stdout)
-            return round(float(m.group(1)), 2) if m else None
-        try:
-            single = _run_sb(1)
-            multi = _run_sb(vcpus) if vcpus > 1 else single
-            if single is not None:
-                return {'single': single, 'multi': multi if multi is not None else single, 'tool': 'sysbench'}
-        except Exception:
-            pass
-    # Lightweight pure-Python prime-counting fallback
-    t0 = time.monotonic()
-    events = 0
-    while time.monotonic() - t0 < 1.5:
-        cnt = 0
-        for n in range(2, 2500):
-            d = 2
-            prime = True
-            while d * d <= n:
-                if n % d == 0:
-                    prime = False
+def _low_priority():
+    """In the process of a benchmark: give way to everything else, and be the first to go when memory runs out."""
+    with contextlib.suppress(OSError):
+        os.nice(15)
+        with open('/proc/self/oom_score_adj', 'w', encoding='ascii') as fp:
+            fp.write('900')
+
+
+def _memory_headroom():
+    """(total, still free including swap) bytes of memory, as far as a container's limit allows; 0 where unknown."""
+    info = _meminfo()
+    used, total = memory_usage()
+    if total == info.get('MemTotal') or used is None:
+        return total or 0, info.get('MemAvailable', 0) + info.get('SwapFree', 0)
+    return total, total - used
+
+
+def _sysbench(pattern, *options):
+    """The figure in the output of a sysbench run, or None."""
+    program = shutil.which('sysbench')
+    try:
+        output = subprocess.run([program, *options, 'run'], capture_output=True, text=True, timeout=20).stdout if program else ''
+    except (OSError, subprocess.SubprocessError):
+        return None
+    figure = _found(output, pattern)
+    return float(figure) if figure else None
+
+
+def _times_per_second(step, seconds):
+    began = time.monotonic()
+    count = 0
+    while time.monotonic() - began < seconds:
+        step()
+        count += 1
+    return count / (time.monotonic() - began)
+
+
+def _bench_cpu():
+    """Prime numbers found per second, on one core and on all."""
+    vcpus = os.cpu_count() or 1
+
+    def sysbench(threads):
+        return _sysbench(r'events per second:\s*([\d.]+)', 'cpu', '--cpu-max-prime=20000', '--time=4', f'--threads={threads}')
+
+    single = sysbench(1)
+    if single is not None:
+        multi = sysbench(vcpus) if vcpus > 1 else None
+        return {'single': round(single, 2), 'multi': round(multi or single, 2), 'tool': 'sysbench'}
+
+    def find_primes():
+        # Any change to this loop shows as a jump in the machine's trend.
+        found = 0
+        for number in range(2, 2500):
+            divisor = 2
+            is_prime = True
+            while divisor * divisor <= number:
+                if number % divisor == 0:
+                    is_prime = False
                     break
-                d += 1
-            if prime:
-                cnt += 1
-        events += 1
-    dur = max(0.1, time.monotonic() - t0)
-    s_rate = round(events / dur, 2)
-    return {'single': s_rate, 'multi': round(s_rate * vcpus, 2), 'tool': 'python'}
+                divisor += 1
+            if is_prime:
+                found += 1
+
+    single = _times_per_second(find_primes, 1.5)
+    return {'single': round(single, 2), 'multi': round(single * vcpus, 2), 'tool': 'python'}
 
 
 def _bench_memory():
-    """Run sequential memory read/write bandwidth benchmark in MiB/s."""
-    sb = shutil.which('sysbench')
-    if sb:
-        def _run_mem(oper):
-            p = subprocess.run(
-                [sb, 'memory', '--memory-block-size=1M', '--memory-total-size=4G', f'--memory-oper={oper}', '--time=3', 'run'],
-                capture_output=True, text=True, timeout=20,
-            )
-            m = re.search(r'\(([0-9]+(?:\.[0-9]+)?)\s*MiB/sec\)', p.stdout)
-            return round(float(m.group(1)), 1) if m else None
-        try:
-            r = _run_mem('read')
-            w = _run_mem('write')
-            if r is not None or w is not None:
-                return {'read_mibs': r, 'write_mibs': w, 'tool': 'sysbench'}
-        except Exception:
-            pass
-    # Pure-Python chunk copy fallback (adaptive buffer size for 128 MiB - 512 MiB containers)
-    headroom_kb = _bench_mem_headroom_kb()
-    if _TINY_MEM_HOST or (0 < headroom_kb < 98304):
-        chunk_mb = 1
-    elif _LOW_MEM_HOST:
-        chunk_mb = 2
-    else:
-        chunk_mb = 8
-    chunk_bytes = chunk_mb * 1024 * 1024
-    buf = bytearray(chunk_bytes)
-    dst = bytearray(chunk_bytes)
-    t0 = time.monotonic()
-    iters = 0
-    while time.monotonic() - t0 < 0.8:
-        dst[:] = buf
-        iters += 1
-    w_mibs = round((iters * float(chunk_mb)) / max(0.05, time.monotonic() - t0), 1)
-    t1 = time.monotonic()
-    r_iters = 0
-    while time.monotonic() - t1 < 0.8:
-        _ = dst.find(b'\xff')
-        r_iters += 1
-    r_mibs = round((r_iters * float(chunk_mb)) / max(0.05, time.monotonic() - t1), 1)
-    del buf, dst
-    return {'read_mibs': r_mibs, 'write_mibs': w_mibs, 'tool': 'python'}
+    """Sequential memory bandwidth in MiB/s."""
+    tool = 'sysbench'
+    read, write = (_sysbench(r'\(([\d.]+)\s*MiB/sec\)', 'memory', '--memory-block-size=1M', '--memory-total-size=4G',
+                             f'--memory-oper={operation}', '--time=3') for operation in ('read', 'write'))
+    if read is None and write is None:
+        tool = 'python'
+        size = 1 if _TINY_MEM_HOST or 0 < _memory_headroom()[1] < 96 * 1024 * 1024 else 2 if _LOW_MEM_HOST else 8
+        source, copy = bytearray(size * 1024 * 1024), bytearray(size * 1024 * 1024)
+        write = size * _times_per_second(functools.partial(copy.__setitem__, slice(None), source), 0.8)
+        read = size * _times_per_second(functools.partial(copy.find, b'\xff'), 0.8)
+    return {'read_mibs': read and round(read, 1), 'write_mibs': write and round(write, 1), 'tool': tool}
 
 
-def _bench_preexec_oom_guard():
-    """Create isolated process group, lower CPU priority and raise OOM sacrifice score."""
+_BENCH_BLOCKS = {'4k': 4096, '64k': 65536, '512k': 524288, '1m': 1048576}
+
+
+def _disk_row(read_bytes, write_bytes, read_iops, write_iops):
+    read_mbs, write_mbs = round(read_bytes / 1_000_000, 2), round(write_bytes / 1_000_000, 2)
+    read_iops, write_iops = round(read_iops, 1), round(write_iops, 1)
+    return {
+        'read_mbs': read_mbs, 'write_mbs': write_mbs, 'total_mbs': round(read_mbs + write_mbs, 2),
+        'read_iops': read_iops, 'write_iops': write_iops, 'total_iops': round(read_iops + write_iops, 1),
+    }
+
+
+def _run_fio(program, path, block, direct):
+    cmd = [program, '--name=hop', f'--filename={path}', '--unlink=1', '--ioengine=psync', '--rw=randrw', '--rwmixread=50',
+           f'--direct={direct}', '--size=32M', '--runtime=2', '--time_based', f'--bs={block}', '--output-format=json']
     try:
-        os.setsid()
-    except OSError:
-        pass
-    try:
-        os.nice(15)
-    except OSError:
-        pass
-    try:
-        with open('/proc/self/oom_score_adj', 'w', encoding='ascii') as f:
-            f.write('900')
-    except OSError:
-        pass
-
-
-def _bench_mem_info_kb():
-    """Return (mem_total_kb, headroom_kb) respecting container cgroup limits."""
-    total_kb = 0
-    avail_kb = 0
-    try:
-        for line in Path('/proc/meminfo').read_text(encoding='utf-8', errors='ignore').splitlines():
-            parts = line.split()
-            if len(parts) < 2 or not parts[1].isdigit():
-                continue
-            val = int(parts[1])
-            if line.startswith('MemTotal:'):
-                total_kb = val
-            elif line.startswith(('MemAvailable:', 'SwapFree:')):
-                avail_kb += val
-    except OSError:
-        pass
-    cg_used, cg_limit = _cgroup_memory_bounds()
-    if cg_limit is not None:
-        cg_total_kb = cg_limit // 1024
-        if total_kb == 0 or cg_total_kb < total_kb:
-            total_kb = cg_total_kb
-            if cg_used is not None:
-                avail_kb = max(0, (cg_limit - cg_used) // 1024)
-    return total_kb, avail_kb
-
-
-def _bench_mem_headroom_kb():
-    """Return total MemAvailable + SwapFree (including zram) in KiB."""
-    return _bench_mem_info_kb()[1]
-
-
-def _bench_pick_disk_dir():
-    """Prefer real root disk directory over RAM tmpfs for accurate disk I/O measurements."""
-    for cand in ('/var/lib/hop-agent', '/var/tmp'):
-        try:
-            if os.path.isdir(cand) and os.access(cand, os.W_OK):
-                return cand
-        except OSError:
-            pass
-    return None
+        run = subprocess.run(cmd, capture_output=True, text=True, timeout=25, preexec_fn=_low_priority)
+        job = json.loads(run.stdout)['jobs'][0] if run.returncode == 0 else {}
+        return _disk_row(job['read']['bw_bytes'], job['write']['bw_bytes'], job['read']['iops'], job['write']['iops'])
+    except (OSError, subprocess.SubprocessError, ValueError, LookupError):
+        return None
 
 
 def _bench_disk():
-    """Run 4k/64k/512k/1m mixed randrw disk benchmark (MB/s & IOPS)."""
-    fio = shutil.which('fio')
-    blocks = ('4k', '64k', '512k', '1m')
-    out = {}
-    base_dir = _bench_pick_disk_dir()
-    with tempfile.TemporaryDirectory(prefix='hop-bench-', dir=base_dir) as td:
-        fpath = os.path.join(td, 'bench.dat')
-        if fio:
-            def _run_fio(bs, direct):
-                cmd = [
-                    fio, '--name=hop', f'--filename={fpath}', '--ioengine=psync',
-                    '--rw=randrw', '--rwmixread=50', f'--direct={direct}', '--size=32M',
-                    '--runtime=2', '--time_based', f'--bs={bs}', '--output-format=json',
-                ]
-                p = subprocess.run(
-                    cmd, capture_output=True, text=True, timeout=25,
-                    preexec_fn=_bench_preexec_oom_guard,
-                )
-                if p.returncode != 0 or not p.stdout.strip():
-                    return None
-                data = json.loads(p.stdout)
-                job = (data.get('jobs') or [{}])[0]
-                rd = job.get('read') or {}
-                wr = job.get('write') or {}
-                r_mbs = round(float(rd.get('bw_bytes', 0)) / 1_000_000.0, 2)
-                w_mbs = round(float(wr.get('bw_bytes', 0)) / 1_000_000.0, 2)
-                r_iops = round(float(rd.get('iops', 0)), 1)
-                w_iops = round(float(wr.get('iops', 0)), 1)
-                return {
-                    'read_mbs': r_mbs,
-                    'write_mbs': w_mbs,
-                    'total_mbs': round(r_mbs + w_mbs, 2),
-                    'read_iops': r_iops,
-                    'write_iops': w_iops,
-                    'total_iops': round(r_iops + w_iops, 1),
-                }
-            direct_flag = 1
-            for bs in blocks:
-                try:
-                    res = _run_fio(bs, direct_flag)
-                    if res is None and direct_flag == 1:
-                        direct_flag = 0
-                        res = _run_fio(bs, 0)
-                    if res:
-                        out[bs] = res
-                except Exception:
-                    pass
-                finally:
-                    try:
-                        os.unlink(fpath)
-                    except OSError:
-                        pass
-            if out:
-                out['tool'] = 'fio'
-                return out
+    """Speed of the disk with half reading and half writing at random places, for several block sizes."""
+    # Not in /tmp, which is often memory.
+    folder = next((folder for folder in ('/var/lib/hop-agent', '/var/tmp') if os.access(folder, os.W_OK)), None)
+    with tempfile.TemporaryDirectory(prefix='hop-bench-', dir=folder) as folder:
+        path = f'{folder}/bench.dat'
+        fio = shutil.which('fio')
+        direct = 1
+        rows = {}
+        for block in _BENCH_BLOCKS if fio else ():
+            rows[block] = _run_fio(fio, path, block, direct)
+            if not rows[block] and direct:
+                direct = 0  # not every file system has direct I/O
+                rows[block] = _run_fio(fio, path, block, direct)
+        if any(rows.values()):
+            return {**rows, 'tool': 'fio'}
 
-        # Pure-Python fallback when fio is absent (chunked init avoids large contiguous RAM spikes)
-        size_bytes = (2 if _TINY_MEM_HOST else (4 if _LOW_MEM_HOST else 16)) * 1024 * 1024
+        file_size = (2 if _TINY_MEM_HOST else 4 if _LOW_MEM_HOST else 16) * 1024 * 1024
+        if shutil.disk_usage(folder).free < file_size * 4:
+            return None
+        with open(path, 'w+b', buffering=0) as fp:
+            for _ in range(file_size // 65536):
+                fp.write(b'\x55' * 65536)
+            os.fsync(fp)
+            for block, size in _BENCH_BLOCKS.items():
+                chunk = b'\xaa' * size
+                began = time.monotonic()
+                count = 0
+                while time.monotonic() - began < 0.7:
+                    os.pread(fp.fileno(), size, random.randrange(file_size // size) * size)
+                    os.pwrite(fp.fileno(), chunk, random.randrange(file_size // size) * size)
+                    count += 1
+                os.fsync(fp)
+                rate = count / (time.monotonic() - began)
+                rows[block] = _disk_row(rate * size, rate * size, rate, rate)
+        return {**rows, 'tool': 'python'}
+
+
+def _bench_geekbench(major, force):
+    """The scores of a Geekbench that the owner installed; `force` accepts half the memory it should have."""
+    program = next(filter(None, map(shutil.which, (
+        f'geekbench{major}', f'/usr/local/bin/geekbench{major}', f'/opt/geekbench{major}/geekbench{major}',
+        f'/opt/geekbench{major}/geekbench_x86_64'))), None)
+    if not program:
+        return None
+    total, headroom = _memory_headroom()
+    # Geekbench 6 peaks at about 2.2 GiB, and a machine with 1 GiB would spend the run swapping.
+    if major == 6 and 0 < total < (1_500_000 if force else 1_800_000) * 1024:
+        return None
+    if 0 < headroom < (1_600_000 if major == 6 else 900_000) * 1024 // (2 if force else 1):
+        return None
+    with subprocess.Popen([program, '--cpu'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          start_new_session=True, preexec_fn=_low_priority) as process:
         try:
-            st_vfs = os.statvfs(td)
-            free_bytes = st_vfs.f_bavail * (st_vfs.f_frsize or st_vfs.f_bsize or 4096)
-            if free_bytes < size_bytes * 4:
-                return out
-        except OSError:
-            pass
-        init_chunk = b'\x55' * 65536
-        with open(fpath, 'wb') as f:
-            for _ in range(size_bytes // len(init_chunk)):
-                f.write(init_chunk)
-            f.flush()
-            os.fsync(f.fileno())
-        fd = os.open(fpath, os.O_RDWR)
-        try:
-            for bs, bsize in (('4k', 4096), ('64k', 65536), ('512k', 524288), ('1m', 1048576)):
-                chunk = b'\xaa' * bsize
-                max_slot = max(1, size_bytes // bsize)
-                t0 = time.monotonic()
-                r_ops = w_ops = 0
-                while time.monotonic() - t0 < 0.7:
-                    off = random.randrange(max_slot) * bsize
-                    os.pread(fd, bsize, off)
-                    r_ops += 1
-                    off2 = random.randrange(max_slot) * bsize
-                    os.pwrite(fd, chunk, off2)
-                    w_ops += 1
-                os.fsync(fd)
-                dur = max(0.05, time.monotonic() - t0)
-                r_mbs = round((r_ops * bsize) / 1_000_000.0 / dur, 2)
-                w_mbs = round((w_ops * bsize) / 1_000_000.0 / dur, 2)
-                r_iops = round(r_ops / dur, 1)
-                w_iops = round(w_ops / dur, 1)
-                out[bs] = {
-                    'read_mbs': r_mbs,
-                    'write_mbs': w_mbs,
-                    'total_mbs': round(r_mbs + w_mbs, 2),
-                    'read_iops': r_iops,
-                    'write_iops': w_iops,
-                    'total_iops': round(r_iops + w_iops, 1),
-                }
-        finally:
-            os.close(fd)
-        out['tool'] = 'python'
-        return out
-
-
-def _bench_find_geekbench(major):
-    """Locate an installed Geekbench 5 or 6 executable on the host."""
-    for n in (f'geekbench{major}',):
-        p = shutil.which(n)
-        if p and os.access(p, os.X_OK):
-            return p
-    for cand in (
-        f'/usr/local/bin/geekbench{major}',
-        f'/opt/geekbench{major}/geekbench{major}',
-        f'/opt/geekbench{major}/geekbench_x86_64',
-    ):
-        if os.path.isfile(cand) and os.access(cand, os.X_OK):
-            return cand
-    return None
-
-
-def _bench_geekbench(major, force=False):
-    """Run local Geekbench 5 or 6 with process-group cleanup, OOM-guard and memory thresholds."""
-    gb = _bench_find_geekbench(major)
-    if not gb:
-        return None
-    total_kb, headroom = _bench_mem_info_kb()
-    # Geekbench 6 peaks ~2.2 GiB and thrashes slow disk swap on 1 GiB RAM hosts; require >= 1.8 GiB RAM.
-    if major == 6 and total_kb > 0 and total_kb < (1_500_000 if force else 1_800_000):
-        return None
-    min_kb = 1_600_000 if major == 6 else 900_000
-    if headroom > 0 and headroom < (min_kb // 2 if force else min_kb):
-        return None
-    proc = None
-    try:
-        proc = subprocess.Popen(
-            [gb, '--cpu'],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            preexec_fn=_bench_preexec_oom_guard,
-        )
-        out, err = proc.communicate(timeout=540)
-        txt = (out or '') + '\n' + (err or '')
-        ms = re.search(r'Single-Core Score\s+(\d+)', txt)
-        mm = re.search(r'Multi-Core Score\s+(\d+)', txt)
-        if ms or mm:
-            return {
-                'single': float(ms.group(1)) if ms else None,
-                'multi': float(mm.group(1)) if mm else None,
-            }
-    except subprocess.TimeoutExpired:
-        if proc is not None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
-            try:
-                proc.wait(timeout=5)
-            except Exception:
-                pass
-    except Exception:
-        if proc is not None and proc.poll() is None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
-    return None
+            output, _ = process.communicate(timeout=540)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            return None
+    single, multi = (_found(output, rf'{cores}-Core Score\s+(\d+)') for cores in ('Single', 'Multi'))
+    return {'single': single and float(single), 'multi': multi and float(multi)} if single or multi else None
 
 
 @_heavy()
 def run_benchmark(send, cfg):
-    payload = {'measured_at': int(time.time())}
-    for key, measure in (
-        ('sysbench', _bench_sysbench_cpu),
-        ('memory', _bench_memory),
-        ('disk', _bench_disk),
-        ('geekbench5', lambda: _bench_geekbench(5, force=cfg['include_geekbench'])),
-        ('geekbench6', lambda: _bench_geekbench(6, force=cfg['include_geekbench'])),
-    ):
-        result = measure()
-        if result:
-            payload[key] = result
-    if len(payload) > 1:
-        send('/api/agent/benchmarks', payload)
+    measured_at = int(time.time())
+    force = cfg['include_geekbench']
+    jobs = {
+        'sysbench': _bench_cpu,
+        'memory': _bench_memory,
+        'disk': _bench_disk,
+        'geekbench5': lambda: _bench_geekbench(5, force),
+        'geekbench6': lambda: _bench_geekbench(6, force),
+    }
+    results = {name: result for name, result in _run_all(jobs, workers=1, timeout=1800) if result}
+    if results:
+        send('/api/agent/benchmarks', {'measured_at': measured_at, **results})
 
 
 def _ripe_get(endpoint, params, max_bytes=4 * 1024 * 1024):
