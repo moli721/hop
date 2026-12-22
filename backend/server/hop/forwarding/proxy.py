@@ -64,7 +64,6 @@ _STRIP_REQUEST_HEADERS = _HOP_BY_HOP_HEADERS | frozenset({
     'x-hop-bridge-ts',
     'x-hop-bridge-sig',
     'x-hop-embed',
-    'x-forwarded-prefix',
 })
 
 _STRIP_RESPONSE_HEADERS = _HOP_BY_HOP_HEADERS | frozenset({
@@ -173,16 +172,6 @@ def is_internal_bridge_path(path: str) -> bool:
     )
 
 
-def has_forwarder_embed_headers(headers: Any) -> bool:
-    """Return True when upstream gateway stripped /fl and marked X-Forwarded-Prefix or X-Hop-Embed."""
-    if headers is None:
-        return False
-    if (headers.get('X-Hop-Embed') or '').strip() == '1':
-        return True
-    prefix = (headers.get('X-Forwarded-Prefix') or '').split(',', 1)[0].strip().strip('/').lower()
-    return prefix == 'fl'
-
-
 _FORWARDER_EXACT_COMPAT_PATHS = frozenset({
     '/api/agent/ws',
     '/api/agent/binary',
@@ -199,7 +188,6 @@ def resolve_forwarder_proxy_route(
     path: str,
     *,
     has_public_asset: bool = False,
-    headers: Any = None,
 ) -> tuple[str, str, bool] | None:
     """Map an incoming request path to a built-in forwarder proxy action.
 
@@ -211,8 +199,6 @@ def resolve_forwarder_proxy_route(
     if path.startswith('/fl/'):
         stripped = path[3:] or '/'
         return ('proxy', stripped, True)
-    if has_forwarder_embed_headers(headers):
-        return ('proxy', path or '/', True)
     if (
         path in _FORWARDER_EXACT_COMPAT_PATHS
         or path.startswith('/sub/')
@@ -1339,7 +1325,6 @@ def _call_upstream_raw(
             conn.putheader('X-Forwarded-Host', fwd_host)
         if embed:
             conn.putheader('X-Hop-Embed', '1')
-            conn.putheader('X-Forwarded-Prefix', '/fl')
         if body or handler.command in ('POST', 'PUT', 'PATCH'):
             conn.putheader('Content-Length', str(len(body)))
         conn.endheaders(body if body else None)
@@ -1453,7 +1438,6 @@ def _proxy_http(
             conn.putheader('X-Forwarded-Host', fwd_host)
         if embed:
             conn.putheader('X-Hop-Embed', '1')
-            conn.putheader('X-Forwarded-Prefix', '/fl')
         if body or handler.command in ('POST', 'PUT', 'PATCH'):
             conn.putheader('Content-Length', str(len(body)))
         conn.endheaders(body if body else None)
@@ -1591,7 +1575,7 @@ def _proxy_websocket(handler: Any, upstream_target: str, *, embed: bool) -> None
         lk = k.lower()
         if lk in (
             'x-hop-bridge-ts', 'x-hop-bridge-sig', 'x-hop-embed',
-            'x-forwarded-prefix', 'x-real-ip', 'x-forwarded-for',
+            'x-real-ip', 'x-forwarded-for',
             'x-forwarded-proto', 'x-forwarded-host',
         ) or '\r' in k or '\n' in k or '\r' in v or '\n' in v:
             continue
@@ -1607,7 +1591,6 @@ def _proxy_websocket(handler: Any, upstream_target: str, *, embed: bool) -> None
         lines.append(f'X-Forwarded-Host: {fwd_host}')
     if embed:
         lines.append('X-Hop-Embed: 1')
-        lines.append('X-Forwarded-Prefix: /fl')
     raw_req = ('\r\n'.join(lines) + '\r\n\r\n').encode('latin-1', errors='replace')
 
     try:

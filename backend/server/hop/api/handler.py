@@ -31,7 +31,6 @@ class Handler(PublicApi, AgentApi, AccountApi, NodesApi, ChecksApi, TargetsApi, 
             forwarder_route = resolve_forwarder_proxy_route(
                 path,
                 has_public_asset=(path in self.server.public_bundle_assets),
-                headers=self.headers,
             )
             if forwarder_route is not None:
                 return handle_forwarder_proxy(self, forwarder_route)

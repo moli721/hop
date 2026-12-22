@@ -291,7 +291,6 @@ class ForwarderRouteOrchestrator:
             conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
             conn.putheader('Host', f'{host}:{port}')
             conn.putheader('X-Hop-Embed', '1')
-            conn.putheader('X-Forwarded-Prefix', '/fl')
             if session_token:
                 conn.putheader('Cookie', f'hop_forwarder_session={session_token}')
             for hk, hv in (extra_headers or {}).items():
