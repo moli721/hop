@@ -573,29 +573,27 @@ class ProbeTests(unittest.TestCase):
             b'{"version":"0.1","location":{"country":"CN","city":"Shanghai","asn":4837}}]'
         )
         # Feed in tiny 19-byte chunks to stress cross-boundary object streaming
-        class ChunkStream:
-            def __init__(self, raw):
-                self._bio = io.BytesIO(raw)
-            def read(self, n=-1):
-                return self._bio.read(min(19, n) if n > 0 else 19)
+        class ChunkStream(io.BytesIO):
+            def read1(self, size=-1):
+                return super().read1(19)
 
-        cn = agent._extract_cn_probes_stream(ChunkStream(payload))
+        cn = agent._read_cn_probes(ChunkStream(payload))
         self.assertEqual([p['location']['city'] for p in cn], ['Chengdu', 'Shanghai'])
 
         with tempfile.TemporaryDirectory() as tmp:
             st = pathlib.Path(tmp) / 'status'
             st.write_text('Name:\tpython3\nCapInh:\t0000000000000000\nCapPrm:\t0000000000002000\nCapEff:\t0000000000002000\nCapBnd:\t00000000800425fb\n')
-            with patch.object(agent.sys, 'platform', 'linux'):
-                self.assertTrue(agent._has_cap_net_raw(st))
-                self.assertTrue(agent._cap_net_raw_bounded(st))
+            self.assertTrue(agent._has_cap_net_raw('CapEff', st))
+            self.assertTrue(agent._has_cap_net_raw('CapBnd', st))
             st.write_text('Name:\tpython3\nCapEff:\t0000000000000000\nCapBnd:\t00000000800405fb\n')
-            with patch.object(agent.sys, 'platform', 'linux'):
-                self.assertFalse(agent._has_cap_net_raw(st))
-                self.assertFalse(agent._cap_net_raw_bounded(st))
-                with patch.object(agent, '_has_cap_net_raw', return_value=False):
-                    self.assertIsNone(agent._ensure_nexttrace())
-                with patch.object(agent, '_TINY_MEM_HOST', True):
-                    self.assertIsNone(agent._ensure_nexttrace())
+            self.assertFalse(agent._has_cap_net_raw('CapEff', st))
+            self.assertFalse(agent._has_cap_net_raw('CapBnd', st))
+        with patch.object(agent.platform, 'machine', return_value='x86_64'), patch.object(agent, '_open') as download:
+            with patch.object(agent, '_has_cap_net_raw', return_value=False):
+                self.assertIsNone(agent._ensure_nexttrace())
+            with patch.object(agent, '_has_cap_net_raw', return_value=True), patch.object(agent, '_TINY_MEM_HOST', True):
+                self.assertIsNone(agent._ensure_nexttrace())
+            download.assert_not_called()
 
         with (patch.object(agent, '_TINY_MEM_HOST', True),
               patch.object(agent, '_LOW_MEM_HOST', True),

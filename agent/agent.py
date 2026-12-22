@@ -11,7 +11,9 @@ import gc
 import getpass
 import hashlib
 import http.client
+import io
 import ipaddress
+import itertools
 import json
 import math
 import os
@@ -635,27 +637,10 @@ def _heavy():
             gc.collect()
 
 
-def _linux_cap_bit(field_prefix, bit=13, status_path='/proc/self/status'):
-    """Read a Linux capability bit (default bit 13 = CAP_NET_RAW) from /proc/self/status."""
-    if sys.platform != 'linux':
-        return False
-    try:
-        for line in Path(status_path).read_text(encoding='ascii', errors='ignore').splitlines():
-            if line.startswith(field_prefix):
-                return bool(int(line.split()[1], 16) & (1 << bit))
-    except (OSError, ValueError, IndexError):
-        return os.geteuid() == 0
-    return os.geteuid() == 0
-
-
-def _has_cap_net_raw(status_path='/proc/self/status'):
-    """True when this process holds effective CAP_NET_RAW (needed by unprivileged nexttrace)."""
-    return _linux_cap_bit('CapEff:', 13, status_path)
-
-
-def _cap_net_raw_bounded(status_path='/proc/self/status'):
-    """True when CAP_NET_RAW is permitted in the container's capability bounding set (needed by mtr)."""
-    return _linux_cap_bit('CapBnd:', 13, status_path)
+def _has_cap_net_raw(mask, path='/proc/self/status'):
+    """Whether raw sockets are allowed: to this process ('CapEff') or to a setuid program it starts ('CapBnd')."""
+    held = re.search(rf'^{mask}:\s*([0-9a-f]+)', _read(path), re.M)
+    return bool(int(held[1], 16) >> 13 & 1) if held else os.geteuid() == 0
 
 
 def cpu_times(path='/proc/stat'):
@@ -861,36 +846,15 @@ def _measure_latency(target, families, allow_loopback):
 
 
 def _infer_hop_asn(raw_asn, host_text):
-    """Extract numeric ASN from mtr -z output or known CN backbone IPv4 prefixes (never reports IP)."""
-    if isinstance(raw_asn, int) and 1 <= raw_asn <= 4294967294:
-        return raw_asn
-    if isinstance(raw_asn, str):
-        s = raw_asn.strip().upper()
-        if s.startswith('AS'):
-            s = s[2:]
-        if s.isdigit():
-            val = int(s)
-            if 1 <= val <= 4294967294:
-                return val
-    if isinstance(host_text, str) and host_text and '?' not in host_text:
-        try:
-            ip = ipaddress.ip_address(host_text.strip())
-            if isinstance(ip, ipaddress.IPv4Address):
-                for net, asn in _CN_BACKBONE_PREFIXES:
-                    if ip in net:
-                        return asn
-        except ValueError:
-            pass
-    return None
+    """AS number from what a tool or service says, or from the address for the well-known Chinese backbones."""
+    number = re.fullmatch(r'(?:AS)?(\d{1,10})', str(raw_asn).strip(), re.I)
+    if number and 1 <= int(number[1]) <= 4294967294:
+        return int(number[1])
+    ip = _ip(host_text)
+    return next((asn for network, asn in _CN_BACKBONE_PREFIXES if ip and ip in network), None)
 
 
-_HOP_GEO_CACHE = {}
-_HOP_GEO_LOCK = threading.Lock()
-_HOP_GEO_TTL = 86400
-
-_CN_PROVINCE_SUFFIXES = (
-    '壮族自治区', '回族自治区', '维吾尔自治区', '自治区', '特别行政区', '省', '市',
-)
+_HOP_GEO_CACHE = {}  # {router address: details}, emptied by every full round
 _GLOBALPING_CITY_TO_PROV = {
     'beijing': '北京', 'shanghai': '上海', 'tianjin': '天津', 'chongqing': '重庆',
     'guangzhou': '广东', 'shenzhen': '广东', 'dongguan': '广东', 'foshan': '广东', 'zhuhai': '广东',
@@ -913,214 +877,99 @@ _GLOBALPING_CARRIER_ASNS = {
 
 
 def _short_cn_name(text):
-    s = (text or '').strip()
-    for suf in _CN_PROVINCE_SUFFIXES:
-        if s.endswith(suf) and len(s) > len(suf):
-            return s[:-len(suf)]
-    return s
+    return re.sub(r'(?<=.)(?:(?:壮族|回族|维吾尔)?自治区|特别行政区|省|市)$', '', text)
 
 
 def _format_hop_geo_entry(rec):
-    cc = _clean_geo_text(rec.get('countryCode'), 2).upper()
-    if len(cc) != 2 or not cc.isalpha():
-        cc = ''
-    reg = _clean_geo_text(rec.get('regionName'), 40)
-    city = _clean_geo_text(rec.get('city'), 40)
-    country = _clean_geo_text(rec.get('country'), 40)
-    loc = ''
-    if cc == 'CN':
-        r_short = _short_cn_name(reg)
-        c_short = _short_cn_name(city)
-        if r_short in ('北京', '上海', '天津', '重庆'):
-            loc = r_short
-        elif r_short and c_short and c_short != r_short and not c_short.endswith('区'):
-            loc = f'{r_short} {c_short}'
+    """Turn ip-api.com's answer about a router into the fields of a hop."""
+    code = _ipq_cc(rec.get('countryCode')) or ''
+    country, region, city = (_clean_geo_text(rec.get(key), 40) for key in ('country', 'regionName', 'city'))
+    if code == 'CN':
+        region, city = _short_cn_name(region), _short_cn_name(city)
+        if region not in ('北京', '上海', '天津', '重庆') and region and city and city != region and not city.endswith('区'):
+            location = f'{region} {city}'
         else:
-            loc = r_short or c_short or '中国'
-    elif cc in ('HK', 'MO', 'TW', 'SG'):
-        loc = {'HK': '香港', 'MO': '澳门', 'TW': '台湾', 'SG': '新加坡'}.get(cc, city or country)
+            location = region or city or '中国'
+    elif code in ('HK', 'MO', 'TW', 'SG'):
+        location = {'HK': '香港', 'MO': '澳门', 'TW': '台湾', 'SG': '新加坡'}[code]
     else:
-        if city and country and city != country:
-            loc = f'{country} {city}'
-        else:
-            loc = city or reg or country
-
-    org = _clean_geo_text(rec.get('org') or rec.get('isp') or rec.get('asname') or '', 80)
-    asn = None
-    as_raw = rec.get('as')
-    if isinstance(as_raw, str) and as_raw.strip():
-        parts = as_raw.strip().split(None, 1)
-        asn = _infer_hop_asn(parts[0], '')
-        if not org and len(parts) > 1:
-            org = _clean_geo_text(parts[1], 80)
-    return {'country_code': cc, 'location': loc[:80], 'org': org[:80], 'asn': asn}
+        location = f'{country} {city}' if country and city and city != country else city or region or country
+    asn, _, as_name = str(rec.get('as') or '').partition(' ')
+    return {
+        'country_code': code,
+        'location': location,
+        'org': _clean_geo_text(rec.get('org') or rec.get('isp') or rec.get('asname') or as_name),
+        'asn': _infer_hop_asn(asn, ''),
+    }
 
 
-def _lookup_router_ips_geo(ip_list):
-    """Batch resolve public backbone router IPs to redacted country_code/location/org (cached 24h)."""
-    now = time.monotonic()
-    out = {}
-    missing = []
-    with _HOP_GEO_LOCK:
-        for ip_s in ip_list:
-            cached = _HOP_GEO_CACHE.get(ip_s)
-            if cached and cached[0] > now:
-                out[ip_s] = cached[1]
-            else:
-                missing.append(ip_s)
-    if not missing:
-        return out
-    fields = 'status,query,country,countryCode,regionName,city,isp,org,as,asname'
+def _lookup_router_ips_geo(ips):
+    """{address: details} of public backbone routers, asking about each only once per round."""
+    missing = [ip for ip in ips if ip not in _HOP_GEO_CACHE]
     for offset in range(0, len(missing), 95):
-        chunk = missing[offset:offset + 95]
-        body = [{'query': ip_s, 'lang': 'zh-CN', 'fields': fields} for ip_s in chunk]
-        try:
-            req = urllib.request.Request(
-                'http://ip-api.com/batch',
-                data=json.dumps(body).encode('utf-8'),
-                headers={'Content-Type': 'application/json', 'User-Agent': f'hop-agent/{VERSION}'},
-                method='POST',
-            )
-            with urllib.request.urlopen(req, timeout=8.0) as resp:
-                rows = json.loads(resp.read(262_144).decode('utf-8', errors='replace'))
-        except (OSError, ValueError, urllib.error.URLError):
-            continue
-        if not isinstance(rows, list):
-            continue
-        exp = time.monotonic() + _HOP_GEO_TTL
-        with _HOP_GEO_LOCK:
-            if len(_HOP_GEO_CACHE) > 4096:
-                _HOP_GEO_CACHE.clear()
-            for r in rows:
-                if not isinstance(r, dict) or r.get('status') != 'success':
-                    continue
-                q = str(r.get('query') or '').strip()
-                if not q:
-                    continue
-                entry = _format_hop_geo_entry(r)
-                _HOP_GEO_CACHE[q] = (exp, entry)
-                out[q] = entry
-        if offset + 95 < len(missing):
-            time.sleep(0.35)
-    return out
+        rows = _fetch_json('http://ip-api.com/batch', [
+            {'query': ip, 'lang': 'zh-CN', 'fields': 'status,query,country,countryCode,regionName,city,isp,org,as,asname'}
+            for ip in missing[offset:offset + 95]])
+        for row in rows or ():
+            if row['status'] == 'success':
+                _HOP_GEO_CACHE[row['query']] = _format_hop_geo_entry(row)
+    return {ip: _HOP_GEO_CACHE[ip] for ip in ips if ip in _HOP_GEO_CACHE}
 
 
 def _self_networks(*ips):
-    """Return /24 (IPv4) or /48 (IPv6) networks around this machine's own public addresses."""
-    nets = []
-    for raw in ips:
-        if not raw:
-            continue
-        try:
-            addr = ipaddress.ip_address(str(raw).strip())
-        except ValueError:
-            continue
-        plen = 24 if addr.version == 4 else 48
-        nets.append(ipaddress.ip_network(f'{addr}/{plen}', strict=False))
-    return nets
+    """The networks around this machine's own addresses: /24 for IPv4, /48 for IPv6."""
+    return [ipaddress.ip_network((ip, 48 if ':' in ip else 24), strict=False) for ip in ips]
 
 
-def _hop_ip_publishable(ip_s, self_nets):
-    """True when a router hop IP is a global address outside this machine's own prefix."""
-    try:
-        addr = ipaddress.ip_address(str(ip_s).strip())
-    except ValueError:
-        return False
-    if not addr.is_global:
-        return False
-    for net in self_nets or ():
-        if addr.version == net.version and addr in net:
-            return False
-    return True
+def _hop_ip_publishable(ip, own_networks):
+    """Whether a router's address may be shown: public, and not so near that it gives this machine's own away."""
+    ip = _ip(ip)
+    return ip is not None and ip.is_global and not any(ip in network for network in own_networks)
 
 
-def _enrich_and_strip_hops(hops, *, allow_geo=True, self_ip='', self_geo=None, self_nets=None):
-    """Attach geo/org to public router hops; keep publishable router IPs, mask the machine's own prefix."""
-    if not hops:
-        return []
-    pub_ips = []
-    if allow_geo:
-        seen = set()
-        for h in hops:
-            ip_s = h.get('_ip')
-            if not ip_s or ip_s in seen or (self_ip and ip_s == self_ip):
-                continue
-            if _safe_target_ip(ip_s, allow_loopback=False):
-                seen.add(ip_s)
-                pub_ips.append(ip_s)
-    geo_map = _lookup_router_ips_geo(pub_ips) if pub_ips else {}
-    nets = list(self_nets or []) + _self_networks(self_ip)
-    cleaned = []
-    for h in hops:
-        ip_s = h.pop('_ip', None)
-        if ip_s and _hop_ip_publishable(ip_s, nets) and ip_s != self_ip:
-            h['ip'] = str(ipaddress.ip_address(ip_s.strip()))
+def _finish_hops(hops, own_ips, own_geo=None):
+    """Add who runs each router and where it is; drop the addresses that must not be shown."""
+    own_networks = _self_networks(*own_ips.values())
+    details = _lookup_router_ips_geo({
+        hop['_ip'] for hop in hops if '_ip' in hop and _safe_target_ip(hop['_ip']) and hop['_ip'] not in own_ips.values()})
+    if own_geo:
+        details.update(dict.fromkeys(own_ips.values(), {
+            'country_code': own_geo['country_code'], 'location': own_geo['city'] or own_geo['region']}))
+    for hop in hops:
+        ip = hop.pop('_ip', None)
+        if _hop_ip_publishable(ip, own_networks):
+            hop['ip'] = ip
         else:
-            h.pop('hostname', None)
-        if self_ip and ip_s == self_ip and isinstance(self_geo, dict):
-            if self_geo.get('country_code'):
-                h['country_code'] = self_geo['country_code']
-            if self_geo.get('city') or self_geo.get('region'):
-                h['location'] = self_geo.get('city') or self_geo.get('region')
-        elif ip_s and ip_s in geo_map:
-            info = geo_map[ip_s]
-            if info.get('country_code') and not h.get('country_code'):
-                h['country_code'] = info['country_code']
-            if info.get('location') and not h.get('location'):
-                h['location'] = info['location']
-            if info.get('org') and not h.get('org'):
-                h['org'] = info['org']
-            if info.get('asn') and not h.get('asn'):
-                h['asn'] = info['asn']
-        cleaned.append(h)
-    return cleaned
+            hop.pop('hostname', None)
+        for key, value in details.get(ip, {}).items():
+            if value and not hop.get(key):
+                hop[key] = value
 
 
-def _run_mtr_trace(ip_str, port, family, protocol='tcp'):
-    mtr = shutil.which('mtr')
-    if not mtr or sys.platform != 'linux' or not _cap_net_raw_bounded():
-        return None
-    flag = '-6' if family == 'ipv6' else '-4'
-    # Avoid `-z` (mtr's synchronous Team Cymru DNS ASN lookup often stalls >30s
-    # on unresponsive backbone hops); hop ASNs and locations are resolved in batch
-    # via `_infer_hop_asn` + `_enrich_and_strip_hops` right after tracing.
-    base_fast = [mtr, '-j', '-n', '-c', '2', '-i', '0.5', '-m', '20']
-    base_compat = [mtr, '-j', '-n', '-c', '2', '-m', '20']
-    tail = (['-T', '-P', str(port), '-Z', '2'] if protocol == 'tcp' else []) + [flag, ip_str]
-    for base in (base_fast, base_compat):
-        cmd = base + tail
+def _hop_row(number, ip, asn, **figures):
+    row = {'hop': number, **{key: float(value) if isinstance(value, (int, float)) else None for key, value in figures.items()}}
+    asn = _infer_hop_asn(asn, ip)
+    if asn:
+        row['asn'] = asn
+    if _ip(ip):
+        row['_ip'] = ip
+    return row
+
+
+def _run_mtr_trace(ip, port, protocol):
+    # Not `-z`: mtr looks up AS numbers over DNS one by one, which often stalls for over 30 seconds.
+    options = (['-T', '-P', str(port), '-Z', '2'] if protocol == 'tcp' else []) + ['-6' if ':' in ip else '-4', ip]
+    for interval in (['-i', '0.5'], []):  # some builds refuse intervals below one second
+        cmd = [shutil.which('mtr'), '-j', '-n', '-c', '2', *interval, '-m', '20', *options]
         try:
-            proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=25, check=False)
+            hubs = json.loads(subprocess.run(cmd, capture_output=True, timeout=25).stdout)['report']['hubs']
         except (OSError, subprocess.SubprocessError):
             return None
-        if proc.returncode != 0 or not proc.stdout:
+        except (LookupError, TypeError, ValueError):
             continue
-        try:
-            data = json.loads(proc.stdout.decode('utf-8', errors='replace'))
-        except ValueError:
-            continue
-        hubs = (data.get('report') or {}).get('hubs') or []
-        hops = []
-        for idx, h in enumerate(hubs[:64], 1):
-            if not isinstance(h, dict):
-                continue
-            host_txt = str(h.get('host') or '').strip()
-            asn = _infer_hop_asn(h.get('ASN') or h.get('asn'), host_txt)
-            hop_rec = {
-                'hop': int(h.get('count', idx)),
-                'loss_pct': float(h['Loss%']) if isinstance(h.get('Loss%'), (int, float)) else None,
-                'last_ms': float(h['Last']) if isinstance(h.get('Last'), (int, float)) else None,
-                'avg_ms': float(h['Avg']) if isinstance(h.get('Avg'), (int, float)) else None,
-                'best_ms': float(h['Best']) if isinstance(h.get('Best'), (int, float)) else None,
-                'wrst_ms': float(h['Wrst']) if isinstance(h.get('Wrst'), (int, float)) else None,
-            }
-            if asn is not None:
-                hop_rec['asn'] = asn
-            if host_txt and '?' not in host_txt:
-                hop_rec['_ip'] = host_txt
-            hops.append(hop_rec)
-        if hops:
-            return hops
+        if hubs:
+            return [_hop_row(int(hub['count']), hub['host'], None, loss_pct=hub['Loss%'], last_ms=hub['Last'],
+                             avg_ms=hub['Avg'], best_ms=hub['Best'], wrst_ms=hub['Wrst']) for hub in hubs]
     return None
 
 
@@ -1129,8 +978,8 @@ _NEXTTRACE_SHA256 = {
     'amd64': '9f219ba91318a3e1534bd28c661ef8019da42825ed48257035c508962d007271',
     'arm64': 'aeab456e2f8aebd62cd1dd2d6458d2ec57b38f5d707e196bab41f999ff898810',
 }
-_NEXTTRACE_STATE = {'path': None, 'failed_at': float('-inf')}
 _NEXTTRACE_LOCK = threading.Lock()
+_nexttrace_failed_at = -math.inf
 _NT_COUNTRY_CODES = {
     '中国': 'CN', '香港': 'HK', '中国香港': 'HK', '澳门': 'MO', '中国澳门': 'MO', '台湾': 'TW', '中国台湾': 'TW',
     '美国': 'US', '日本': 'JP', '韩国': 'KR', '新加坡': 'SG', '德国': 'DE', '英国': 'GB', '法国': 'FR',
@@ -1141,459 +990,192 @@ _NT_COUNTRY_CODES = {
 }
 
 
-def _nexttrace_arch():
-    mach = platform.machine().lower()
-    if mach in ('x86_64', 'amd64'):
-        return 'amd64'
-    if mach in ('aarch64', 'arm64'):
-        return 'arm64'
-    return ''
-
-
 def _sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, 'rb') as fh:
-        while True:
-            chunk = fh.read(65536)
-            if not chunk:
-                break
-            h.update(chunk)
-    return h.hexdigest()
+    digest = hashlib.sha256()
+    with open(path, 'rb') as fp:
+        while chunk := fp.read(65536):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _ensure_nexttrace():
-    """Download (once, SHA256-pinned) the NextTrace tiny build used for detailed hop geo/ECMP traces."""
-    if sys.platform != 'linux' or _TINY_MEM_HOST or not _has_cap_net_raw():
+    """Path of the pinned NextTrace program, downloaded unless the installer already did; None where it cannot run."""
+    global _nexttrace_failed_at
+    arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(platform.machine())
+    if not arch or _TINY_MEM_HOST or not _has_cap_net_raw('CapEff'):
         return None
-    arch = _nexttrace_arch()
-    want = _NEXTTRACE_SHA256.get(arch)
-    if not want:
-        return None
+    name = f'nexttrace-{NEXTTRACE_VERSION}'
+    here = os.path.dirname(os.path.abspath(__file__))
     with _NEXTTRACE_LOCK:
-        cached = _NEXTTRACE_STATE['path']
-        if cached and os.path.isfile(cached):
-            return cached
-        # Installed by install-agent.sh / update-agent.sh (root, outside the service sandbox).
-        here = os.path.dirname(os.path.abspath(__file__))
-        for pre in (os.path.join(here, f'nexttrace-{NEXTTRACE_VERSION}'), f'/opt/hop-agent/nexttrace-{NEXTTRACE_VERSION}'):
-            if os.path.isfile(pre) and os.access(pre, os.X_OK):
-                try:
-                    if _sha256_file(pre) == want:
-                        _NEXTTRACE_STATE['path'] = pre
-                        return pre
-                except OSError:
-                    pass
-        if time.monotonic() - _NEXTTRACE_STATE['failed_at'] < 6 * 3600:
+        for folder in (here, '/opt/hop-agent', '/var/lib/hop-agent'):
+            path = f'{folder}/{name}'
+            if os.access(path, os.X_OK) and _sha256_file(path) == _NEXTTRACE_SHA256[arch]:
+                return path
+        folder = next((folder for folder in ('/var/lib/hop-agent', here) if os.access(folder, os.W_OK)), None)
+        if not folder or time.monotonic() - _nexttrace_failed_at < 6 * 3600:
             return None
-        base = None
-        for cand in ('/var/lib/hop-agent', here):
-            if os.path.isdir(cand) and os.access(cand, os.W_OK):
-                base = cand
-                break
-        if base is None:
-            _NEXTTRACE_STATE['failed_at'] = time.monotonic()
-            return None
-        target = os.path.join(base, f'nexttrace-{NEXTTRACE_VERSION}')
-        tmp = target + '.part'
+        path, partial = f'{folder}/{name}', f'{folder}/{name}.part'
         try:
-            if os.path.isfile(target) and _sha256_file(target) == want:
-                _NEXTTRACE_STATE['path'] = target
-                return target
-            url = (f'https://github.com/nxtrace/NTrace-core/releases/download/v{NEXTTRACE_VERSION}/'
-                   f'nexttrace-tiny_linux_{arch}')
-            req = urllib.request.Request(url, headers={'User-Agent': f'hop-agent/{VERSION}'})
-            digest = hashlib.sha256()
-            total = 0
-            with urllib.request.urlopen(req, timeout=60, context=ssl.create_default_context()) as resp:
-                with open(tmp, 'wb') as fh:
-                    while True:
-                        chunk = resp.read(65536)
-                        if not chunk:
-                            break
-                        total += len(chunk)
-                        if total > 64 * 1024 * 1024:
-                            raise ValueError('nexttrace size limit exceeded')
-                        digest.update(chunk)
-                        fh.write(chunk)
-                    fh.flush()
-                    os.fsync(fh.fileno())
-            if digest.hexdigest() != want:
-                raise ValueError('nexttrace checksum mismatch')
-            os.chmod(tmp, 0o755)
-            os.replace(tmp, target)
-            _NEXTTRACE_STATE['path'] = target
-            return target
-        except (OSError, ValueError, urllib.error.URLError):
-            try:
-                if os.path.lexists(tmp):
-                    os.unlink(tmp)
-            except OSError:
-                pass
-            _NEXTTRACE_STATE['failed_at'] = time.monotonic()
-            return None
+            with (_open(f'https://github.com/nxtrace/NTrace-core/releases/download/v{NEXTTRACE_VERSION}/nexttrace-tiny_linux_{arch}',
+                        timeout=60) as response, open(partial, 'wb') as fp):
+                while fp.tell() < 64 * 1024 * 1024 and (chunk := response.read(65536)):
+                    fp.write(chunk)
+            if _sha256_file(partial) == _NEXTTRACE_SHA256[arch]:
+                os.chmod(partial, 0o755)
+                os.replace(partial, path)
+                return path
+        except (OSError, http.client.HTTPException):
+            pass
+        _nexttrace_failed_at = time.monotonic()
+        Path(partial).unlink(missing_ok=True)
+        return None
 
 
 def _parse_nexttrace_output(text):
-    """Merge every NextTrace JSON document by TTL into hop rows (ECMP routers kept as extra rows)."""
-    runs = []
-    dec = json.JSONDecoder()
-    idx = 0
-    while True:
-        start = text.find('{', idx)
-        if start < 0:
-            break
+    """Hop rows from NextTrace's JSON. Several routers answering at the same distance get a row each."""
+    rounds, decoder, start = [], json.JSONDecoder(), text.find('{')
+    while start >= 0:
         try:
-            doc, end = dec.raw_decode(text, start)
+            document, end = decoder.raw_decode(text, start)
         except ValueError:
-            idx = start + 1
-            continue
-        idx = end
-        if isinstance(doc, dict) and isinstance(doc.get('Hops'), list):
-            runs.append(doc['Hops'])
-    if not runs:
-        return None
-    depth = max(len(r) for r in runs)
+            end = start + 1
+        else:
+            rounds.append(document.get('Hops') or [])
+        start = text.find('{', end)
     rows = []
-    answered = False
-    for ttl in range(1, min(depth, 64) + 1):
-        seen = {}
-        order = []
-        total = 0
-        got = 0
-        for r in runs:
-            if ttl > len(r) or not isinstance(r[ttl - 1], list):
+    for number, hops in enumerate(itertools.zip_longest(*rounds, fillvalue=()), 1):
+        replies = [reply for hop in hops for reply in hop or ()]
+        routers, answered = {}, 0
+        for reply in replies:
+            ip = (reply.get('Address') or {}).get('IP')
+            if not ip:
                 continue
-            for p in r[ttl - 1]:
-                if not isinstance(p, dict):
-                    continue
-                total += 1
-                addr = p.get('Address') if isinstance(p.get('Address'), dict) else None
-                ip_s = str((addr or {}).get('IP') or '').strip()
-                if not ip_s:
-                    continue
-                got += 1
-                ent = seen.get(ip_s)
-                if ent is None:
-                    ent = {'_ip': ip_s, 'rtts': []}
-                    seen[ip_s] = ent
-                    order.append(ip_s)
-                host = str(p.get('Hostname') or '').strip()
-                if host and host != ip_s and 'hostname' not in ent:
-                    ent['hostname'] = host[:120]
-                rtt = p.get('RTT')
-                if isinstance(rtt, (int, float)) and rtt > 0:
-                    ent['rtts'].append(round(rtt / 1_000_000.0, 2))
-                geo = p.get('Geo') if isinstance(p.get('Geo'), dict) else None
-                if geo:
-                    asn = _infer_hop_asn(str(geo.get('asnumber') or ''), ip_s)
-                    if asn and 'asn' not in ent:
-                        ent['asn'] = asn
-                    country = str(geo.get('country') or '').strip()
-                    parts = []
-                    for v in (country, geo.get('prov'), geo.get('city')):
-                        v = str(v or '').strip()
-                        if v and v not in parts:
-                            parts.append(v)
-                    if parts and 'location' not in ent:
-                        ent['location'] = ' '.join(parts)[:80]
-                    cc = _NT_COUNTRY_CODES.get(country)
-                    if cc and 'country_code' not in ent:
-                        ent['country_code'] = cc
-                    owner = ' '.join(str(geo.get('owner') or '').split())
-                    isp = str(geo.get('isp') or '').strip()
-                    if (owner or isp) and 'org' not in ent:
-                        ent['org'] = (owner or isp)[:100]
-                    if isp and 'isp' not in ent:
-                        ent['isp'] = isp[:60]
-                    whois = str(geo.get('whois') or '').strip()
-                    if whois and 'whois' not in ent:
-                        ent['whois'] = whois[:40]
-        loss = round((total - got) / total * 100.0, 1) if total else 100.0
-        if not order:
-            rows.append({'hop': ttl, 'loss_pct': 100.0})
-            continue
-        answered = True
-        for ip_s in order:
-            ent = seen[ip_s]
-            rtts = ent.pop('rtts')
-            if ent.get('asn') is None:
-                fallback = _infer_hop_asn(None, ip_s)
-                if fallback:
-                    ent['asn'] = fallback
-                else:
-                    ent.pop('asn', None)
-            rec = {'hop': ttl, 'loss_pct': loss, **ent}
+            answered += 1
+            router = routers.setdefault(ip, {'_ip': ip, 'rtts': []})
+            if reply.get('RTT'):
+                router['rtts'].append(round(reply['RTT'] / 1_000_000, 2))
+            geo = reply.get('Geo') or {}
+            country, province, city, owner, isp, whois, hostname = (
+                ' '.join(str(value or '').split()) for value in (
+                    *(geo.get(key) for key in ('country', 'prov', 'city', 'owner', 'isp', 'whois')), reply.get('Hostname')))
+            for key, value in {
+                'hostname': hostname[:120] if hostname != ip else '',
+                'asn': _infer_hop_asn(geo.get('asnumber'), ''),
+                'location': ' '.join(dict.fromkeys(filter(None, (country, province, city))))[:80],
+                'country_code': _NT_COUNTRY_CODES.get(country),
+                'org': (owner or isp)[:100],
+                'isp': isp[:60],
+                'whois': whois[:40],
+            }.items():
+                if value:
+                    router.setdefault(key, value)
+        loss = round((len(replies) - answered) / len(replies) * 100, 1) if replies else 100.0
+        for ip, router in routers.items():
+            backbone = _infer_hop_asn('', ip)
+            if backbone:
+                router.setdefault('asn', backbone)
+            rtts = router.pop('rtts')
             if rtts:
-                rec['last_ms'] = rtts[-1]
-                rec['avg_ms'] = round(sum(rtts) / len(rtts), 2)
-                rec['best_ms'] = min(rtts)
-                rec['wrst_ms'] = max(rtts)
-            rows.append(rec)
-    if not answered:
-        return None
+                router.update(last_ms=rtts[-1], avg_ms=round(sum(rtts) / len(rtts), 2), best_ms=min(rtts), wrst_ms=max(rtts))
+            rows.append({'hop': number, 'loss_pct': loss, **router})
+        if not routers:
+            rows.append({'hop': number, 'loss_pct': 100.0})
     while rows and '_ip' not in rows[-1]:
         rows.pop()
-    return rows[:160] or None
+    return rows[:160]
 
 
-def _run_nexttrace(bin_path, ip_str, port, protocol='tcp', with_geo=False):
-    """Run one pinned NextTrace pass (3 probes/TTL) and return merged hop rows."""
-    cmd = [bin_path]
-    if protocol == 'tcp':
-        cmd += ['-T', '-p', str(port)]
-    cmd += ['-q', '3', '-m', '30', '-M', '-j']
-    if not with_geo:
-        cmd += ['-n', '-d', 'disable-geoip']
-    cmd += ['--traceroute', ip_str]
-    env = {k: v for k, v in os.environ.items() if k != 'NEXTTRACE_DATAPROVIDER'}
+def _run_nexttrace(path, ip, port=None):
+    """Trace with three probes per hop: over TCP to a port, or over ICMP and asking who runs each router."""
+    mode = ['-T', '-p', str(port)] if port else []
+    lookup = ['-n', '-d', 'disable-geoip'] if port else []
+    cmd = [path, *mode, '-q', '3', '-m', '30', '-M', '-j', *lookup, '--traceroute', ip]
+    env = {key: value for key, value in os.environ.items() if key != 'NEXTTRACE_DATAPROVIDER'}
     try:
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=75, check=False, env=env)
+        output = subprocess.run(cmd, capture_output=True, timeout=75, env=env).stdout
     except (OSError, subprocess.SubprocessError):
-        return None
-    if not proc.stdout:
-        return None
-    return _parse_nexttrace_output(proc.stdout.decode('utf-8', errors='replace'))
+        return []
+    return _parse_nexttrace_output(output.decode('utf-8', 'replace'))
 
 
-def _merge_hop_geo(dst_hops, src_hops):
-    """Copy geo/owner details learnt in one pass onto the same router IPs of another pass."""
-    info = {}
-    for h in src_hops or ():
-        ip_s = h.get('_ip')
-        if ip_s:
-            info.setdefault(ip_s, h)
-    for h in dst_hops or ():
-        ref = info.get(h.get('_ip'))
-        if not ref:
-            continue
-        for k in ('asn', 'location', 'country_code', 'org', 'isp', 'whois', 'hostname'):
-            if ref.get(k) and not h.get(k):
-                h[k] = ref[k]
-
-
-def _extract_cn_probes_stream(resp, max_bytes=16_777_216):
-    """Stream-filter a top-level JSON array response and parse only CN probe objects (<200 KB RAM)."""
-    probes = []
-    buf = bytearray()
-    total = 0
-    in_str = False
-    esc = False
-    depth = 0
-    obj_start = -1
-    while total < max_bytes:
-        chunk = resp.read(min(32768, max_bytes - total))
-        if not chunk:
-            break
-        total += len(chunk)
-        scan_from = len(buf)
-        buf.extend(chunk)
-        i = scan_from
-        n = len(buf)
-        consumed = 0
-        while i < n:
-            b = buf[i]
-            if in_str:
-                if esc:
-                    esc = False
-                elif b == 0x5C:  # '\\'
-                    esc = True
-                elif b == 0x22:  # '"'
-                    in_str = False
-            else:
-                if b == 0x22:  # '"'
-                    in_str = True
-                elif b == 0x7B:  # '{'
-                    if depth == 0:
-                        obj_start = i
-                    depth += 1
-                elif b == 0x7D and depth > 0:  # '}'
-                    depth -= 1
-                    if depth == 0 and obj_start >= 0:
-                        raw_obj = bytes(buf[obj_start:i + 1])
-                        obj_start = -1
-                        consumed = i + 1
-                        if b'"CN"' in raw_obj:
-                            try:
-                                doc = json.loads(raw_obj.decode('utf-8', errors='replace'))
-                                if isinstance(doc, dict):
-                                    probes.append(doc)
-                            except ValueError:
-                                pass
-            i += 1
-        if depth == 0:
-            buf.clear()
-        elif consumed > 0 and obj_start >= consumed:
-            del buf[:consumed]
-            obj_start -= consumed
-        elif len(buf) > 524_288:
-            # Guard against malformed unbounded single object
-            return probes
+def _read_cn_probes(response):
+    """The probes in China from Globalping's list, one at a time: the whole list takes megabytes."""
+    stream = io.TextIOWrapper(response, 'utf-8', 'replace')
+    decoder, probes, text = json.JSONDecoder(), [], ''
+    while (chunk := stream.read(32768)) and len(text) < 524288:
+        text += chunk
+        while (start := text.find('{')) >= 0:
+            try:
+                probe, end = decoder.raw_decode(text, start)
+            except ValueError:
+                break  # the rest comes with the next chunk
+            text = text[end:]
+            if probe['location']['country'] == 'CN':
+                probes.append(probe)
     return probes
 
 
-def _trace_outbound(send, targets, own_geo):
-    traces = _collect_globalping_outbound(targets, self_geo=own_geo)
-    for offset in range(0, len(traces), 32):
-        send('/api/agent/observations', {'latencies': [], 'traces': traces[offset:offset + 32]})
+def _probe_origin(probe):
+    """(province, carrier) of a Globalping probe, None where unknown."""
+    province = _GLOBALPING_CITY_TO_PROV.get(str(probe.get('city')).lower())
+    return province, next((name for name, asns in _GLOBALPING_CARRIER_ASNS.items() if probe.get('asn') in asns), None)
 
 
-def _collect_globalping_outbound(clean_targets, self_geo=None):
-    """Run free public Globalping MTR from China 3-carrier probes to this VPS (masks own prefix)."""
-    my_ip = _public_ip('ipv4')
-    if not my_ip:
-        return []
-    cn_map = {}
-    for t in clean_targets:
-        if t.get('category') == 'cn' and t.get('region') and t.get('carrier'):
-            cn_map[(t['region'], t['carrier'])] = t['id']
-    if not cn_map:
-        return []
-    ctx = ssl.create_default_context()
+def _trace_outbound(send, targets, own_ips, own_geo):
+    """Have public Globalping probes in China trace the way to this machine, for the provinces and carriers traced from here."""
+    if 'ipv4' not in own_ips:
+        return
     try:
-        req = urllib.request.Request('https://api.globalping.io/v1/probes', headers={'User-Agent': f'hop-agent/{VERSION}'})
-        with urllib.request.urlopen(req, timeout=12.0, context=ctx) as resp:
-            probes = _extract_cn_probes_stream(resp, max_bytes=16_777_216)
-    except (OSError, ValueError, urllib.error.URLError):
-        return []
-    if not probes:
-        return []
-
-    # Match available China 3-carrier probes to (province, carrier) target IDs
+        with _open('https://api.globalping.io/v1/probes', timeout=12.0) as response:
+            probes = _read_cn_probes(response)
+    except (OSError, ValueError, http.client.HTTPException):
+        return
+    target_ids = {(target['region'], target['carrier']): target['id'] for target in targets}
     chosen = {}
-    for p in probes:
-        loc = p.get('location') if isinstance(p, dict) else None
-        if not isinstance(loc, dict) or loc.get('country') != 'CN':
-            continue
-        asn = loc.get('asn')
-        city = str(loc.get('city') or '').strip()
-        prov = _GLOBALPING_CITY_TO_PROV.get(city.lower())
-        if not prov:
-            continue
-        carrier = ''
-        for c_name, asn_set in _GLOBALPING_CARRIER_ASNS.items():
-            if asn in asn_set:
-                carrier = c_name
-                break
-        if not carrier or (prov, carrier) not in cn_map:
-            continue
-        key = (prov, carrier)
-        if key not in chosen:
-            chosen[key] = {'target_id': cn_map[key], 'city': city, 'asn': asn, 'prov': prov, 'carrier': carrier}
-    if not chosen:
+    for probe in probes:
+        origin = _probe_origin(probe['location'])
+        if origin in target_ids:
+            chosen.setdefault(target_ids[origin], {'country': 'CN', 'city': probe['location']['city'], 'asn': probe['location']['asn'], 'limit': 1})
+    locations = [chosen[target_id] for target_id in sorted(chosen)[:18]]
+    for protocol, options in (('tcp', {'protocol': 'TCP', 'port': 443, 'packets': 3}), ('icmp', {'protocol': 'ICMP', 'packets': 3})):
+        traces = []
+        for offset in range(0, len(locations), 6):
+            results = _measure_with_globalping({
+                'type': 'mtr', 'target': own_ips['ipv4'], 'inProgressUpdates': False,
+                'locations': locations[offset:offset + 6], 'measurementOptions': options})
+            for item in results:
+                target_id = target_ids.get(_probe_origin(item['probe']))
+                hops = item['result'].get('hops')
+                if target_id and hops and item['result']['status'] == 'finished':
+                    traces.append({'target_id': target_id, 'direction': 'outbound', 'protocol': protocol, 'family': 'ipv4',
+                                   'hops': [_globalping_hop(number, hop) for number, hop in enumerate(hops[:64], 1)]})
+        if traces:
+            _finish_hops([hop for trace in traces for hop in trace['hops']], own_ips, own_geo)
+            measured_at = int(time.time())
+            send('/api/agent/observations', {'latencies': [], 'traces': [{**trace, 'measured_at': measured_at} for trace in traces]})
+
+
+def _measure_with_globalping(order):
+    """Place a measurement and wait up to 24 seconds for its results."""
+    url = 'https://api.globalping.io/v1/measurements'
+    placed = _fetch_json(url, order, timeout=12.0)
+    if not placed:
         return []
+    for _ in range(12):
+        time.sleep(2)
+        answer = _fetch_json(f"{url}/{placed['id']}", limit=524288, timeout=10.0)
+        if not answer or answer['status'] != 'in-progress':
+            return answer['results'] if answer else []
+    return []
 
-    # Order deterministically across selected targets, up to 18 probes total (3 batches of 6)
-    ordered = sorted(chosen.values(), key=lambda x: (x['target_id'], x['prov'], x['carrier']))[:18]
 
-    raw_traces = []
-    for proto_name, m_opts in (
-        ('tcp', {'protocol': 'TCP', 'port': 443, 'packets': 3}),
-        ('icmp', {'protocol': 'ICMP', 'packets': 3}),
-    ):
-        for offset in range(0, len(ordered), 6):
-            batch = ordered[offset:offset + 6]
-            payload = {
-                'type': 'mtr',
-                'target': my_ip,
-                'inProgressUpdates': False,
-                'locations': [{'country': 'CN', 'city': b['city'], 'asn': b['asn'], 'limit': 1} for b in batch],
-                'measurementOptions': m_opts,
-            }
-            try:
-                req = urllib.request.Request(
-                    'https://api.globalping.io/v1/measurements',
-                    data=json.dumps(payload).encode('utf-8'),
-                    headers={'Content-Type': 'application/json', 'User-Agent': f'hop-agent/{VERSION}'},
-                    method='POST',
-                )
-                with urllib.request.urlopen(req, timeout=12.0, context=ctx) as resp:
-                    created = json.loads(resp.read(65536).decode('utf-8', errors='replace'))
-            except (OSError, ValueError, urllib.error.URLError):
-                continue
-            mid = created.get('id') if isinstance(created, dict) else None
-            if not mid:
-                continue
-            result_doc = None
-            for _ in range(12):
-                time.sleep(2.0)
-                try:
-                    greq = urllib.request.Request(
-                        f'https://api.globalping.io/v1/measurements/{urllib.parse.quote(str(mid))}',
-                        headers={'User-Agent': f'hop-agent/{VERSION}'},
-                    )
-                    with urllib.request.urlopen(greq, timeout=10.0, context=ctx) as resp:
-                        doc = json.loads(resp.read(524_288).decode('utf-8', errors='replace'))
-                    if isinstance(doc, dict) and doc.get('status') != 'in-progress':
-                        result_doc = doc
-                        break
-                except (OSError, ValueError, urllib.error.URLError):
-                    break
-            if not result_doc:
-                continue
-            for item in result_doc.get('results') or []:
-                pr = item.get('probe') or {}
-                res = item.get('result') or {}
-                if res.get('status') != 'finished':
-                    continue
-                p_city = str(pr.get('city') or '').strip().lower()
-                p_asn = pr.get('asn')
-                p_prov = _GLOBALPING_CITY_TO_PROV.get(p_city)
-                p_car = ''
-                for c_name, asn_set in _GLOBALPING_CARRIER_ASNS.items():
-                    if p_asn in asn_set:
-                        p_car = c_name
-                        break
-                tid = cn_map.get((p_prov, p_car)) if p_prov and p_car else None
-                if not tid:
-                    continue
-                raw_hops = res.get('hops') or []
-                hops = []
-                for idx, h in enumerate(raw_hops[:64], 1):
-                    if not isinstance(h, dict):
-                        continue
-                    st = h.get('stats') or {}
-                    ip_s = str(h.get('resolvedAddress') or '').strip()
-                    asns = h.get('asn')
-                    first_asn = asns[0] if isinstance(asns, list) and asns else None
-                    asn_val = _infer_hop_asn(first_asn, ip_s)
-                    timings = h.get('timings') or []
-                    last_rtt = None
-                    if isinstance(timings, list) and timings:
-                        t_last = timings[-1].get('rtt') if isinstance(timings[-1], dict) else None
-                        if isinstance(t_last, (int, float)):
-                            last_rtt = round(float(t_last), 3)
-                    hop_rec = {
-                        'hop': idx,
-                        'loss_pct': float(st['loss']) if isinstance(st.get('loss'), (int, float)) else None,
-                        'last_ms': last_rtt if last_rtt is not None else (float(st['avg']) if isinstance(st.get('avg'), (int, float)) else None),
-                        'avg_ms': float(st['avg']) if isinstance(st.get('avg'), (int, float)) else None,
-                        'best_ms': float(st['min']) if isinstance(st.get('min'), (int, float)) else None,
-                        'wrst_ms': float(st['max']) if isinstance(st.get('max'), (int, float)) else None,
-                    }
-                    if asn_val is not None:
-                        hop_rec['asn'] = asn_val
-                    if ip_s and '?' not in ip_s:
-                        hop_rec['_ip'] = ip_s
-                    hops.append(hop_rec)
-                if hops:
-                    raw_traces.append((tid, proto_name, hops))
-
-    # Batch enrich all outbound hops and strip every IP (including self_ip)
-    all_hops = [h for _, _, hs in raw_traces for h in hs]
-    if all_hops:
-        _enrich_and_strip_hops(all_hops, allow_geo=True, self_ip=my_ip, self_geo=self_geo, self_nets=_self_networks(my_ip))
-    now_ep = int(time.time())
-    return [
-        {
-            'target_id': tid,
-            'direction': 'outbound',
-            'protocol': proto_name,
-            'family': 'ipv4',
-            'measured_at': now_ep,
-            'hops': hops,
-        }
-        for tid, proto_name, hops in raw_traces
-    ]
+def _globalping_hop(number, hop):
+    stats = hop.get('stats') or {}
+    last = (hop.get('timings') or [{}])[-1].get('rtt')
+    return _hop_row(
+        number, hop.get('resolvedAddress'), next(iter(hop.get('asn') or ()), None), loss_pct=stats.get('loss'),
+        last_ms=stats.get('avg') if last is None else round(last, 3),
+        avg_ms=stats.get('avg'), best_ms=stats.get('min'), wrst_ms=stats.get('max'))
 
 
 def _speed_md5(text):
@@ -3554,40 +3136,46 @@ def run_routes(geo, send, cfg):
     targets = [t for t in cfg['trace_targets']
                if t['region'] in (scope.get('regions') or [t['region']]) and t['carrier'] in (scope.get('carriers') or [t['carrier']])]
     protocols = scope.get('protocols') or cfg['protocols']
+    if not scope:
+        _HOP_GEO_CACHE.clear()
+    own_ips = public_ips()
     if cfg['include_outbound']:
-        outbound = threading.Thread(target=_trace_outbound, args=(send, targets, geo.value), name='hop-outbound', daemon=True)
+        outbound = threading.Thread(target=_trace_outbound, args=(send, targets, own_ips, geo.value), name='hop-outbound', daemon=True)
         outbound.start()
         if _LOW_MEM_HOST:
             outbound.join()
     nexttrace = _ensure_nexttrace()
-    if not nexttrace and not (shutil.which('mtr') and _cap_net_raw_bounded()):
+    mtr = shutil.which('mtr') and _has_cap_net_raw('CapBnd')
+    if not nexttrace and not mtr:
         return
 
-    def trace(ip, port, family):
+    def trace(ip, port):
         traces = {}
         if nexttrace:
-            # The ICMP pass also asks who runs each router; the TCP pass mostly meets the same ones.
-            named = _run_nexttrace(nexttrace, ip, port, protocol='icmp', with_geo=True)
-            traces['icmp'] = named
+            traces['icmp'] = _run_nexttrace(nexttrace, ip)
             if 'tcp' in protocols:
-                traces['tcp'] = _run_nexttrace(nexttrace, ip, port, protocol='tcp')
-                _merge_hop_geo(traces['tcp'], named)
-        for protocol in protocols:
+                traces['tcp'] = _run_nexttrace(nexttrace, ip, port)
+                # Mostly the same routers, which only the ICMP pass asked about.
+                known = {hop['_ip']: hop for hop in reversed(traces['icmp']) if '_ip' in hop}
+                for hop in traces['tcp']:
+                    for key in ('asn', 'location', 'country_code', 'org', 'isp', 'whois', 'hostname'):
+                        if key not in hop and key in known.get(hop.get('_ip'), ()):
+                            hop[key] = known[hop['_ip']][key]
+        for protocol in protocols if mtr else ():
             if not traces.get(protocol):
-                traces[protocol] = _run_mtr_trace(ip, port, family, protocol=protocol)
+                traces[protocol] = _run_mtr_trace(ip, port, protocol)
             if not traces[protocol]:
                 time.sleep(1)
-                traces[protocol] = _run_mtr_trace(ip, port, family, protocol=protocol)
-        return {protocol: traces[protocol] for protocol in protocols if traces[protocol]}
+                traces[protocol] = _run_mtr_trace(ip, port, protocol)
+        return {protocol: traces[protocol] for protocol in protocols if traces.get(protocol)}
 
     families = _families()
-    own_networks = _self_networks(*public_ips().values())
-    jobs = {(target['id'], family): functools.partial(trace, ip, target['port'], family)
+    jobs = {(target['id'], family): functools.partial(trace, ip, target['port'])
             for target in targets for family, ip in (_resolve(target['host'], target['port'], families) or {}).items()}
     finished = []
 
     def report():
-        _enrich_and_strip_hops([hop for trace in finished for hop in trace['hops']], self_nets=own_networks)
+        _finish_hops([hop for trace in finished for hop in trace['hops']], own_ips)
         send('/api/agent/observations', {'latencies': [], 'traces': finished})
 
     for (target_id, family), traces in _run_all(jobs, workers=1 if _LOW_MEM_HOST else 4 if nexttrace else 6, timeout=2400):
