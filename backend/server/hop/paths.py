@@ -18,7 +18,6 @@ STATIC_FILES = {
     '/ui.js': SITE_DIR / 'fallback' / 'ui.js',
     '/ui.css': SITE_DIR / 'fallback' / 'ui.css',
     '/admin': ADMIN_DIR / 'admin.html',
-    '/admin.js': ADMIN_DIR / 'admin.js',
     '/admin.css': ADMIN_DIR / 'admin.css',
     '/favicon.svg': FRONTEND_DIR / 'favicon.svg',
     '/favicon.ico': FRONTEND_DIR / 'favicon.ico',
@@ -29,3 +28,10 @@ STATIC_FILES = {
     '/update-agent.sh': AGENT_DIR / 'update.sh',
     '/hop-agent.service': AGENT_DIR / 'hop-agent.service',
 }
+
+# The admin page's script: js/<name>.js in this order, served as one /admin.js.
+ADMIN_SCRIPTS = (
+    'theme', 'common', 'flags', 'machine-form', 'session', 'overview', 'live', 'machines', 'audit',
+    'forwarding', 'navigation', 'enrollment', 'machine-actions', 'latency-targets', 'custom-latency',
+    'check-settings', 'check-tasks', 'block-check', 'select', 'account', 'machine-order', 'agent-upgrade', 'system',
+)

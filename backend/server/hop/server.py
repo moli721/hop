@@ -10,7 +10,6 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
-from pathlib import Path
 from threading import BoundedSemaphore, Event, Lock, RLock, Thread
 from urllib.parse import urlsplit
 
@@ -31,7 +30,8 @@ from hop.monitoring.alerts import AlertDispatcher, TELEGRAM_API_BASE
 from hop.monitoring.target_geo import default_geo_country_lookup
 from hop.network import NetworkCache
 from hop.nodes.agents import read_latest_agent_version
-from hop.paths import AGENT_SCRIPT, RESET_PASSWORD_COMMAND, STATIC_FILES
+from hop.paths import AGENT_SCRIPT
+from hop.static_files import load_static_files
 
 
 MAX_HTTP_WORKERS = 64
@@ -179,36 +179,8 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
                 auto_seed_cn = False
             else:
                 auto_seed_cn = public_url.startswith('https://')
-        self.assets = {url: file.read_bytes() for url, file in STATIC_FILES.items()}
-        self.public_bundle_assets: dict[str, tuple[bytes, str]] = {}
-        pub_dir_env = os.environ.get('HOP_SERVE_PUBLIC_DIR', '').strip()
-        if pub_dir_env:
-            pub_dir = Path(pub_dir_env)
-            if (pub_dir / 'index.html').is_file():
-                self.assets['/'] = (pub_dir / 'index.html').read_bytes()
-                assets_sub = pub_dir / 'assets'
-                if assets_sub.is_dir():
-                    for asset_file in assets_sub.iterdir():
-                        if asset_file.is_file() and not asset_file.is_symlink():
-                            mime = 'text/css' if asset_file.suffix == '.css' else (
-                                'text/javascript' if asset_file.suffix == '.js' else 'application/octet-stream'
-                            )
-                            self.public_bundle_assets[f'/assets/{asset_file.name}'] = (asset_file.read_bytes(), mime)
+        self.assets, self.asset_versions, self.public_bundle_assets = load_static_files(self.public_url, self.admin_url)
         self.latest_agent_sha256 = hashlib.sha256(self.assets['/agent.py']).hexdigest()
-        # Fingerprint admin assets so browsers can cache them long-term; the
-        # no-store admin HTML always points at the current build's hash.
-        self.asset_versions = {url: hashlib.sha256(self.assets[url]).hexdigest()[:12] for url in ('/admin.js', '/admin.css')}
-        self.assets['/admin'] = (self.assets['/admin']
-            .replace(b'href="/admin.css"', f'href="/admin.css?v={self.asset_versions["/admin.css"]}"'.encode())
-            .replace(b'src="/admin.js"', f'src="/admin.js?v={self.asset_versions["/admin.js"]}"'.encode()))
-        if self.admin_url != self.public_url:
-            front_attr = f'data-public-front href="{self.public_url}/"'.encode('utf-8')
-            self.assets['/admin'] = self.assets['/admin'].replace(b'data-public-front href="/"', front_attr)
-            # A separate admin address stays private: the public page drops its way into the admin.
-            self.assets['/'] = self.assets['/'].replace(b'data-live-admin href="/admin"', b'data-live-admin hidden')
-        self.assets['/admin'] = self.assets['/admin'].replace(
-            b'__HOP_RESET_CMD__', RESET_PASSWORD_COMMAND.encode('utf-8')
-        )
         with self.connection() as c:
             prepare_database(c)
             init_pw = admin_password if admin_password is not None else (admin if (isinstance(admin, str) and admin) else None)
