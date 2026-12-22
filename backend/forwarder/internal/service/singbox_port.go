@@ -84,7 +84,7 @@ func (s *Service) ChangeSingBoxPort(ctx context.Context, id int64, port int) (*S
 
 	client, err := s.pool.Get(ctx, node)
 	if err != nil {
-		return nil, fmt.Errorf("connect to %s: %w", node.Name, err)
+		return nil, fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
 	if err := s.swapSingBoxConfig(ctx, client.Client, node, u, bundle.Config, port); err != nil {
 		return nil, err
@@ -144,7 +144,7 @@ func (s *Service) swapSingBoxConfig(ctx context.Context, client *ssh.Client, nod
 	case 11:
 		return fmt.Errorf("sing-box did not stay up on port %d; the old config was restored", port)
 	case 12:
-		return fmt.Errorf("sing-box is not installed on %s", node.Name)
+		return fmt.Errorf("「%s」上找不到 sing-box", node.Name)
 	default:
 		return fmt.Errorf("swap sing-box config: exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}

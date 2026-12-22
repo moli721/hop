@@ -290,7 +290,7 @@ func (s *Service) InstallAgent(ctx context.Context, panelURL string, id int64) (
 	s.agents.forgetUpgrade(node.ID)
 	client, err := s.pool.Get(ctx, node)
 	if err != nil {
-		return nil, fmt.Errorf("connect to %s: %w", node.Name, err)
+		return nil, fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
 	started := time.Now()
 	for _, f := range []struct {
@@ -357,7 +357,7 @@ func (s *Service) removeAgentFromNode(ctx context.Context, node *model.Node) err
 	}
 	client, err := s.pool.Get(ctx, node)
 	if err != nil {
-		return fmt.Errorf("connect to %s: %w", node.Name, err)
+		return fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
 	if _, err := sshx.RunCheck(ctx, client.Client, cmd); err != nil {
 		return fmt.Errorf("remove agent on %s: %w", node.Name, err)

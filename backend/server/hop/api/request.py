@@ -4,7 +4,6 @@ from __future__ import annotations
 import gzip
 import hashlib
 import hmac
-import ipaddress
 import json
 import re
 import time
@@ -14,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from hop.accounts import TOKEN_RE, digest
+from hop.client_address import client_ip
 from hop.errors import Problem
 
 if TYPE_CHECKING:
@@ -141,22 +141,7 @@ class Request(BaseHTTPRequestHandler):
         return digest(value)
 
     def client_ip(self) -> str:
-        """Determine client IP, trusting reverse-proxy headers only from loopback."""
-        peer = self.client_address[0] if self.client_address else ''
-        try:
-            is_loop = ipaddress.ip_address(peer).is_loopback
-        except ValueError:
-            is_loop = peer in ('127.0.0.1', '::1')
-        if is_loop:
-            for hdr in ('X-Real-IP', 'X-Forwarded-For'):
-                raw = (self.headers.get(hdr) or '').split(',')[0].strip()
-                if raw:
-                    try:
-                        ipaddress.ip_address(raw)
-                        return raw
-                    except ValueError:
-                        pass
-        return peer or 'unknown'
+        return client_ip(self)
 
     def admin_auth(self):
         if self.headers.get('Authorization'):

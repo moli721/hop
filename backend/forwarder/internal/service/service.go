@@ -433,7 +433,7 @@ func (s *Service) ProbeNode(ctx context.Context, id int64) (*ProbeResult, error)
 		if serr := s.store.SetNodeStatus(ctx, id, model.StatusOffline, &now); serr != nil {
 			return nil, fmt.Errorf("connect failed (%v) and status update failed: %w", err, serr)
 		}
-		return nil, fmt.Errorf("connect to %s: %w", node.Name, err)
+		return nil, fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
 
 	facts, err := prober.Probe(ctx, client.Client)
@@ -504,7 +504,7 @@ func (s *Service) SampleNodeMetrics(ctx context.Context, id int64) error {
 	client, err := s.pool.Get(ctx, node)
 	if err != nil {
 		s.noteUnreachable(ctx, node)
-		return fmt.Errorf("connect to %s: %w", node.Name, err)
+		return fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
 	// An agent already reports this machine's readings, so all that is left
 	// to prove is that SSH still works, and the cheapest command proves it.
@@ -1090,7 +1090,7 @@ func (s *Service) DialConsole(ctx context.Context, nodeID int64) (*sshx.Client, 
 	}
 	client, err := s.pool.Dedicated(ctx, node)
 	if err != nil {
-		return nil, nil, fmt.Errorf("connect to %s: %w", node.Name, err)
+		return nil, nil, fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
 	return client, node, nil
 }

@@ -350,3 +350,19 @@ func TestDeleteRouteSkipsDialForOfflineNodeAndStillDeletes(t *testing.T) {
 		t.Errorf("未清理项指向的节点不对: %q", leftovers[0].NodeName)
 	}
 }
+
+// The panel sits behind a proxy in a container, so every report arrives from
+// the container network's gateway.
+func TestEnrollmentUsesTheAddressTheMachineReports(t *testing.T) {
+	s := newReinstallService(t)
+	token := reinstallToken(nil)
+	token.Name, token.Host, token.SSHPort = "", "", 0
+	for _, tc := range []struct{ public, want string }{
+		{"203.0.113.9", "203.0.113.9"}, {"", "172.26.0.1"}, {"10.0.0.8", "172.26.0.1"}, {"$(id)", "172.26.0.1"},
+	} {
+		node, _, err := s.applyEnrollment(t.Context(), token, EnrollReport{RemoteIP: "172.26.0.1", PublicIP: tc.public, Hostname: "edge"}, model.InitSystemd)
+		if err != nil || node.Host != tc.want {
+			t.Errorf("reported %q: registered at %q (%v), want %q", tc.public, node.Host, err, tc.want)
+		}
+	}
+}

@@ -76,6 +76,20 @@ func (c *Client) Close() error {
 	return err
 }
 
+// DialError says which address was tried for a machine and what to check there.
+type DialError struct {
+	Name, Addr string
+	cause      error
+}
+
+func (e *DialError) Error() string {
+	if strings.Contains(e.cause.Error(), "unable to authenticate") {
+		return fmt.Sprintf("%s（%s）拒绝了面板的登录，请检查这个地址是不是这台机器，以及它是否允许用密钥登录", e.Name, e.Addr)
+	}
+	return fmt.Sprintf("连不上 %s（%s）：%v", e.Name, e.Addr, e.cause)
+}
+func (e *DialError) Unwrap() error { return e.cause }
+
 // Dial connects to node, chaining through its via nodes when present.
 func (d *Dialer) Dial(ctx context.Context, node *model.Node) (*Client, error) {
 	chain, err := d.resolveChain(ctx, node)
@@ -96,7 +110,7 @@ func (d *Dialer) Dial(ctx context.Context, node *model.Node) (*Client, error) {
 		client, err := d.dialOne(ctx, hop, current)
 		if err != nil {
 			closeParents()
-			return nil, fmt.Errorf("dial %s: %w", hop.Name, err)
+			return nil, &DialError{Name: hop.Name, Addr: hop.Addr(), cause: err}
 		}
 		if i < len(chain)-1 {
 			parents = append(parents, client)

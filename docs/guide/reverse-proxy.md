@@ -12,11 +12,14 @@ Caddy 会自动申请证书，配置最短。在 `Caddyfile` 里加上：
 hop.example.com {
     reverse_proxy 127.0.0.1:18080 {
         flush_interval -1
+        header_up X-Real-IP {remote_host}
     }
 }
 ```
 
 重新加载 Caddy 就可以打开网址了。
+
+域名在 Cloudflare 开了代理（小橙云）的话，把 `{remote_host}` 换成 `{header.CF-Connecting-IP}`，登录记录里才是真实的来访地址。
 
 ## 用 Nginx、1Panel 或宝塔
 

@@ -34,6 +34,7 @@ TOKEN=test ARCH=amd64 OSID=alpine INIT=openrc REALM_VER=1
 SSHD_CONF=sshd_config
 sshd() { printf '%s\n' "$SSHD_OUTPUT"; }
 hostname() { echo test-host; }
+http_ip() { [ "$1" = https://ipv4.icanhazip.com ] && echo 203.0.113.9 || echo "<html>busy</html>"; }
 `
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "sshd_config"), []byte("# Port 555\nPort invalid\n  PORT 02223\nPort 23\n"), 0600); err != nil {
@@ -54,7 +55,7 @@ hostname() { echo test-host; }
 			t.Fatalf("script: %v: %s", err, out)
 		}
 		var report service.EnrollReport
-		if err := json.Unmarshal(out, &report); err != nil || report.SSHPort != tc.want || report.Hostname != "test-host" {
+		if err := json.Unmarshal(out, &report); err != nil || report.SSHPort != tc.want || report.Hostname != "test-host" || report.PublicIP != "203.0.113.9" {
 			t.Errorf("sshd output %q: expected port %d, got %s (%v)", tc.output, tc.want, out, err)
 		}
 	}

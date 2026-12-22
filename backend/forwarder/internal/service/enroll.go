@@ -227,6 +227,7 @@ type EnrollReport struct {
 	RealmVersion string `json:"realm_version"`
 	Hostname     string `json:"hostname"`
 	SSHPort      int    `json:"ssh_port"`
+	PublicIP     string `json:"public_ip"`
 	RemoteIP     string `json:"-"`
 }
 
@@ -395,6 +396,11 @@ func (s *Service) applyEnrollment(ctx context.Context, t *store.EnrollToken,
 	}
 	if strings.TrimSpace(node.Host) == "" {
 		node.Host = strings.TrimSpace(report.RemoteIP)
+		// Behind a proxy or CDN the request arrives from someone else's
+		// address, so the one the machine found for itself comes first.
+		if ip := net.ParseIP(report.PublicIP); ip != nil && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+			node.Host = ip.String()
+		}
 		if ip := net.ParseIP(node.Host); ip == nil || ip.IsUnspecified() {
 			return nil, false, model.ErrNodeHostEmpty
 		}

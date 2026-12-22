@@ -122,7 +122,7 @@ func (l *liveLookup) claimedPorts(ctx context.Context, nodeID int64) (portClaims
 
 	claims, err := l.svc.claimedPortsOn(ctx, node)
 	if err != nil {
-		wrapped := fmt.Errorf("cannot read ports in use on %s: %w", node.Name, err)
+		wrapped := fmt.Errorf("读不到「%s」上已占用的端口：%w", node.Name, err)
 		l.unreachable[nodeID] = wrapped
 		return portClaims{}, wrapped
 	}

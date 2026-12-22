@@ -98,7 +98,7 @@ func run() error {
 	defer pool.Close()
 
 	realmSource := applier.NewCachedRealmSource(filepath.Join(*dataDir, "realm"))
-	ap := applier.New(pool, realmSource)
+	ap := applier.New(pool, realmSource, applier.NewSingBoxSource(filepath.Join(*dataDir, "sing-box")))
 	vf := verifier.New(pool)
 	svc := service.New(st, sealer, pool, ap, vf, realmSource, logger)
 	if err := svc.UpgradeV1Configs(ctx); err != nil {

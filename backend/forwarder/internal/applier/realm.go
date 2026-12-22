@@ -121,25 +121,34 @@ func (s *CachedRealmSource) store(arch string, b []byte) {
 }
 
 func (s *CachedRealmSource) download(ctx context.Context, asset string) ([]byte, error) {
-	base := fmt.Sprintf("https://github.com/zhboner/realm/releases/download/v%s/%s", s.version, asset)
+	bin, err := downloadRelease(ctx, s.client,
+		fmt.Sprintf("https://github.com/zhboner/realm/releases/download/v%s/%s", s.version, asset), extractRealm)
+	if err != nil {
+		return nil, fmt.Errorf("download realm %s: %w", asset, err)
+	}
+	return bin, nil
+}
 
+// downloadRelease fetches a GitHub release file from the first mirror whose
+// answer read accepts.
+func downloadRelease(ctx context.Context, client *http.Client, url string, read func(io.Reader) ([]byte, error)) ([]byte, error) {
 	var lastErr error
 	for _, mirror := range downloadMirrors {
-		bin, err := s.tryDownload(ctx, mirror+base)
+		content, err := tryDownload(ctx, client, mirror+url, read)
 		if err == nil {
-			return bin, nil
+			return content, nil
 		}
 		lastErr = err
 	}
-	return nil, fmt.Errorf("download realm %s: %w", asset, lastErr)
+	return nil, lastErr
 }
 
-func (s *CachedRealmSource) tryDownload(ctx context.Context, url string) ([]byte, error) {
+func tryDownload(ctx context.Context, client *http.Client, url string, read func(io.Reader) ([]byte, error)) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
-	resp, err := s.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("get %s: %w", url, err)
 	}
@@ -148,7 +157,7 @@ func (s *CachedRealmSource) tryDownload(ctx context.Context, url string) ([]byte
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("get %s: status %d", url, resp.StatusCode)
 	}
-	return extractRealm(io.LimitReader(resp.Body, maxBinarySize))
+	return read(io.LimitReader(resp.Body, maxBinarySize))
 }
 
 // extractRealm pulls the realm executable out of the release tarball.

@@ -891,13 +891,12 @@ func rateBps(mbps int64) int64 {
 func (s *Service) deploySingBoxUser(ctx context.Context, node *model.Node, u *model.SingBoxUser, bundle *singbox.Bundle) error {
 	client, err := s.pool.Get(ctx, node)
 	if err != nil {
-		return fmt.Errorf("connect to %s: %w", node.Name, err)
+		return fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
-	bin, err := sshx.RunCheck(ctx, client.Client, "command -v sing-box || command -v /usr/local/bin/sing-box")
+	bin, err := s.applier.EnsureSingBox(ctx, client.Client, node.Name, node.Arch)
 	if err != nil {
-		return fmt.Errorf("sing-box is not installed on %s; install it first: %w", node.Name, err)
+		return err
 	}
-	bin = strings.TrimSpace(strings.Split(bin, "\n")[0])
 	dir := fmt.Sprintf("/etc/hop-forwarder/singbox/%d", u.ID)
 	if err := ensureSingBoxLinuxUser(ctx, client.Client, u.ID); err != nil {
 		return fmt.Errorf("create isolated sing-box user: %w", err)

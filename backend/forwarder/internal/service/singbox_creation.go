@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/moli721/hop/backend/forwarder/internal/applier"
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/singbox"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
 )
 
 // Narrow operation boundary permits deterministic failure tests without SSH.
@@ -31,10 +33,19 @@ func rollbackSingBoxCreation(ctx context.Context, cause error, remoteTouched boo
 	cleanup, remove, retain func(context.Context) error) error {
 	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
 	defer cancel()
-	result := error(&singBoxOperationError{"create sing-box user failed", cause})
+	message := "创建节点失败，请检查机器状态后重试"
+	var install *applier.SingBoxInstallError
+	var dial *sshx.DialError
+	switch { // neither can quote the node's config
+	case errors.As(cause, &install):
+		message = "创建节点失败：" + install.Error()
+	case errors.As(cause, &dial):
+		message = "创建节点失败：" + dial.Error()
+	}
+	result := error(&singBoxOperationError{message, cause})
 	if remoteTouched {
 		if err := cleanup(rollbackCtx); err != nil {
-			result = errors.Join(result, &singBoxOperationError{"remote cleanup incomplete; disabled user and port reservation retained", err})
+			result = errors.Join(result, &singBoxOperationError{"机器上没有清理干净，节点已停用并保留端口", err})
 			if err := retain(rollbackCtx); err != nil {
 				result = errors.Join(result, &singBoxOperationError{"persist failed deployment state failed", err})
 			}

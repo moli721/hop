@@ -25,13 +25,14 @@ const realmPath = "/usr/local/bin/realm"
 
 // Applier deploys route plans onto nodes.
 type Applier struct {
-	pool   *sshx.Pool
-	realm  RealmSource
-	states serviceStates
+	pool    *sshx.Pool
+	realm   RealmSource
+	singBox *SingBoxSource
+	states  serviceStates
 }
 
-func New(pool *sshx.Pool, realm RealmSource) *Applier {
-	return &Applier{pool: pool, realm: realm}
+func New(pool *sshx.Pool, realm RealmSource, singBox *SingBoxSource) *Applier {
+	return &Applier{pool: pool, realm: realm, singBox: singBox}
 }
 
 // HopOutcome describes what happened on one hop.
@@ -351,7 +352,7 @@ func (a *Applier) Remove(ctx context.Context, node *model.Node, slug string) err
 	defer a.states.forget(node.ID)
 	client, err := a.pool.Get(ctx, node)
 	if err != nil {
-		return fmt.Errorf("connect to %s: %w", node.Name, err)
+		return fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
 	cmds, err := commandsFor(node.InitSystem, slug)
 	if err != nil {
@@ -412,7 +413,7 @@ func (a *Applier) Status(ctx context.Context, node *model.Node, slug string) (bo
 func (a *Applier) InstallRealm(ctx context.Context, node *model.Node) (bool, error) {
 	client, err := a.pool.Get(ctx, node)
 	if err != nil {
-		return false, fmt.Errorf("connect to %s: %w", node.Name, err)
+		return false, fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
 	return a.ensureRealm(ctx, client.Client, node)
 }
@@ -436,7 +437,7 @@ var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 func (a *Applier) Deployed(ctx context.Context, node *model.Node) ([]string, error) {
 	client, err := a.pool.Get(ctx, node)
 	if err != nil {
-		return nil, fmt.Errorf("connect to %s: %w", node.Name, err)
+		return nil, fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
 	res, err := sshx.RunCheck(ctx, client.Client, deployedCommand)
 	if err != nil {

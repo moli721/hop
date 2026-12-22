@@ -86,7 +86,7 @@ export function CreateNodeDialog({ nodes, input, onChange, onCreate, onClose }: 
     setError(problem);
     if (problem) return;
     const name = input.name.trim();
-    run({ kind: "create", running: `正在创建「${name}」`, note: `正在 ${machine?.name ?? "机器"} 上写入配置，启动服务`, finished: `「${name}」创建好了` }, onCreate)
+    run({ kind: "create", running: `正在创建「${name}」`, note: `正在 ${machine?.name ?? "机器"} 上写入配置，启动服务。这台机器第一次创建节点时要先装 sing-box，会多花几十秒`, finished: `「${name}」创建好了` }, onCreate)
       .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
   }
 

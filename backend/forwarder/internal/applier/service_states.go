@@ -108,7 +108,7 @@ func (a *Applier) listServices(ctx context.Context, node *model.Node) (map[strin
 	}
 	client, err := a.pool.Get(ctx, node)
 	if err != nil {
-		return nil, fmt.Errorf("connect to %s: %w", node.Name, err)
+		return nil, fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
 	res, err := sshx.RunCheck(ctx, client.Client, cmd)
 	if err != nil {

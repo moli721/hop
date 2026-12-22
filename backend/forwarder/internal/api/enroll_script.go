@@ -30,10 +30,12 @@ say ""
 # ---------- HTTP ----------
 if command -v curl >/dev/null 2>&1; then
     http_get()  { curl -fsSL --max-time 60 "$1"; }
+    http_ip()   { curl -4fsS --max-time 5 "$1"; }
     http_save() { curl -fsSL --max-time 600 -o "$2" "$1"; }
     http_post() { curl -fsS --max-time 300 -X POST -H 'Content-Type: application/json' --data "$2" "$1"; }
 elif command -v wget >/dev/null 2>&1; then
     http_get()  { wget -qO- --timeout=60 "$1"; }
+    http_ip()   { wget -qO- --timeout=5 "$1"; }
     http_save() { wget -qO "$2" --timeout=600 "$1"; }
     http_post() { wget -qO- --timeout=300 --header='Content-Type: application/json' --post-data="$2" "$1"; }
 else
@@ -234,8 +236,14 @@ SSH_PORT_VAL="$(printf '%s\n' "$SSH_PORT_VAL" | awk '
     /^[0-9]+$/ && $0+0 >= 1 && $0+0 <= 65535 { print $0+0; exit }
     { print 22; exit }')"
 HOSTNAME_VAL="$(hostname 2>/dev/null || echo unknown)"
-PAYLOAD="$(printf '{"token":"%s","arch":"%s","os_id":"%s","init_system":"%s","realm_version":"%s","hostname":"%s","ssh_port":%s}' \
-    "$TOKEN" "$ARCH" "$OSID" "$INIT" "$REALM_VER" "$HOSTNAME_VAL" "$SSH_PORT_VAL")"
+# 面板前面可能有反向代理或 CDN，看不到本机地址，由本机查好上报。
+PUBLIC_IP=""
+for src in https://api4.ipify.org https://ipv4.icanhazip.com; do
+    PUBLIC_IP="$(http_ip "$src" 2>/dev/null | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$/ { print $1; exit }')" || true
+    [ -z "$PUBLIC_IP" ] || break
+done
+PAYLOAD="$(printf '{"token":"%s","arch":"%s","os_id":"%s","init_system":"%s","realm_version":"%s","hostname":"%s","public_ip":"%s","ssh_port":%s}' \
+    "$TOKEN" "$ARCH" "$OSID" "$INIT" "$REALM_VER" "$HOSTNAME_VAL" "$PUBLIC_IP" "$SSH_PORT_VAL")"
 
 RESP="$(http_post "$PANEL/api/enroll/report" "$PAYLOAD")" || die "上报失败，请检查网络与令牌有效期"
 

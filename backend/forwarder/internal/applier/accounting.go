@@ -217,7 +217,7 @@ func readCountersCommand() string {
 func (a *Applier) ReadCounters(ctx context.Context, node *model.Node) (map[string]HopCounters, error) {
 	client, err := a.pool.Get(ctx, node)
 	if err != nil {
-		return nil, fmt.Errorf("connect to %s: %w", node.Name, err)
+		return nil, fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
 
 	// Both families are read and summed. A hop on [::] splits its bytes across

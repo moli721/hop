@@ -5,7 +5,7 @@
 ## 开始之前
 
 - 机器已经接入面板，并且开启了转发。
-- 机器上已经装好 sing-box。面板不会自动安装它，没装的话创建节点会失败。安装方法见 [sing-box 官方说明](https://sing-box.sagernet.org/zh/installation/package-manager/)。
+- 不用自己装 sing-box。第一次在一台机器上创建节点时，面板会自动装好，这一次会多花几十秒。
 
 ## 创建一个节点
 

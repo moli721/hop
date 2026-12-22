@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from hop.client_address import client_ip
 from hop.forwarding.orchestrator import (
     RESERVATION_WAIT_TIMEOUT,
     ForwarderRouteOrchestrator,
@@ -1714,23 +1715,8 @@ class ForwarderCompanionHandler(BaseHTTPRequestHandler):
         """Suppress URLs, headers, and tokens from standard error logs."""
 
     def client_ip(self) -> str:
-        """Trust X-Real-IP / X-Forwarded-For only when connected over loopback."""
-        import ipaddress
-        peer = self.client_address[0] if self.client_address else ''
-        try:
-            is_loop = ipaddress.ip_address(peer).is_loopback
-        except ValueError:
-            is_loop = peer in ('127.0.0.1', '::1')
-        if is_loop:
-            for hdr in ('X-Real-IP', 'X-Forwarded-For'):
-                raw = (self.headers.get(hdr) or '').split(',', 1)[0].strip()
-                if raw:
-                    try:
-                        ipaddress.ip_address(raw)
-                        return raw
-                    except ValueError:
-                        pass
-        return peer or '127.0.0.1'
+        """The visitor's address, as the reverse proxy reports it."""
+        return client_ip(self)
 
     def session_hash(self) -> str | None:
         """Extract SHA-256 digest of hop_admin cookie when present."""
