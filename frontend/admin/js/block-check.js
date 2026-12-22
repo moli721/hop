@@ -154,7 +154,7 @@ function renderBlockPage() {
     retestBtn.type = 'button';
     retestBtn.disabled = !n.connected;
     if (!n.connected) retestBtn.title = '接入 Agent 后可触发封锁检测';
-    retestBtn.addEventListener('click', () => busy(retestBtn, () => triggerBlockNodes([n.id], retestBtn, `「${n.name}」`)));
+    retestBtn.addEventListener('click', () => busy(retestBtn, () => triggerBlockNodes([n.id], `「${n.name}」`)));
     const detailBtn = make('button', '明细', 'btn small');
     detailBtn.type = 'button';
     detailBtn.disabled = !states.length;
@@ -396,7 +396,7 @@ async function saveBlockTargets(triggerAll, btn) {
     updateBlockTargetsCounter();
   }
 }
-async function triggerBlockNodes(nodeIds, btn, label) {
+async function triggerBlockNodes(nodeIds, label) {
   const res = nodeIds && nodeIds.length === 1
     ? await api(`/api/admin/nodes/${nodeIds[0]}/block/trigger`, { body: {} })
     : await api('/api/admin/block/trigger', { body: nodeIds ? { node_ids: nodeIds } : {} });
@@ -421,10 +421,10 @@ $('block-cfg-interval').addEventListener('change', async () => {
   } catch (err) { report(err); }
 });
 $('block-open-targets').addEventListener('click', () => openBlockTargetsDialog());
-$('block-run-all').addEventListener('click', e => busy(e.currentTarget, () => triggerBlockNodes(null, e.currentTarget)));
+$('block-run-all').addEventListener('click', e => busy(e.currentTarget, () => triggerBlockNodes(null)));
 $('block-detail-retest').addEventListener('click', e => {
   const n = nodeById(ui.blockDetailNodeId);
-  if (n) busy(e.currentTarget, () => triggerBlockNodes([n.id], e.currentTarget, `「${n.name}」`));
+  if (n) busy(e.currentTarget, () => triggerBlockNodes([n.id], `「${n.name}」`));
 });
 $('block-add-target').addEventListener('click', () => {
   ui.blockDraftTargets.push({ name: '', host: '', host_v6: '', port: 443, enabled: false, enabled_v6: false, preset: false });

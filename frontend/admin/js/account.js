@@ -81,7 +81,7 @@ $('acc-jump-pw').addEventListener('click', () => {
   $('acc-cur-pw').focus();
 });
 
-onSubmit('acc-profile-form', 'acc-profile-save', 'acc-profile-error', async () => {
+onSubmit('acc-profile-form', 'acc-profile-error', async () => {
   const body = { display_name: val('acc-display-name'), username: val('acc-username') };
   if (usernameChanged()) body.current_password = $('acc-user-cur-pw').value || refuse('acc-user-cur-pw', '修改登录账号请输入当前密码。');
   ui.account = (await api('/api/admin/account/profile', { body, inline401: true })).account;
@@ -91,7 +91,7 @@ onSubmit('acc-profile-form', 'acc-profile-save', 'acc-profile-error', async () =
   tell('账号资料已更新。');
 });
 
-onSubmit('acc-password-form', 'acc-pw-save', 'acc-pw-error', async () => {
+onSubmit('acc-password-form', 'acc-pw-error', async () => {
   const current_password = $('acc-cur-pw').value || refuse('acc-cur-pw', '请输入当前密码。');
   const new_password = $('acc-new-pw').value;
   if (new_password.length < 8) refuse('acc-new-pw', '新密码长度至少为 8 位。');
@@ -107,7 +107,7 @@ function showResetPassword(password) {
   $('acc-reset-output').textContent = password;
   $('acc-reset-result').hidden = !password;
 }
-onSubmit('acc-reset-form', 'acc-reset-submit', 'acc-reset-error', async () => {
+onSubmit('acc-reset-form', 'acc-reset-error', async () => {
   const current_password = $('acc-reset-cur-pw').value || refuse('acc-reset-cur-pw', '请输入当前密码以确认重置。');
   const res = await api('/api/admin/account/reset-password', { body: { current_password }, inline401: true });
   $('acc-reset-form').reset();
@@ -249,7 +249,7 @@ onClick('acc-mcp-dl-stdio', async () => {
   tell('已开始下载 hop_mcp_stdio.py 本地桥接脚本。');
 });
 
-onSubmit('acc-mcp-create-form', 'acc-mcp-create-btn', 'acc-mcp-error', async () => {
+onSubmit('acc-mcp-create-form', 'acc-mcp-error', async () => {
   const name = val('acc-mcp-name') || refuse('acc-mcp-name', '请填写密钥备注名称。');
   const res = await api('/api/admin/mcp/tokens', { body: { name, scope: ui.mcpNewScope, allow_ssh: $('acc-mcp-allow-ssh').checked } });
   ui.mcpCreatedPlainToken = res.token;

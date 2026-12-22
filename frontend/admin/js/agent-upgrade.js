@@ -48,7 +48,7 @@ onClick('batch-group-btn', () => {
   open('batch-group-dialog');
   $('batch-group-input').focus();
 });
-onSubmit('batch-group-form', 'batch-group-submit', 'batch-group-error', async () => {
+onSubmit('batch-group-form', 'batch-group-error', async () => {
   const group_name = val('batch-group-input');
   const { updated } = await runBatchNodeAction('group', { group_name });
   close('batch-group-dialog');

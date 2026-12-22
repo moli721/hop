@@ -124,7 +124,6 @@ function renderCnDisplayGrid(){
     const wantVal=String(ui.cnDisplayInterval||60);
     if(ivSel.value!==wantVal){
       ivSel.value=wantVal;
-      HopSelect.refresh();
     }
   }
   if(nodePool){

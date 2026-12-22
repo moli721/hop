@@ -335,7 +335,6 @@ function applyRouteConfigData(raw){
     routeCfgState.selectedNodes = new Set(cfg.node_ids.filter(integer));
   }
   routeCfgState.loaded = true;
-  HopSelect.refresh();
   renderRouteCfgPanel();
 }
 async function saveRouteConfig(triggerAll, btn){

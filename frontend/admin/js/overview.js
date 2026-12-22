@@ -94,14 +94,6 @@ function renderOverviewKpis(list) {
       traffic.today ? `今日累计 ${fmtBytes(traffic.today)}${traffic.total > traffic.today ? ` · 总量 ${fmtBytes(traffic.total)}` : ''}`
         : traffic.total ? `累计总量 ${fmtBytes(traffic.total)}` : '等待实时流量采样'));
 }
-// Keep measured popover geometry off the DOM's style attribute under strict CSP.
-const adminGeometry = new WeakMap();
-function positionAdminElement(el, geometry) {
-  const effect = adminGeometry.get(el);
-  if (effect) effect.setKeyframes([geometry, geometry]);
-  else adminGeometry.set(el, el.animate([geometry, geometry], { duration: 0, fill: 'both' }).effect);
-}
-
 // The load and bandwidth charts share one drawing size and one tooltip.
 const CHART = { W: 540, H: 230, T: 14, plotHeight: 230 - 14 - 32 };
 const chartText = (x, y, anchor, label) => svgEl('text', { class: 'ov-ax-txt', x, y, 'text-anchor': anchor }, label);

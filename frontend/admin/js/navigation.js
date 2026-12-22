@@ -12,7 +12,7 @@ sidebar.addEventListener('keydown', e => {
   $('nav-toggle').focus();
 });
 function setView(v, focus = false, push = false) {
-  NodeActionMenu.close(false);
+  closePopup();
   setNavOpen(false);
   ui.view = v;
   if (location.hash !== '#' + v) {

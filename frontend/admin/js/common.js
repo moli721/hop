@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const sessionState = () => ({
   origin: '', loaded: false, nodes: [], targets: [], targetsLoaded: false, latestAgentVersion: '',
   editing: null, revoke: null, scheduledTasks: [], pendingCounts: { ipquality: 0, speedtest: 0, route: 0, block: 0 },
-  nodeStatus: 'all', nodeSort: { mode: 'auto', by: 'group_region', dir: 'asc' }, nodeDragId: null, selectedNodes: new Set(), onlyOutdatedFilter: false, upgradeNodeIds: [],
+  nodeStatus: 'all', nodeSort: { mode: 'auto', by: 'group_region', dir: 'asc' }, selectedNodes: new Set(), onlyOutdatedFilter: false, upgradeNodeIds: [],
   cnDisplaySelected: new Set(), cnDisplayNodes: new Set(), cnDisplayInterval: 60, cnDisplayLoaded: false, cnDisplaySaveTimer: 0, cnDisplayPrev: null,
   intlNodes: new Set(), intlNodesSaved: new Set(), ipqClearKeys: new Set(),
   blockOverview: null, blockFilter: 'all', blockDraftTargets: [], blockDetailNodeId: null,
@@ -40,7 +40,6 @@ const actionNames = new Map([
   ['alert_config_save','保存告警配置'], ['backup_config_save','保存备份策略'], ['report_interval_save','修改上报间隔'], ['backup_create','创建本地快照'], ['backup_delete','删除本地快照'], ['backup_export_db','导出数据库热备'], ['backup_export_config','导出 JSON 配置包'],
   ['mcp_token_create','创建 MCP 密钥'], ['mcp_token_update','更新 MCP 密钥'], ['mcp_token_revoke','吊销 MCP 密钥'], ['mcp_auth_failed','MCP 鉴权失败'], ['mcp_tool_write','MCP 运维编排'], ['mcp_ssh_exec','MCP 节点 SSH'], ['mcp_ssh_blocked','拦截高危 SSH']
 ]);
-const fields = ['name', 'location', 'provider', 'group_name', 'specs', 'price'];
 const text = value => typeof value === 'string' ? value.trim() : '';
 const integer = value => Number.isSafeInteger(value) && value > 0;
 // h('button.btn.small', {title: '…', click: run}, '保存', child, …) builds one element. The attributes come first and are optional:
@@ -83,13 +82,17 @@ function markPicked(name, value, state = 'aria-pressed', className = 'on') {
 const onPick = (name, pick) => pickButtons(name).forEach(btn => btn.addEventListener('click', () => pick(btn.getAttribute('data-' + name), btn)));
 // Runs once per click: the button stays disabled until the work ends, and a failure goes to the notice.
 const onClick = (id, run) => $(id).addEventListener('click', () => busy($(id), () => run($(id))));
-// Submits a form in place; a failure goes to the form's own error line.
-const onSubmit = (formId, buttonId, errorId, send) => $(formId).addEventListener('submit', e => {
+// A failure shows in the error line of its dialog or form, and in the notice once that dialog is closed.
+async function showFailureIn(note, run) {
+  empty(note, '');
+  try { await run(); } catch (err) {
+    if (err.silent || note.closest('dialog')?.open === false) throw err;
+    empty(note, err.message);
+  }
+}
+const onSubmit = (formId, errorId, send) => $(formId).addEventListener('submit', e => {
   e.preventDefault();
-  busy($(buttonId), async () => {
-    empty($(errorId), '');
-    try { await send(); } catch (err) { empty($(errorId), err.message); }
-  });
+  busy($(formId).querySelector('[type=submit]'), () => showFailureIn($(errorId), send));
 });
 const refuse = (inputId, message) => {
   $(inputId).focus();
@@ -148,9 +151,66 @@ function armOrRun(key, rerender, run) {
   armed.timer = setTimeout(disarm, 3500);
 }
 const isArmed = key => armed.key === key;
-const control = (label, className, action, id) => {
-  const b = make('button', label, className); b.type = 'button'; b.dataset.nodeAction = action; b.dataset.nodeId = String(id); return b;
-};
+// Keep measured popover geometry off the DOM's style attribute under strict CSP.
+const adminGeometry = new WeakMap();
+function positionAdminElement(el, geometry) {
+  const effect = adminGeometry.get(el);
+  if (effect) effect.setKeyframes([geometry, geometry]);
+  else adminGeometry.set(el, el.animate([geometry, geometry], { duration: 0, fill: 'both' }).effect);
+}
+// One popup is open at a time: the list of a select, or the 更多 menu of a machine. owner is what counts as inside it besides the popup.
+let popup = null;
+function closePopup(restoreFocus = false) {
+  if (!popup) return;
+  const { button, owner, el } = popup;
+  popup = null;
+  owner.classList.remove('is-open');
+  button.setAttribute('aria-expanded', 'false');
+  el.remove();
+  if (restoreFocus && !button.disabled) button.focus();
+}
+function openPopup(button, el, { owner = button, alignRight = false, closeOnScroll = false } = {}) {
+  closePopup();
+  popup = { button, owner, el, alignRight, closeOnScroll };
+  (button.closest('dialog[open]') || document.body).append(el);
+  owner.classList.add('is-open');
+  button.setAttribute('aria-expanded', 'true');
+  placePopup();
+}
+function placePopup() {
+  const { button, el, alignRight } = popup, at = button.getBoundingClientRect();
+  if (!at.width) return closePopup();
+  const size = alignRight ? {} : { minWidth: Math.max(Math.round(at.width), 132) + 'px', maxWidth: Math.min(440, Math.max(180, innerWidth - 16)) + 'px' };
+  positionAdminElement(el, size);
+  el.classList.remove('is-up');
+  const { width, height } = el.getBoundingClientRect(), below = innerHeight - at.bottom - 10, above = at.top - 10;
+  const up = below < height && above > below, clamp = (value, room) => Math.max(8, Math.min(room - 8, value));
+  const [left, other] = alignRight ? [at.right - width, at.left] : [at.left, at.right - width];
+  const fits = left >= 8 && left + width <= innerWidth - 8;
+  el.classList.toggle('is-up', up);
+  positionAdminElement(el, {
+    ...size, left: Math.round(fits ? left : clamp(other, innerWidth - width)) + 'px',
+    top: Math.round(up ? Math.max(8, at.top - height - 6) : clamp(at.bottom + 6, innerHeight - height)) + 'px',
+  });
+}
+document.addEventListener('pointerdown', e => {
+  if (popup && !popup.owner.contains(e.target) && !popup.el.contains(e.target)) closePopup();
+});
+window.addEventListener('keydown', e => {
+  if (popup && e.key === 'Escape') {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    closePopup(true);
+  } else if (e.key === 'Tab') closePopup();
+}, true);
+window.addEventListener('resize', () => { if (popup) placePopup(); });
+window.addEventListener('scroll', e => {
+  if (!popup || popup.el.contains(e.target)) return;
+  if (popup.closeOnScroll) closePopup();
+  else placePopup();
+}, true);
+document.addEventListener('close', e => { if (popup && e.target.contains(popup.owner)) closePopup(); }, true);
+
 const nodeById = id => ui.nodes.find(n => n.id === id);
 const groups = () => [...new Set(ui.nodes.map(n => text(n.group_name)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
 const time = value => {
@@ -158,6 +218,7 @@ const time = value => {
   const t = typeof value === 'number' ? new Date(value < 1e12 ? value * 1000 : value) : new Date(value);
   return Number.isFinite(t.getTime()) ? t.toLocaleString('zh-CN', {hour12: false}) : '—';
 };
+const localDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const duration = v => {
   if (!Number.isFinite(v) || v < 0) return '—';
   const s = Math.floor(v);

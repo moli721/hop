@@ -520,7 +520,6 @@ $('cn-display-interval').addEventListener('change',e=>{
   const selProvCount=countSelectedCnProvinces();
   if(nextIv<60&&selProvCount>maxFast){
     e.target.value=String(ui.cnDisplayInterval||60);
-    HopSelect.refresh();
     tell(`秒级高频模式（5–30 秒）最多同时勾选 ${maxFast} 个重点省份（当前已勾选 ${selProvCount} 省）；请先精简至 ${maxFast} 个省以内再切换高频。`,true);
     return;
   }
@@ -720,11 +719,7 @@ for(const btn of document.querySelectorAll('[data-ct-nfilter]'))btn.addEventList
 for(const btn of document.querySelectorAll('[data-ct-view]')){
   btn.addEventListener('click',()=>{
     ui.customTaskView=btn.dataset.ctView;
-    if(panelCollapseState.custom_latency){
-      panelCollapseState.custom_latency=false;
-      applyPanelCollapse('custom_latency');
-      try{localStorage.setItem('hop.admin.collapsed',JSON.stringify(panelCollapseState));}catch{}
-    }
+    if(collapsedPanels.custom_latency)collapsePanel('custom_latency',false);
     renderCustomTasks();
   });
 }

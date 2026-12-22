@@ -416,9 +416,14 @@ async function main(){
   await until(()=>ev("document.querySelector('#panel-body-cn_display')?.hidden===true && document.querySelector('.panel-toggle-btn[data-panel-toggle=cn_display]')?.textContent.includes('展开')"));
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=cn_display]').click()");
   await until(()=>ev("document.querySelector('#panel-body-cn_display')?.hidden===false && document.querySelector('.panel-toggle-btn[data-panel-toggle=cn_display]')?.textContent.includes('收起')"));
-  await ev("(()=>{const s=document.createElement('select');s.id='dyn-test-sel';s.innerHTML='<option value=\"a\">甲</option><option value=\"b\">乙</option>';document.body.append(s);})()");
-  await until(()=>ev("document.querySelector('#dyn-test-sel')?.classList.contains('psel-native') && document.querySelector('[data-psel-btn=\"dyn-test-sel\"]')?.textContent.includes('甲')"));
-  await ev("document.querySelector('[data-psel-for=\"dyn-test-sel\"]')?.remove()");
+  // Every select shows through the custom list, also after a script sets it, swaps its options or resets its form.
+  assert(await ev("[...document.querySelectorAll('select')].every(s=>s.classList.contains('psel-native') && s.previousElementSibling.matches('button.psel-btn'))"));
+  assert.deepEqual(await ev(`(async()=>{
+   const sel=document.querySelector('#edit-expiry-mode'),label=()=>sel.previousElementSibling.textContent.trim(),seen=[];
+   sel.value='date'; seen.push(label());
+   sel.form.reset(); await 0; await 0; seen.push(label()===sel.selectedOptions[0].text);
+   return seen;
+  })()`),[await ev("document.querySelector('#edit-expiry-mode option[value=date]').text"),true]);
   // Report dual-stack block check (v4 tcp_blocked + v6 ok) and verify admin IP 封锁 view & dialogs
   await api('/api/agent/block-check',{families:[{family:4,targets:[{name:'成都电信',ip:'198.51.100.88',port:44321,icmp_loss:0,tcp_ok:0,tcp_total:4},{name:'成都联通',ip:'198.51.100.89',port:44321,icmp_loss:0,tcp_ok:0,tcp_total:4}]},{family:6,targets:[{name:'四川电信',ip:'2001:db8::66',port:80,icmp_loss:0,tcp_ok:4,tcp_total:4}]}]},token);
   await ev("document.querySelector('[data-view=block]').click()");

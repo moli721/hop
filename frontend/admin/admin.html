@@ -1100,6 +1100,106 @@
       </section>
     </main>
   </div>
+  <!-- Shared by the edit dialog and the enrolment preset; {form} becomes edit or preset. -->
+  <template id="price-fields">
+    <span>价格</span>
+    <div class="price-combo">
+      <input id="{form}-price-amount" type="text" inputmode="decimal" maxlength="24" placeholder="如 35" autocomplete="off" aria-label="价格金额">
+      <select id="{form}-price-currency" aria-label="货币单位">
+        <option value="¥">¥ 人民币</option>
+        <option value="$">$ 美元</option>
+        <option value="€">€ 欧元</option>
+        <option value="£">£ 英镑</option>
+        <option value="HK$">HK$ 港币</option>
+        <option value="NT$">NT$ 台币</option>
+        <option value="JP¥">JP¥ 日元</option>
+        <option value="free">免费</option>
+      </select>
+      <select id="{form}-price-period" aria-label="计费周期">
+        <option value="/ 月">/ 月</option>
+        <option value="/ 季">/ 季</option>
+        <option value="/ 半年">/ 半年</option>
+        <option value="/ 年">/ 年</option>
+        <option value="/ 2年">/ 2年</option>
+        <option value="/ 3年">/ 3年</option>
+        <option value="一次性">一次性</option>
+        <option value="">无周期</option>
+      </select>
+    </div>
+  </template>
+  <template id="expiry-fields">
+    <span>到期时间</span>
+    <div class="expiry-combo">
+      <select id="{form}-expiry-mode" aria-label="到期方式">
+        <option value="none">不设置</option>
+        <option value="date">指定日期</option>
+        <option value="permanent">长期 / 永久</option>
+      </select>
+      <input id="{form}-expiry-date" type="date" aria-label="到期日期" disabled>
+      <div class="expiry-quick">
+        <button type="button" class="btn small" data-expiry-bump="{form}:1">+1月</button>
+        <button type="button" class="btn small" data-expiry-bump="{form}:12">+1年</button>
+      </div>
+    </div>
+    <div class="renew-combo is-disabled" id="{form}-renew-wrap">
+      <label class="enroll-check renew-toggle"><input id="{form}-auto-renew" type="checkbox" disabled><span>到期自动续费</span></label>
+      <select id="{form}-renew-cycle" aria-label="自动续费周期" disabled>
+        <option value="auto">跟随价格周期</option>
+        <option value="monthly">按月（+1月）</option>
+        <option value="quarterly">按季（+3月）</option>
+        <option value="semiannual">按半年（+6月）</option>
+        <option value="annual">按年（+1年）</option>
+        <option value="biennial">每 2 年（+2年）</option>
+        <option value="triennial">每 3 年（+3年）</option>
+      </select>
+    </div>
+    <small id="{form}-renew-hint" class="field-hint"></small>
+  </template>
+  <template id="traffic-fields">
+    <span>流量限额与自动停测保护</span>
+    <div class="traffic-combo">
+      <input id="{form}-traffic-limit" type="text" inputmode="decimal" maxlength="16" placeholder="0 或留空为不限流量" autocomplete="off" aria-label="流量上限数值">
+      <select id="{form}-traffic-unit" aria-label="流量单位">
+        <option value="GB">GB</option>
+        <option value="TB">TB</option>
+      </select>
+      <select id="{form}-traffic-mode" aria-label="流量计费方式">
+        <option value="sum">总和（上+下）</option>
+        <option value="max">双向（取较大值）</option>
+        <option value="out">单向（仅上行出站）</option>
+      </select>
+    </div>
+    <div class="traffic-policy-row is-disabled" id="{form}-traffic-policy-wrap">
+      <select id="{form}-traffic-reset" aria-label="流量重置周期" disabled>
+        <option value="auto">按月重置（跟随到期日/1号）</option>
+        <option value="day">每月指定日期重置</option>
+        <option value="never">一次性总流量（不重置）</option>
+      </select>
+      <input id="{form}-traffic-day" type="number" min="1" max="31" value="1" aria-label="每月重置日期（1至31号）" title="每月几号重置" hidden disabled>
+      <select id="{form}-traffic-warn" aria-label="流量预警比例" disabled>
+        <option value="80">达 80% 提醒</option>
+        <option value="85" selected>达 85% 提醒</option>
+        <option value="90">达 90% 提醒</option>
+        <option value="95">达 95% 提醒</option>
+      </select>
+    </div>
+  </template>
+  <template id="tests-fields">
+    <div class="tests-cfg-head">
+      <span class="tests-cfg-label">监控测试项目 <small id="{form}-tests-count" class="tests-count-pill">全部启用 4 / 4</small></span>
+      <div class="ov-seg tests-preset-btns" role="group" aria-label="测试项目快捷预设">
+        <button type="button" class="ov-seg-btn on" data-tests-preset="{form}:all" aria-pressed="true">全部测试</button>
+        <button type="button" class="ov-seg-btn" data-tests-preset="{form}:nat" aria-pressed="false">NAT / 省流</button>
+        <button type="button" class="ov-seg-btn" data-tests-preset="{form}:online" aria-pressed="false">仅保持在线</button>
+      </div>
+    </div>
+    <div class="tests-chk-grid" role="group" aria-label="接入后启用的测试项目">
+      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="ipquality" checked><span>IP 质量与解锁</span></label>
+      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="bgp" checked><span>BGP 路由与 RPKI</span></label>
+      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="block" checked><span>IP 封锁检测</span></label>
+      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="benchmark" checked><span>硬件性能跑分</span></label>
+    </div>
+  </template>
   <dialog id="node-dialog" class="modal" aria-labelledby="node-dialog-title">
     <div class="modal-head"><div><h2 id="node-dialog-title">编辑机器</h2></div><button class="icon-btn" type="button" data-close="node-dialog" aria-label="关闭">×</button></div>
     <form id="node-form" method="dialog" class="modal-form">
@@ -1110,92 +1210,12 @@
           <label class="field"><span>商家</span><input name="provider" maxlength="100"></label>
           <label class="field"><span>分组</span><input name="group_name" maxlength="100" list="group-options" placeholder="留空按 IP 自动识别国家/地区"></label>
           <label class="field field-span"><span>规格</span><input name="specs" maxlength="180" placeholder="留空使用自动规格" aria-describedby="auto-specs"><small id="auto-specs" class="field-hint"></small></label>
-          <div class="field field-span">
-            <span>价格</span>
-            <div class="price-combo" data-price-combo="edit">
-              <input id="edit-price-amount" type="text" inputmode="decimal" maxlength="24" placeholder="仅填数字，如 35" autocomplete="off" aria-label="价格金额">
-              <select id="edit-price-currency" aria-label="货币单位">
-                <option value="¥">¥ 人民币</option>
-                <option value="$">$ 美元</option>
-                <option value="€">€ 欧元</option>
-                <option value="£">£ 英镑</option>
-                <option value="HK$">HK$ 港币</option>
-                <option value="NT$">NT$ 台币</option>
-                <option value="JP¥">JP¥ 日元</option>
-                <option value="free">免费</option>
-              </select>
-              <select id="edit-price-period" aria-label="计费周期">
-                <option value="/ 月">/ 月</option>
-                <option value="/ 季">/ 季</option>
-                <option value="/ 半年">/ 半年</option>
-                <option value="/ 年">/ 年</option>
-                <option value="/ 2年">/ 2年</option>
-                <option value="/ 3年">/ 3年</option>
-                <option value="一次性">一次性</option>
-                <option value="">无周期</option>
-              </select>
-            </div>
-            <input name="price" id="edit-price-raw" type="hidden">
-          </div>
-          <div class="field field-span">
-            <span>到期时间</span>
-            <div class="expiry-combo" data-expiry-combo="edit">
-              <select id="edit-expiry-mode" aria-label="到期方式">
-                <option value="none">不设置</option>
-                <option value="date">指定日期</option>
-                <option value="permanent">长期 / 永久</option>
-              </select>
-              <input id="edit-expiry-date" type="date" aria-label="到期日期" disabled>
-              <div class="expiry-quick">
-                <button type="button" class="btn small" data-expiry-bump="edit:1">+1月</button>
-                <button type="button" class="btn small" data-expiry-bump="edit:12">+1年</button>
-              </div>
-            </div>
-            <div class="renew-combo is-disabled" id="edit-renew-wrap">
-              <label class="enroll-check renew-toggle"><input id="edit-auto-renew" type="checkbox" disabled><span>到期自动续费</span></label>
-              <select id="edit-renew-cycle" aria-label="自动续费周期" disabled>
-                <option value="auto">跟随价格周期</option>
-                <option value="monthly">按月（+1月）</option>
-                <option value="quarterly">按季（+3月）</option>
-                <option value="semiannual">按半年（+6月）</option>
-                <option value="annual">按年（+1年）</option>
-                <option value="biennial">每 2 年（+2年）</option>
-                <option value="triennial">每 3 年（+3年）</option>
-              </select>
-            </div>
-            <small id="edit-renew-hint" class="field-hint"></small>
-          </div>
+          <div class="field field-span" data-fields="edit:price"></div>
+          <div class="field field-span" data-fields="edit:expiry"></div>
           <details class="fold field-span" id="edit-more">
           <summary>更多设置</summary>
           <div class="fold-body">
-          <div class="field">
-            <span>流量限额与自动停测保护</span>
-            <div class="traffic-combo" data-traffic-combo="edit">
-              <input id="edit-traffic-limit" type="text" inputmode="decimal" maxlength="16" placeholder="0 或留空为不限流量" autocomplete="off" aria-label="流量上限数值">
-              <select id="edit-traffic-unit" aria-label="流量单位">
-                <option value="GB">GB</option>
-                <option value="TB">TB</option>
-              </select>
-              <select id="edit-traffic-mode" aria-label="流量计费方式">
-                <option value="sum">总和（上+下）</option>
-                <option value="max">双向（取较大值）</option>
-                <option value="out">单向（仅上行出站）</option>
-              </select>
-            </div>
-            <div class="traffic-policy-row is-disabled" id="edit-traffic-policy-wrap">
-              <select id="edit-traffic-reset" aria-label="流量重置周期" disabled>
-                <option value="auto">按月重置（跟随到期日/1号）</option>
-                <option value="day">每月指定日期重置</option>
-                <option value="never">一次性总流量（不重置）</option>
-              </select>
-              <input id="edit-traffic-day" type="number" min="1" max="31" value="1" aria-label="每月重置日期（1至31号）" title="每月几号重置" hidden disabled>
-              <select id="edit-traffic-warn" aria-label="流量预警比例" disabled>
-                <option value="80">达 80% 提醒</option>
-                <option value="85" selected>达 85% 提醒</option>
-                <option value="90">达 90% 提醒</option>
-                <option value="95">达 95% 提醒</option>
-              </select>
-            </div>
+          <div class="field" data-fields="edit:traffic">
             <div class="traffic-used-row is-disabled" id="edit-traffic-used-wrap">
               <span class="traffic-used-label">校准本周期已用</span>
               <input id="edit-traffic-used" type="text" inputmode="decimal" maxlength="16" placeholder="留空保持当前值，填实际已用（如 61.01）" autocomplete="off" aria-label="校准本周期已用流量数值" disabled>
@@ -1211,22 +1231,7 @@
             </div>
             <small id="edit-traffic-hint" class="field-hint">达到预警阈值自动通知；达到 100% 自动停止一切耗流测试，仅维持心跳在线。</small>
           </div>
-          <div class="field">
-            <div class="tests-cfg-head">
-              <span class="tests-cfg-label">监控测试项目 <small id="edit-tests-count" class="tests-count-pill">全部启用 4 / 4</small></span>
-              <div class="ov-seg tests-preset-btns" role="group" aria-label="测试项目快捷预设">
-                <button type="button" class="ov-seg-btn on" data-tests-preset="edit:all" aria-pressed="true">全部测试</button>
-                <button type="button" class="ov-seg-btn" data-tests-preset="edit:nat" aria-pressed="false">NAT / 省流</button>
-                <button type="button" class="ov-seg-btn" data-tests-preset="edit:online" aria-pressed="false">仅保持在线</button>
-              </div>
-            </div>
-            <div class="tests-chk-grid" role="group" aria-label="单机启用的测试项目">
-              <label class="test-chk-item"><input type="checkbox" data-test-chk="edit" data-test-key="ipquality" checked><span>IP 质量与解锁</span></label>
-              <label class="test-chk-item"><input type="checkbox" data-test-chk="edit" data-test-key="bgp" checked><span>BGP 路由与 RPKI</span></label>
-              <label class="test-chk-item"><input type="checkbox" data-test-chk="edit" data-test-key="block" checked><span>IP 封锁检测</span></label>
-              <label class="test-chk-item"><input type="checkbox" data-test-chk="edit" data-test-key="benchmark" checked><span>硬件性能跑分</span></label>
-            </div>
-          </div>
+          <div class="field" data-fields="edit:tests"></div>
           </div>
           </details>
           <section id="edit-forwarder-section" class="field-span forwarder-form" hidden>
@@ -1457,88 +1462,9 @@
             <label class="field"><span>机器名称</span><input id="preset-name" maxlength="100" placeholder="留空自动使用主机名" autocomplete="off"></label>
             <label class="field"><span>商家</span><input id="preset-provider" maxlength="100" placeholder="选填，如 搬瓦工 / DMIT" autocomplete="off"></label>
             <label class="field"><span>分组</span><input id="preset-group" maxlength="80" list="group-options" placeholder="留空按 IP 自动识别国家/地区" autocomplete="off"></label>
-            <div class="field">
-              <span>价格</span>
-              <div class="price-combo" data-price-combo="preset">
-                <input id="preset-price-amount" type="text" inputmode="decimal" maxlength="24" placeholder="如 35" autocomplete="off" aria-label="价格金额">
-                <select id="preset-price-currency" aria-label="货币单位">
-                  <option value="¥">¥ 人民币</option>
-                  <option value="$">$ 美元</option>
-                  <option value="€">€ 欧元</option>
-                  <option value="£">£ 英镑</option>
-                  <option value="HK$">HK$ 港币</option>
-                  <option value="NT$">NT$ 台币</option>
-                  <option value="JP¥">JP¥ 日元</option>
-                  <option value="free">免费</option>
-                </select>
-                <select id="preset-price-period" aria-label="计费周期">
-                  <option value="/ 月">/ 月</option>
-                  <option value="/ 季">/ 季</option>
-                  <option value="/ 半年">/ 半年</option>
-                  <option value="/ 年">/ 年</option>
-                  <option value="/ 2年">/ 2年</option>
-                  <option value="/ 3年">/ 3年</option>
-                  <option value="一次性">一次性</option>
-                  <option value="">无周期</option>
-                </select>
-              </div>
-            </div>
-            <div class="field field-span">
-              <span>到期时间</span>
-              <div class="expiry-combo" data-expiry-combo="preset">
-                <select id="preset-expiry-mode" aria-label="到期方式">
-                  <option value="none">不设置</option>
-                  <option value="date">指定日期</option>
-                  <option value="permanent">长期 / 永久</option>
-                </select>
-                <input id="preset-expiry-date" type="date" aria-label="到期日期" disabled>
-                <div class="expiry-quick">
-                  <button type="button" class="btn small" data-expiry-bump="preset:1">+1月</button>
-                  <button type="button" class="btn small" data-expiry-bump="preset:12">+1年</button>
-                </div>
-              </div>
-              <div class="renew-combo is-disabled" id="preset-renew-wrap">
-                <label class="enroll-check renew-toggle"><input id="preset-auto-renew" type="checkbox" disabled><span>到期自动续费</span></label>
-                <select id="preset-renew-cycle" aria-label="自动续费周期" disabled>
-                  <option value="auto">跟随价格周期</option>
-                  <option value="monthly">按月（+1月）</option>
-                  <option value="quarterly">按季（+3月）</option>
-                  <option value="semiannual">按半年（+6月）</option>
-                  <option value="annual">按年（+1年）</option>
-                  <option value="biennial">每 2 年（+2年）</option>
-                  <option value="triennial">每 3 年（+3年）</option>
-                </select>
-              </div>
-              <small id="preset-renew-hint" class="field-hint"></small>
-            </div>
-            <div class="field field-span">
-              <span>流量限额与自动停测保护</span>
-              <div class="traffic-combo" data-traffic-combo="preset">
-                <input id="preset-traffic-limit" type="text" inputmode="decimal" maxlength="16" placeholder="0 或留空为不限流量" autocomplete="off" aria-label="流量上限数值">
-                <select id="preset-traffic-unit" aria-label="流量单位">
-                  <option value="GB">GB</option>
-                  <option value="TB">TB</option>
-                </select>
-                <select id="preset-traffic-mode" aria-label="流量计费方式">
-                  <option value="sum">总和（上+下）</option>
-                  <option value="max">双向（取较大值）</option>
-                  <option value="out">单向（仅上行出站）</option>
-                </select>
-              </div>
-              <div class="traffic-policy-row is-disabled" id="preset-traffic-policy-wrap">
-                <select id="preset-traffic-reset" aria-label="流量重置周期" disabled>
-                  <option value="auto">按月重置（跟随到期日/1号）</option>
-                  <option value="day">每月指定日期重置</option>
-                  <option value="never">一次性总流量（不重置）</option>
-                </select>
-                <input id="preset-traffic-day" type="number" min="1" max="31" value="1" aria-label="每月重置日期（1至31号）" title="每月几号重置" hidden disabled>
-                <select id="preset-traffic-warn" aria-label="流量预警比例" disabled>
-                  <option value="80">达 80% 提醒</option>
-                  <option value="85" selected>达 85% 提醒</option>
-                  <option value="90">达 90% 提醒</option>
-                  <option value="95">达 95% 提醒</option>
-                </select>
-              </div>
+            <div class="field" data-fields="preset:price"></div>
+            <div class="field field-span" data-fields="preset:expiry"></div>
+            <div class="field field-span" data-fields="preset:traffic">
               <div class="traffic-used-row is-disabled" id="preset-traffic-used-wrap">
                 <span class="traffic-used-label">本周期已用流量</span>
                 <input id="preset-traffic-used" type="text" inputmode="decimal" maxlength="16" placeholder="可选，接入前已用（如 61.01）" autocomplete="off" aria-label="初始本周期已用流量数值" disabled>
@@ -1550,22 +1476,7 @@
               </div>
               <small id="preset-traffic-hint" class="field-hint">快用完自动提醒，彻底用完（100%）自动停止一切耗流测试，仅保持在线。</small>
             </div>
-            <div class="field field-span">
-              <div class="tests-cfg-head">
-                <span class="tests-cfg-label">监控测试项目 <small id="preset-tests-count" class="tests-count-pill">全部启用 4 / 4</small></span>
-                <div class="ov-seg tests-preset-btns" role="group" aria-label="测试项目快捷预设">
-                  <button type="button" class="ov-seg-btn on" data-tests-preset="preset:all" aria-pressed="true">全部测试</button>
-                  <button type="button" class="ov-seg-btn" data-tests-preset="preset:nat" aria-pressed="false">NAT / 省流</button>
-                  <button type="button" class="ov-seg-btn" data-tests-preset="preset:online" aria-pressed="false">仅保持在线</button>
-                </div>
-              </div>
-              <div class="tests-chk-grid" role="group" aria-label="接入后启用的测试项目">
-                <label class="test-chk-item"><input type="checkbox" data-test-chk="preset" data-test-key="ipquality" checked><span>IP 质量与解锁</span></label>
-                <label class="test-chk-item"><input type="checkbox" data-test-chk="preset" data-test-key="bgp" checked><span>BGP 路由与 RPKI</span></label>
-                <label class="test-chk-item"><input type="checkbox" data-test-chk="preset" data-test-key="block" checked><span>IP 封锁检测</span></label>
-                <label class="test-chk-item"><input type="checkbox" data-test-chk="preset" data-test-key="benchmark" checked><span>硬件性能跑分</span></label>
-              </div>
-            </div>
+            <div class="field field-span" data-fields="preset:tests"></div>
           </div>
           <div class="enroll-preset-foot">
             <label class="enroll-check"><input id="preset-auto-publish" type="checkbox" checked><span>接入后自动上线到公开前台（直接开始监控）</span></label>

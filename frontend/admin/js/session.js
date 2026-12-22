@@ -1,19 +1,4 @@
-function eraseRegistration() {
-  clearTimeout(enrollmentExpiry); clearTimeout(enrollmentWatch); clearTimeout(enrollPresetTimer);
-  Object.assign(enrollState, {
-    revision: enrollState.revision + 1, combined: false, existing: new Set(), onlineReady: false, detectedName: '',
-    activeToken: '', activeExpiresAt: 0, presetDirty: false, presetSyncing: null,
-  });
-  empty($('enroll-preset-summary'), '');
-  $('enroll-preset-summary').classList.remove('is-pending');
-  $('enroll-token').value = '';
-  for (const id of ['install-command', 'enroll-warning', 'reinstall-command', 'reinstall-warning', 'legacy-command']) $(id).textContent = '';
-  $('legacy-token').hidden = $('reinstall-result').hidden = true;
-  $('enroll-feedback').textContent = '在目标 Linux VPS 执行上方单行命令，完成后将自动归组并上线监控。';
-  $('copy-command').disabled = true;
-  $('enroll-live-dot').classList.remove('is-done', 'is-idle');
-  $('refresh-enrollment').textContent = '已执行命令，刷新列表';
-}
+let pendingRefreshTimer = 0, pendingRefreshCount = 0;
 function clearPendingRefresh() {
   clearTimeout(pendingRefreshTimer);
   pendingRefreshCount = 0;
@@ -41,7 +26,7 @@ function showLogin(message = '') {
   armed.rerender = null;
   disarm();
   Object.assign(ui, sessionState());
-  NodeActionMenu.close(false);
+  closePopup();
   updateSidebarStats();
   updateAccountSidebar();
   routeCfgState.selectedTargets = new Set(allRouteTargetKeys());
@@ -93,12 +78,9 @@ async function api(path, options = {}) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError('服务器返回了无法识别的数据，请刷新页面。');
   return data;
 }
-function badge(value) {
-  const label = statusNames.get(value);
-  return make('span', label || '未知', 'badge ' + (label ? value : 'neutral'));
-}
+const badge = status => h('span.badge.' + status, statusNames.get(status));
 const empty = (el, value) => { el.textContent = value; el.hidden = !value; };
-const option = (value, label) => { const o = make('option', label); o.value = value; return o; };
+const option = (value, label) => h('option', { value }, label);
 
 // ── 后台本地快照：刷新后先秒显上次数据，再静默拉取最新 ──
 const ADMIN_SNAP_KEY = 'hop.admin.snap.v1';
@@ -124,7 +106,7 @@ function hydrateFromSnap() {
   const fresh = part => Date.now() - snap[part]?.at <= ADMIN_SNAP_MAX_AGE ? snap[part].data : null;
   const nodes = fresh('nodes'), targets = fresh('targets'), sort = fresh('nodeSort');
   if (nodes && !ui.loaded) { ui.nodes = nodes; ui.loaded = true; }
-  if (sort) ui.nodeSort = normalizeNodeSort(sort);
+  if (sort) ui.nodeSort = sort;
   if (targets && !ui.targetsLoaded) { ui.targets = targets; ui.targetsLoaded = true; }
 }
 

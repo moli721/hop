@@ -133,7 +133,7 @@ function renderBranding(branding) {
   fillFields(brandFields, branding);
   empty($('acc-branding-error'), '');
 }
-onSubmit('acc-branding-form', 'acc-branding-save', 'acc-branding-error', async () => {
+onSubmit('acc-branding-form', 'acc-branding-error', async () => {
   try { renderBranding((await api('/api/admin/branding', { body: readFields(brandFields) })).branding); }
   catch (err) { report(err); throw err; }
   tell('站点品牌已保存，公开页已更新。');
