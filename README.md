@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="frontend/favicon.svg" width="64" height="64" alt="Hop">
+<a href="https://hop-panel.vercel.app"><img src=".github/assets/banner.webp" alt="Hop"></a>
 
 # Hop
 
@@ -9,7 +9,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/moli721/hop/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/moli721/hop/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/moli721/hop?style=flat-square&color=2563eb)](LICENSE)
 
-**简体中文** · [English](README.en.md)
+[官网](https://hop-panel.vercel.app) · [使用文档](https://hop-panel.vercel.app/guide/what-is-hop) · **简体中文** · [English](README.en.md)
 
 </div>
 
@@ -142,6 +142,8 @@ claude mcp add --transport http hop "https://hop.example.com/api/admin/mcp" \
 
 ## 文档
 
+在线看：[hop-panel.vercel.app](https://hop-panel.vercel.app/guide/what-is-hop)，可以搜索。国内网络打不开时，直接看下面这些，内容一样。
+
 | 文档 | 内容 |
 | --- | --- |
 | [安装](docs/guide/install.md) | 安装面板、查看密码、[域名与反向代理](docs/guide/reverse-proxy.md)、[接入机器](docs/guide/add-machine.md) |
@@ -162,6 +164,7 @@ claude mcp add --transport http hop "https://hop.example.com/api/admin/mcp" \
 | [frontend](frontend) | 前端：`site` 是公开前台，`admin` 是后台，`forwarding` 是后台里的转发与节点页面 |
 | [agent](agent) | 装在每台机器上的监控程序和安装脚本 |
 | [deploy](deploy) | 容器启动脚本、反向代理示例、升级脚本 |
+| [docs](docs) | 官网和使用文档 |
 
 ## 许可与致谢
 

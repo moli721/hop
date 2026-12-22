@@ -1,0 +1,49 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hop：每一跳都看得见</title>
+<meta name="description" content="装在你自己服务器上的 VPS 面板：哪台离线、从你家连过去多快、流量走了哪条线，打开就知道。免费开源。">
+<meta property="og:title" content="Hop：每一跳都看得见"><meta property="og:description" content="装在你自己服务器上的 VPS 面板。免费开源。"><meta property="og:type" content="website"><meta property="og:url" content="https://hop-panel.vercel.app/"><meta property="og:image" content="https://hop-panel.vercel.app/landing/og.jpg"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#030503"><link rel="icon" type="image/svg+xml" href="favicon.svg"><link rel="preload" as="font" type="font/woff2" crossorigin href="landing/noto.woff2"><link rel="stylesheet" href="landing/landing.css"><script>document.documentElement.classList.add('js')</script></head><body>
+<canvas id="gl" aria-hidden="true"></canvas>
+<nav class="nav" id="nav"><a href="#open" data-brand></a><a class="t" href="#watch">监控</a><a class="t" href="#lat">延迟</a><a class="t" href="#do">功能</a><a class="t" href="https://github.com/moli721/hop">GitHub</a><a class="go" href="guide/what-is-hop">文档</a></nav>
+
+<header class="open" id="open"><div class="stage">
+ <div class="hero"><h1 data-intro>每一跳<br>都看得见</h1>
+  <div class="lead"><p data-fade>Hop 是装在你自己服务器上的 VPS 面板。哪台离线、从你家连过去多快、流量走了哪条线，打开就知道。</p>
+  <div class="btns" data-fade><a class="btn w" href="#get">安装 Hop</a><a class="btn g" href="guide/what-is-hop">看文档</a></div></div></div>
+ <p class="say">离你多远<br>延迟说了算</p>
+ <div class="city" aria-label="从上海电信连过去：上海 17 毫秒，香港 31 毫秒，东京 77 毫秒">
+  <div class="names"><b>上海</b><b>香港</b><b>东京</b></div>
+  <div class="odo num" aria-hidden="true"><span class="d"><i></i></span><span class="d"><i></i></span><small>ms</small></div>
+  <p class="from">从上海电信连过去</p></div>
+</div></header>
+
+<section class="lat" id="lat"><div class="stage">
+ <div class="top"><h2 data-split>从你家连过去多快</h2><p class="sub">选省份和运营商。灯亮得越低，连得越快。</p>
+ <div class="ctl"><label><span class="sr">省份</span><select></select></label><button data-isp>电信</button><button data-isp>联通</button><button data-isp>移动</button></div></div>
+ <div class="tags" aria-live="off"></div></div></section>
+
+<section class="watch" id="watch"><div class="stage">
+ <h2 class="big" data-split>所有机器<br>一页看完</h2>
+ <div class="win"><img decoding="async" src="landing/ui-monitor.webp" width="2000" height="1250" alt="Hop 监控页，14 台演示机器里有 1 台离线"></div>
+ <div class="notes"><div><h3>掉线的<br>第一眼就看到</h3><p>14 台里掉了 1 台，首页第一格就写着。丢包和快满的机器也会变色，并写明原因。</p></div>
+ <div><h3>一台机器<br>一张卡</h3><p>CPU、内存、磁盘、流量，加上电信、联通、移动三网的延迟和丢包。默认每 3 秒更新一次。</p></div>
+ <div><h3>每月花多少<br>也算好了</h3><p>月付、年付、美元、人民币，折成一个每月总数。快到期的会提前提醒你。</p></div></div>
+</div></section>
+
+<section class="do" id="do">
+ <article class="pane p1"><div class="field stage"><div class="txt"><h2 data-split>把几台机器<br>串成一条线</h2><p class="rise">流量从近的机器进，从远的机器出。支持 TCP、UDP、NAT 机器和 IPv6，每条线都能验证通不通、看流量。</p></div>
+  <div class="line" role="img" aria-label="流量从你家进香港，再到洛杉矶"></div></div></article>
+ <article class="pane p2"><div class="field"><div class="txt"><h2 data-split>节点和订阅<br>一起管</h2><p class="rise">8 种协议，一键生成常见客户端的订阅链接。每个节点单独算流量，可以设额度和到期时间，用完自动停。</p></div>
+  <div class="shot"><img decoding="async" src="landing/ui-nodes.webp" width="2000" height="1250" alt="Hop 代理节点页，6 个演示节点，其中一个额度用完"></div></div></article>
+ <article class="pane p3"><picture><source media="(max-aspect-ratio:1/1)" srcset="landing/r/alert-m.webp"><img class="bg" decoding="async" src="landing/r/alert.webp" width="2560" height="1440" alt="一整片绿色的灯珠里，有一颗变成了红色"></picture><div class="field"><div class="txt"><h2 data-split>出了事<br>先告诉你</h2><p class="rise">掉线、快到期、IP 被封、流量超额，消息直接发到 Telegram。也可以让 Claude Code、Codex、Cursor 帮你查线路、建转发。</p></div>
+  <ul class="msgs" data-ui><li><b>🔴 机器掉线：伦敦 01</b><span>最后在线：12-22 09:41</span><time>09:42</time></li><li><b>⏰ 机器即将到期 · 首尔 KT</b><span>状态：将在 3 天后到期</span><time>10:00</time></li><li><b>⚠️ 路由劣化告警 · 圣何塞 9929</b><time>13:27</time></li><li><b>🟢 机器恢复在线：伦敦 01（离线 4 小时 6 分钟）</b><time>13:48</time></li></ul></div></article>
+</section>
+
+<section class="get" id="get"><div class="row"><h2 data-split>复制这几行<br>就能装</h2><p class="rise">需要一台 Linux 服务器和 Docker。免费开源，数据都存在你自己的机器上。</p></div>
+ <div class="code rise"><button data-copy="#cmd">复制</button><pre id="cmd"><span>mkdir hop &amp;&amp; cd hop</span>
+<span>curl -fsSLO https://raw.githubusercontent.com/moli721/hop/main/docker-compose.yml</span>
+<span>echo "HOP_PUBLIC_URL=https://hop.example.com" &gt; .env</span>
+<span>docker compose up -d</span></pre></div>
+</section>
+<footer class="end"><nav><a href="guide/install">安装文档</a><a href="https://github.com/moli721/hop">GitHub</a><a href="https://github.com/moli721/hop/releases">更新记录</a></nav>
+ <p>极光和城市夜景由国际空间站上的宇航员拍摄，来自 NASA。延迟和界面里的数字都是演示数据。Hop 基于 kukumi1/pulse-observatory 修改，Apache-2.0 协议。</p></footer>
+<script src="landing/landing.js"></script></body></html>

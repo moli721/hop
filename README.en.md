@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="frontend/favicon.svg" width="64" height="64" alt="Hop">
+<a href="https://hop-panel.vercel.app"><img src=".github/assets/banner.webp" alt="Hop"></a>
 
 # Hop
 
@@ -9,7 +9,7 @@ A self-hosted VPS monitoring and network observation panel that also manages por
 [![CI](https://img.shields.io/github/actions/workflow/status/moli721/hop/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/moli721/hop/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/moli721/hop?style=flat-square&color=2563eb)](LICENSE)
 
-[简体中文](README.md) · **English**
+[Website](https://hop-panel.vercel.app) · [Documentation](https://hop-panel.vercel.app/guide/what-is-hop) · [简体中文](README.md) · **English**
 
 </div>
 
@@ -142,7 +142,7 @@ Each key can be read-only or allowed to make changes, and can separately be allo
 
 ## Documentation
 
-The documents are in Chinese.
+Read them online, with search, at [hop-panel.vercel.app](https://hop-panel.vercel.app/guide/what-is-hop), or here on GitHub. They are in Chinese.
 
 | Document | Contents |
 | --- | --- |
@@ -164,6 +164,7 @@ The documents are in Chinese.
 | [frontend](frontend) | Frontend: `site` is the public site, `admin` the admin, `forwarding` the forwarding and node pages inside it |
 | [agent](agent) | The monitoring program installed on every machine, and its install scripts |
 | [deploy](deploy) | Container start-up, reverse proxy examples and the upgrade script |
+| [docs](docs) | The website and the documentation |
 
 ## License and credits
 
