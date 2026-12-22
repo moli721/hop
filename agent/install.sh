@@ -307,17 +307,22 @@ fi
 reuse_user=0
 acct_state=$("$py_bin" - "$state" <<'PY'
 import grp, pwd, sys
-users = [user for user in pwd.getpwall() if user.pw_name == 'hopagent']
-groups = [group for group in grp.getgrall() if group.gr_name == 'hopagent']
-if not users and not groups:
+def find(lookup):
+    try:
+        return lookup('hopagent')
+    except KeyError:
+        return None
+
+user, group = find(pwd.getpwnam), find(grp.getgrnam)
+if not user and not group:
     print('missing')
 elif (
-    users and groups
-    and 0 < users[0].pw_uid < 1000
-    and users[0].pw_gid == groups[0].gr_gid
-    and users[0].pw_dir == sys.argv[1]
-    and users[0].pw_shell in ('/usr/sbin/nologin', '/sbin/nologin', '/bin/false')
-    and set(groups[0].gr_mem) <= {'hopagent'}
+    user and group
+    and 0 < user.pw_uid < 1000
+    and user.pw_gid == group.gr_gid
+    and user.pw_dir == sys.argv[1]
+    and user.pw_shell in ('/usr/sbin/nologin', '/sbin/nologin', '/bin/false')
+    and set(group.gr_mem) <= {'hopagent'}
 ):
     print('reuse')
 else:
