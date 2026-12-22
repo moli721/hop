@@ -679,7 +679,7 @@ class _MockMcpHttpHandler(BaseHTTPRequestHandler):
                     'id': msg['id'],
                     'result': {
                         'protocolVersion': '2025-06-18',
-                        'serverInfo': {'name': 'hop', 'version': '2.0.0'},
+                        'serverInfo': {'name': 'hop', 'version': '2.1.0'},
                         'capabilities': {'tools': {'listChanged': False}},
                     },
                 },
@@ -782,7 +782,7 @@ class TestHopMcpStdioBridge(unittest.TestCase):
             self.assertNotIn(b'\n', line1[:-1])
             parsed1 = json.loads(line1.decode('utf-8'))
             self.assertEqual(parsed1['id'], 1)
-            self.assertEqual(parsed1['result']['serverInfo']['version'], '2.0.0')
+            self.assertEqual(parsed1['result']['serverInfo']['version'], '2.1.0')
 
             # 2. notifications/initialized (202) + notifications/fail_500 (500) + tools/list (200)
             # Neither notification may emit any line or blank line to stdout!

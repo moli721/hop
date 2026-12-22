@@ -648,7 +648,7 @@ class McpServerTestCase(unittest.TestCase):
             )
             self.assertEqual(code, 200)
             self.assertEqual(rpc['result']['protocolVersion'], exp_ver)
-            self.assertEqual(rpc['result']['serverInfo'], {'name': 'hop', 'version': '2.0.0'})
+            self.assertEqual(rpc['result']['serverInfo'], {'name': 'hop', 'version': '2.1.0'})
             self.assertEqual(rpc['result']['capabilities'], {'tools': {'listChanged': False}})
             self.assertTrue(rpc['result']['instructions'])
             sid = hdrs.get('mcp-session-id', '')
