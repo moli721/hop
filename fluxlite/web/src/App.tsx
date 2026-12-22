@@ -64,7 +64,8 @@ function isTab(value: unknown): value is Tab {
 }
 
 function initialTab(): Tab {
-  const wanted = new URLSearchParams(window.location.search).get("tab");
+  // The tab leaves the address once read, so a reloaded frame asks the admin around it.
+  const wanted = new URLSearchParams(window.location.search).get("tab") ?? (isEmbedMode() ? window.parent.location.hash.replace("#fl-", "") : null);
   if (isEmbedMode()) return isTab(wanted) && EMBED_TABS.has(wanted) ? wanted : "routes";
   return isTab(wanted) ? wanted : "dashboard";
 }

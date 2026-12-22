@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown, CircleMinus, CirclePlus, Clock, Gauge, Info, Network, Pencil, Plus, QrCode, RefreshCw, RotateCcw, ScanSearch, Trash2, TriangleAlert, type LucideIcon } from "lucide-react";
-import { api, isEmbedMode, type Node, type SingBoxDiscovery, type SingBoxPortMove, type SingBoxUser, type SingBoxUserInput } from "../api";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { ChevronDown, CircleMinus, CirclePlus, Clock, Gauge, Info, Network, Pencil, Plus, QrCode, RefreshCw, RotateCcw, ScanSearch, SquareCheck, Trash2, TriangleAlert, type LucideIcon } from "lucide-react";
+import { api, isEmbedMode, type Node, type NodeAddress, type SingBoxDiscovery, type SingBoxPortMove, type SingBoxUser, type SingBoxUserInput } from "../api";
 import { CopyButton } from "../components/CopyButton";
 import { DateField } from "../components/DateField";
 import { PulseNodesButton } from "../components/EmptyState";
 import { Flag } from "../components/Flag";
+import { AddressBadge, defaultFamily, NodeAddressFields } from "../components/NodeAddressFields";
+import { NodeBatchBar } from "../components/NodeBatchBar";
 import { ListToolbar } from "../components/ListToolbar";
 import { PageHeader } from "../components/PageHeader";
 import { useLayoutView, ViewSwitch } from "../components/ViewSwitch";
@@ -19,7 +21,7 @@ import { normalizeSingBoxExport, type SingBoxAddressFamily, type SingBoxExportVi
 import { CreateNodeDialog, protocolMeta, toDateTimeLocal } from "./SingBoxCreate";
 
 function emptyInput(): SingBoxUserInput {
-  return { node_id: 0, name: "", protocol: "vless-reality", cipher: "2022-blake3-aes-256-gcm", port: 0, quota_bytes: 0, access_days: 0, expires_at: "", upload_limit_mbps: 0, download_limit_mbps: 0 };
+  return { node_id: 0, name: "", protocol: "vless-reality", cipher: "2022-blake3-aes-256-gcm", port: 0, quota_bytes: 0, access_days: 0, expires_at: "", upload_limit_mbps: 0, download_limit_mbps: 0, public_host: "", public_port: 0 };
 }
 
 const DAY = 86_400_000;
@@ -149,6 +151,9 @@ export function SingBox() {
   const [editEnabled, setEditEnabled] = useState(true);
   const [editUploadMbps, setEditUploadMbps] = useState("0");
   const [editDownloadMbps, setEditDownloadMbps] = useState("0");
+  const [editAddress, setEditAddress] = useState<NodeAddress>({ address_family: "ipv4", public_host: "", public_port: 0 });
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [externalOpen, setExternalOpen] = useState(false);
   const [scanNodeID, setScanNodeID] = useState(0);
   const [view, chooseView] = useLayoutView("fluxlite-singbox-view", "card");
@@ -190,7 +195,7 @@ export function SingBox() {
     if (![input.upload_limit_mbps, input.download_limit_mbps].every((value) => Number.isInteger(value) && value >= 0 && value <= 100000)) { setError("限速必须是 0-100000 的整数 Mbps"); return; }
     if (input.expires_at && (!hasExpiry(input.expires_at) || new Date(input.expires_at).getTime() <= Date.now())) { setError("请选择未来的过期时间，或留空表示永久"); return; }
     setBusy(true); setError(""); setNotice("");
-    try { await api.createSingBoxUser({ ...input, expires_at: input.expires_at ? new Date(input.expires_at).toISOString() : null }); setNotice("用户节点已创建"); setCreating(false); setInput((old) => ({ ...emptyInput(), node_id: old.node_id })); await load(); }
+    try { await api.createSingBoxUser({ ...input, address_family: input.address_family ?? defaultFamily(nodes.find((node) => node.id === input.node_id)), public_host: input.public_host.trim(), expires_at: input.expires_at ? new Date(input.expires_at).toISOString() : null }); setNotice("用户节点已创建"); setCreating(false); setInput((old) => ({ ...emptyInput(), node_id: old.node_id })); await load(); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
@@ -267,6 +272,7 @@ export function SingBox() {
     setEditPeriodDays(String(user.period_days || 30));
     setExpiryAt(hasExpiry(user.expires_at) ? toDateTimeLocal(new Date(user.expires_at)) : "");
     setEditEnabled(user.enabled);
+    setEditAddress({ address_family: user.address_family ?? "ipv4", public_host: user.public_host ?? "", public_port: user.public_port ?? 0 });
     setEditUploadMbps(String(Math.round(user.upload_limit_bps / 1_000_000)));
     setEditDownloadMbps(String(Math.round(user.download_limit_bps / 1_000_000)));
   }
@@ -284,7 +290,7 @@ export function SingBox() {
     if (![upload, download].every((value) => Number.isInteger(value) && value >= 0 && value <= 100000)) { setError("限速必须是 0-100000 的整数 Mbps"); return; }
     const port = Number(editPort);
     if (!Number.isInteger(port) || port < 1 || port > 65535) { setError("端口必须是 1-65535 的整数"); return; }
-    const update = { name: editName.trim(), quota_bytes: Math.round(quota), period_days: periodDays, expires_at: expiryAt ? (hasExpiry(editUser.expires_at) && expiryAt === toDateTimeLocal(new Date(editUser.expires_at)) ? editUser.expires_at : expiry.toISOString()) : null, enabled: editEnabled, upload_limit_mbps: upload, download_limit_mbps: download };
+    const update = { name: editName.trim(), quota_bytes: Math.round(quota), period_days: periodDays, expires_at: expiryAt ? (hasExpiry(editUser.expires_at) && expiryAt === toDateTimeLocal(new Date(editUser.expires_at)) ? editUser.expires_at : expiry.toISOString()) : null, enabled: editEnabled, upload_limit_mbps: upload, download_limit_mbps: download, ...editAddress, public_host: editAddress.public_host.trim() };
     if (port === editUser.port) {
       if (await action(() => api.updateSingBoxUser(editUser.id, update), "客户端已更新")) setEditUser(null);
       return;
@@ -344,6 +350,27 @@ export function SingBox() {
     );
   }
 
+  function exitBatch() {
+    setBatchMode(false);
+    setSelectedIds([]);
+  }
+
+  // A corner checkbox starts a selection; once one is under way the whole item toggles.
+  function selectable(user: SingBoxUser) {
+    const chosen = selected.some((item) => item.id === user.id);
+    return {
+      className: `selectable${chosen ? " selected" : ""}`,
+      onClick: (event: MouseEvent<HTMLElement>) => {
+        if ((event.target as Element).closest("button, a, input, select, textarea, summary")) return;
+        const box = event.currentTarget.getBoundingClientRect();
+        const onCheckbox = event.clientX - box.left <= 38 && (view === "list" || event.clientY - box.top <= 42);
+        if (!selecting && !onCheckbox) return;
+        setBatchMode(true);
+        setSelectedIds((ids) => chosen ? ids.filter((id) => id !== user.id) : [...ids, user.id]);
+      },
+    };
+  }
+
   // Roomy cards spell out top-up and cut; the tighter layouts make them icons.
   function nodeActions(user: SingBoxUser, roomy: boolean) {
     const { total } = usageOf(user);
@@ -396,12 +423,13 @@ export function SingBox() {
 
   function managedCard(user: SingBoxUser) {
     const compact = view === "compact";
+    const pick = selectable(user);
     return (
-      <article className={`sb-card tone-${toneOf(regionOf(user.node_name))}${user.enabled ? "" : " is-off"}`} key={user.id}>
+      <article onClick={pick.onClick} className={`sb-card ${pick.className} tone-${toneOf(regionOf(user.node_name))}${user.enabled ? "" : " is-off"}`} key={user.id}>
         <header className="sb-card-head">
           <ProtocolBadge protocol={user.protocol} />
           <div className="sb-card-title">
-            <h3>{user.name}</h3>
+            <h3>{user.name}<AddressBadge family={user.address_family} port={user.port} publicPort={user.public_port} /></h3>
             <WhereLine user={user} />
           </div>
           <span className={`pill ${statusTone(user)}`}><i />{statusLabel(user)}</span>
@@ -427,11 +455,12 @@ export function SingBox() {
 
   function managedRow(user: SingBoxUser) {
     const { used, total, pct, barTone, periodLeft } = usageOf(user);
+    const pick = selectable(user);
     return (
-      <div role="listitem" key={user.id} className={`lane-row sb-lane tone-${toneOf(regionOf(user.node_name))}${user.enabled ? "" : " is-off"}`}>
+      <div role="listitem" key={user.id} onClick={pick.onClick} className={`lane-row sb-lane ${pick.className} tone-${toneOf(regionOf(user.node_name))}${user.enabled ? "" : " is-off"}`}>
         <div className="sb-lane-ident">
           <ProtocolBadge protocol={user.protocol} />
-          <div className="sb-card-title"><h3>{user.name}</h3><WhereLine user={user} /></div>
+          <div className="sb-card-title"><h3>{user.name}<AddressBadge family={user.address_family} port={user.port} publicPort={user.public_port} /></h3><WhereLine user={user} /></div>
         </div>
         <div className="sb-lane-status"><span className={`pill ${statusTone(user)}`}><i />{statusLabel(user)}</span>{onlineChipOf(user)}</div>
         <div className="sb-lane-usage" title={`本周期 ${formatDateTime(user.period_started_at)} 起，${formatDateTime(user.period_ends_at)} 结束`}>
@@ -452,6 +481,8 @@ export function SingBox() {
   }
 
   const managedUsers = users.filter((user) => user.source === "managed");
+  const selected = managedUsers.filter((user) => selectedIds.includes(user.id));
+  const selecting = batchMode || selected.length > 0;
   const externalUsers = users.filter((user) => user.source === "external");
 
   const searchMatches = (user: SingBoxUser) =>
@@ -474,7 +505,7 @@ export function SingBox() {
   const expiringSoon = managedUsers.filter((user) => hasExpiry(user.expires_at) && new Date(user.expires_at).getTime() > Date.now() && new Date(user.expires_at).getTime() - Date.now() <= EXPIRING_WITHIN).length;
 
   return (
-    <div className="management-page singbox-management">
+    <div className={`management-page singbox-management${selecting ? " selecting" : ""}`}>
       <PageHeader title="节点" actions={<>
         {managedUsers.length > 0 && <ViewSwitch view={view} onChange={chooseView} />}
         <button className="btn primary" disabled={needsMachine} onClick={() => { setError(""); setCreating(true); }}><Plus size={15} />创建节点</button>
@@ -505,6 +536,11 @@ export function SingBox() {
         <header className="sb-section-head">
           <h2>面板创建<b>{managedUsers.length}</b></h2>
           <button className="icon-btn" aria-label="刷新" title="刷新" onClick={() => void load()}><RefreshCw size={15} /></button>
+          {(shownManaged.length > 0 || selecting) && (
+            <button className={`btn primary hop-mode-toggle${selecting ? " active" : ""}`} onClick={() => selecting ? exitBatch() : setBatchMode(true)}>
+              <SquareCheck size={15} />{!selecting ? "批量选择" : selected.length > 0 ? `退出批量 (${selected.length})` : "退出批量"}
+            </button>
+          )}
         </header>
         {shownManaged.length > 0
           ? view === "list"
@@ -559,6 +595,19 @@ export function SingBox() {
           ) : <p className="sb-empty">暂无外部节点，选一台机器扫描看看。</p>}
         </>}
       </section>
+
+      {selecting && (
+        <NodeBatchBar
+          selected={selected}
+          visibleIds={shownManaged.map((user) => user.id)}
+          onSelect={setSelectedIds}
+          onExit={exitBatch}
+          onDone={(action) => {
+            if (action === "delete") setBatchMode(false);
+            return load();
+          }}
+        />
+      )}
 
       {onlineFor && online && (
         <OnlinePeersDialog
@@ -686,6 +735,7 @@ export function SingBox() {
               <label>流量周期（天）<input type="number" min={1} max={3650} value={editPeriodDays} onChange={(e) => setEditPeriodDays(e.target.value)} /></label>
               <label>上行限速（Mbps）<input type="number" min={0} max={100000} placeholder="不限" value={editUploadMbps === "0" ? "" : editUploadMbps} onChange={(e) => setEditUploadMbps(e.target.value || "0")} /></label>
               <label>下行限速（Mbps）<input type="number" min={0} max={100000} placeholder="不限" value={editDownloadMbps === "0" ? "" : editDownloadMbps} onChange={(e) => setEditDownloadMbps(e.target.value || "0")} /></label>
+              <NodeAddressFields className="in-edit-grid" node={nodes.find((node) => node.id === editUser.node_id)} value={editAddress} onChange={(change) => setEditAddress((old) => ({ ...old, ...change }))} />
             </div>
             <label>连接过期时间
               <DateField withTime value={expiryAt} onChange={setExpiryAt} placeholder="永久" aria-label="连接过期时间"

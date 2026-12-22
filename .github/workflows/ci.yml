@@ -64,6 +64,13 @@ jobs:
           python -B -m unittest discover -s pulse-server -p "test_*.py"
           python pulse-server/test_flow.py
 
+      - name: Test & build the forwarding pages
+        working-directory: fluxlite/web
+        run: |
+          npm ci
+          npm test
+          npm run build
+
       - name: Build release frontend & run headless browser E2E
         run: |
           find pulse-server -type f \( -name '*.js' -o -name '*.cjs' \) ! -path '*/public/*' -print0 | xargs -0 -n 1 node --check

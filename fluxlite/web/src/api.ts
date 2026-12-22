@@ -68,6 +68,48 @@ export interface SingBoxUser {
   upload_limit_bps: number;
   download_limit_bps: number;
   rate_limit_error?: string;
+  address_family?: AddressFamily;
+  public_host?: string;
+  public_port?: number;
+}
+
+export type AddressFamily = "ipv4" | "ipv6" | "dual";
+
+/** Where clients reach a node. An empty host or a zero port means the machine's own. */
+export interface NodeAddress {
+  address_family: AddressFamily;
+  public_host: string;
+  public_port: number;
+}
+
+export type NodeBatchAction =
+  | { action: "delete" | "reset_usage" | "enable" | "disable" }
+  | { action: "extend_expiry"; days_delta: number; apply_to_permanent: boolean }
+  | { action: "set_expiry"; expires_at: string }
+  | { action: "set_expiry"; permanent: true }
+  | { action: "top_up" | "reduce_quota" | "set_quota"; bytes: number };
+
+export interface NodeBatchResult {
+  succeeded_count: number;
+  skipped_count: number;
+  failed_count: number;
+  skipped: Array<{ reason: string }>;
+  failed: Array<{ error: string }>;
+}
+
+/** Hop's background work on routes: applies after a save, cleanup after a delete. */
+export interface SyncState {
+  seq: number;
+  syncing_ids: number[];
+  deleting_ids: number[];
+  route_errors: Record<string, string>;
+  events: Array<{ seq: number; kind: "apply_done" | "apply_error" | "delete_done" | "delete_leftovers"; route_id: number; ok: boolean; message: string }>;
+}
+
+/** What Hop knows about a landing host: one of its machines, or only a country. */
+export interface TargetPlace {
+  country_code?: string;
+  node_name?: string;
 }
 
 export interface SingBoxDiscovery {
@@ -111,6 +153,9 @@ export interface Node {
   realm_version: string;
   status: NodeStatus;
   last_seen: string | null;
+  /** Public addresses as Hop sees them, for a node's entry address. */
+  resolved_ipv4?: string;
+  resolved_ipv6?: string;
 }
 
 /**
@@ -484,7 +529,9 @@ export function isTelegramMode(): boolean {
   return typeof window !== "undefined" && /^\/telegram\/?$/.test(window.location.pathname);
 }
 
-const embedded = typeof window !== "undefined" && !isTelegramMode() && new URLSearchParams(window.location.search).get("embed") === "1";
+// A proxy that drops the query string still leaves the frame around the page.
+const embedded = typeof window !== "undefined" && !isTelegramMode() &&
+  (new URLSearchParams(window.location.search).get("embed") === "1" || (isSubpathMount() && window.self !== window.top));
 const embeddedBrand = typeof window !== "undefined" ? (new URLSearchParams(window.location.search).get("brand")?.trim() || "CONTROL PANEL") : "CONTROL PANEL";
 
 export function isEmbedMode(): boolean {
@@ -497,6 +544,23 @@ export function embedBrand(): string {
 
 export function openPulseNodes() {
   window.parent.postMessage({ type: "pulse:open-nodes" }, window.location.origin);
+}
+
+/** Shows a message in the admin around this page, where it outlives a tab change. */
+export function notifyPulse(level: "info" | "warn" | "error", message: string) {
+  window.parent.postMessage({ type: "pulse:flux-notice", level, message }, window.location.origin);
+}
+
+/** Asks the admin, not the forwarding engine: only it knows every machine. */
+export async function resolveTargets(hosts: string[]): Promise<Record<string, TargetPlace>> {
+  const res = await fetch("/api/admin/resolve-targets", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ hosts }),
+  });
+  if (!res.ok) throw new ApiError(res.status, `请求失败 (${res.status})`);
+  return ((await res.json()) as { targets: Record<string, TargetPlace> }).targets;
 }
 
 export function isSubpathMount(): boolean {
@@ -526,6 +590,10 @@ export interface TelegramSettings {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await requestWithHeaders<T>(path, init)).body;
+}
+
+async function requestWithHeaders<T>(path: string, init?: RequestInit): Promise<{ body: T; headers: Headers }> {
   const telegram = isTelegramMode();
   if (telegram && path !== "/telegram/auth" && !telegramToken) {
     throw new ApiError(401, "请从 Telegram Bot 重新打开面板");
@@ -550,7 +618,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const code = body && typeof body === "object" && "code" in body ? String(body.code) : undefined;
     throw new ApiError(res.status, message, code);
   }
-  return body as T;
+  return { body: body as T, headers: res.headers };
+}
+
+export interface SavedRoute {
+  route: Route;
+  /** "queued" when Hop is applying the route by itself, "skipped" when nothing needed applying. */
+  autoApply: string | null;
+}
+
+async function saveRoute(path: string, method: "POST" | "PUT", input: RouteInput): Promise<SavedRoute> {
+  const { body, headers } = await requestWithHeaders<Route>(path, { method, body: JSON.stringify(input) });
+  return { route: body, autoApply: headers.get("x-pulse-auto-apply") };
 }
 
 const post = <T,>(path: string, payload?: unknown) =>
@@ -643,9 +722,9 @@ export const api = {
 
   reorderRoutes: (ids: number[]) => request<{ ok: boolean }>("/routes/order", { method: "PUT", body: JSON.stringify({ ids }) }),
   listRoutes: () => request<Route[] | null>("/routes"),
-  createRoute: (input: RouteInput) => post<Route>("/routes", input),
-  updateRoute: (id: number, input: RouteInput) =>
-    request<Route>(`/routes/${id}`, { method: "PUT", body: JSON.stringify(input) }),
+  createRoute: (input: RouteInput) => saveRoute("/routes", "POST", input),
+  updateRoute: (id: number, input: RouteInput) => saveRoute(`/routes/${id}`, "PUT", input),
+  syncState: (since: number) => request<SyncState>(`/pulse-orchestrator-state?since=${since}`),
   deleteRoute: (id: number) => request<DeleteResult>(`/routes/${id}`, { method: "DELETE" }),
   applyRoute: (id: number) => post<ApplyResult>(`/routes/${id}/apply`),
   verifyRoute: (id: number) => post<VerifyReport>(`/routes/${id}/verify`),
@@ -661,6 +740,7 @@ export const api = {
   quotas: () => request<QuotaState[] | null>("/quotas"),
   listSingBoxUsers: () => request<SingBoxUser[] | null>("/singbox/users"),
   scanSingBox: (nodeID: number) => request<SingBoxDiscovery[] | null>(`/nodes/${nodeID}/singbox/scan`),
+  batchSingBoxUsers: (ids: number[], action: NodeBatchAction) => post<NodeBatchResult>("/pulse-singbox/batch", { user_ids: ids, ...action }),
   createSingBoxUser: (input: SingBoxUserInput) => post<SingBoxUser>("/singbox/users", input),
     updateSingBoxUser: (id: number, input: SingBoxUserUpdate) => request<{ ok: boolean }>(`/singbox/users/${id}`, { method: "PUT", body: JSON.stringify(input) }),
   changeSingBoxPort: (id: number, port: number) => request<SingBoxPortMove>(`/singbox/users/${id}/port`, { method: "PUT", body: JSON.stringify({ port }) }),
@@ -740,6 +820,10 @@ export interface SingBoxUserInput {
   expires_at: string | null;
   upload_limit_mbps: number;
   download_limit_mbps: number;
+  /** Unset until chosen, so it can follow the machine. */
+  address_family?: AddressFamily;
+  public_host: string;
+  public_port: number;
 }
 
 /** 换端口的结果。landing_routes 是落地地址还指着旧端口、需要手动改的链路。 */
@@ -747,7 +831,7 @@ export interface SingBoxPortMove {
   port: number;
   landing_routes: string[] | null;
 }
-export interface SingBoxUserUpdate {
+export interface SingBoxUserUpdate extends NodeAddress {
   name: string;
   quota_bytes: number;
   period_days: number;

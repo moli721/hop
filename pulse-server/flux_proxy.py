@@ -9,7 +9,6 @@ import socket
 import threading
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -50,7 +49,6 @@ MAX_PROXY_HEADER_BYTES = 65536
 MAX_PROXY_TUNNELS = 128
 TUNNEL_IDLE_TIMEOUT = 120.0
 
-_PROXY_ROOT = Path(__file__).resolve().parent
 
 _HOP_BY_HOP_HEADERS = frozenset({
     'connection',
@@ -75,21 +73,11 @@ _STRIP_RESPONSE_HEADERS = _HOP_BY_HOP_HEADERS | frozenset({
     'date',
 })
 
-_HOOK_ASSETS: dict[str, tuple[str, str]] = {
-    '/pulse-embed-hook.css': ('flux_embed_hook.css', 'text/css; charset=utf-8'),
-    '/pulse-embed-hook.js': ('flux_embed_hook.js', 'text/javascript; charset=utf-8'),
-}
-_hook_cache_lock = threading.Lock()
-_hook_cache: dict[str, tuple[int, int, bytes, str]] = {}
-
 _ROUTE_ITEM_RE = re.compile(r'^/api/routes/([1-9][0-9]*)(?:/(apply|verify|stop|start|traffic))?$')
 _NODE_ITEM_RE = re.compile(r'^/api/nodes/([1-9][0-9]*)$')
 _SINGBOX_ITEM_RE = re.compile(r'^/api/singbox/users/([1-9][0-9]*)(?:/(export))?$')
 _SUB_PREVIEW_RE = re.compile(r'^/api/subscriptions/([1-9][0-9]*)/preview$')
 _SUB_DOWNLOAD_RE = re.compile(r'^/sub/([A-Za-z0-9_-]{20,128})$')
-_HEAD_CLOSE_RE = re.compile(rb'</head\s*>', re.IGNORECASE)
-_TITLE_RE = re.compile(rb'<title\s*>[^<]*</title\s*>', re.IGNORECASE)
-_EMBED_TITLE_TAG = '<title>心率跳动 · 控制台</title>'.encode('utf-8')
 _ALLOWED_EMBED_TABS = frozenset({'routes', 'singbox', 'subscriptions', 'traffic-audit', 'console'})
 _LEGACY_VIEW_REDIRECTS = {
     'nodes': 'nodes',
@@ -110,43 +98,6 @@ _FILTERED_READ_PATHS = frozenset({
     '/api/traffic',
     '/api/online-ips',
 })
-
-
-def _load_hook_asset(target_path: str) -> tuple[bytes, str, str] | None:
-    """Read and fingerprint a local embed hook asset by mtime/size, returning None if absent."""
-    spec = _HOOK_ASSETS.get(target_path)
-    if spec is None:
-        return None
-    filename, content_type = spec
-    file_path = _PROXY_ROOT / filename
-    try:
-        st = file_path.stat()
-    except OSError:
-        return None
-    with _hook_cache_lock:
-        cached = _hook_cache.get(target_path)
-        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
-            return cached[2], content_type, cached[3]
-    try:
-        raw = file_path.read_bytes()
-    except OSError:
-        return None
-    ver = hashlib.sha256(raw).hexdigest()[:12]
-    with _hook_cache_lock:
-        _hook_cache[target_path] = (st.st_mtime_ns, st.st_size, raw, ver)
-    return raw, content_type, ver
-
-
-def _build_head_injection() -> bytes:
-    """Build same-origin <link> and <script> tags for available embed hook assets."""
-    tags: list[str] = []
-    css_asset = _load_hook_asset('/pulse-embed-hook.css')
-    if css_asset is not None:
-        tags.append(f'<link rel="stylesheet" href="/fl/pulse-embed-hook.css?v={css_asset[2]}">')
-    js_asset = _load_hook_asset('/pulse-embed-hook.js')
-    if js_asset is not None:
-        tags.append(f'<script src="/fl/pulse-embed-hook.js?v={js_asset[2]}"></script>')
-    return ''.join(tags).encode('utf-8')
 
 
 class FluxTunnelTracker:
@@ -340,8 +291,7 @@ def _resolve_toplevel_embed_redirect(
     if sec_dest != 'document':
         return None
     if (
-        target_path in _HOOK_ASSETS
-        or target_path.startswith(('/api/', '/assets/', '/sub/', '/telegram'))
+        target_path.startswith(('/api/', '/assets/', '/sub/', '/telegram'))
         or target_path.lower().endswith(_STATIC_ASSET_SUFFIXES)
     ):
         return None
@@ -492,26 +442,6 @@ def _send_json_direct(
         handler.wfile.write(raw)
 
 
-def _serve_hook_asset(handler: Any, target_path: str) -> None:
-    """Serve /fl/pulse-embed-hook.{css,js} from disk, returning 404 gracefully if missing."""
-    if handler.command not in ('GET', 'HEAD'):
-        _send_proxy_error(handler, 405, '不支持的请求方法')
-        return
-    loaded = _load_hook_asset(target_path)
-    if loaded is None:
-        _send_proxy_error(handler, 404, '页面或接口不存在')
-        return
-    raw, content_type, _ = loaded
-    handler.send_response(200)
-    handler.send_header('Content-Type', content_type)
-    handler.send_header('Content-Length', str(len(raw)))
-    handler.send_header('Cache-Control', 'no-store')
-    handler.send_header('X-Content-Type-Options', 'nosniff')
-    handler.end_headers()
-    if handler.command != 'HEAD':
-        handler.wfile.write(raw)
-
-
 def _serve_orchestrator_state(
     handler: Any,
     orchestrator: FluxRouteOrchestrator,
@@ -565,10 +495,6 @@ def handle_flux_proxy(handler: Any, route: tuple[str, str, bool]) -> None:
         handler.send_header('Cache-Control', 'no-store')
         handler.send_header('Vary', 'Sec-Fetch-Dest')
         handler.end_headers()
-        return
-
-    if embed and target_path in _HOOK_ASSETS:
-        _serve_hook_asset(handler, target_path)
         return
 
     orchestrator: FluxRouteOrchestrator | None = getattr(
@@ -1548,15 +1474,6 @@ def _proxy_http(
     try:
         if is_html_candidate and resp.status == 200 and ctype.startswith('text/html') and not cenc:
             raw_html = resp.read() if handler.command != 'HEAD' else b''
-            if raw_html:
-                raw_html = _TITLE_RE.sub(_EMBED_TITLE_TAG, raw_html, count=1)
-            injection = _build_head_injection()
-            if injection and raw_html:
-                m_head = _HEAD_CLOSE_RE.search(raw_html)
-                if m_head:
-                    raw_html = raw_html[:m_head.start()] + injection + raw_html[m_head.start():]
-                else:
-                    raw_html = injection + raw_html
             _write_buffered_response(
                 handler,
                 resp.status,

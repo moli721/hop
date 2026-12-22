@@ -4,6 +4,7 @@ import type { Node, SingBoxCipher, SingBoxProtocol, SingBoxUserInput } from "../
 import { DateField } from "../components/DateField";
 import { Flag } from "../components/Flag";
 import { Banner, Modal } from "../components/Modal";
+import { defaultFamily, NodeAddressFields } from "../components/NodeAddressFields";
 import { regionOf } from "../lib/region";
 
 export interface ProtocolMeta {
@@ -61,6 +62,7 @@ interface Props {
 export function CreateNodeDialog({ nodes, input, onChange, busy, error, onCreate, onClose }: Props) {
   const [expiryDays, setExpiryDays] = useState<number | null>(input.expires_at ? null : 0);
   const set = <K extends keyof SingBoxUserInput>(key: K, value: SingBoxUserInput[K]) => onChange({ ...input, [key]: value });
+  const machine = nodes.find((node) => node.id === input.node_id);
   const quotaGB = input.quota_bytes / GB;
 
   function chooseExpiry(days: number) {
@@ -110,6 +112,11 @@ export function CreateNodeDialog({ nodes, input, onChange, busy, error, onCreate
               );
             })}
           </div>
+          <NodeAddressFields
+            node={machine}
+            value={{ address_family: input.address_family ?? defaultFamily(machine), public_host: input.public_host, public_port: input.public_port }}
+            onChange={(change) => onChange({ ...input, ...change })}
+          />
         </div>
 
         <div className="field">

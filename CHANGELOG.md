@@ -2,6 +2,11 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [1.5.0] - 2026-12-22
+
+### Changed
+- The forwarding and node pages are now part of Hop's own source. Automatic route sync, IPv4/IPv6 and external port settings, batch actions and landing machine names used to be added by a script on top of the pages; they are now written into the pages. Features and layout stay the same.
+
 ## [1.4.0] - 2026-12-22
 
 First release of Hop, based on Pulse Observatory 1.3.3.

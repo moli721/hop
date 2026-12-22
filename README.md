@@ -25,7 +25,7 @@ Hop 基于 [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observat
 - **前台和后台用同一个地址。** 后台在 `/admin`，前台右上角的箭头就是入口；退出后台回到前台。
 - **国际延迟可以按机器单独开关。**
 - **默认检测频率更低，省流量。** 机器默认每 3 秒上报一次（和 Komari 一样，后台可调）；自动测速和 IP 质量每周一次，BGP 每天一次，性能跑分只在机器接入时跑一次，之后手动触发。
-- **「转发与节点」几页换成了同样的样子。** 这几页来自原作者的另一个程序 [FluxLite](https://github.com/kukumi1/fluxlite)，打包时一起装进容器，功能没有改。
+- **「转发与节点」几页换成了同样的样子。** 这几页来自原作者的另一个程序 [FluxLite](https://github.com/kukumi1/fluxlite)，源码已经合进本仓库，页面由 Hop 直接修改，打包时一起装进容器。
 - **有自己的镜像，构建不依赖原作者。** 镜像由本仓库自动构建；FluxLite 也从仓库里的源码（`fluxlite/` 目录，v0.32.1）构建，不再下载原作者发布的镜像。
 
 ## 界面预览
@@ -156,5 +156,5 @@ claude mcp add --transport http hop "https://hop.example.com/api/admin/mcp" \
 ## 许可与致谢
 
 - Hop 基于 [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observatory) 修改，按 [Apache-2.0](LICENSE) 协议开源。改了哪些地方见上面的「和原项目的区别」和提交记录。
-- 转发引擎来自同一作者的 [FluxLite](https://github.com/kukumi1/fluxlite)（Apache-2.0），v0.32.1 的源码原样放在 [fluxlite/](fluxlite) 目录，没有修改。地图和旗帜素材来自 [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、[DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) 和 [Flagcdn](https://flagcdn.com/)。部分布局参考了 [Komari](https://github.com/komari-monitor/komari) 和 [PickMyVPS](https://www.pickmyvps.com/)，没有使用它们的代码。
+- 转发引擎来自同一作者的 [FluxLite](https://github.com/kukumi1/fluxlite)（Apache-2.0），源码放在 [fluxlite/](fluxlite) 目录，基于 v0.32.1；网页部分（`fluxlite/web`）由 Hop 修改过，其余没有改。地图和旗帜素材来自 [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、[DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) 和 [Flagcdn](https://flagcdn.com/)。部分布局参考了 [Komari](https://github.com/komari-monitor/komari) 和 [PickMyVPS](https://www.pickmyvps.com/)，没有使用它们的代码。
 - 仅供个人学习、服务器观测和合法的网络运维使用，请遵守当地法律法规。

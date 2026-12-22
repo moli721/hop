@@ -25,7 +25,7 @@ Hop is a modified version of [kukumi1/pulse-observatory](https://github.com/kuku
 - **The public pages and the admin live at one address.** The admin is at `/admin`, reached through the arrow at the top right of the public pages; signing out returns to them.
 - **International latency can be switched on per machine.**
 - **Lighter default schedule.** Machines report every 3 seconds by default (like Komari, adjustable in the admin); automatic speed tests and IP quality checks run weekly, BGP daily, and the benchmark runs once when a machine joins and afterwards only on request.
-- **The forwarding and node pages share the same look.** They come from [FluxLite](https://github.com/kukumi1/fluxlite), another program by the original author, which is packed into the same container. Their features are unchanged.
+- **The forwarding and node pages share the same look.** They come from [FluxLite](https://github.com/kukumi1/fluxlite), another program by the original author, whose source is now part of this repository. Hop changes the pages directly and packs them into the same container.
 - **Its own image, built without the original author's releases.** The image is built by this repository; FluxLite is also built from the source in `fluxlite/` (v0.32.1) instead of the original author's image.
 
 ## Screenshots
@@ -156,5 +156,5 @@ These documents come from the original project and are in Chinese. The features 
 ## License and credits
 
 - Hop is a modified version of [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observatory), released under [Apache-2.0](LICENSE). What changed is listed above and in the commit history.
-- The forwarding engine is [FluxLite](https://github.com/kukumi1/fluxlite) by the same author (Apache-2.0); its v0.32.1 source is included unchanged in [fluxlite/](fluxlite). Map and flag data come from [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/), [DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) and [Flagcdn](https://flagcdn.com/). Some layouts were inspired by [Komari](https://github.com/komari-monitor/komari) and [PickMyVPS](https://www.pickmyvps.com/); none of their code is used.
+- The forwarding engine is [FluxLite](https://github.com/kukumi1/fluxlite) by the same author (Apache-2.0); its source is in [fluxlite/](fluxlite), based on v0.32.1. Hop has modified the web pages (`fluxlite/web`); the rest is unchanged. Map and flag data come from [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/), [DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) and [Flagcdn](https://flagcdn.com/). Some layouts were inspired by [Komari](https://github.com/komari-monitor/komari) and [PickMyVPS](https://www.pickmyvps.com/); none of their code is used.
 - For personal learning, server observation and lawful network operations only. Follow the laws where you live.

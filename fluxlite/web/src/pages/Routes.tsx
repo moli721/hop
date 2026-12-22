@@ -10,6 +10,7 @@ import {
   type RouteHop,
   type RouteInput,
   type QuotaState,
+  type SavedRoute,
   type RouteStatus,
   type Traffic,
   type VerifyReport,
@@ -32,6 +33,8 @@ import { ChoiceGroup, DrawerActions, FormBlock, SwitchField } from "../component
 import { useLayoutView, ViewSwitch } from "../components/ViewSwitch";
 import { OnlineChip, OnlinePeersDialog } from "../components/OnlinePeers";
 import { useOnlineIPs } from "../lib/online-ips";
+import { useLandingPlaces } from "../lib/landing";
+import { useRouteSync } from "../lib/route-sync";
 import "./management-redesign.css";
 import { regionOf, toneOf } from "../lib/region";
 import { ageOf, describeAge, formatBytes, staleAfterMs } from "../lib/format";
@@ -75,8 +78,8 @@ const HEALTH_LABEL: Record<"ok" | "down" | "unknown" | "off", string> = {
   off: "已停用",
 };
 
-function RegionBadge({ name, landing = false }: { name: string | undefined; landing?: boolean }) {
-  const code = regionOf(name);
+function RegionBadge({ name, country, landing = false }: { name: string | undefined; country?: string; landing?: boolean }) {
+  const code = regionOf(name) ?? (country || null);
   return (
     <span className={`hop-region tone-${toneOf(code)}${landing ? " landing" : ""}`} title={code ?? undefined} aria-hidden>
       {code ?? <Globe size={15} />}
@@ -225,7 +228,7 @@ function QuotaBar({ route, state }: { route: Route; state: QuotaState | undefine
 export function Routes() {
   const [search, setSearch] = useState("");
   const [enabledFilter, setEnabledFilter] = useState("all");
-  const [routes, setRoutes] = useState<Route[]>([]);
+  const [allRoutes, setRoutes] = useState<Route[]>([]);
   const [nodes, setNodes] = useState<Node[]>([]);
   const needsMachine = isEmbedMode() && nodes.length === 0;
   const [statuses, setStatuses] = useState<RouteStatus[]>([]);
@@ -245,6 +248,9 @@ export function Routes() {
   const [view, chooseView] = useLayoutView("fluxlite-routes-view", "card");
   const [family, setFamily] = useState<Family>(storedFamily);
   const [confirm, confirmDialog] = useConfirm();
+  const sync = useRouteSync(() => void refresh());
+  const routes = allRoutes.filter((route) => !sync.deleted.has(route.id));
+  const places = useLandingPlaces(routes.map((route) => hostOf(route.target)));
 
   const order = useManualOrder({
     items: routes, setItems: setRoutes, save: api.reorderRoutes, reload: api.listRoutes, onError: setError,
@@ -283,26 +289,33 @@ export function Routes() {
     void load();
   }, []);
 
+  async function refresh() {
+    const version = order.readVersion();
+    try {
+      const [r, s, t, q, machines] = await Promise.all([
+        api.listRoutes(),
+        api.status(),
+        api.traffic(),
+        api.quotas(),
+        // Pulse can add the first machine without remounting this iframe.
+        needsMachine ? api.listNodes() : undefined,
+      ]);
+      if (order.acceptsRead(version)) setRoutes(r ?? []);
+      if (machines?.length) setNodes(machines);
+      setStatuses(s ?? []);
+      setTraffic(t ?? {});
+      setQuotas(q ?? []);
+    } catch {
+      // A failed poll leaves the previous state on screen. Raising it as an
+      // error banner would bury whatever the operator is actually doing.
+    }
+  }
+
   // Liveness and latency are both resampled in the background and served from
   // the database, so polling them costs two queries rather than an SSH session
   // per hop.
   useEffect(() => {
-    const timer = setInterval(() => {
-      const version = order.readVersion();
-      // Pulse can add the first machine without remounting this iframe.
-      Promise.all([api.listRoutes(), api.status(), api.traffic(), api.quotas(), needsMachine ? api.listNodes() : undefined])
-        .then(([r, s, t, q, machines]) => {
-          if (order.acceptsRead(version)) setRoutes(r ?? []);
-          if (machines?.length) setNodes(machines);
-          setStatuses(s ?? []);
-          setTraffic(t ?? {});
-          setQuotas(q ?? []);
-        })
-        .catch(() => {
-          // A failed poll leaves the previous state on screen. Raising it as an
-          // error banner would bury whatever the operator is actually doing.
-        });
-    }, 10000);
+    const timer = setInterval(() => void refresh(), 10000);
     return () => clearInterval(timer);
   }, [needsMachine]);
 
@@ -329,8 +342,10 @@ export function Routes() {
     setError("");
     setNotice("");
     setWarning("");
+    sync.clearSaved();
     try {
       await fn();
+      sync.refresh();
       await load();
     } catch (err) {
       fail(err);
@@ -352,6 +367,8 @@ export function Routes() {
   }
 
   function chainOf(route: Route) {
+    const landing = hostOf(route.target);
+    const place = places.get(landing.toLowerCase());
     return (
       <div className="chain management-chain">
         {route.hops.map((hop, index) => {
@@ -375,7 +392,7 @@ export function Routes() {
             </span>
           );
         })}
-        <span className="hop mono management-hop-target"><RegionBadge landing name={nodes.find((n) => n.host === hostOf(route.target) || n.ipv6_address === hostOf(route.target))?.name} /><small className="management-hop-label">落地目标</small><span className="management-hop-address"><strong><HostPort address={route.target} /></strong><CopyIconButton text={route.target} title="复制落地地址" /></span></span>
+        <span className="hop mono management-hop-target"><RegionBadge landing name={nodes.find((n) => n.host === landing || n.ipv6_address === landing)?.name} country={place?.country_code} /><small className="management-hop-label">落地目标{place?.node_name && <> · <b>{place.node_name}</b></>}</small><span className="management-hop-address"><strong><HostPort address={route.target} /></strong><CopyIconButton text={route.target} title="复制落地地址" /></span></span>
       </div>
     );
   }
@@ -415,6 +432,7 @@ export function Routes() {
   function stubOf(route: Route) {
     const t = traffic[route.id];
     const health = healthOf(route);
+    const syncing = sync.syncing.has(route.id);
     return (
       <aside className="ticket-stub" aria-label={`${route.name} 的流量与状态`}>
         <span className="ticket-stub-label">流量</span>
@@ -432,15 +450,34 @@ export function Routes() {
             非入口跳
           </span>
         )}
-        <span className={`ticket-state ${health}`}>
+        <span className={`ticket-state ${health}`} data-sync={syncing ? "applying" : undefined}>
           <span className={`route-dot ${health}`} aria-hidden />
-          {HEALTH_LABEL[health]}
+          {syncing ? "自动下发中…" : HEALTH_LABEL[health]}
         </span>
       </aside>
     );
   }
 
+  // The first button says whether the machines match what was saved.
+  function applyLook(route: Route): { state?: string; label: string; title?: string; failed?: boolean } {
+    if (busyId === route.id) return { label: "处理中…" };
+    const failure = sync.errors[route.id];
+    const health = healthOf(route);
+    if (sync.syncing.has(route.id)) return { state: "syncing", label: "同步中…", title: "正在后台自动同步转发配置，请稍候…" };
+    if (health === "off") return { state: "stopped", label: "重下发", title: "链路已停用，点「启动」恢复" };
+    if (failure) return { state: "attention", label: "重新同步", title: `自动下发异常：${failure}（点击重试）`, failed: true };
+    if (health === "ok") return { state: "synced", label: "重下发", title: "转发规则已同步生效；点击可强制重新校验并同步远端配置" };
+    return { state: "attention", label: health === "down" ? "重新同步" : "同步下发", title: "点击立即向各跳节点同步转发配置" };
+  }
+
+  function failureBadgeOf(route: Route) {
+    if (!route.enabled || sync.syncing.has(route.id) || !sync.errors[route.id]) return null;
+    return <span className="sync-badge err">下发异常</span>;
+  }
+
   function actionsOf(route: Route, iconOnly = false) {
+    const look = applyLook(route);
+    const syncing = look.state === "syncing";
     const busy = busyId === route.id || order.pending;
     const apply = () =>
       void act(route.id, async () => {
@@ -476,10 +513,15 @@ export function Routes() {
       });
       if (!ok) return;
       await act(route.id, async () => {
-        const res = await api.deleteRoute(route.id);
+        sync.hide(route.id);
+        const res = await api.deleteRoute(route.id).catch((err: unknown) => {
+          sync.unhide(route.id);
+          throw err;
+        });
         const left = res.leftovers ?? [];
         if (left.length === 0) {
-          setNotice(`链路 ${route.name} 已删除，各节点上的转发已清理`);
+          // Hop cleans the machines up afterwards and reports any it cannot reach.
+          setNotice(`链路 ${route.name} 已删除`);
           return;
         }
         // 记录没了但转发还在，是需要人去机器上收尾的状态，不能只报成功
@@ -496,10 +538,13 @@ export function Routes() {
           <button
             className="btn sm primary"
             disabled={busy || !route.enabled}
-            title={route.enabled ? undefined : "链路已停用，点「启动」恢复"}
-            onClick={apply}
+            title={look.title}
+            data-apply-state={look.state}
+            data-has-error={look.failed ? "1" : undefined}
+            aria-busy={syncing || undefined}
+            onClick={() => { if (!syncing) apply(); }}
           >
-            {busyId === route.id ? "处理中…" : "下发"}
+            {look.label}
           </button>
           <ActionButton iconOnly={iconOnly} label="验证" icon={ShieldCheck} disabled={busy} onClick={verify} />
           <ActionButton iconOnly={iconOnly} label="流量" icon={BarChart3} onClick={() => setTrafficFor(route)} />
@@ -575,6 +620,7 @@ export function Routes() {
       {error && <Banner kind="err">{error}</Banner>}
       {warning && <Banner kind="warn">{warning}</Banner>}
       {notice && <Banner kind="ok">{notice}</Banner>}
+      {sync.saved && <Banner kind={sync.saved.kind}>{sync.saved.message}</Banner>}
 
       <ListToolbar
         search={search}
@@ -630,6 +676,7 @@ export function Routes() {
                   role="listitem"
                   key={route.id}
                   {...target}
+                  data-sync={sync.syncing.has(route.id) ? "applying" : undefined}
                   className={`lane-row tone-${toneOf(regionOf(nodeName(route.hops[0]?.node_id ?? 0)))} ${target.className}`}
                 >
                   <div className="lane-ident">
@@ -641,6 +688,8 @@ export function Routes() {
                         {route.protocol}
                         {!route.enabled && <span className="tag">已停用</span>}
                         {onlineChipOf(route)}
+                        {sync.syncing.has(route.id) && <span className="sync-badge">自动下发中…</span>}
+                        {failureBadgeOf(route)}
                       </span>
                       <div className="lane-traffic">
                         {trafficOf(route)}
@@ -659,7 +708,7 @@ export function Routes() {
             {shown.map((route, cardIndex) => {
               const target = order.targetProps(route.id, visibleIDs);
               return (
-              <Card index={cardIndex} key={route.id} {...target} className={`route-card route-ticket health-${healthOf(route)} ${target.className}`}>
+              <Card index={cardIndex} key={route.id} {...target} data-sync={sync.syncing.has(route.id) ? "applying" : undefined} className={`route-card route-ticket health-${healthOf(route)} ${target.className}`}>
                 <div className="ticket-body">
                 <div className="ticket-main">
                   <div className="route-head">
@@ -671,6 +720,7 @@ export function Routes() {
                     </h2>
                     <span className="tag">{route.protocol}</span>
                     {onlineChipOf(route)}
+                    {failureBadgeOf(route)}
                   </div>
 
                   {chainOf(route)}
@@ -697,10 +747,16 @@ export function Routes() {
             setCreating(false);
             setEditing(null);
           }}
-          onSaved={async (msg) => {
+          onSaved={async ({ route, autoApply }, msg) => {
             setCreating(false);
             setEditing(null);
-            setNotice(msg);
+            if (autoApply === "queued") {
+              setNotice("");
+              sync.trackSave(route);
+            } else {
+              sync.clearSaved();
+              setNotice(autoApply === null ? msg : `链路 ${route.name} 已保存${route.enabled ? "" : "，启动后生效"}`);
+            }
             await load();
           }}
           onError={fail}
@@ -866,7 +922,7 @@ interface RouteFormProps {
    *  整块 IPv6 选项都不出现，免得为一个此刻用不上的选择分心。 */
   family: Family;
   onClose: () => void;
-  onSaved: (message: string) => Promise<void>;
+  onSaved: (saved: SavedRoute, message: string) => Promise<void>;
   onError: (err: unknown) => void;
 }
 
@@ -937,15 +993,16 @@ function RouteForm({ nodes, route, family, onClose, onSaved, onError }: RouteFor
           hops.join() !== route.hops.map((h) => h.node_id).join() ||
           listenIPv6 !== route.listen_ipv6 ||
           (entryPort !== "" && Number(entryPort) !== route.entry_port);
-        await api.updateRoute(route.id, input);
+        const saved = await api.updateRoute(route.id, input);
         await onSaved(
+          saved,
           deployable
             ? `链路 ${name} 已更新，记得重新下发`
             : `链路 ${name} 已更新（仅名称变更，节点上无需改动）`,
         );
       } else {
-        await api.createRoute(input);
-        await onSaved(`链路 ${name} 已创建，请执行下发`);
+        const saved = await api.createRoute(input);
+        await onSaved(saved, `链路 ${name} 已创建，请执行下发`);
       }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "请求失败");

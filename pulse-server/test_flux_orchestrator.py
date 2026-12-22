@@ -930,10 +930,7 @@ class FluxOrchestratorTests(unittest.TestCase):
         self.assertIn('Sec-Fetch-Dest', html_hdrs.get('vary', ''))
         self.assertNotIn('if-modified-since', self.fwd.last_root_headers)
         self.assertNotIn('accept-encoding', self.fwd.last_root_headers)
-        self.assertIn('<title>心率跳动 · 控制台</title>', html_txt)
-        self.assertNotIn('<title>FluxLite</title>', html_txt)
-        self.assertIn('/fl/pulse-embed-hook.css?v=', html_txt)
-        self.assertIn('/fl/pulse-embed-hook.js?v=', html_txt)
+        self.assertIn('<div id="root"></div>', html_txt)
 
         # Companion port also bounces direct top-level document navigation back to unified console
         top_code, top_hdrs, _ = self._req(
@@ -944,22 +941,6 @@ class FluxOrchestratorTests(unittest.TestCase):
         )
         self.assertEqual(top_code, 302)
         self.assertEqual(top_hdrs.get('location'), '/admin#fl-routes')
-
-        # Serve both hook assets over main /fl/* and stripped companion port
-        for asset_path, expected_ct in (
-            ('/pulse-embed-hook.css', 'text/css'),
-            ('/pulse-embed-hook.js', 'text/javascript'),
-        ):
-            ac_comp, ah_comp, ab_comp = self._req(
-                'GET', asset_path, port=comp_port, headers={'X-Forwarded-Prefix': '/fl'}
-            )
-            self.assertEqual(ac_comp, 200)
-            self.assertIn(expected_ct, ah_comp.get('content-type', ''))
-            self.assertGreater(len(ab_comp), 20)
-
-            ac_main, ah_main, _ = self._req('GET', '/fl' + asset_path)
-            self.assertEqual(ac_main, 200)
-            self.assertIn(expected_ct, ah_main.get('content-type', ''))
 
         # 3. Compat path without prefix header works on companion port (embed=False)
         code_sub, _, sub_body = self._req('GET', '/sub/tok999', port=comp_port, cookie='')

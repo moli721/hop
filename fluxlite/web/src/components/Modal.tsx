@@ -56,7 +56,7 @@ export function Modal({ title, subtitle, size, onClose, children }: ModalProps) 
 // flex row, so passing children straight through turned every inline tag into
 // its own column — a sentence with two <b> in it came out as five narrow
 // columns of text instead of a paragraph.
-export function Banner({ kind, children }: { kind: "err" | "ok" | "warn"; children: ReactNode }) {
+export function Banner({ kind, children }: { kind: "err" | "ok" | "warn" | "sync"; children: ReactNode }) {
   return (
     <div className={`banner ${kind}`}>
       <div className="banner-body">{children}</div>

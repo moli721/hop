@@ -1,14 +1,4 @@
-/* Pulse Observatory — Same-origin UX enhancements for embedded /fl/ routes workspace.
- * Strict CSP & React 19 safe: zero DOM child mutations, zero inline style attributes. */
-
-/* Physical shell-less safeguard: never allow legacy standalone sidebar, mascot, or topbar inside /fl/. */
-.app > aside.sidebar#main-navigation,
-.app > .sidebar-scrim,
-.app > .main > header.topbar,
-.auth-page > .auth-top,
-.auth-page > .auth-footer {
-  display: none !important;
-}
+/* Hop's own look for the forwarding pages, loaded after FluxLite's styles so upstream files stay close to upstream. */
 
 /* Hop colours for the embedded engine. The engine ships its own html[data-pulse-embed="1"] theme;
  * these selectors outrank it. Values are the roles in frontend-live/design-system.css: change both together.
@@ -84,8 +74,8 @@
 }
 /* Chosen items are black (white in dark mode) across Hop; the engine paints some of them green. */
 :root[data-pulse-embed="1"] .filter-chips button.active b {
-  background: color-mix(in srgb, var(--primary-foreground) 20%, transparent);
-  color: var(--primary-foreground);
+  background: color-mix(in srgb, var(--ink-text) 20%, transparent);
+  color: var(--ink-text);
 }
 :root[data-pulse-embed="1"] .dialog-steps li.current b,
 :root[data-pulse-embed="1"].dark .choice-group button.active,
@@ -101,23 +91,23 @@
  * with its small print and badge flipped to match. Protocol badges are labels, so they stay neutral:
  * green is kept for machines that are online. */
 :root[data-pulse-embed="1"] .choice-grid button,
-:root[data-pulse-embed="1"] .pulse-sb-fam-btn {
+:root[data-pulse-embed="1"] .hop-fam-btn {
   border-color: transparent;
   border-radius: 16px;
   background: var(--muted);
   box-shadow: none;
   transform: none;
 }
-:root[data-pulse-embed="1"] .pulse-sb-fam-btn {
+:root[data-pulse-embed="1"] .hop-fam-btn {
   padding: 10px 14px;
 }
 :root[data-pulse-embed="1"] .choice-grid button:hover:not(.active),
-:root[data-pulse-embed="1"] .pulse-sb-fam-btn:hover:not(.active) {
+:root[data-pulse-embed="1"] .hop-fam-btn:hover:not(.active) {
   border-color: transparent;
   background: var(--accent);
 }
 :root[data-pulse-embed="1"] .choice-grid button.active,
-:root[data-pulse-embed="1"] .pulse-sb-fam-btn.active,
+:root[data-pulse-embed="1"] .hop-fam-btn.active,
 :root[data-pulse-embed="1"] .preset-row > button.active,
 :root[data-pulse-embed="1"] .segmented button.active {
   border-color: transparent;
@@ -126,7 +116,7 @@
   box-shadow: none;
 }
 :root[data-pulse-embed="1"] .choice-grid button.active small,
-:root[data-pulse-embed="1"] .pulse-sb-fam-btn.active .pulse-sb-fam-sub {
+:root[data-pulse-embed="1"] .hop-fam-btn.active .hop-fam-sub {
   color: color-mix(in srgb, var(--primary-foreground) 62%, transparent);
 }
 :root[data-pulse-embed="1"] .choice-grid .proto-badge {
@@ -141,19 +131,19 @@
 :root[data-pulse-embed="1"] .segmented.labels button.active::before {
   display: none;
 }
-:root[data-pulse-embed="1"] .pulse-sb-nat-details {
+:root[data-pulse-embed="1"] .hop-nat-details {
   border: 0;
   border-radius: 16px;
   padding: 12px 16px;
   background: var(--muted);
 }
-:root[data-pulse-embed="1"] .pulse-sb-nat-details input {
+:root[data-pulse-embed="1"] .hop-nat-details input {
   background: var(--card);
 }
-:root[data-pulse-embed="1"] .pulse-sb-nat-grid label {
+:root[data-pulse-embed="1"] .hop-nat-grid label {
   margin-bottom: 0;
 }
-:root[data-pulse-embed="1"] .pulse-sb-family-box.in-edit-grid {
+:root[data-pulse-embed="1"] .hop-family-box.in-edit-grid {
   margin-bottom: 16px;
 }
 :root[data-pulse-embed="1"] input:focus,
@@ -172,13 +162,13 @@
   opacity: 0.16;
 }
 
-@keyframes pulse-flux-spin {
+@keyframes hop-spin {
   to {
     transform: rotate(360deg);
   }
 }
 
-@keyframes pulse-flux-breathe {
+@keyframes hop-breathe {
   0%, 100% {
     opacity: 1;
     transform: scale(1);
@@ -189,26 +179,9 @@
   }
 }
 
-/* Optimistic instant hide while an in-flight DELETE is completing on loopback. */
-.routes-management .route-card[data-pulse-deleting="1"],
-.routes-management .lane-row[data-pulse-deleting="1"] {
-  display: none !important;
-}
-
-/* Pseudo-element label override on the primary route action button without touching React TextNodes. */
-.routes-management .route-actions-main > button:first-child[data-pulse-label] {
-  font-size: 0;
-  gap: 0;
-}
-
-.routes-management .route-actions-main > button:first-child[data-pulse-label]::after {
-  content: attr(data-pulse-label);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-/* State 1: Auto-syncing in background — non-interactive spinner pill without mutating button.disabled. */
-.routes-management .route-actions-main > button:first-child[data-pulse-apply-state="syncing"] {
+/* Apply button on a route: its label and state come from Routes.tsx. */
+/* Syncing in the background: a spinner, not clickable. */
+.routes-management .route-actions-main > button:first-child[data-apply-state="syncing"] {
   pointer-events: none;
   cursor: progress;
   background: color-mix(in srgb, var(--signal) 14%, var(--card));
@@ -217,7 +190,7 @@
   font-weight: 600;
 }
 
-.routes-management .route-actions-main > button:first-child[data-pulse-apply-state="syncing"]::before {
+.routes-management .route-actions-main > button:first-child[data-apply-state="syncing"]::before {
   content: "";
   width: 11px;
   height: 11px;
@@ -226,37 +199,37 @@
   border-right-color: transparent;
   border-radius: 50%;
   flex-shrink: 0;
-  animation: pulse-flux-spin 760ms linear infinite;
+  animation: hop-spin 760ms linear infinite;
 }
 
-/* State 2: Healthy & synced — demote from loud primary CTA to quiet secondary "重下发". */
-.routes-management .route-actions-main > button:first-child[data-pulse-apply-state="synced"] {
+/* In sync: quiet. */
+.routes-management .route-actions-main > button:first-child[data-apply-state="synced"] {
   background: color-mix(in srgb, var(--card) 75%, transparent);
   border-color: var(--border);
   color: var(--muted-foreground);
   font-weight: 500;
 }
 
-.routes-management .route-actions-main > button:first-child[data-pulse-apply-state="synced"]:hover:not(:disabled) {
+.routes-management .route-actions-main > button:first-child[data-apply-state="synced"]:hover:not(:disabled) {
   background: var(--accent);
   border-color: color-mix(in srgb, var(--ring) 30%, var(--border));
   color: var(--foreground);
 }
 
-.routes-management .route-lanes .route-actions-main > button:first-child[data-pulse-apply-state="synced"] {
+.routes-management .route-lanes .route-actions-main > button:first-child[data-apply-state="synced"] {
   background: transparent;
   border-color: transparent;
   color: var(--muted-foreground);
 }
 
-.routes-management .route-lanes .route-actions-main > button:first-child[data-pulse-apply-state="synced"]:hover:not(:disabled) {
+.routes-management .route-lanes .route-actions-main > button:first-child[data-apply-state="synced"]:hover:not(:disabled) {
   background: var(--card);
   border-color: transparent;
   color: var(--foreground);
 }
 
-/* State 3: Needs attention (down / unknown / last auto-apply failed) — prominent CTA. */
-.routes-management .route-actions-main > button:first-child[data-pulse-apply-state="attention"] {
+/* Needs attention: prominent. */
+.routes-management .route-actions-main > button:first-child[data-apply-state="attention"] {
   background: var(--primary);
   border-color: var(--primary);
   color: var(--primary-foreground);
@@ -264,20 +237,20 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 26%, transparent);
 }
 
-.routes-management .route-actions-main > button:first-child[data-pulse-apply-state="attention"][data-pulse-has-error="1"] {
+.routes-management .route-actions-main > button:first-child[data-apply-state="attention"][data-has-error="1"] {
   background: var(--err);
   border-color: var(--err);
   color: #ffffff;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--err) 20%, transparent);
 }
 
-.routes-management .route-actions-main > button:first-child[data-pulse-apply-state="attention"][data-pulse-has-error="1"]:hover:not(:disabled) {
+.routes-management .route-actions-main > button:first-child[data-apply-state="attention"][data-has-error="1"]:hover:not(:disabled) {
   background: color-mix(in srgb, var(--err) 88%, #000000);
   border-color: color-mix(in srgb, var(--err) 88%, #000000);
 }
 
-/* State 4: Stopped route — neutral muted appearance so the green "启动" action leads. */
-.routes-management .route-actions-main > button:first-child[data-pulse-apply-state="stopped"] {
+/* Stopped: muted, so 启动 leads. */
+.routes-management .route-actions-main > button:first-child[data-apply-state="stopped"] {
   background: var(--muted);
   border-color: var(--border);
   color: var(--muted-foreground);
@@ -285,32 +258,24 @@
 }
 
 /* Card & list status indicators while background auto-apply is running. */
-.routes-management .route-ticket[data-pulse-sync="applying"] {
+.routes-management .route-ticket[data-sync="applying"] {
   --ticket-tone: var(--signal);
 }
 
-.routes-management .route-ticket[data-pulse-sync="applying"] .route-dot,
-.routes-management .lane-row[data-pulse-sync="applying"] .lane-ident > .route-dot {
+.routes-management .route-ticket[data-sync="applying"] .route-dot,
+.routes-management .lane-row[data-sync="applying"] .lane-ident > .route-dot {
   background: var(--signal);
   border-color: transparent;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--signal) 22%, transparent);
-  animation: pulse-flux-breathe 1.25s ease-in-out infinite;
+  animation: hop-breathe 1.25s ease-in-out infinite;
 }
 
-.routes-management .ticket-state[data-pulse-sync="applying"] {
-  font-size: 0;
+.routes-management .ticket-state[data-sync="applying"] {
   color: var(--signal-ink, var(--ok));
-}
-
-.routes-management .ticket-state[data-pulse-sync="applying"]::after {
-  content: "自动下发中…";
-  font-size: 12px;
   font-weight: 600;
-  line-height: 1.5;
 }
 
-.routes-management .lane-sub[data-pulse-sync-badge]::after {
-  content: attr(data-pulse-sync-badge);
+.routes-management .sync-badge {
   display: inline-flex;
   align-items: center;
   padding: 1px 8px;
@@ -324,116 +289,42 @@
   white-space: nowrap;
 }
 
-/* Subtle error badge when a background auto-apply reported hop errors. */
-.routes-management .route-head[data-pulse-error-badge]::after,
-.routes-management .lane-sub[data-pulse-error-badge]::after {
-  content: attr(data-pulse-error-badge);
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--err) 38%, transparent);
+.routes-management .sync-badge.err {
+  border-color: color-mix(in srgb, var(--err) 38%, transparent);
   background: color-mix(in srgb, var(--err) 10%, transparent);
   color: var(--err);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
 }
 
-/* Top-level save Banner text & tone override without mutating React Banner children. */
-.routes-management > .banner[data-pulse-banner-tone="syncing"] {
+.routes-management > .banner.sync {
   background: color-mix(in srgb, var(--signal) 10%, transparent);
   border-color: color-mix(in srgb, var(--signal) 40%, transparent);
   color: var(--signal-ink, var(--ok));
 }
 
-.routes-management > .banner[data-pulse-banner-tone="ok"] {
-  background: color-mix(in srgb, var(--ok) 10%, transparent);
-  border-color: color-mix(in srgb, var(--ok) 38%, transparent);
-  color: var(--ok);
-}
-
-.routes-management > .banner[data-pulse-banner-tone="warn"] {
-  background: color-mix(in srgb, var(--warn) 10%, transparent);
-  border-color: color-mix(in srgb, var(--warn) 38%, transparent);
-  color: var(--warn);
-}
-
-.routes-management > .banner[data-pulse-banner-tone="err"] {
-  background: color-mix(in srgb, var(--err) 10%, transparent);
-  border-color: color-mix(in srgb, var(--err) 38%, transparent);
-  color: var(--err);
-}
-
-.routes-management > .banner > .banner-body[data-pulse-body-text] {
-  font-size: 0;
-  line-height: 0;
-}
-
-.routes-management > .banner > .banner-body[data-pulse-body-text]::after {
-  content: attr(data-pulse-body-text);
-  font-size: 14px;
-  line-height: 1.6;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .routes-management .route-actions-main > button:first-child[data-pulse-apply-state="syncing"]::before,
-  .routes-management .route-ticket[data-pulse-sync="applying"] .route-dot,
-  .routes-management .lane-row[data-pulse-sync="applying"] .lane-ident > .route-dot {
+  .routes-management .route-actions-main > button:first-child[data-apply-state="syncing"]::before,
+  .routes-management .route-ticket[data-sync="applying"] .route-dot,
+  .routes-management .lane-row[data-sync="applying"] .lane-ident > .route-dot {
     animation: none;
   }
 }
 
-.routes-management .hop-region.landing[data-pulse-cc]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  background-image: var(--pulse-flag);
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
-  box-shadow: 0 0 0 2.5px var(--tone), 0 0 0 4.5px var(--card);
-  z-index: 2;
-  pointer-events: none;
-}
-
-.routes-management .lane-track .hop-region.landing[data-pulse-cc]::after {
-  box-shadow: 0 0 0 2.5px var(--tone), 0 0 0 4.5px var(--tone-soft, var(--card));
-}
-
-.routes-management .hop-region.landing[data-pulse-tone="sky"] { --tone: var(--tone-sky); --tone-soft: var(--tone-sky-soft); --tone-ink: var(--tone-sky-ink); }
-.routes-management .hop-region.landing[data-pulse-tone="sun"] { --tone: var(--tone-sun); --tone-soft: var(--tone-sun-soft); --tone-ink: var(--tone-sun-ink); }
-.routes-management .hop-region.landing[data-pulse-tone="lilac"] { --tone: var(--tone-lilac); --tone-soft: var(--tone-lilac-soft); --tone-ink: var(--tone-lilac-ink); }
-.routes-management .hop-region.landing[data-pulse-tone="peach"] { --tone: var(--tone-peach); --tone-soft: var(--tone-peach-soft); --tone-ink: var(--tone-peach-ink); }
-.routes-management .hop-region.landing[data-pulse-tone="lime"] { --tone: var(--tone-lime); --tone-soft: var(--tone-lime-soft); --tone-ink: var(--tone-lime-ink); }
-
 /* ---------------------------------------------------------------------------
- * Sing-box IPv6 / dual-stack / NAT form controls & batch selection portal
+ * Nodes: entry address, NAT and batch selection
  * --------------------------------------------------------------------------- */
-
-.singbox-management .sb-section-head .pulse-sb-head-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-  margin-right: 0;
-}
 
 .singbox-management .sb-section-head > h2 {
   margin-right: 0;
 }
 
-.singbox-management .pulse-sb-mode-toggle {
+.singbox-management .hop-mode-toggle {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
-.singbox-management .pulse-sb-mode-toggle.active {
+.singbox-management .hop-mode-toggle.active {
   background: var(--primary);
   border-color: var(--primary);
   color: var(--primary-foreground);
@@ -441,8 +332,7 @@
 }
 
 /* IPv6 / Dual-stack / NAT badge on node title */
-.singbox-management .sb-card-title h3[data-pulse-sb-badge]::after {
-  content: attr(data-pulse-sb-badge);
+.singbox-management .sb-card-title .family-badge {
   display: inline-flex;
   align-items: center;
   vertical-align: middle;
@@ -458,31 +348,31 @@
   color: var(--tone-lilac-ink, #4f46e5);
 }
 
-.singbox-management .sb-card-title h3[data-pulse-sb-tone="dual"]::after {
+.singbox-management .sb-card-title .family-badge.dual {
   background: var(--muted);
   border-color: var(--border);
   color: var(--foreground);
 }
 
-.singbox-management .sb-card-title h3[data-pulse-sb-tone="nat"]::after {
+.singbox-management .sb-card-title .family-badge.nat {
   background: color-mix(in srgb, var(--tone-sky, #0ea5e9) 14%, var(--card, #ffffff));
   border-color: color-mix(in srgb, var(--tone-sky, #0ea5e9) 38%, var(--border, #d4dfda));
   color: var(--tone-sky-ink, #0284c7);
 }
 
-/* Card & list row selection checkbox (zero React child mutations) */
-.singbox-management .sb-card[data-pulse-sb-id],
-.singbox-management .sb-lane[data-pulse-sb-id] {
+/* Card & list row selection checkbox */
+.singbox-management .sb-card.selectable,
+.singbox-management .sb-lane.selectable {
   position: relative;
 }
 
-.singbox-management[data-pulse-sb-selecting="1"] .sb-card[data-pulse-sb-id],
-.singbox-management[data-pulse-sb-selecting="1"] .sb-lane[data-pulse-sb-id] {
+.singbox-management.selecting .sb-card.selectable,
+.singbox-management.selecting .sb-lane.selectable {
   cursor: pointer;
 }
 
-.singbox-management .sb-card[data-pulse-sb-id]::before,
-.singbox-management .sb-lane[data-pulse-sb-id]::before {
+.singbox-management .sb-card.selectable::before,
+.singbox-management .sb-lane.selectable::before {
   content: "";
   position: absolute;
   width: 18px;
@@ -501,52 +391,52 @@
   z-index: 3;
 }
 
-.singbox-management .sb-card[data-pulse-sb-id]::before {
+.singbox-management .sb-card.selectable::before {
   top: 10px;
   left: 10px;
 }
 
-.singbox-management .sb-lane[data-pulse-sb-id]::before {
+.singbox-management .sb-lane.selectable::before {
   left: 10px;
   top: 50%;
   transform: translateY(-50%);
 }
 
-.singbox-management[data-pulse-sb-selecting="1"] .sb-lane[data-pulse-sb-id] {
+.singbox-management.selecting .sb-lane.selectable {
   padding-left: 36px;
 }
 
-.singbox-management[data-pulse-sb-selecting="1"] .sb-card[data-pulse-sb-id] .sb-card-head {
+.singbox-management.selecting .sb-card.selectable .sb-card-head {
   padding-left: 22px;
 }
 
-.singbox-management .sb-card[data-pulse-sb-id]:hover::before,
-.singbox-management .sb-lane[data-pulse-sb-id]:hover::before,
-.singbox-management[data-pulse-sb-selecting="1"] .sb-card[data-pulse-sb-id]::before,
-.singbox-management[data-pulse-sb-selecting="1"] .sb-lane[data-pulse-sb-id]::before {
+.singbox-management .sb-card.selectable:hover::before,
+.singbox-management .sb-lane.selectable:hover::before,
+.singbox-management.selecting .sb-card.selectable::before,
+.singbox-management.selecting .sb-lane.selectable::before {
   opacity: 1;
 }
 
-.singbox-management .sb-card[data-pulse-sb-selected="1"],
-.singbox-management .sb-lane[data-pulse-sb-selected="1"] {
+.singbox-management .sb-card.selected,
+.singbox-management .sb-lane.selected {
   border-color: var(--foreground) !important;
   box-shadow: 0 0 0 1px var(--foreground);
 }
 
-.singbox-management .sb-card[data-pulse-sb-selected="1"]::before,
-.singbox-management .sb-lane[data-pulse-sb-selected="1"]::before {
+.singbox-management .sb-card.selected::before,
+.singbox-management .sb-lane.selected::before {
   content: "✓";
   opacity: 1;
   background: var(--primary);
   border-color: var(--primary);
 }
 
-.singbox-management[data-pulse-sb-selecting="1"] {
+.singbox-management.selecting {
   padding-bottom: 84px;
 }
 
 /* Create / Edit dialog IPv6 & NAT selector box */
-.pulse-sb-family-box {
+.hop-family-box {
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px dashed var(--border, #dfe6e2);
@@ -554,24 +444,24 @@
   gap: 8px;
 }
 
-.pulse-sb-family-box.in-edit-grid {
+.hop-family-box.in-edit-grid {
   grid-column: 1 / -1;
   margin-top: 4px;
 }
 
-.pulse-sb-family-grid {
+.hop-family-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
 @media (max-width: 600px) {
-  .pulse-sb-family-grid {
+  .hop-family-grid {
     grid-template-columns: 1fr;
   }
 }
 
-.pulse-sb-fam-btn {
+.hop-fam-btn {
   display: grid;
   gap: 2px;
   text-align: left;
@@ -584,23 +474,23 @@
   transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
 }
 
-.pulse-sb-fam-btn:hover {
+.hop-fam-btn:hover {
   border-color: color-mix(in srgb, var(--foreground) 30%, var(--border));
 }
 
-.pulse-sb-fam-btn.active {
+.hop-fam-btn.active {
   border-color: var(--primary);
   background: var(--primary);
   color: var(--primary-foreground);
   box-shadow: none;
 }
 
-.pulse-sb-fam-btn strong {
+.hop-fam-btn strong {
   font-size: 13px;
   font-weight: 650;
 }
 
-.pulse-sb-fam-sub {
+.hop-fam-sub {
   font-size: 11.5px;
   color: var(--muted-foreground, #64746d);
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
@@ -609,30 +499,30 @@
   white-space: nowrap;
 }
 
-.pulse-sb-fam-hint {
+.hop-fam-hint {
   margin: 0;
   font-size: 12px;
   line-height: 1.45;
   color: var(--muted-foreground, #64746d);
 }
 
-.pulse-sb-fam-hint[data-tone="warn"] {
+.hop-fam-hint[data-tone="warn"] {
   color: var(--warn, #d97706);
   font-weight: 500;
 }
 
-.pulse-sb-fam-hint[data-tone="ok"] {
+.hop-fam-hint[data-tone="ok"] {
   color: var(--signal-ink, var(--ok, #0f7a5a));
 }
 
-.pulse-sb-nat-details {
+.hop-nat-details {
   border: 1px solid var(--border, #dce4e0);
   border-radius: 10px;
   padding: 7px 11px;
   background: color-mix(in srgb, var(--muted, #f3f6f4) 55%, var(--card, #ffffff));
 }
 
-.pulse-sb-nat-details > summary {
+.hop-nat-details > summary {
   cursor: pointer;
   font-size: 12.5px;
   font-weight: 600;
@@ -640,7 +530,7 @@
   user-select: none;
 }
 
-.pulse-sb-nat-grid {
+.hop-nat-grid {
   display: grid;
   grid-template-columns: 1.5fr 1fr;
   gap: 10px;
@@ -648,12 +538,12 @@
 }
 
 @media (max-width: 600px) {
-  .pulse-sb-nat-grid {
+  .hop-nat-grid {
     grid-template-columns: 1fr;
   }
 }
 
-.pulse-sb-nat-grid label {
+.hop-nat-grid label {
   display: grid;
   gap: 5px;
   font-size: 12px;
@@ -661,8 +551,8 @@
   color: var(--muted-foreground, #5a6b64);
 }
 
-/* Floating bottom batch toolbar & batch dialog in #pulse-sb-portal */
-.pulse-sb-batch-bar {
+/* Batch toolbar */
+.hop-batch-bar {
   position: fixed;
   left: 50%;
   bottom: 18px;
@@ -679,18 +569,25 @@
   background: color-mix(in srgb, var(--card, #ffffff) 94%, transparent);
   backdrop-filter: blur(12px);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.16);
-  z-index: 900;
+  z-index: 40;
 }
 
-.pulse-sb-bar-left,
-.pulse-sb-bar-actions {
+.hop-bar-left,
+.hop-bar-actions {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
 
-.pulse-sb-bar-count {
+.hop-bar-actions {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.hop-bar-count {
   padding: 3px 10px;
   border-radius: 999px;
   background: var(--muted);
@@ -699,147 +596,18 @@
   font-weight: 700;
 }
 
-.pulse-sb-danger-btn {
+.hop-danger-btn {
   background: var(--err, #e11d48) !important;
   border-color: var(--err, #e11d48) !important;
   color: #ffffff !important;
   font-weight: 600;
 }
 
-.pulse-sb-danger-btn:hover:not(:disabled) {
+.hop-danger-btn:hover:not(:disabled) {
   opacity: 0.92;
 }
 
-.pulse-sb-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(10, 16, 14, 0.48);
-  backdrop-filter: blur(3px);
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  z-index: 1000;
-}
-
-.pulse-sb-modal {
-  width: min(520px, 100%);
-  border-radius: 16px;
-  border: 1px solid var(--border, #d8e2dd);
-  background: var(--card, #ffffff);
-  color: var(--foreground, #141c18);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.24);
-  padding: 20px;
-  display: grid;
-  gap: 14px;
-}
-
-.pulse-sb-modal-head {
-  display: grid;
-  gap: 4px;
-}
-
-.pulse-sb-modal-head h3 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 700;
-}
-
-.pulse-sb-modal-head p {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--muted-foreground, #64746d);
-}
-
-.pulse-sb-modal-err {
-  padding: 8px 11px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--err, #e11d48) 12%, var(--card, #ffffff));
-  border: 1px solid color-mix(in srgb, var(--err, #e11d48) 36%, transparent);
-  color: var(--err, #e11d48);
-  font-size: 12.5px;
-  font-weight: 500;
-}
-
-.pulse-sb-modal-body {
-  display: grid;
-  gap: 12px;
-  font-size: 13.5px;
-  line-height: 1.55;
-}
-
-.pulse-sb-modal-body > p {
-  margin: 0;
-}
-
-.pulse-sb-seg {
-  display: flex;
-  gap: 4px;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--muted, #f1f5f3);
-  border: 1px solid var(--border, #dce4e0);
-}
-
-.pulse-sb-seg button {
-  flex: 1;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted-foreground, #5c6e66);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.pulse-sb-seg button.active {
-  background: var(--card, #ffffff);
-  color: var(--foreground, #121c17);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-}
-
-.pulse-sb-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.pulse-sb-presets button {
-  padding: 5px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border, #d6e0db);
-  background: var(--card, #ffffff);
-  color: var(--foreground, #1a2520);
-  font-size: 12.5px;
-  font-weight: 550;
-  cursor: pointer;
-}
-
-.pulse-sb-presets button.active {
-  border-color: var(--primary);
-  background: var(--primary);
-  color: var(--primary-foreground);
-  font-weight: 700;
-}
-
-.pulse-sb-field {
-  display: grid;
-  gap: 6px;
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.pulse-sb-field input {
-  width: 100%;
-  padding: 8px 11px;
-  border-radius: 9px;
-  border: 1px solid var(--border, #cfd9d4);
-  background: var(--card, #ffffff);
-  color: var(--foreground, #141c18);
-  font-size: 13.5px;
-}
-
-.pulse-sb-check-row {
+.hop-check-row {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -847,21 +615,14 @@
   cursor: pointer;
 }
 
-.pulse-sb-note {
+.modal .hop-check-row input {
+  flex: none;
+  width: 16px;
+  height: 16px;
   margin: 0;
-  font-size: 12px;
-  color: var(--muted-foreground, #64746d);
 }
 
-.pulse-sb-modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 6px;
-}
-
-.routes-management .management-hop-label[data-pulse-node]::after {
-  content: " · " attr(data-pulse-node);
+.management-hop-label b {
   color: var(--foreground);
   font-weight: 600;
 }
