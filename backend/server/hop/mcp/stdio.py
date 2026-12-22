@@ -43,6 +43,18 @@ def _json_or_none(text: str) -> Any:
         return None
 
 
+def _event_stream_messages(text: str) -> list[Any]:
+    """The messages in an event stream, for gateways that wrap Hop's plain answers in one."""
+    messages, data = [], []
+    for line in [*text.splitlines(), '']:
+        if line.startswith('data:'):
+            data.append(line[5:])
+        elif not line.strip():
+            messages.append(_json_or_none('\n'.join(data)))
+            data = []
+    return [message for message in messages if message is not None]
+
+
 class StdioMcpBridge:
     """Sends every line from stdin to Hop and prints the answers."""
 
@@ -75,6 +87,9 @@ class StdioMcpBridge:
         except OSError:
             pass
 
+    def _keep_session(self, headers: Any) -> None:
+        self.session_id = headers.get('Mcp-Session-Id') or self.session_id
+
     def _open(self, method: str, timeout: float, data: bytes | None = None) -> Any:
         headers = {'Authorization': f'Bearer {self.token}', 'User-Agent': f'hop-mcp-stdio/{BRIDGE_VERSION}'}
         if data is not None:
@@ -85,39 +100,42 @@ class StdioMcpBridge:
         request = urllib.request.Request(self.url, data=data, headers=headers, method=method)
         return self._opener.open(request, timeout=timeout)
 
-    def handle_line(self, line: bytes) -> Any:
-        """Pass one message on and return the answer to print, if there is one."""
+    def handle_line(self, line: bytes) -> list[Any]:
+        """Pass one message on and return what to print."""
         try:
-            message = json.loads(line.decode('utf-8'))
+            message = json.loads(line.strip().decode('utf-8'))
         except ValueError as exc:
             self._log(f'本地 stdin JSON 解析失败：{exc}')
-            return _rpc_error(None, -32700, 'Parse error')
+            return [_rpc_error(None, -32700, 'Parse error')]
         ids = _awaited_ids(message)
         refusal = None
         try:
             data = json.dumps(message, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             with self._open('POST', self.timeout, data) as response:
-                self.session_id = response.headers.get('Mcp-Session-Id') or self.session_id
+                self._keep_session(response.headers)
                 body = response.read()
-            if not ids or not body.strip():
-                return None
+            if not ids or response.status in (202, 204) or not body.strip():
+                return []
+            if response.headers.get('Content-Type', '').lower().startswith('text/event-stream'):
+                return _event_stream_messages(body.decode('utf-8', 'replace'))
             try:
-                return json.loads(body.decode('utf-8'))
+                return [json.loads(body.decode('utf-8'))]
             except ValueError as exc:
                 problem = f'远端 MCP 返回了非法的 JSON 响应：{exc}'
         except urllib.error.HTTPError as exc:
+            self._keep_session(exc.headers)
             refusal, problem = self._explain(exc)
         except (HTTPException, OSError, ValueError) as exc:
             problem = f'连接远端 MCP 服务失败：{exc}'
         self._log(problem)
         if not ids:
-            return None
+            return []
         if refusal:
             if refusal.get('id') is None and not isinstance(message, list):
                 refusal['id'] = ids[0]
-            return refusal
+            return [refusal]
         errors = [_rpc_error(req_id, -32000, self._without_token(problem)) for req_id in ids]
-        return errors if isinstance(message, list) else errors[0]
+        return [errors] if isinstance(message, list) else errors
 
     def _explain(self, exc: urllib.error.HTTPError) -> tuple[dict[str, Any] | None, str]:
         """Hop's own JSON-RPC error, if it sent one, and what went wrong in words."""
@@ -141,8 +159,7 @@ class StdioMcpBridge:
         """Answer line by line until stdin ends, then give the session back."""
         try:
             for line in sys.stdin.buffer:
-                answer = self.handle_line(line) if line.strip() else None
-                if answer is not None:
+                for answer in self.handle_line(line) if line.strip() else ():
                     text = json.dumps(answer, ensure_ascii=False, separators=(',', ':'))
                     sys.stdout.buffer.write(text.encode('utf-8') + b'\n')
                     sys.stdout.buffer.flush()

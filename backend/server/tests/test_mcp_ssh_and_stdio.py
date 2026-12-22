@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import base64
-from contextlib import closing
+from contextlib import closing, redirect_stderr
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import os
 from pathlib import Path
@@ -649,10 +650,10 @@ class _MockMcpHttpServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self) -> None:
+    def __init__(self, address: tuple[str, int] = ('127.0.0.1', 0)) -> None:
         self.requests: list[tuple[str, dict[str, str], bytes]] = []
         self.delete_called = threading.Event()
-        super().__init__(('127.0.0.1', 0), _MockMcpHttpHandler)
+        super().__init__(address, _MockMcpHttpHandler)
 
 
 class _MockMcpHttpHandler(BaseHTTPRequestHandler):
@@ -717,6 +718,15 @@ class _MockMcpHttpHandler(BaseHTTPRequestHandler):
             self.wfile.write(err)
             return
 
+        if method == 'tools/streamed':
+            events = f'event: message\ndata: {{"jsonrpc":"2.0",\ndata: "id":{msg["id"]},"result":{{}}}}\n\n: ping\n\n'.encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.send_header('Content-Length', str(len(events)))
+            self.end_headers()
+            self.wfile.write(events)
+            return
+
         out = json.dumps(
             {
                 'jsonrpc': '2.0',
@@ -754,6 +764,32 @@ class TestHopMcpStdioBridge(unittest.TestCase):
     def tearDown(self) -> None:
         self.http_srv.shutdown()
         self.http_srv.server_close()
+
+    def test_hop_goes_away_and_comes_back(self) -> None:
+        bridge = mcp_stdio.StdioMcpBridge(self.url, self.secret_tok, timeout=5, no_proxy=True, insecure=False)
+        ask = b'{"jsonrpc":"2.0","id":%d,"method":"tools/list"}\n'
+        with redirect_stderr(io.StringIO()):
+            bridge.handle_line(b'{"jsonrpc":"2.0","id":1,"method":"initialize"}')
+            self.http_srv.shutdown()
+            self.http_srv.server_close()
+            refused = bridge.handle_line(ask % 2)
+            silent = bridge.handle_line(b'{"jsonrpc":"2.0","method":"notifications/initialized"}')
+            address = self.http_srv.server_address
+            self.http_srv = _MockMcpHttpServer(address)
+            threading.Thread(target=self.http_srv.serve_forever, daemon=True).start()
+            answered = bridge.handle_line(ask % 3)
+        self.assertEqual((refused[0]['id'], refused[0]['error']['code']), (2, -32000))
+        self.assertIn('连接远端 MCP 服务失败', refused[0]['error']['message'])
+        self.assertEqual(silent, [])
+        self.assertEqual(answered[0]['id'], 3)
+        self.assertIn('result', answered[0])
+        self.assertEqual(self.http_srv.requests[0][1]['mcp-session-id'], 'sess_hop_test_12345')
+
+    def test_an_answer_wrapped_in_an_event_stream(self) -> None:
+        bridge = mcp_stdio.StdioMcpBridge(self.url, self.secret_tok, timeout=5, no_proxy=True, insecure=False)
+        self.assertEqual(
+            bridge.handle_line(b'{"jsonrpc":"2.0","id":4,"method":"tools/streamed"}'),
+            [{'jsonrpc': '2.0', 'id': 4, 'result': {}}])
 
     def test_stdio_subprocess_session_notifications_errors_redaction_and_eof_delete(self) -> None:
         env = dict(os.environ)
