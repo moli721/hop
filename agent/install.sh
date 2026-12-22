@@ -52,8 +52,8 @@ else
     exit 1
 fi
 
-origin_trimmed=${origin_arg%/}
-case "$origin_trimmed" in
+origin=${origin_arg%/}
+case "$origin" in
     https://*[!A-Za-z0-9._:\[\]-]*|https://|*[[:space:]]*)
         echo 'Expected the HTTPS management origin.' >&2
         exit 1
@@ -76,44 +76,22 @@ if [ "$(id -u)" -ne 0 ]; then
     command -v curl >/dev/null 2>&1 || { echo 'Missing prerequisite: curl' >&2; exit 1; }
     tmp_self=$(mktemp) || exit 1
     trap 'rm -f -- "$tmp_self"' EXIT
-    curl --proto '=https' -fsS --connect-timeout 8 --max-time 25 "$origin_trimmed/enroll.sh" -o "$tmp_self"
+    curl --proto '=https' -fsS --connect-timeout 8 --max-time 25 "$origin/enroll.sh" -o "$tmp_self"
     if [ "$reinstall" -eq 1 ]; then
-        printf '%s\n' "$token" | sudo sh "$tmp_self" --url "$origin_trimmed" --reinstall
+        printf '%s\n' "$token" | sudo sh "$tmp_self" --url "$origin" --reinstall
     else
-        printf '%s\n' "$token" | sudo sh "$tmp_self" --url "$origin_trimmed"
+        printf '%s\n' "$token" | sudo sh "$tmp_self" --url "$origin"
     fi
     exit $?
 fi
 
+# Megabytes of memory, as far as a container's limit allows; 0 when unknown.
 detect_mem_limit_mb() {
-    lim_mb=0
-    if [ -r /sys/fs/cgroup/memory.max ]; then
-        raw=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || true)
-        case "$raw" in
-            ''|max|*[!0-9]*) ;;
-            *)
-                if [ "${#raw}" -le 12 ]; then
-                    lim_mb=$((raw / 1048576))
-                fi
-                ;;
-        esac
-    elif [ -r /sys/fs/cgroup/memory/memory.limit_in_bytes ]; then
-        raw=$(cat /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null || true)
-        case "$raw" in
-            ''|*[!0-9]*) ;;
-            *)
-                if [ "${#raw}" -le 12 ]; then
-                    lim_mb=$((raw / 1048576))
-                fi
-                ;;
-        esac
-    fi
-    if [ "$lim_mb" -le 0 ] && [ -r /proc/meminfo ]; then
-        kb=$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)
-        case "$kb" in ''|*[!0-9]*) kb=0 ;; esac
-        if [ "$kb" -gt 0 ]; then lim_mb=$((kb / 1024)); fi
-    fi
-    printf '%s\n' "$lim_mb"
+    limit=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || cat /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null || true)
+    case "$limit" in
+        ''|*[!0-9]*|?????????????*) awk '/^MemTotal:/ {mb = int($2 / 1024)} END {print mb + 0}' /proc/meminfo 2>/dev/null || echo 0 ;;
+        *) echo $((limit / 1048576)) ;;
+    esac
 }
 
 python_stdlib_ok() {
@@ -222,6 +200,13 @@ repair_alpine_apk_pkg() {
     rm -rf -- "$td"
 }
 
+# Remove about 35 MB of optional .pyc files and bundled wheels.
+strip_alpine_python() {
+    apk del --no-cache python3-pyc python3-pycache-pyc0 pyc >/dev/null 2>&1 || true
+    rm -rf -- /usr/lib/python3*/ensurepip /usr/lib/python3*/tkinter /usr/lib/python3*/idlelib /usr/lib/python3*/turtledemo 2>/dev/null || true
+    find /usr/lib/python3* -name '*.pyc' -delete 2>/dev/null || true
+}
+
 ensure_base_packages() {
     need_py=0
     need_curl=0
@@ -232,19 +217,15 @@ ensure_base_packages() {
     if command -v apk >/dev/null 2>&1; then
         apk add --no-cache python3 ca-certificates curl >/dev/null 2>&1 || apk add --no-cache python3 ca-certificates curl || true
         if [ "$mem_mb" -gt 0 ] && [ "$mem_mb" -lt 384 ]; then
-            # Strip ~35 MB of optional .pyc / bundled wheel bloat on low-RAM overlayfs containers and force physical fsync
-            apk del --no-cache python3-pyc python3-pycache-pyc0 pyc >/dev/null 2>&1 || true
-            rm -rf -- /usr/lib/python3*/ensurepip /usr/lib/python3*/tkinter /usr/lib/python3*/idlelib /usr/lib/python3*/turtledemo 2>/dev/null || true
-            find /usr/lib/python3* -name '*.pyc' -delete 2>/dev/null || true
+            # Low-RAM containers on overlayfs need an explicit fsync
+            strip_alpine_python
             for d in /usr/lib/python3*; do
                 [ -d "$d" ] && fsync_tree "$d"
             done
         fi
         if ! python_stdlib_ok; then
             # Work around apk-tools 3.x / low-RAM overlayfs null-byte corruption using stream extraction + per-file fsync
-            apk del --no-cache python3-pyc python3-pycache-pyc0 pyc >/dev/null 2>&1 || true
-            rm -rf -- /usr/lib/python3*/ensurepip /usr/lib/python3*/tkinter /usr/lib/python3*/idlelib /usr/lib/python3*/turtledemo 2>/dev/null || true
-            find /usr/lib/python3* -name '*.pyc' -delete 2>/dev/null || true
+            strip_alpine_python
             repair_alpine_apk_pkg python3 || true
             find /usr/lib/python3* -name '*.pyc' -delete 2>/dev/null || true
         fi
@@ -281,23 +262,6 @@ ensure_mtr() {
     fi
 }
 
-ensure_nexttrace() {
-    case "$(uname -m)" in
-        x86_64|amd64) nt_arch=amd64; nt_sum=9f219ba91318a3e1534bd28c661ef8019da42825ed48257035c508962d007271 ;;
-        aarch64|arm64) nt_arch=arm64; nt_sum=aeab456e2f8aebd62cd1dd2d6458d2ec57b38f5d707e196bab41f999ff898810 ;;
-        *) return 0 ;;
-    esac
-    command -v sha256sum >/dev/null 2>&1 || return 0
-    nt_dst="$1/nexttrace-1.7.6"
-    if [ -f "$nt_dst" ] && [ "$(sha256sum "$nt_dst" | cut -d' ' -f1)" = "$nt_sum" ]; then return 0; fi
-    nt_tmp=$(mktemp) || return 0
-    if curl --proto '=https' -fsSL --connect-timeout 10 --max-time 120 "https://github.com/nxtrace/NTrace-core/releases/download/v1.7.6/nexttrace-tiny_linux_$nt_arch" -o "$nt_tmp" \
-        && [ "$(sha256sum "$nt_tmp" | cut -d' ' -f1)" = "$nt_sum" ]; then
-        install -m 0755 "$nt_tmp" "$nt_dst" || true
-    fi
-    rm -f -- "$nt_tmp"
-}
-
 ensure_base_packages
 for cmd in python3 curl install; do
     command -v "$cmd" >/dev/null 2>&1 || { echo "Missing prerequisite: $cmd" >&2; exit 1; }
@@ -318,17 +282,7 @@ case "$py_bin" in
         ;;
 esac
 
-origin=$("$py_bin" - "$origin_arg" <<'PY'
-import sys, urllib.parse
-if sys.version_info < (3, 10):
-    raise SystemExit('Python 3.10+ required.')
-v = sys.argv[1]
-u = urllib.parse.urlsplit(v)
-if u.scheme != 'https' or not u.hostname or u.username is not None or u.path not in ('', '/') or u.query or u.fragment or any(ord(c) < 33 for c in v) or '\\' in v or not u.netloc.isascii():
-    raise SystemExit('Expected the HTTPS management origin.')
-print('https://' + u.netloc)
-PY
-)
+"$py_bin" -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo 'Python 3.10+ required.' >&2; exit 1; }
 
 app=/opt/hop-agent
 state=/var/lib/hop-agent
@@ -353,26 +307,17 @@ fi
 reuse_user=0
 acct_state=$("$py_bin" - "$state" <<'PY'
 import grp, pwd, sys
-user = None
-group = None
-try:
-    user = pwd.getpwnam('hopagent')
-except KeyError:
-    pass
-try:
-    group = grp.getgrnam('hopagent')
-except KeyError:
-    pass
-if user is None and group is None:
+users = [user for user in pwd.getpwall() if user.pw_name == 'hopagent']
+groups = [group for group in grp.getgrall() if group.gr_name == 'hopagent']
+if not users and not groups:
     print('missing')
 elif (
-    user is not None
-    and group is not None
-    and 0 < user.pw_uid < 1000
-    and user.pw_gid == group.gr_gid
-    and user.pw_dir == sys.argv[1]
-    and user.pw_shell in ('/usr/sbin/nologin', '/sbin/nologin', '/bin/false')
-    and set(group.gr_mem) <= {'hopagent'}
+    users and groups
+    and 0 < users[0].pw_uid < 1000
+    and users[0].pw_gid == groups[0].gr_gid
+    and users[0].pw_dir == sys.argv[1]
+    and users[0].pw_shell in ('/usr/sbin/nologin', '/sbin/nologin', '/bin/false')
+    and set(groups[0].gr_mem) <= {'hopagent'}
 ):
     print('reuse')
 else:
@@ -425,32 +370,12 @@ if [ "$reuse_user" -eq 0 ]; then
     fi
 fi
 
-cap_info=$("$py_bin" - <<'PY'
-from pathlib import Path
-has_raw = True
-try:
-    for line in Path('/proc/self/status').read_text(encoding='ascii', errors='ignore').splitlines():
-        if line.startswith('CapBnd:'):
-            has_raw = bool(int(line.split()[1], 16) & (1 << 13))
-            break
-except Exception:
-    has_raw = True
-use_gid0 = False
-if not has_raw:
-    try:
-        parts = Path('/proc/sys/net/ipv4/ping_group_range').read_text(encoding='ascii').split()
-        if len(parts) >= 2 and int(parts[0]) <= 0 <= int(parts[1]):
-            use_gid0 = True
-    except Exception:
-        pass
-print(('1' if has_raw else '0') + ':' + ('1' if use_gid0 else '0'))
-PY
-)
-has_cap_raw=${cap_info%:*}
-use_ping_gid0=${cap_info#*:}
+# Route tracing and ping need raw sockets; a container may be barred from them.
+bounding=$(awk '/^CapBnd:/ {print $2}' /proc/self/status 2>/dev/null || true)
+has_cap_raw=$((0x${bounding:-2000} >> 13 & 1))
 svc_group=hopagent
-if [ "$has_cap_raw" = "0" ] && [ "$use_ping_gid0" = "1" ]; then
-    svc_group=root
+if [ "$has_cap_raw" = "0" ] && grep -q '^0[[:space:]]' /proc/sys/net/ipv4/ping_group_range 2>/dev/null; then
+    svc_group=root  # the kernel lets this group ping without them
 fi
 
 install -d -m 0755 -o hopagent -g hopagent "$app"
@@ -458,14 +383,8 @@ install -d -m 0700 -o hopagent -g hopagent "$state"
 install -m 0644 -o hopagent -g hopagent "$work/agent.py" "$app/agent.py"
 install -m 0600 -o hopagent -g hopagent "$work/agent.json" "$state/agent.json"
 sync
-host_mem_mb=$(detect_mem_limit_mb)
 if [ "$has_cap_raw" = "1" ]; then
     ensure_mtr
-    if [ "$host_mem_mb" -eq 0 ] || [ "$host_mem_mb" -gt 200 ]; then
-        ensure_nexttrace "$app"
-    fi
-else
-    rm -f -- "$app/nexttrace-1.7.6" "$state/nexttrace-1.7.6" 2>/dev/null || true
 fi
 
 run_agent_once() {
