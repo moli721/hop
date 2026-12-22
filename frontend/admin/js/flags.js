@@ -301,20 +301,9 @@ const FLAG_DRAWERS = {
   }
 };
 function buildFlagElement(n) {
-  const code = resolveCountryCode(n);
-  const label = code ? (COUNTRY_LABELS[code] ? `${COUNTRY_LABELS[code]} (${code})` : code) : '未识别地区';
-  const badgeEl = make('span', undefined, 'flag-badge');
-  badgeEl.title = label;
-  badgeEl.setAttribute('aria-label', label);
-  if (code) badgeEl.dataset.countryCode = code;
-  const draw = code ? FLAG_DRAWERS[code] : null;
-  if (draw) {
-    const svg = svgEl('svg', { viewBox: '0 0 28 20', 'aria-hidden': 'true' });
-    draw(svg);
-    badgeEl.append(svg);
-  } else {
-    badgeEl.classList.add('is-fallback');
-    badgeEl.textContent = code || 'GL';
-  }
-  return badgeEl;
+  const code = resolveCountryCode(n), draw = FLAG_DRAWERS[code];
+  const label = COUNTRY_LABELS[code] ? `${COUNTRY_LABELS[code]} (${code})` : code || '未识别地区';
+  const svg = draw && svgEl('svg', { viewBox: '0 0 28 20', 'aria-hidden': 'true' });
+  draw?.(svg);
+  return h('span.flag-badge' + (draw ? '' : '.is-fallback'), { title: label, 'aria-label': label, 'data-country-code': code || null }, svg || code || 'GL');
 }

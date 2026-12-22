@@ -1,11 +1,14 @@
 const $ = id => document.getElementById(id);
+const CN_PROVINCES = ['北京', '天津', '河北', '山西', '内蒙古', '辽宁', '吉林', '黑龙江', '上海', '江苏', '浙江', '安徽', '福建', '江西', '山东', '河南', '湖北', '湖南', '广东', '广西', '海南', '重庆', '四川', '贵州', '云南', '西藏', '陕西', '甘肃', '青海', '宁夏', '新疆'];
+const CN_CARRIERS = ['电信', '联通', '移动'];
+const allRouteTargets = () => new Set(CN_PROVINCES.flatMap(prov => CN_CARRIERS.map(car => `${prov}:${car}`)));
 // What one signed-in session loads and picks; signing out starts it over.
 const sessionState = () => ({
   origin: '', loaded: false, nodes: [], targets: [], targetsLoaded: false, latestAgentVersion: '',
-  editing: null, revoke: null, scheduledTasks: [], pendingCounts: { ipquality: 0, speedtest: 0, route: 0, block: 0 },
+  editing: null, revoke: null, scheduledTasks: [],
   nodeStatus: 'all', nodeSort: { mode: 'auto', by: 'group_region', dir: 'asc' }, selectedNodes: new Set(), onlyOutdatedFilter: false, upgradeNodeIds: [],
-  cnDisplaySelected: new Set(), cnDisplayNodes: new Set(), cnDisplayInterval: 60, cnDisplayLoaded: false, cnDisplaySaveTimer: 0, cnDisplayPrev: null,
-  intlNodes: new Set(), intlNodesSaved: new Set(), ipqClearKeys: new Set(),
+  cnDisplaySelected: new Set(), cnDisplayNodes: new Set(), cnDisplayInterval: 60, intlNodes: new Set(),
+  ipqKeys: {}, ipqClearKeys: new Set(), speedTargets: new Set(), routeTargets: allRouteTargets(), routeNodes: new Set(), routeLoaded: false,
   blockOverview: null, blockFilter: 'all', blockDraftTargets: [], blockDetailNodeId: null,
   overviewData: null, ovGroup: 'all', ovBwModel: null,
   alertData: null, backupData: null, account: null, accountSessions: [],
@@ -18,9 +21,8 @@ const ui = {
   revision: 0, historyRun: 0, listRun: 0, auditRun: 0, targetRun: 0, blockRun: 0, overviewRun: 0, ledgerRun: 0, nodeSortRun: 0, systemRun: 0, forwarderAlertRun: 0, forwarderAuditRun: 0,
   forwarderEnabled: false, forwarderOnline: null, forwarderNodes: [], forwarderAlertSettings: null, forwarderAuditEntries: [],
   nodeEndpoints: [], upgradeTab: 'system',
-  editingCustomTask: null, customTaskView: 'by-task', customTaskSelectedNodes: new Set(), ctNodesTouched: false, ctNodeQuery: '', ctNodeFilter: 'all', ctNodeExpanded: null,
+  editingCustomTask: null, customTaskView: 'by-task', customTaskSelectedNodes: new Set(), ctNodeFilter: 'all', ctNodeExpanded: null,
   ctSorting: false, ctOverviewInitial: 'none', ctOverviewTouched: false,
-  cnDisplayProvinces: [], cnDisplayCarriers: ['电信', '联通', '移动'], cnDisplayMaxFastProvs: 8,
   auditEvents: [], blockPollTimers: [],
   ovLoadMode: 'combined', ovTrafficWin: 'today', ovTrafficManual: false, ovRegionMore: false, ovHovering: false,
   ledgerData: null, ledgerDays: 90, ledgerSelected: 'all', ledgerSort: 'today', ledgerQuery: '',
@@ -59,12 +61,6 @@ function h(spec, ...content) {
   el.append(...content.flat().filter(c => c !== null && c !== undefined && c !== false && c !== ''));
   return el;
 }
-const make = (tag, value, className = '') => {
-  const e = document.createElement(tag);
-  if (value !== undefined && value !== null) e.textContent = String(value);
-  if (className) e.className = className;
-  return e;
-};
 // A table row: each cell is its text, or a ready <td>.
 const row = (...cells) => h('tr', cells.map(c => c?.tagName === 'TD' ? c : h('td', c)));
 const close = id => $(id).close();

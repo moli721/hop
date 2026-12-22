@@ -22,16 +22,12 @@ function showLogin(message = '') {
   clearPendingRefresh();
   stopOverviewPolling();
   clearBlockPollTimers();
-  clearTimeout(ui.cnDisplaySaveTimer);
   armed.rerender = null;
   disarm();
   Object.assign(ui, sessionState());
   closePopup();
   updateSidebarStats();
   updateAccountSidebar();
-  routeCfgState.selectedTargets = new Set(allRouteTargetKeys());
-  routeCfgState.selectedNodes = new Set();
-  routeCfgState.loaded = false;
   // Nothing of the last session stays in the page.
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   for (const id of ['node-rows','cn-display-grid','cn-display-node-chips','route-cfg-grid','route-cfg-node-chips','block-rows','audit-rows','history-body','ledger-summary-strip','ledger-nodes-list','ledger-daily-rows','enroll-node-select','group-options','sched-queue-list','task-dialog-queue','task-node-grid','ov-group-bar','ov-kpi-grid','ov-load-chart','ov-bw-chart','ov-traffic-list','ov-region-box','acc-sessions-list','acc-mcp-tokens-list','alert-logs-rows','backup-list-rows',

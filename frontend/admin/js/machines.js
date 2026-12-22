@@ -60,7 +60,7 @@ const nodeButton = (spec, label, action, n, attrs = {}) => h('button.' + spec, {
 function blockFlag(n) {
   const states = nodeBlockStates(n), bad = states.find(s => isBlockedVerdict(s.kind)) || states.find(s => s.kind === 'partial');
   return bad && h('button.node-blk-flag' + (bad.kind === 'partial' ? '.is-warn' : ''),
-    { title: `${bad.note || bad.label}（点击查看封锁明细）`, click: () => openBlockDetailDialog(n, states) }, `v${bad.family} ${bad.label}`);
+    { title: `${bad.note || bad.label}（点击查看封锁明细）`, click: () => openBlockDetailDialog(n) }, `v${bad.family} ${bad.label}`);
 }
 function quotaTag({ id, traffic_quota: quota }) {
   if (!quota) return null;
@@ -162,8 +162,8 @@ async function loadNodes() {
   renderFilters();
   overview();
   renderNodes();
-  if (ui.view === 'latency') { renderCnDisplayGrid(); renderIntlLatencyPanel(); }
-  if (ui.view === 'targets') renderRouteCfgPanel();
+  if (ui.view === 'latency') renderTargets();
+  if (ui.view === 'targets') showRouteSettings();
   if (ui.view === 'block') renderBlockPage();
   syncOpenForwarderAttachDialog();
   if ($('agent-upgrade-dialog').open && ui.upgradeNodeIds.length) renderUpgradeDialog();
