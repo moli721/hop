@@ -20,6 +20,8 @@ from urllib.parse import parse_qs, urlsplit
 from hop.mcp import server as mcp_server
 from hop.mcp import ssh as mcp_ssh
 from hop import server
+from hop.accounts import digest
+from hop.forwarding.nodes import link_forwarder_node
 from hop.forwarding.bridge import ForwarderBridgeClient
 
 BRIDGE_SECRET = 'mcp-test-bridge-secret-0123456789abcdef'
@@ -969,7 +971,7 @@ class McpServerTestCase(unittest.TestCase):
                     'UPDATE nodes SET agent_hash=?, last_seen=?, published=1, agent_version=?, public_ipv4=?, '
                     'public_ip_at=?, metrics_json=?, metrics_at=? WHERE id=?',
                     (
-                        server.digest(f'agent_secret_{nid}'),
+                        digest(f'agent_secret_{nid}'),
                         now,
                         ver,
                         ip4,
@@ -987,8 +989,8 @@ class McpServerTestCase(unittest.TestCase):
                         nid,
                     ),
                 )
-            server.link_forwarder_node(c, nid_hk, 101)
-            server.link_forwarder_node(c, nid_jp, 102)
+            link_forwarder_node(c, nid_hk, 101)
+            link_forwarder_node(c, nid_jp, 102)
 
             # Seed CN target, latency sample, route trace, speed sample, ipquality, bgp, block_checks, daily traffic
             c.execute(
@@ -1345,7 +1347,7 @@ class McpServerTestCase(unittest.TestCase):
         nid = int(created['node_id'])
         with self.srv.connection() as c:
             c.execute('BEGIN IMMEDIATE')
-            server.link_forwarder_node(c, nid, 101)
+            link_forwarder_node(c, nid, 101)
 
         # Download stdio.py from /api/admin/mcp/stdio.py and verify byte identity with on-disk script
         dl_code, _dl_hdrs, dl_bytes = self._raw_request(

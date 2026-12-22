@@ -12,7 +12,8 @@ import urllib.request
 from pathlib import Path
 
 from hop.paths import AGENT_DIR
-from hop.server import HopServer, secret
+from hop.accounts import secret
+from hop.server import HopServer
 
 
 def _req(

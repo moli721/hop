@@ -13,6 +13,9 @@ import urllib.error
 import urllib.request
 
 from hop import server
+from hop.accounts import digest
+from hop.nodes.sorting import parse_price_monthly_cny
+from hop.schema import next_node_id
 
 
 class NodeSortTests(unittest.TestCase):
@@ -74,25 +77,25 @@ class NodeSortTests(unittest.TestCase):
         now = int(time.time())
         with self.srv.connection() as c:
             for key, name, provider, loc, grp, price, exp, online in specs:
-                nid = server.next_node_id(c)
+                nid = next_node_id(c)
                 last_seen = now if online else now - 600
                 c.execute(
                     'INSERT INTO nodes(id,name,provider,location,specs,price,expires_at,'
                     'group_name,group_manual,published,agent_hash,last_seen) '
                     'VALUES (?,?,?,?,?,?,?,?,?,1,?,?)',
-                    (nid, name, provider, loc, '1C/1G', price, exp, grp, 1, server.digest(f'tok-{nid}'), last_seen),
+                    (nid, name, provider, loc, '1C/1G', price, exp, grp, 1, digest(f'tok-{nid}'), last_seen),
                 )
                 ids[key] = nid
         return ids
 
     def test_price_parser_normalizes_currencies_and_periods(self) -> None:
-        self.assertEqual(server.parse_price_monthly_cny('免费'), 0.0)
-        self.assertEqual(server.parse_price_monthly_cny('free'), 0.0)
-        self.assertIsNone(server.parse_price_monthly_cny(''))
+        self.assertEqual(parse_price_monthly_cny('免费'), 0.0)
+        self.assertEqual(parse_price_monthly_cny('free'), 0.0)
+        self.assertIsNone(parse_price_monthly_cny(''))
         # ¥120 / 年 = ¥10 / 月 < $3 / 月 (~¥21.6) < €8.17 / 月 (~¥63.7)
-        p_yr = server.parse_price_monthly_cny('¥120 / 年')
-        p_usd = server.parse_price_monthly_cny('$3 / 月')
-        p_eur = server.parse_price_monthly_cny('€8.17 / 月')
+        p_yr = parse_price_monthly_cny('¥120 / 年')
+        p_usd = parse_price_monthly_cny('$3 / 月')
+        p_eur = parse_price_monthly_cny('€8.17 / 月')
         assert p_yr is not None and p_usd is not None and p_eur is not None
         self.assertLess(p_yr, p_usd)
         self.assertLess(p_usd, p_eur)

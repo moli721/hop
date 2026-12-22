@@ -13,6 +13,7 @@ from http.cookiejar import CookieJar
 from pathlib import Path
 
 from hop import server
+from hop.accounts import LOGIN_GLOBAL_MAX_ATTEMPTS, LOGIN_RATE_MAX_ATTEMPTS, verify_password
 
 
 class AdminAuthAccountTests(unittest.TestCase):
@@ -130,13 +131,13 @@ class AdminAuthAccountTests(unittest.TestCase):
                     # Login rate limit triggers 429 after max failures.
                     c3 = make_client()
                     codes = []
-                    for _ in range(server.LOGIN_RATE_MAX_ATTEMPTS + 1):
+                    for _ in range(LOGIN_RATE_MAX_ATTEMPTS + 1):
                         codes.append(c3('/api/admin/session', {'username': 'ops_admin', 'password': 'nope'})[0])
                     self.assertIn(429, codes)
 
                     # Distributed multi-IP brute-force hits global rate guard even when each IP tries < per-IP limit.
                     dist_codes = []
-                    for idx in range(server.LOGIN_GLOBAL_MAX_ATTEMPTS):
+                    for idx in range(LOGIN_GLOBAL_MAX_ATTEMPTS):
                         fake_ip = f'198.51.100.{(idx % 200) + 1}'
                         dist_codes.append(
                             c3(
@@ -178,7 +179,7 @@ class AdminAuthAccountTests(unittest.TestCase):
                 with srv2.connection() as conn:
                     row = conn.execute('SELECT username, password_hash FROM admin_accounts WHERE id=1').fetchone()
                     self.assertEqual(row['username'], 'admin')
-                    self.assertTrue(server.verify_password(cli_out['password'], row['password_hash']))
+                    self.assertTrue(verify_password(cli_out['password'], row['password_hash']))
                     self.assertEqual(conn.execute('SELECT count(*) FROM admin_sessions').fetchone()[0], 0)
 
 

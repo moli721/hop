@@ -1,3 +1,3 @@
-from hop.server import main
+from hop.cli import main
 
 main()

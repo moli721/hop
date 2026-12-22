@@ -18,6 +18,8 @@ from pathlib import Path
 
 from hop.monitoring import alerts
 from hop import server
+from hop.checks.route_settings import DEFAULT_ROUTE_CONFIG, load_route_config
+from hop.schema import ADMIN_SCHEMA, SCHEMA
 from hop.catalogs import speed as speed_catalog
 from hop.monitoring import traffic_ledger
 
@@ -126,12 +128,12 @@ class TrafficDeltaTests(unittest.TestCase):
 class TrafficQuotaAndTestControlTests(unittest.TestCase):
     def test_24h_defaults_and_legacy_21600_migration(self) -> None:
         self.assertEqual(speed_catalog.SPEED_INTERVAL, 604800)
-        self.assertEqual(server.DEFAULT_ROUTE_CONFIG['interval'], 86400)
+        self.assertEqual(DEFAULT_ROUTE_CONFIG['interval'], 86400)
 
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / 'mig.sqlite3'
             c = sqlite3.connect(str(db_path))
-            c.executescript(server.SCHEMA + server.ADMIN_SCHEMA)
+            c.executescript(SCHEMA + ADMIN_SCHEMA)
             c.execute(
                 'INSERT INTO app_settings(key,value) VALUES(?,?)',
                 (speed_catalog.SPEED_CONFIG_SETTING_KEY, json.dumps({'enabled': True, 'interval': 21600, 'targets': ['四川电信']})),
@@ -146,7 +148,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
             with server.HopServer(('127.0.0.1', 0), db_path, 'TestAdminPass123!', 'http://127.0.0.1:8080', auto_seed_cn=False) as srv:
                 with srv.connection() as conn:
                     scfg = speed_catalog.load_speed_config(conn)
-                    rcfg = server.load_route_config(conn)
+                    rcfg = load_route_config(conn)
                     self.assertEqual(scfg['interval'], 86400)
                     self.assertEqual(rcfg['interval'], 86400)
 

@@ -11,7 +11,8 @@ import urllib.request
 from pathlib import Path
 
 from hop.monitoring.observations import build_node_latency_detail, validate_observation_batch
-from hop.server import ADMIN_SCHEMA, SCHEMA, HopServer
+from hop.schema import ADMIN_SCHEMA, SCHEMA
+from hop.server import HopServer
 from hop.catalogs.zstatic import (
     BUILTIN_PROVINCE_CODES,
     builtin_zstatic_targets,

@@ -20,7 +20,7 @@ from hop.monitoring.latency_rollup import (
     tiered_rows,
 )
 from hop.monitoring.observations import build_network_summaries, build_node_latency_detail
-from hop.server import ADMIN_SCHEMA, SCHEMA
+from hop.schema import ADMIN_SCHEMA, SCHEMA
 
 NOW = 1_800_000_000 // 3600 * 3600 + 1800  # fixed, half past an hour
 

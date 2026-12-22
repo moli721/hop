@@ -37,7 +37,8 @@ from hop.backups import (
     ensure_backup_disk_space,
     maybe_run_scheduled_backup,
 )
-from hop.server import HopServer, digest
+from hop.accounts import digest
+from hop.server import HopServer
 
 
 class _MockSinkServer(ThreadingHTTPServer):

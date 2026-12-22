@@ -18,6 +18,8 @@ sys.path.insert(0, str(AGENT_DIR))
 import agent
 from hop.monitoring import observations
 from hop import server
+from hop.cli import main
+from hop.schema import ADMIN_SCHEMA, SCHEMA
 from hop.catalogs import speed as speed_catalog
 
 
@@ -102,7 +104,7 @@ class SpeedCatalogTests(unittest.TestCase):
 
         conn = sqlite3.connect(':memory:')
         conn.row_factory = sqlite3.Row
-        conn.executescript(server.SCHEMA + server.ADMIN_SCHEMA)
+        conn.executescript(SCHEMA + ADMIN_SCHEMA)
         target = {'id': 1, 'region': '上海', 'carrier': '电信'}
         conn.execute(
             "INSERT INTO observation_targets(id,name,category,region,carrier,host,port,trace_enabled,enabled,created_at) "
@@ -398,7 +400,7 @@ class SpeedtestApiTests(unittest.TestCase):
         self.assertIs(p_item2['ipv6_egress'], True)
 
         # 4. Persistent global OTA trigger queues upgrade across restarts until agent reaches latest_agent_version
-        server.main(['upgrade-agents', '--db', str(Path(self.tmp.name) / 'speed.sqlite3')])
+        main(['upgrade-agents', '--db', str(Path(self.tmp.name) / 'speed.sqlite3')])
         _, _, hb_ota = self._req('POST', '/api/agent/heartbeat', {
             'hostname': 'miaomiao2-sim', 'uptime_seconds': 75, 'agent_version': '2.11.0', 'ipv6_configured': True,
         }, agent_h)

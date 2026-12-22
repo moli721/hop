@@ -19,6 +19,23 @@ from typing import Any, Callable, Iterator
 from urllib.parse import quote as url_quote, urlsplit
 
 from hop import __version__
+from hop.accounts import TOKEN_RE, digest
+from hop.audit import audit
+from hop.checks.tasks import (
+    MAX_PENDING_SCHEDULED_TASKS, MAX_SCHEDULE_AHEAD_SECONDS, bump_node_trigger,
+    expire_and_prune_scheduled_tasks, parse_route_options, parse_target_node_ids, parse_task_kind,
+    resolve_connected_node_ids, serialize_scheduled_task, trigger_map_for_kind,
+)
+from hop.errors import Problem
+from hop.forwarding.nodes import forwarder_admin_data, redact_forwarder_text
+from hop.monitoring.peer_probes import parse_probe_pairs_post
+from hop.nodes.agents import ONLINE_SECONDS, parse_semver
+from hop.nodes.fields import auto_group_from_geo, node_fields, telemetry_data, text
+from hop.nodes.overview import apply_target_to_nodes_overview, prune_overview_latency_for_target
+from hop.nodes.renewal import validate_auto_renew, validate_expires_at, validate_renew_cycle
+from hop.nodes.sorting import next_node_sort_order, parse_price_monthly_cny
+from hop.nodes.view import build_traffic_summaries, node_json, summarize_reports
+from hop.schema import next_node_id, next_target_id
 from hop.monitoring.alerts import query_alert_logs
 from hop.checks.benchmark import query_node_benchmarks
 from hop.checks.block import query_block_summaries
@@ -88,13 +105,6 @@ MCP_RATE_GLOBAL_MAX = 60
 MCP_ALERT_IP_ATTEMPTS = 8
 MCP_ALERT_GLOBAL_ATTEMPTS = 25
 MCP_ALERT_COOLDOWN_SEC = 900.0
-
-MCP_NON_NODE_AUDIT_ACTIONS: frozenset[str] = frozenset({
-    'mcp_token_create',
-    'mcp_token_update',
-    'mcp_token_revoke',
-    'mcp_auth_failed',
-})
 
 MCP_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS mcp_tokens(
@@ -527,13 +537,12 @@ class McpRuntime:
     def _record_auth_failure_side_effects(
         self, ip: str, ip_cnt: int, g_cnt: int, should_alert: bool
     ) -> None:
-        from hop import server as srv
 
         if ip_cnt in (1, 5, MCP_RATE_IP_MAX):
             try:
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
-                    srv.audit(
+                    audit(
                         c,
                         'mcp_auth_failed',
                         None,
@@ -563,10 +572,9 @@ class McpRuntime:
 
     def handle_http(self, handler: Any) -> None:
         """Handle /api/admin/mcp and /api/mcp according to MCP Streamable HTTP specification."""
-        from hop import server as srv
 
         if is_public_only_host(handler):
-            raise srv.Problem(404, '页面或接口不存在')
+            raise Problem(404, '页面或接口不存在')
 
         origins = handler.headers.get_all('Origin', [])
         if origins:
@@ -762,10 +770,9 @@ class McpRuntime:
 
     def handle_stdio_download(self, handler: Any) -> None:
         """Serve hop_mcp_stdio.py via either admin session cookie or rate-limited MCP Bearer token."""
-        from hop import server as srv
 
         if is_public_only_host(handler):
-            raise srv.Problem(404, '页面或接口不存在')
+            raise Problem(404, '页面或接口不存在')
         if handler.command not in ('GET', 'HEAD'):
             self._send_json(
                 handler,
@@ -781,8 +788,8 @@ class McpRuntime:
             is_admin_digest = False
             if self.server.admin_digest and raw_auth.startswith('Bearer '):
                 cand = raw_auth[7:].strip()
-                if srv.TOKEN_RE.fullmatch(cand) and hmac.compare_digest(
-                    srv.digest(cand), self.server.admin_digest
+                if TOKEN_RE.fullmatch(cand) and hmac.compare_digest(
+                    digest(cand), self.server.admin_digest
                 ):
                     is_admin_digest = True
             if not is_admin_digest:
@@ -828,10 +835,9 @@ class McpRuntime:
 
     def handle_admin_tokens(self, handler: Any, path: str, method: str) -> None:
         """Handle /api/admin/mcp/tokens* CRUD endpoints inside authenticated admin scope."""
-        from hop import server as srv
 
         if is_public_only_host(handler):
-            raise srv.Problem(404, '页面或接口不存在')
+            raise Problem(404, '页面或接口不存在')
 
         if path == '/api/admin/mcp/tokens' and method == 'GET':
             with self.server.connection() as c:
@@ -864,13 +870,13 @@ class McpRuntime:
             try:
                 name = _clean_token_name(body.get('name'))
             except ValueError as exc:
-                raise srv.Problem(400, str(exc)) from None
+                raise Problem(400, str(exc)) from None
             scope = body.get('scope', 'read')
             if scope not in ('read', 'write'):
-                raise srv.Problem(400, '权限范围仅支持 read（只读监控）或 write（读写编排）')
+                raise Problem(400, '权限范围仅支持 read（只读监控）或 write（读写编排）')
             allow_ssh = body.get('allow_ssh', False)
             if type(allow_ssh) is not bool:
-                raise srv.Problem(400, 'allow_ssh 须为布尔值')
+                raise Problem(400, 'allow_ssh 须为布尔值')
 
             plain_token = f'pmcp_{secrets.token_urlsafe(32)}'
             token_prefix = f'{plain_token[:9]}…{plain_token[-4:]}'
@@ -881,7 +887,7 @@ class McpRuntime:
                 c.execute('BEGIN IMMEDIATE')
                 cnt = int(c.execute('SELECT count(*) FROM mcp_tokens').fetchone()[0])
                 if cnt >= MAX_MCP_TOKENS:
-                    raise srv.Problem(400, f'MCP 密钥数量已达上限（{MAX_MCP_TOKENS} 个），请先吊销旧密钥')
+                    raise Problem(400, f'MCP 密钥数量已达上限（{MAX_MCP_TOKENS} 个），请先吊销旧密钥')
                 cur = c.execute(
                     'INSERT INTO mcp_tokens('
                     'name,token_prefix,token_hash,scope,allow_ssh,enabled,created_at,updated_at'
@@ -892,7 +898,7 @@ class McpRuntime:
                 row = c.execute('SELECT * FROM mcp_tokens WHERE id=?', (tid,)).fetchone()
                 scope_lbl = '读写编排' if scope == 'write' else '只读监控'
                 ssh_lbl = '允许 SSH' if allow_ssh else '禁止 SSH'
-                srv.audit(
+                audit(
                     c,
                     'mcp_token_create',
                     None,
@@ -923,9 +929,9 @@ class McpRuntime:
                     c.execute('BEGIN IMMEDIATE')
                     row = c.execute('SELECT * FROM mcp_tokens WHERE id=?', (tid,)).fetchone()
                     if row is None:
-                        raise srv.Problem(404, 'MCP 密钥不存在')
+                        raise Problem(404, 'MCP 密钥不存在')
                     c.execute('DELETE FROM mcp_tokens WHERE id=?', (tid,))
-                    srv.audit(
+                    audit(
                         c,
                         'mcp_token_revoke',
                         None,
@@ -941,30 +947,30 @@ class McpRuntime:
                 c.execute('BEGIN IMMEDIATE')
                 row = c.execute('SELECT * FROM mcp_tokens WHERE id=?', (tid,)).fetchone()
                 if row is None:
-                    raise srv.Problem(404, 'MCP 密钥不存在')
+                    raise Problem(404, 'MCP 密钥不存在')
                 next_name = str(row['name'])
                 if 'name' in body:
                     try:
                         next_name = _clean_token_name(body.get('name'))
                     except ValueError as exc:
-                        raise srv.Problem(400, str(exc)) from None
+                        raise Problem(400, str(exc)) from None
                 next_scope = str(row['scope'])
                 if 'scope' in body:
                     sc = body.get('scope')
                     if sc not in ('read', 'write'):
-                        raise srv.Problem(400, '权限范围仅支持 read 或 write')
+                        raise Problem(400, '权限范围仅支持 read 或 write')
                     next_scope = sc
                 next_ssh = bool(row['allow_ssh'])
                 if 'allow_ssh' in body:
                     ash = body.get('allow_ssh')
                     if type(ash) is not bool:
-                        raise srv.Problem(400, 'allow_ssh 须为布尔值')
+                        raise Problem(400, 'allow_ssh 须为布尔值')
                     next_ssh = ash
                 next_enabled = bool(row['enabled'])
                 if 'enabled' in body:
                     enb = body.get('enabled')
                     if type(enb) is not bool:
-                        raise srv.Problem(400, 'enabled 须为布尔值')
+                        raise Problem(400, 'enabled 须为布尔值')
                     next_enabled = enb
 
                 if (
@@ -982,7 +988,7 @@ class McpRuntime:
                 scope_lbl = '读写编排' if next_scope == 'write' else '只读监控'
                 ssh_lbl = '允许 SSH' if next_ssh else '禁止 SSH'
                 st_lbl = '已启用' if next_enabled else '已停用'
-                srv.audit(
+                audit(
                     c,
                     'mcp_token_update',
                     None,
@@ -993,7 +999,7 @@ class McpRuntime:
                 self.session_store.evict_for_token(tid)
             return handler.reply(200, {'ok': True, 'item': _serialize_token_row(updated_row)})
 
-        raise srv.Problem(404, '页面或接口不存在')
+        raise Problem(404, '页面或接口不存在')
 
     # ------------------------------------------------------------------
     # JSON-RPC 2.0 Method Dispatcher
@@ -1166,7 +1172,6 @@ class McpRuntime:
         token_row: dict[str, Any],
         client_ip: str,
     ) -> dict[str, Any]:
-        from hop import server as srv
 
         tool_name = tool_def['name']
         tier = tool_def['tier']
@@ -1217,7 +1222,7 @@ class McpRuntime:
                 {'ok': False, 'code': exc.code, 'error': exc.message, **exc.extra},
                 is_error=True,
             )
-        except srv.Problem as exc:
+        except Problem as exc:
             return self._wrap_tool_output(
                 {'ok': False, 'code': f'http_{exc.code}', 'error': exc.message},
                 is_error=True,
@@ -1227,7 +1232,7 @@ class McpRuntime:
                 {
                     'ok': False,
                     'code': exc.code or f'forwarder_{exc.status}',
-                    'error': srv.redact_forwarder_text(str(exc)),
+                    'error': redact_forwarder_text(str(exc)),
                 },
                 is_error=True,
             )
@@ -1285,7 +1290,6 @@ class McpRuntime:
         self, c: sqlite3.Connection
     ) -> tuple[dict[str, Any], dict[int, int], dict[int, int], dict[int, dict[str, Any]]]:
         """Return (forwarder_snapshot, monitor_to_forwarder, forwarder_to_monitor, sanitized_forwarder_by_id)."""
-        from hop import server as srv
 
         bridge = self.server.forwarder_bridge
         if not bridge.enabled:
@@ -1293,7 +1297,7 @@ class McpRuntime:
         snap = bridge.list_nodes()
         adj_nodes = self.server.forwarder_orchestrator.adjust_node_route_counts(snap.get('nodes') or [])
         by_fid = {
-            int(n['id']): srv.forwarder_admin_data(n)
+            int(n['id']): forwarder_admin_data(n)
             for n in adj_nodes
             if isinstance(n, dict) and type(n.get('id')) is int
         }
@@ -1343,14 +1347,13 @@ class McpRuntime:
         ok_codes: tuple[int, ...] = (200, 201),
         action_label: str = '转发服务请求',
     ) -> Any:
-        from hop import server as srv
 
         if status in ok_codes:
             return data
         err_msg = ''
         if isinstance(data, dict):
             err_msg = str(data.get('error') or data.get('message') or '')
-        err_msg = srv.redact_forwarder_text(err_msg.strip()) or f'HTTP {status}'
+        err_msg = redact_forwarder_text(err_msg.strip()) or f'HTTP {status}'
         raise _ToolError(f'{action_label}失败：{err_msg}', code=f'forwarder_http_{status}')
 
     def _subscription_base_url(self) -> str:
@@ -1371,18 +1374,16 @@ class McpRuntime:
         target_name: str,
         detail: str,
     ) -> None:
-        from hop import server as srv
 
         prefix = f"[{token_row.get('name', 'MCP')}] {tool_name}"
         full_detail = f'{prefix} · {detail}' if detail else prefix
-        srv.audit(c, 'mcp_tool_write', node_id, target_name=target_name, detail=full_detail)
+        audit(c, 'mcp_tool_write', node_id, target_name=target_name, detail=full_detail)
 
     # ------------------------------------------------------------------
     # Tool Implementations (1..11 Read-Only)
     # ------------------------------------------------------------------
 
     def _tool_cluster_overview(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
-        from hop import server as srv
 
         grp_filter = (args.get('group') or '').strip().lower()
         status_filter = args.get('status') or 'all'
@@ -1395,7 +1396,7 @@ class McpRuntime:
             all_ids = [int(r['id']) for r in rows]
             blocks = query_block_summaries(c, all_ids, public=False) if all_ids else {}
             rep_summaries = (
-                srv.summarize_reports(
+                summarize_reports(
                     c.execute('SELECT node_id, kind, family, collected_at, payload FROM node_reports').fetchall()
                 )
                 if all_ids
@@ -1434,7 +1435,7 @@ class McpRuntime:
                 if fid is not None
                 else {'linked': False}
             )
-            item = srv.node_json(
+            item = node_json(
                 row,
                 admin=True,
                 traffic_summary=traffic.get(nid),
@@ -1470,7 +1471,7 @@ class McpRuntime:
             kpi['total_rx_bytes'] += int(ts.get('total_rx_bytes') or 0)
             kpi['total_tx_bytes'] += int(ts.get('total_tx_bytes') or 0)
 
-            mc = srv.parse_price_monthly_cny(str(row['price'] or ''))
+            mc = parse_price_monthly_cny(str(row['price'] or ''))
             if mc is not None:
                 kpi['estimated_monthly_cost_cny'] = round(kpi['estimated_monthly_cost_cny'] + mc, 2)
 
@@ -1513,7 +1514,6 @@ class McpRuntime:
         return out
 
     def _tool_node_detail(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
-        from hop import server as srv
 
         history_hours = int(args.get('history_hours', 6))
         now = int(time.time())
@@ -1530,7 +1530,7 @@ class McpRuntime:
                     for rt in (self.server.node_runtime.get(nid),)
                     if rt and rt.get('pending_daily')
                 }
-            traffic = srv.build_traffic_summaries(c, [nid], live_snap, pending_traffic=pending, now_ts=now)
+            traffic = build_traffic_summaries(c, [nid], live_snap, pending_traffic=pending, now_ts=now)
             quotas = evaluate_quotas_batch(c, [row], now_ts=now, pending_traffic=pending)
             blocks = query_block_summaries(c, [nid], public=False)
             net_sum = self.server.get_network_summaries(c, [nid])
@@ -1572,7 +1572,7 @@ class McpRuntime:
             if fid is not None
             else {'linked': False}
         )
-        node_obj = srv.node_json(
+        node_obj = node_json(
             row,
             admin=True,
             traffic_summary=traffic.get(nid),
@@ -1585,7 +1585,7 @@ class McpRuntime:
 
         history_samples = []
         for hr in reversed(hist_rows):
-            td = srv.telemetry_data(hr)
+            td = telemetry_data(hr)
             history_samples.append({
                 'at': int(hr['metrics_at'] or hr['bucket']),
                 'metrics': td.get('metrics'),
@@ -1931,7 +1931,6 @@ class McpRuntime:
         }
 
     def _tool_traffic_quota_report(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
-        from hop import server as srv
 
         days = int(args.get('days', 30))
         single_nid = args.get('node_id')
@@ -1982,7 +1981,7 @@ class McpRuntime:
                     days_left = (dt.date.fromisoformat(exp) - today_bj).days
                 except ValueError:
                     days_left = None
-            mc = srv.parse_price_monthly_cny(str(r['price'] or ''))
+            mc = parse_price_monthly_cny(str(r['price'] or ''))
             if mc is not None:
                 total_monthly_cny = round(total_monthly_cny + mc, 2)
             b_entry = {
@@ -2020,7 +2019,6 @@ class McpRuntime:
         }
 
     def _tool_recommend_nodes(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
-        from hop import server as srv
 
         scenario = args.get('scenario') or 'cn_relay'
         target_prov = (args.get('target_province') or '').strip()
@@ -2091,7 +2089,7 @@ class McpRuntime:
         for r in rows:
             nid = int(r['id'])
             name = str(r['name'])
-            probe_online = bool(r['agent_hash'] and r['last_seen'] and (now - int(r['last_seen'])) < srv.ONLINE_SECONDS)
+            probe_online = bool(r['agent_hash'] and r['last_seen'] and (now - int(r['last_seen'])) < ONLINE_SECONDS)
             fid = p2f.get(nid)
             fnode = forwarder_by_id.get(fid) if fid is not None else None
             forwarder_online = bool(
@@ -2217,7 +2215,7 @@ class McpRuntime:
             if unlocked_names:
                 reasons.append(f'已解锁 {len(unlocked_names)} 项流媒体/AI（{", ".join(unlocked_names[:4])}）')
 
-            monthly_cny = srv.parse_price_monthly_cny(str(r['price'] or ''))
+            monthly_cny = parse_price_monthly_cny(str(r['price'] or ''))
             cost_score = (
                 max(15.0, min(100.0, 100.0 - monthly_cny * 0.6))
                 if monthly_cny is not None
@@ -2228,7 +2226,7 @@ class McpRuntime:
 
             # Resource headroom penalty if overloaded
             load_penalty = 0.0
-            td = srv.telemetry_data(r).get('metrics')
+            td = telemetry_data(r).get('metrics')
             if isinstance(td, dict):
                 cpu_p = td.get('cpu_percent')
                 if isinstance(cpu_p, (int, float)) and cpu_p > 85:
@@ -2505,7 +2503,6 @@ class McpRuntime:
         return out
 
     def _tool_audit_alerts_query(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
-        from hop import server as srv
 
         include_audit = bool(args.get('include_audit', True))
         include_alerts = bool(args.get('include_alerts', True))
@@ -2563,11 +2560,11 @@ class McpRuntime:
                         base_sql + 'ORDER BY (s.status=\'pending\') DESC, s.run_at ASC, s.id DESC LIMIT ?',
                         (limit,),
                     ).fetchall()
-                out['scheduled_tasks'] = [srv.serialize_scheduled_task(r, now) for r in srows]
+                out['scheduled_tasks'] = [serialize_scheduled_task(r, now) for r in srows]
 
         if include_forwarder_audit and self.server.forwarder_bridge.enabled:
             raw_fa = self.server.forwarder_bridge.list_audit(limit=limit)
-            out['forwarder_audit'] = [srv.forwarder_admin_data(row) for row in raw_fa[:limit]]
+            out['forwarder_audit'] = [forwarder_admin_data(row) for row in raw_fa[:limit]]
 
         if include_traffic_audit and self.server.forwarder_bridge.enabled:
             with self._forwarder_session() as tok:
@@ -2583,7 +2580,6 @@ class McpRuntime:
     # ------------------------------------------------------------------
 
     def _tool_node_manage(self, args: dict[str, Any], token_row: dict[str, Any]) -> dict[str, Any]:
-        from hop import server as srv
 
         action = args['action']
 
@@ -2599,10 +2595,10 @@ class McpRuntime:
                 'price': args.get('price', ''),
                 'group_name': args.get('group_name', ''),
             }
-            fields = srv.node_fields(cbody)
-            exp_val = srv.validate_expires_at(args.get('expires_at', ''))
-            ar_val = srv.validate_auto_renew(args.get('auto_renew', False))
-            rc_val = srv.validate_renew_cycle(args.get('renew_cycle', ''))
+            fields = node_fields(cbody)
+            exp_val = validate_expires_at(args.get('expires_at', ''))
+            ar_val = validate_auto_renew(args.get('auto_renew', False))
+            rc_val = validate_renew_cycle(args.get('renew_cycle', ''))
             if not exp_val or exp_val == 'permanent':
                 ar_val = False
                 rc_val = ''
@@ -2611,8 +2607,8 @@ class McpRuntime:
             c_ts_cfg = validate_tests_config(args.get('tests_config'))
             with self.server.connection() as c:
                 c.execute('BEGIN IMMEDIATE')
-                nid = srv.next_node_id(c)
-                next_ord = srv.next_node_sort_order(c)
+                nid = next_node_id(c)
+                next_ord = next_node_sort_order(c)
                 c.execute(
                     'INSERT INTO nodes(id,name,provider,location,specs,price,expires_at,auto_renew,renew_cycle,'
                     'group_name,group_manual,sort_order,traffic_config_json,tests_config_json) '
@@ -2624,7 +2620,7 @@ class McpRuntime:
                     ),
                 )
                 det = ' · '.join(x for x in (fields[1], fields[2], fields[4]) if x)
-                srv.audit(c, 'create', nid, target_name=fields[0], detail=det)
+                audit(c, 'create', nid, target_name=fields[0], detail=det)
                 self._record_write_audit(
                     c, token_row=token_row, tool_name='hop_node_manage',
                     node_id=nid, target_name=fields[0], detail='创建机器档案',
@@ -2653,18 +2649,18 @@ class McpRuntime:
                     'group_name': args.get('group_name', row['group_name']),
                 }
                 manual_flag = (
-                    (1 if srv.text(merged_body, 'group_name', 80) else 0)
+                    (1 if text(merged_body, 'group_name', 80) else 0)
                     if 'group_name' in args
                     else int(row['group_manual'] or 0)
                 )
-                nf = srv.node_fields(merged_body)
+                nf = node_fields(merged_body)
                 if bridge.enabled:
                     link = c.execute(
                         'SELECT forwarder_node_id, sync_name FROM forwarder_node_links WHERE monitor_node_id=?', (nid,)
                     ).fetchone()
-                exp_val = srv.validate_expires_at(args['expires_at']) if 'expires_at' in args else row['expires_at']
-                ar_val = srv.validate_auto_renew(args['auto_renew']) if 'auto_renew' in args else bool(row['auto_renew'])
-                rc_val = srv.validate_renew_cycle(args['renew_cycle']) if 'renew_cycle' in args else (row['renew_cycle'] or '')
+                exp_val = validate_expires_at(args['expires_at']) if 'expires_at' in args else row['expires_at']
+                ar_val = validate_auto_renew(args['auto_renew']) if 'auto_renew' in args else bool(row['auto_renew'])
+                rc_val = validate_renew_cycle(args['renew_cycle']) if 'renew_cycle' in args else (row['renew_cycle'] or '')
                 if not exp_val or exp_val == 'permanent':
                     ar_val = False
                     rc_val = ''
@@ -2672,7 +2668,7 @@ class McpRuntime:
                     rc_val = ''
                 if not nf[5] and not manual_flag and row['geo_json']:
                     try:
-                        auto_grp = srv.auto_group_from_geo(json.loads(row['geo_json']), nf[2])
+                        auto_grp = auto_group_from_geo(json.loads(row['geo_json']), nf[2])
                     except Exception:
                         auto_grp = ''
                     if auto_grp:
@@ -2692,7 +2688,7 @@ class McpRuntime:
                     ),
                 )
                 snap_det = ' · '.join(x for x in (nf[1], nf[2], nf[4], exp_val) if x)
-                srv.audit(c, 'edit', nid, target_name=nf[0], detail=snap_det)
+                audit(c, 'edit', nid, target_name=nf[0], detail=snap_det)
                 self._record_write_audit(
                     c, token_row=token_row, tool_name='hop_node_manage',
                     node_id=nid, target_name=nf[0], detail=f'更新机器配置（{snap_det or "常规字段"}）',
@@ -2703,7 +2699,7 @@ class McpRuntime:
                 try:
                     bridge.rename_node(int(link['forwarder_node_id']), nf[0])
                 except ForwarderBridgeError as exc:
-                    forwarder_warning = srv.redact_forwarder_text(str(exc))
+                    forwarder_warning = redact_forwarder_text(str(exc))
             self.server.node_changed(nid)
             res: dict[str, Any] = {'ok': True, 'action': 'update', 'node_id': nid, 'name': nf[0]}
             if forwarder_warning:
@@ -2754,7 +2750,7 @@ class McpRuntime:
             nids = list(dict.fromkeys(args.get('node_ids') or ([args['node_id']] if type(args.get('node_id')) is int else [])))
             if not nids:
                 raise _ToolError('batch_group 需提供 node_ids 或 node_id', code='invalid_params')
-            grp = srv.text({'group_name': args.get('group_name', '')}, 'group_name', 80)
+            grp = text({'group_name': args.get('group_name', '')}, 'group_name', 80)
             manual = 1 if grp else 0
             ph = ','.join('?' for _ in nids)
             updated = 0
@@ -2773,7 +2769,7 @@ class McpRuntime:
                     next_grp = grp
                     if not next_grp and row['geo_json']:
                         try:
-                            next_grp = srv.auto_group_from_geo(json.loads(row['geo_json']), row['location'] or '')
+                            next_grp = auto_group_from_geo(json.loads(row['geo_json']), row['location'] or '')
                         except Exception:
                             next_grp = ''
                     c.execute('UPDATE nodes SET group_name=?, group_manual=? WHERE id=?', (next_grp, manual, nid))
@@ -2791,7 +2787,7 @@ class McpRuntime:
             req_ids = list(dict.fromkeys(args.get('node_ids') or ([args['node_id']] if type(args.get('node_id')) is int else [])))
             now_ts = int(time.time())
             latest_ver = self.server.latest_agent_version or ''
-            latest_tup = srv._parse_semver(latest_ver) if latest_ver else (0, 0, 0)
+            latest_tup = parse_semver(latest_ver) if latest_ver else (0, 0, 0)
             with self.server.connection() as c:
                 if req_ids:
                     ph = ','.join('?' for _ in req_ids)
@@ -2808,7 +2804,7 @@ class McpRuntime:
                 for r in rows:
                     if not r['agent_hash']:
                         continue
-                    av_tup = srv._parse_semver(r['agent_version'] or '')
+                    av_tup = parse_semver(r['agent_version'] or '')
                     if latest_tup > (0, 0, 0) and av_tup >= latest_tup:
                         already_latest.append(int(r['id']))
                         continue
@@ -2830,7 +2826,7 @@ class McpRuntime:
             if queued_ids:
                 with self.server.live_lock:
                     for nid in queued_ids:
-                        srv.bump_node_trigger(self.server.agent_upgrade_triggers, nid, now_ts)
+                        bump_node_trigger(self.server.agent_upgrade_triggers, nid, now_ts)
                     self.server.settings_version += 1
             return {
                 'ok': True,
@@ -2903,7 +2899,7 @@ class McpRuntime:
                         c.execute(f'DELETE FROM route_changes WHERE target_id IN ({peer_ph})', (*peer_tids,))
                         c.execute(f'DELETE FROM observation_targets WHERE id IN ({peer_ph})', (*peer_tids,))
                         for ptid in peer_tids:
-                            srv.prune_overview_latency_for_target(c, ptid, keep_node_ids=set())
+                            prune_overview_latency_for_target(c, ptid, keep_node_ids=set())
                     c.execute('DELETE FROM forwarder_node_links WHERE monitor_node_id=?', (nid,))
                     c.execute('DELETE FROM forwarder_manual_unlinks WHERE monitor_node_id=?', (nid,))
                     c.execute('DELETE FROM forwarder_pending_tickets WHERE monitor_node_id=?', (nid,))
@@ -2920,7 +2916,7 @@ class McpRuntime:
                         self.server.admin_traffic_cache = None
                     self.server.clear_node_peer_state(nid)
                     self.server.clear_node_task_runs(nid)
-                    srv.audit(c, 'delete', nid, target_name=snap_name)
+                    audit(c, 'delete', nid, target_name=snap_name)
                     self._record_write_audit(
                         c, token_row=token_row, tool_name='hop_node_manage',
                         node_id=nid, target_name=snap_name, detail='永久删除机器档案',
@@ -2988,7 +2984,6 @@ class McpRuntime:
         }
 
     def _tool_probe_trigger(self, args: dict[str, Any], token_row: dict[str, Any]) -> dict[str, Any]:
-        from hop import server as srv
 
         action = args['action']
         now = int(time.time())
@@ -2997,15 +2992,15 @@ class McpRuntime:
             kind = args.get('kind')
             if kind not in ('speedtest', 'route', 'ipquality', 'bgp', 'block', 'benchmark'):
                 raise _ToolError('trigger_now 需指定有效 kind（speedtest/route/ipquality/bgp/block/benchmark）', code='invalid_params')
-            req_ids = srv.parse_target_node_ids(args.get('node_ids'))
-            route_opts = srv.parse_route_options(args.get('route_options')) if kind == 'route' else {}
+            req_ids = parse_target_node_ids(args.get('node_ids'))
+            route_opts = parse_route_options(args.get('route_options')) if kind == 'route' else {}
             inc_gb = bool(args.get('include_geekbench', False))
 
             with self.server.connection() as c:
                 c.execute('BEGIN IMMEDIATE')
-                valid_ids = srv.resolve_connected_node_ids(c, req_ids, now_ts=now, enforce_quota=True)
+                valid_ids = resolve_connected_node_ids(c, req_ids, now_ts=now, enforce_quota=True)
                 for nid in valid_ids:
-                    srv.audit(c, f'{kind}_trigger', nid)
+                    audit(c, f'{kind}_trigger', nid)
                 self._record_write_audit(
                     c, token_row=token_row, tool_name='hop_probe_trigger',
                     node_id=(valid_ids[0] if len(valid_ids) == 1 else None),
@@ -3022,18 +3017,18 @@ class McpRuntime:
                         self.server.benchmark_triggers[nid] = {'trigger_at': trig_ts, 'include_geekbench': inc_gb}
                 elif kind == 'bgp':
                     for nid in valid_ids:
-                        trig_ts = srv.bump_node_trigger(self.server.bgp_triggers, nid, now)
+                        trig_ts = bump_node_trigger(self.server.bgp_triggers, nid, now)
                 else:
-                    tmap = srv.trigger_map_for_kind(self.server, kind)
+                    tmap = trigger_map_for_kind(self.server, kind)
                     for nid in valid_ids:
-                        trig_ts = srv.bump_node_trigger(tmap, nid, now)
+                        trig_ts = bump_node_trigger(tmap, nid, now)
                         if kind == 'route':
                             self.server.route_trigger_opts[nid] = route_opts
             self.server.settings_changed()
             return {'ok': True, 'action': 'trigger_now', 'kind': kind, 'node_ids': valid_ids, 'trigger_at': trig_ts}
 
         if action == 'peer_probe':
-            pairs, force = srv._parse_probe_pairs_post({
+            pairs, force = parse_probe_pairs_post({
                 'pairs': args.get('pairs'),
                 'force': bool(args.get('force', False)),
             })
@@ -3042,20 +3037,20 @@ class McpRuntime:
             return {'ok': True, 'action': 'peer_probe', 'results': res}
 
         if action == 'schedule':
-            kind = srv.parse_task_kind(args.get('kind'))
-            req_ids = srv.parse_target_node_ids(args.get('node_ids'), limit=100)
+            kind = parse_task_kind(args.get('kind'))
+            req_ids = parse_target_node_ids(args.get('node_ids'), limit=100)
             run_at = args.get('run_at')
-            if type(run_at) is not int or run_at < now - 60 or run_at > now + srv.MAX_SCHEDULE_AHEAD_SECONDS:
+            if type(run_at) is not int or run_at < now - 60 or run_at > now + MAX_SCHEDULE_AHEAD_SECONDS:
                 raise _ToolError('run_at 须为未来 30 天内的 Unix 时间戳', code='invalid_params')
-            sched_opts = srv.parse_route_options(args.get('route_options')) if kind == 'route' else {}
+            sched_opts = parse_route_options(args.get('route_options')) if kind == 'route' else {}
             sched_opts_json = json.dumps(sched_opts, ensure_ascii=False, separators=(',', ':')) if sched_opts else None
             task_ids: list[int] = []
             with self.server.node_mutation() as (c, prepare):
                 prepare(*req_ids)
-                srv.expire_and_prune_scheduled_tasks(c, now)
-                valid_ids = srv.resolve_connected_node_ids(c, req_ids, now_ts=now, enforce_quota=True)
+                expire_and_prune_scheduled_tasks(c, now)
+                valid_ids = resolve_connected_node_ids(c, req_ids, now_ts=now, enforce_quota=True)
                 pending_total = int(c.execute("SELECT count(*) FROM scheduled_tasks WHERE status='pending'").fetchone()[0])
-                if pending_total + len(valid_ids) > srv.MAX_PENDING_SCHEDULED_TASKS:
+                if pending_total + len(valid_ids) > MAX_PENDING_SCHEDULED_TASKS:
                     raise _ToolError('待执行预约任务已达上限', code='rate_limited')
                 for nid in valid_ids:
                     tid = int(c.execute(
@@ -3105,7 +3100,7 @@ class McpRuntime:
                     found = {r[0] for r in c.execute(f'SELECT id FROM nodes WHERE id IN ({ph})', (*bind_ids,)).fetchall()}
                     if len(found) != len(bind_ids):
                         raise _ToolError('关联机器列表中包含不存在的机器', code='node_not_found')
-                tid = srv.next_target_id(c)
+                tid = next_target_id(c)
                 c.execute(
                     'INSERT INTO observation_targets(id,name,category,region,carrier,host,port,peer_node_id,'
                     'trace_enabled,enabled,protocol,interval_sec,sort_order,created_at) '
@@ -3121,7 +3116,7 @@ class McpRuntime:
                         [(tid, nid) for nid in bind_ids],
                     )
                     if tcfg_raw.get('set_as_overview') is True:
-                        srv.apply_target_to_nodes_overview(c, tid, bind_ids)
+                        apply_target_to_nodes_overview(c, tid, bind_ids)
                 self._record_write_audit(
                     c, token_row=token_row, tool_name='hop_probe_trigger',
                     node_id=None, target_name=f"端点「{cfg['name']}」",
@@ -3166,7 +3161,7 @@ class McpRuntime:
                             'INSERT OR IGNORE INTO target_nodes(target_id,node_id) VALUES(?,?)',
                             [(tid, nid) for nid in bind_ids],
                         )
-                    srv.prune_overview_latency_for_target(c, tid, keep_node_ids=set(bind_ids))
+                    prune_overview_latency_for_target(c, tid, keep_node_ids=set(bind_ids))
                 c.execute(
                     'UPDATE observation_targets SET name=?,host=?,port=?,enabled=?,protocol=?,interval_sec=?,sort_order=? '
                     'WHERE id=?',
@@ -3195,7 +3190,7 @@ class McpRuntime:
                 c.execute('DELETE FROM route_traces WHERE target_id=?', (tid,))
                 c.execute('DELETE FROM route_changes WHERE target_id=?', (tid,))
                 c.execute('DELETE FROM observation_targets WHERE id=?', (tid,))
-                srv.prune_overview_latency_for_target(c, tid, keep_node_ids=set())
+                prune_overview_latency_for_target(c, tid, keep_node_ids=set())
                 self._record_write_audit(
                     c, token_row=token_row, tool_name='hop_probe_trigger',
                     node_id=None, target_name=f"端点「{existing['name']}」", detail='删除自定义探测任务',
@@ -3790,7 +3785,6 @@ class McpRuntime:
 
     def _tool_ssh_exec(self, args: dict[str, Any], token_row: dict[str, Any]) -> dict[str, Any]:
         from hop.mcp import ssh as mcp_ssh
-        from hop import server as srv
 
         command = args.get('command')
         if not isinstance(command, str) or not command.strip():
@@ -3810,7 +3804,7 @@ class McpRuntime:
 
         # Audit rule: pass monitor_nid ONLY when linked to a Hop node; otherwise strictly None!
         audit_nid: int | None = int(monitor_nid) if monitor_nid is not None else None
-        cmd_preview = srv.redact_forwarder_text(' '.join(command.strip().split())[:120])
+        cmd_preview = redact_forwarder_text(' '.join(command.strip().split())[:120])
         tok_name = str(token_row.get('name') or 'MCP')
         blocked = bool(ssh_res.get('blocked'))
         ok = bool(ssh_res.get('ok'))
@@ -3819,7 +3813,7 @@ class McpRuntime:
             with self.server.connection() as c:
                 c.execute('BEGIN IMMEDIATE')
                 if blocked:
-                    srv.audit(
+                    audit(
                         c,
                         'mcp_ssh_blocked',
                         audit_nid,
@@ -3832,7 +3826,7 @@ class McpRuntime:
                         if ok
                         else f'失败: {ssh_res.get("error", "")}'
                     )
-                    srv.audit(
+                    audit(
                         c,
                         'mcp_ssh_exec',
                         audit_nid,

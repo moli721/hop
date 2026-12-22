@@ -42,9 +42,9 @@ class SQLiteSettingsTests(unittest.TestCase):
         with patch.object(server.sys, 'platform', 'linux'):
             for kb, expected in ((3584 * 1024 - 1, False), (3584 * 1024, True)):
                 with patch('builtins.open', mock_open(read_data=f'MemTotal: {kb} kB\n')):
-                    self.assertEqual(server._high_memory_host(), expected)
+                    self.assertEqual(server.high_memory_host(), expected)
         with patch.object(server.sys, 'platform', 'win32'):
-            self.assertFalse(server._high_memory_host())
+            self.assertFalse(server.high_memory_host())
 
     def test_sqlite_pragmas_and_overrides(self):
         for high, env, mmap_mb, cache_kb in (
@@ -53,7 +53,7 @@ class SQLiteSettingsTests(unittest.TestCase):
             (False, {'HOP_SQLITE_MMAP_MB': '32', 'HOP_SQLITE_CACHE_KB': '4096'}, 32, 4096),
         ):
             with self.subTest(high=high, env=env), tempfile.TemporaryDirectory() as tmp:
-                with patch.dict(os.environ), patch.object(server, '_high_memory_host', return_value=high):
+                with patch.dict(os.environ), patch.object(server, 'high_memory_host', return_value=high):
                     for key in ('HOP_SQLITE_MMAP_MB', 'HOP_SQLITE_CACHE_KB'):
                         os.environ.pop(key, None)
                     os.environ.update(env)

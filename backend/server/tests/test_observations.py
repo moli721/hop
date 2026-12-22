@@ -792,7 +792,8 @@ class ObservationUnitTests(unittest.TestCase):
                     th.join(5)
 
     def test_public_monitor_fields_redaction_and_pulses_endpoint(self):
-        from hop.server import HopServer, public_os_label
+        from hop.nodes.view import public_os_label
+        from hop.server import HopServer
         self.assertEqual(public_os_label('Debian 13 (6.12.113+deb13-amd64)'), 'Debian 13')
         self.assertEqual(public_os_label('Ubuntu 24.04.1 LTS (6.8.0-45-generic)'), 'Ubuntu 24.04')
         self.assertEqual(public_os_label('Alpine 3.24 (7.0.14-26-pve)'), 'Alpine 3.24')

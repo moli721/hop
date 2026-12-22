@@ -3,11 +3,13 @@ import concurrent.futures, json, os, secrets, sqlite3, subprocess, sys, tempfile
 from pathlib import Path
 from contextlib import closing
 from hop.paths import AGENT_SCRIPT
-from hop.server import HopServer, digest, ONLINE_SECONDS
+from hop.accounts import digest
+from hop.nodes.agents import ONLINE_SECONDS
+from hop.server import HopServer
 
 with tempfile.TemporaryDirectory() as tmp:
     db=Path(tmp)/'test.sqlite3'; admin=secrets.token_urlsafe(32)
-    from hop.server import SCHEMA
+    from hop.schema import SCHEMA
     with closing(sqlite3.connect(db)) as old, old:
         old.executescript(SCHEMA)
         old.execute("INSERT INTO nodes(name,provider,location,specs,price) VALUES ('旧节点','','旧机房','','')")

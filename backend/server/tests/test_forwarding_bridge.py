@@ -28,6 +28,12 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from hop.paths import AGENT_DIR
 from hop import server
+from hop.accounts import digest
+from hop.checks.route_settings import load_route_config
+from hop.cli import main
+from hop.nodes.agents import REGISTER_SECONDS
+from hop.nodes.enrollment import build_monitor_install_shell
+from hop.schema import next_node_id
 from hop.monitoring.traffic_ledger import TEST_KEYS
 from hop.forwarding.bridge import ForwarderBridgeClient, ForwarderBridgeError, reconcile_forwarder_links
 
@@ -232,7 +238,7 @@ class ForwarderBridgeTests(unittest.TestCase):
     def seed(self, name: str, ip: str = '', geo: str = '') -> int:
         """Insert a visible Hop node with optional report addresses."""
         with self.srv.connection() as conn:
-            nid = server.next_node_id(conn)
+            nid = next_node_id(conn)
             conn.execute("INSERT INTO nodes(id,name,provider,location,specs,price,published,"
                          "public_ipv4,geo_json,expires_at) VALUES(?,?,'','','','',1,?,?,'2030-01-01')",
                          (nid, name, ip, json.dumps({'ip': geo}) if geo else None))
@@ -249,7 +255,7 @@ class ForwarderBridgeTests(unittest.TestCase):
                'HOP_FORWARDER_BRIDGE_URL': self.url, 'HOP_FORWARDER_BRIDGE_SECRET': secret}
         output = io.StringIO()
         with patch.dict(os.environ, env), redirect_stdout(output), redirect_stderr(io.StringIO()):
-            server.main(list(args))
+            main(list(args))
         return json.loads(output.getvalue())
 
     def test_cli_hidden_enrollment(self) -> None:
@@ -262,11 +268,11 @@ class ForwarderBridgeTests(unittest.TestCase):
         with self.srv.connection() as c:
             row = c.execute('SELECT * FROM quick_enrollments').fetchone()
             event = c.execute("SELECT detail FROM audit_events WHERE action='enrollment'").fetchone()
-        self.assertEqual(result, {'ok': True, 'command': server.build_monitor_install_shell(PUBLIC, token),
+        self.assertEqual(result, {'ok': True, 'command': build_monitor_install_shell(PUBLIC, token),
                                   'expires_at': row['expires'], 'auto_publish': False})
-        self.assertLessEqual(before, row['expires'] - server.REGISTER_SECONDS)
-        self.assertLessEqual(row['expires'] - server.REGISTER_SECONDS, int(time.time()))
-        self.assertEqual(row['hash'], server.digest(token))
+        self.assertLessEqual(before, row['expires'] - REGISTER_SECONDS)
+        self.assertLessEqual(row['expires'] - REGISTER_SECONDS, int(time.time()))
+        self.assertEqual(row['hash'], digest(token))
         self.assertEqual(row['auto_publish'], 0)
         self.assertEqual(event[0], 'CLI 签发接入令牌')
         preset = json.loads(row['preset_json'])
@@ -320,7 +326,7 @@ class ForwarderBridgeTests(unittest.TestCase):
             self.cli('forwarder-reconcile', secret='')
         with self.assertRaisesRegex(SystemExit, '离线'):
             self.cli('forwarder-reconcile', secret='invalid')
-        with patch.object(server, 'audit', side_effect=ValueError('audit failed')):
+        with patch('hop.cli.audit', side_effect=ValueError('audit failed')):
             with self.assertRaisesRegex(SystemExit, 'audit failed'):
                 self.cli('forwarder-reconcile', '--pair', f'{nid}:53')
         self.assertEqual(self.links(), {nid: 52})
@@ -513,13 +519,13 @@ class ForwarderBridgeTests(unittest.TestCase):
         enrolled = self.request(ENROLL, {})
         token = enrolled['token']
         self.assertEqual(enrolled['combined_command'], COMMAND + ' && ' +
-                         server.build_monitor_install_shell(self.srv.public_url, token))
+                         build_monitor_install_shell(self.srv.public_url, token))
         ticket = self.mock.tickets[0]
         self.assertEqual((ticket['name'], ticket['host'], ticket['ssh_port'], ticket['auto_detect']),
                          ('', '', 0, True))
         with self.srv.connection() as c:
             row = c.execute('SELECT * FROM forwarder_pending_tickets').fetchone()
-            self.assertEqual(tuple(row)[:3], (server.digest(token), 'ticket', None))
+            self.assertEqual(tuple(row)[:3], (digest(token), 'ticket', None))
         cfg = {'host': '192.0.2.99', 'port_start': 20001, 'port_end': 20020, 'ssh_port': 20011,
                'skip_udp_probe': True}
         preset = {'name': 'NAT-1', 'token': token, 'forwarder_config': cfg}
@@ -630,7 +636,7 @@ class ForwarderBridgeTests(unittest.TestCase):
         self.assertEqual(self.mock.maintenance, ['/probe', '/install-realm', '/install-agent'])
         reinstall = self.request(path + 'enrollment', {})
         self.assertEqual(reinstall['combined_command'], COMMAND + ' && ' +
-                         server.build_monitor_install_shell(self.srv.public_url, reinstall['token']) + ' --reinstall')
+                         build_monitor_install_shell(self.srv.public_url, reinstall['token']) + ' --reinstall')
         self.mock_stack.close()
         self.assertIn('forwarder_warning', self.request(path + 'enrollment', {}))
 
@@ -889,7 +895,7 @@ class ForwarderBridgeTests(unittest.TestCase):
                     c.execute("DELETE FROM app_settings WHERE key IN ('migrated_route_nodes_v1','route_config')")
             with server.HopServer(('127.0.0.1', 0), mig_db, 'pw-123456789012', 'https://pub.example.test', auto_seed_cn=False) as s_mig:
                 with s_mig.connection() as c:
-                    rc_after = server.load_route_config(c)
+                    rc_after = load_route_config(c)
                     self.assertEqual(rc_after['node_ids'], [1])
                     self.assertEqual(len(rc_after['targets']), 93)
 

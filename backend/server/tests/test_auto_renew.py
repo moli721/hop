@@ -15,18 +15,13 @@ from contextlib import closing
 from http.cookiejar import CookieJar
 from pathlib import Path
 
-from hop.server import (
-    BEIJING_TZ,
-    SCHEMA,
-    Problem,
-    HopServer,
-    add_months_date,
-    compute_auto_renew_date,
-    infer_price_months,
-    resolve_renew_months,
-    validate_auto_renew,
-    validate_renew_cycle,
+from hop.errors import Problem
+from hop.nodes.renewal import (
+    BEIJING_TZ, add_months_date, compute_auto_renew_date, infer_price_months, resolve_renew_months,
+    validate_auto_renew, validate_renew_cycle,
 )
+from hop.schema import SCHEMA
+from hop.server import HopServer
 
 
 def bj_ts(year: int, month: int, day: int, hour: int = 0, minute: int = 0, second: int = 0) -> int:
