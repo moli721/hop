@@ -24,7 +24,7 @@ func TestMigrateCreatesEnrollTokenColumns(t *testing.T) {
 	tok := &EnrollToken{
 		Token:         "t1",
 		Name:          "台北落地",
-		Host:          "vps.taotao99.xyz",
+		Host:          "vps.example.com",
 		SSHPort:       22,
 		SSHUser:       "root",
 		PortStart:     1,
