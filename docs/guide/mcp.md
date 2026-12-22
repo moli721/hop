@@ -10,7 +10,7 @@
 4. 把配置粘贴到对应的地方。Claude Code 是在终端里运行这条命令：
 
 ```bash
-claude mcp add --transport http pulse-observatory "https://hop.example.com/api/admin/mcp" --header "Authorization: Bearer 你的密钥"
+claude mcp add --transport http hop "https://hop.example.com/api/admin/mcp" --header "Authorization: Bearer 你的密钥"
 ```
 
 ![MCP 智能接入：上面生成密钥，下面是各工具的配置](/screenshots/hop-mcp.webp)
@@ -43,7 +43,7 @@ claude mcp add --transport http pulse-observatory "https://hop.example.com/api/a
 
 ## 工具不支持远程连接时
 
-在配置框上方切到「本地 stdio 桥接」，下载 `pulse_mcp_stdio.py`，放到自己电脑上，再按给出的配置填写它的路径。电脑上要有 Python 3，不用装别的东西。
+在配置框上方切到「本地 stdio 桥接」，下载 `hop_mcp_stdio.py`，放到自己电脑上，再按给出的配置填写它的路径。电脑上要有 Python 3，不用装别的东西。
 
 ## 连不上怎么办
 

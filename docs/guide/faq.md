@@ -8,19 +8,19 @@
 
 ```bash
 curl -I http://127.0.0.1:18080/healthz
-docker logs --tail 50 pulse-observatory
+docker logs --tail 50 hop
 ```
 
 日志里出现 `must be an HTTPS origin`，说明 `.env` 里的网址不对。它要以 `https://` 开头，后面不能带路径。
 
 ## 登录提示「请通过管理台地址操作后台」
 
-浏览器里的网址和设置的不一样。用 `PULSE_PUBLIC_URL` 里写的那个网址打开；单独设了 `PULSE_ADMIN_URL`，就用那一个。
+浏览器里的网址和设置的不一样。用 `HOP_PUBLIC_URL` 里写的那个网址打开；单独设了 `HOP_ADMIN_URL`，就用那一个。
 
 ## 忘了密码
 
 ```bash
-docker exec -it pulse-observatory docker-entrypoint.sh reset-password
+docker exec -it hop hop-entrypoint reset-password
 ```
 
 ## 登录提示尝试次数过多
@@ -40,8 +40,8 @@ docker exec -it pulse-observatory docker-entrypoint.sh reset-password
 3. 看 Agent 的运行情况：
 
 ```bash
-systemctl status pulse-agent
-journalctl -u pulse-agent -n 50
+systemctl status hop-agent
+journalctl -u hop-agent -n 50
 ```
 
 ## 机器在线，但看不到延迟
@@ -50,7 +50,7 @@ journalctl -u pulse-agent -n 50
 
 ## 左边没有「转发与节点」这一组菜单
 
-`.env` 里可能写了 `PULSE_ENABLE_FORWARDER=false`。删掉这一行，执行 `docker compose up -d`。
+`.env` 里可能写了 `HOP_ENABLE_FORWARDER=false`。删掉这一行，执行 `docker compose up -d`。
 
 ## 创建代理节点失败
 

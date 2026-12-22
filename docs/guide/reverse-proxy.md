@@ -2,7 +2,7 @@
 
 面板只监听服务器本机的 `127.0.0.1:18080`。要从外面访问，需要一个域名，再用 Caddy、Nginx、1Panel 或宝塔把域名转到这个端口。
 
-开始之前，先把域名解析到这台服务器，并确认 `.env` 里的 `PULSE_PUBLIC_URL` 就是这个网址。改过 `.env` 要执行一次 `docker compose up -d`。
+开始之前，先把域名解析到这台服务器，并确认 `.env` 里的 `HOP_PUBLIC_URL` 就是这个网址。改过 `.env` 要执行一次 `docker compose up -d`。
 
 ## 用 Caddy
 
@@ -55,14 +55,14 @@ location ~ ^/(api/nodes/stream|api/admin/stream|fl/api/events)$ {
 1. 打开 `https://你的网址`，能看到监控页。
 2. 打开 `https://你的网址/admin`，能登录。
 
-如果登录时提示「请通过管理台地址操作后台」，说明浏览器里的网址和 `PULSE_PUBLIC_URL` 不一样。改成一致，再执行 `docker compose up -d`。
+如果登录时提示「请通过管理台地址操作后台」，说明浏览器里的网址和 `HOP_PUBLIC_URL` 不一样。改成一致，再执行 `docker compose up -d`。
 
 ## 后台用另一个域名
 
 默认前台和后台是同一个网址，后台在 `/admin`。想分开的话，在 `.env` 里加一行：
 
 ```bash
-PULSE_ADMIN_URL=https://hop-admin.example.com
+HOP_ADMIN_URL=https://hop-admin.example.com
 ```
 
 把这个域名也转到 `127.0.0.1:18080`，执行 `docker compose up -d`，以后从 `https://hop-admin.example.com/admin` 登录。

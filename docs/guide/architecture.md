@@ -13,7 +13,7 @@
                     └──────────────┬──────────────┘
                                    │ 容器内部 127.0.0.1:7800
                     ┌──────────────┴──────────────┐
-                    │ 转发程序 FluxLite（Go）       │
+                    │ 转发服务（Go）                │
                     │ 转发、节点、订阅、网页终端      │
                     └──────────────┬──────────────┘
                                    │ SSH
@@ -21,9 +21,21 @@
                     你的 VPS：Agent、Realm、sing-box
 ```
 
-- **面板**在 `pulse-server/`，只用 Python 标准库，不需要另外装依赖。
-- **转发程序**在 `fluxlite/`，用 Go 写成，来自 [kukumi1/fluxlite](https://github.com/kukumi1/fluxlite) v0.32.1。它只在容器内部监听，`/fl/` 开头的请求由面板转给它。
+- **面板**只用 Python 标准库，不需要另外装依赖。
+- **转发服务**用 Go 写成，基于 [kukumi1/fluxlite](https://github.com/kukumi1/fluxlite) v0.32.1。它只在容器内部监听，`/fl/` 开头的请求由面板转给它。
 - 两个程序以普通用户（UID 10001）运行，不需要特权模式。
+
+## 代码放在哪
+
+| 目录 | 内容 |
+| --- | --- |
+| `backend/server/` | 面板：接口在 `hop/api/`，机器、检测、监控各有一个文件夹，测试在 `tests/` |
+| `backend/forwarder/` | 转发服务，以及它装到机器上的小程序 |
+| `agent/` | 装在每台机器上的监控 Agent 和安装、更新、卸载脚本 |
+| `frontend/site/` | 公开的前台页面 |
+| `frontend/admin/` | 后台页面，脚本按页面分在 `js/` 里 |
+| `frontend/forwarding/` | 后台里的转发、节点、订阅和终端页面（React） |
+| `deploy/` | 容器启动脚本、反向代理示例、从 1.x 升级的脚本 |
 
 ## 机器上有什么
 
@@ -37,8 +49,8 @@
 
 两个 SQLite 数据库：
 
-- `pulse.sqlite3`：机器、监控数据、流量记录、后台账号和设置。
-- `forwarder/fluxlite.db`：转发链路、代理节点、订阅。SSH 登录信息和节点密钥用 `master.key` 加密后再存。
+- `hop.sqlite3`：机器、监控数据、流量记录、后台账号和设置。
+- `forwarder/forwarder.db`：转发链路、代理节点、订阅。SSH 登录信息和节点密钥用 `master.key` 加密后再存。
 
 保存时间：
 

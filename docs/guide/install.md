@@ -7,7 +7,7 @@
 ```bash
 mkdir hop && cd hop
 curl -fsSLO https://raw.githubusercontent.com/moli721/hop/main/docker-compose.yml
-echo "PULSE_PUBLIC_URL=https://hop.example.com" > .env
+echo "HOP_PUBLIC_URL=https://hop.example.com" > .env
 docker compose pull
 docker compose up -d
 ```
@@ -21,7 +21,7 @@ docker compose up -d
 第一次启动会创建管理员 `admin`，密码是随机生成的，写在启动日志里：
 
 ```bash
-docker logs pulse-observatory 2>&1 | grep -A 6 '首次启动已自动生成管理员账号'
+docker logs hop 2>&1 | grep -A 6 '首次启动已自动生成管理员账号'
 ```
 
 ## 3. 打开后台
@@ -39,14 +39,14 @@ ssh -L 18080:127.0.0.1:18080 root@服务器IP
 
 ## 数据放在哪
 
-所有数据都在 `hop/pulse-data` 文件夹里，升级和重建容器不会丢。
+所有数据都在 `hop/hop-data` 文件夹里，升级和重建容器不会丢。
 
-其中 `pulse-data/forwarder/master.key` 用来加密机器的登录信息和节点密钥，丢了就解不开。装好后把它另外存一份，见[备份与升级](./backup-and-upgrade)。
+其中 `hop-data/forwarder/master.key` 用来加密机器的登录信息和节点密钥，丢了就解不开。装好后把它另外存一份，见[备份与升级](./backup-and-upgrade)。
 
 ## 忘了密码
 
 ```bash
-docker exec -it pulse-observatory docker-entrypoint.sh reset-password
+docker exec -it hop hop-entrypoint reset-password
 ```
 
 命令会给出新的随机密码，并让所有已登录的设备退出。想自己指定，在末尾加上 `--password '新密码'`，长度 8 到 128 位。

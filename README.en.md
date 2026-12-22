@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="pulse-server/favicon.svg" width="64" height="64" alt="Hop">
+<img src="frontend/favicon.svg" width="64" height="64" alt="Hop">
 
 # Hop
 
@@ -25,8 +25,8 @@ Hop is a modified version of [kukumi1/pulse-observatory](https://github.com/kuku
 - **The public pages and the admin live at one address.** The admin is at `/admin`, reached through the arrow at the top right of the public pages; signing out returns to them.
 - **International latency can be switched on per machine.**
 - **Lighter default schedule.** Machines report every 3 seconds by default (like Komari, adjustable in the admin); automatic speed tests and IP quality checks run weekly, BGP daily, and the benchmark runs once when a machine joins and afterwards only on request.
-- **The forwarding and node pages share the same look.** They come from [FluxLite](https://github.com/kukumi1/fluxlite), another program by the original author, whose source is now part of this repository. Hop changes the pages directly and packs them into the same container.
-- **Its own image, built without the original author's releases.** The image is built by this repository; FluxLite is also built from the source in `fluxlite/` (v0.32.1) instead of the original author's image.
+- **The forwarding and node pages share the same look.** This part is based on [FluxLite](https://github.com/kukumi1/fluxlite), another program by the original author, and is now Hop's own forwarding service in this repository.
+- **Its own image, built without the original author's releases.** The panel and the forwarding service are both built from the source in this repository.
 
 ## Screenshots
 
@@ -45,7 +45,7 @@ Hop has its own Docker image, `ghcr.io/moli721/hop`. You need Linux (`x86_64` or
 ```bash
 mkdir hop && cd hop
 curl -fsSLO https://raw.githubusercontent.com/moli721/hop/main/docker-compose.yml
-echo "PULSE_PUBLIC_URL=https://hop.example.com" > .env
+echo "HOP_PUBLIC_URL=https://hop.example.com" > .env
 docker compose pull
 docker compose up -d
 ```
@@ -55,7 +55,7 @@ Replace `https://hop.example.com` with your own address; without a domain you ca
 The first start creates the admin account `admin` with a random password. To see it:
 
 ```bash
-docker logs pulse-observatory 2>&1 | grep -A 6 '首次启动已自动生成管理员账号'
+docker logs hop 2>&1 | grep -A 6 '首次启动已自动生成管理员账号'
 ```
 
 Then open `https://your-address/admin`, sign in and add your machines.
@@ -68,9 +68,9 @@ docker compose pull
 docker compose up -d
 ```
 
-All data is in the `pulse-data` folder and survives upgrades.
+All data is in the `hop-data` folder and survives upgrades. Going from 1.x to 2.0 takes one more step: run [deploy/upgrade-from-v1.sh](deploy/upgrade-from-v1.sh) as root, first on the server running Hop with the folder that holds `docker-compose.yml` as its argument, then without an argument on every other machine that forwards traffic. It backs up first and keeps all data and settings.
 
-> **Back up the master key**: `pulse-data/forwarder/master.key` encrypts the machines' SSH login details and node keys. Without it they cannot be decrypted again, so keep a copy somewhere else.
+> **Back up the master key**: `hop-data/forwarder/master.key` encrypts the machines' SSH login details and node keys. Without it they cannot be decrypted again, so keep a copy somewhere else.
 
 <details>
 <summary>Environment variables, reverse proxy, password reset, building from source</summary>
@@ -81,17 +81,16 @@ Put environment variables in the `.env` file next to `docker-compose.yml`, one p
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `PULSE_PUBLIC_URL` | `http://127.0.0.1:18080` | The public address, used in the commands that connect machines |
-| `PULSE_ADMIN_URL` | empty | Empty keeps the admin at `/admin` on the same address. With a separate admin address, the public pages no longer show the way in and the admin accepts actions only from that address; to make the public address refuse the admin completely, also block `/admin`, `/api/admin` and `/fl` in your reverse proxy |
-| `PULSE_ENABLE_FORWARDER` | `true` | Turns forwarding and nodes on; `false` keeps monitoring only |
-| `PULSE_HOST_BIND` | `127.0.0.1:18080` | The address and port the panel listens on |
-| `PULSE_DB` | `/data/pulse.sqlite3` | The main database (the forwarding database is `/data/forwarder/fluxlite.db`) |
+| `HOP_PUBLIC_URL` | `http://127.0.0.1:18080` | The public address, used in the commands that connect machines |
+| `HOP_ADMIN_URL` | empty | Empty keeps the admin at `/admin` on the same address. With a separate admin address, the public pages no longer show the way in and the admin accepts actions only from that address; to make the public address refuse the admin completely, also block `/admin`, `/api/admin` and `/fl` in your reverse proxy |
+| `HOP_ENABLE_FORWARDER` | `true` | Turns forwarding and nodes on; `false` keeps monitoring only |
+| `HOP_HOST_BIND` | `127.0.0.1:18080` | The address and port the panel listens on |
 
-- **Reverse proxy**: forward the single port `127.0.0.1:18080`. Allow WebSocket (`Upgrade` / `Connection` headers) and turn off buffering for `/api/nodes/stream`, `/api/admin/stream` and `/fl/api/events`, or live data will not update. See [deploy/Caddyfile](deploy/Caddyfile) and the [operations guide](docs/OPERATIONS.md) for full examples.
+- **Reverse proxy**: forward the single port `127.0.0.1:18080`. Allow WebSocket (`Upgrade` / `Connection` headers) and turn off buffering for `/api/nodes/stream`, `/api/admin/stream` and `/fl/api/events`, or live data will not update. See [deploy/Caddyfile](deploy/Caddyfile) and [the proxy guide](docs/guide/reverse-proxy.md) for full examples.
 - **Forgot the admin password**:
 
   ```bash
-  docker exec -it pulse-observatory docker-entrypoint.sh reset-password
+  docker exec -it hop hop-entrypoint reset-password
   ```
 
 - **Build the image from source**:
@@ -105,8 +104,9 @@ Put environment variables in the `.env` file next to `docker-compose.yml`, one p
 - **Run and test without Docker** (Python 3.11+ and Node.js 22+):
 
   ```bash
-  node pulse-server/frontend-live/build-release.cjs
-  PULSE_SERVE_PUBLIC_DIR=pulse-server/frontend-live/public python3 pulse-server/server.py
+  node frontend/site/build.cjs
+  cd backend/server
+  HOP_SERVE_PUBLIC_DIR=../../frontend/site/public python3 -m hop
   ```
 
 </details>
@@ -142,19 +142,31 @@ Each key can be read-only or allowed to make changes, and can separately be allo
 
 ## Documentation
 
-These documents come from the original project and are in Chinese. The features they describe apply to Hop; their install commands and screenshots are the original project's.
+The documents are in Chinese.
 
 | Document | Contents |
 | --- | --- |
-| [Operations guide](docs/OPERATIONS.md) | Reverse proxy, adding machines, port pools, MCP setup, backups and upgrades |
-| [Probe and network observation](docs/OBSERVATIONS.md) | The pages, machine detail, latency tasks, route tracing, traffic records |
-| [Port forwarding and web terminal](docs/FORWARDER.md) | Multi-hop forwarding, NAT port allocation, traffic audit, web SSH |
-| [Proxy nodes and subscriptions](docs/SINGBOX.md) | 8 protocols, IPv6 and NAT entry points, bulk actions, subscription formats |
-| [Alerts and Telegram](docs/ALERTS.md) | Alert types, webhooks, the Telegram bot |
-| [Architecture](docs/ARCHITECTURE.md) | How the programs fit together and the main design choices |
+| [Install](docs/guide/install.md) | Installing the panel, the password, [reverse proxy](docs/guide/reverse-proxy.md), [adding machines](docs/guide/add-machine.md) |
+| [Monitor and probe pages](docs/guide/monitor.md) | How to read the pages, plus [latency](docs/guide/latency.md), [speed and routes](docs/guide/speed-and-route.md), [traffic and cost](docs/guide/traffic-and-cost.md) |
+| [Port forwarding](docs/guide/port-forwarding.md) | Multi-hop forwarding, port allocation, traffic audit, [web terminal](docs/guide/web-terminal.md) |
+| [Proxy nodes and subscriptions](docs/guide/proxy-nodes.md) | 8 protocols, bulk actions, subscription formats |
+| [Alerts and Telegram](docs/guide/alerts.md) | Alert types, webhooks, the Telegram bot |
+| [AI operations](docs/guide/mcp.md) | Connecting Claude Code, Codex and Cursor |
+| [Backup and upgrade](docs/guide/backup-and-upgrade.md) | What to back up, how to restore, upgrading from 1.x |
+| [Architecture](docs/guide/architecture.md) | How the programs work together and where the code is |
+
+## Where the code is
+
+| Folder | Contents |
+| --- | --- |
+| [backend/server](backend/server) | Backend: the panel's API, data and alerts (Python) |
+| [backend/forwarder](backend/forwarder) | Backend: forwarding, proxy nodes and subscriptions (Go) |
+| [frontend](frontend) | Frontend: `site` is the public site, `admin` the admin, `forwarding` the forwarding and node pages inside it |
+| [agent](agent) | The monitoring program installed on every machine, and its install scripts |
+| [deploy](deploy) | Container start-up, reverse proxy examples and the upgrade script |
 
 ## License and credits
 
 - Hop is a modified version of [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observatory), released under [Apache-2.0](LICENSE). What changed is listed above and in the commit history.
-- The forwarding engine is [FluxLite](https://github.com/kukumi1/fluxlite) by the same author (Apache-2.0); its source is in [fluxlite/](fluxlite), based on v0.32.1. Hop has modified the web pages (`fluxlite/web`) and how proxy node quotas and usage resets work (`fluxlite/internal`); the rest is unchanged. Map and flag data come from [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/), [DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) and [Flagcdn](https://flagcdn.com/). Some layouts were inspired by [Komari](https://github.com/komari-monitor/komari) and [PickMyVPS](https://www.pickmyvps.com/); none of their code is used.
+- The forwarding service is based on [FluxLite](https://github.com/kukumi1/fluxlite) v0.32.1 by the same author (Apache-2.0); its source is in [backend/forwarder](backend/forwarder) and [frontend/forwarding](frontend/forwarding). Hop has changed its name, its web pages, and how proxy node quotas, usage resets and subscriptions work. Map and flag data come from [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/), [DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) and [Flagcdn](https://flagcdn.com/). Some layouts were inspired by [Komari](https://github.com/komari-monitor/komari) and [PickMyVPS](https://www.pickmyvps.com/); none of their code is used.
 - For personal learning, server observation and lawful network operations only. Follow the laws where you live.
