@@ -702,3 +702,179 @@ ul.impact {
   padding-inline: 0;
   background: none;
 }
+
+/* Creating and deleting a node. Hop's own mark acts it out: the dark step is the machine, the green bar the node.
+ * The bar hops beside the step until it is let on; when deleted it works loose tile by tile and drifts off.
+ * A finish always starts from the pose a loop ends in (0%/100% of nt-hop and nt-loosen), so the two join unseen. */
+.modal-backdrop.is-covered {
+  visibility: hidden;
+}
+.node-task-backdrop {
+  animation: none;
+  transition: opacity 180ms ease;
+}
+.node-task-backdrop[data-phase="leaving"] {
+  opacity: 0;
+}
+.modal.node-task {
+  position: relative;
+  max-width: 380px;
+  padding: 10px;
+  overflow: hidden;
+  outline: 0;
+  animation: none;
+  transition: transform 180ms ease;
+}
+.node-task[data-phase="leaving"] {
+  transform: scale(0.97);
+}
+.node-task .modal-close {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  z-index: 1;
+  margin: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.node-task-body {
+  animation: fade-in 320ms 90ms var(--ease-out) both;
+}
+.node-task-scene {
+  display: block;
+  width: 100%;
+  height: 224px;
+  padding: 20px 0 14px;
+  box-sizing: border-box;
+  border-radius: 20px;
+  background: linear-gradient(var(--muted) 79%, var(--accent) 79%, var(--muted));
+  overflow: hidden;
+}
+.node-task h2 {
+  margin: 20px 16px 0;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-align: center;
+  overflow-wrap: anywhere;
+  animation: nt-word 360ms var(--ease-out) both;
+}
+.node-task p {
+  margin: 6px 16px 18px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: center;
+  transition: opacity 200ms ease;
+}
+.node-task:not([data-phase="running"]) p {
+  opacity: 0;
+}
+/* With the small print gone the title takes the middle of the space. */
+.node-task [role="status"] {
+  transition: transform 360ms var(--ease-out);
+}
+.node-task:not([data-phase="running"]) [role="status"] {
+  transform: translateY(13px);
+}
+@keyframes nt-word {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+.node-task-scene * {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.nt-step { fill: var(--foreground); }
+.nt-bar, .nt-tile, .nt-dust { fill: var(--signal); }
+.nt-shadow { fill: #000; opacity: 0.16; transform-origin: 50% 50%; }
+.dark .nt-shadow { opacity: 0.5; }
+.nt-ripple, .nt-halo { fill: none; stroke: var(--signal); stroke-width: 1.5; opacity: 0; transform-origin: 50% 50%; vector-effect: non-scaling-stroke; }
+.nt-sheen { opacity: 0; }
+
+/* Waiting to get on: the ground is 21 below the bar's place in the mark. */
+.node-task[data-phase="running"] .nt-bar { animation: nt-hop 1150ms infinite both; }
+.node-task[data-phase="running"] .nt-echo { opacity: 0.22; animation-delay: 55ms; }
+.node-task[data-phase="running"] .nt-echo.far { opacity: 0.1; animation-delay: 110ms; }
+.node-task[data-kind="create"][data-phase="running"] .nt-step { animation: nt-thud 1150ms infinite both; }
+.node-task[data-kind="create"][data-phase="running"] .nt-shadow-bar { animation: nt-shadow 1150ms infinite both; }
+.node-task[data-phase="running"] .nt-ripple { animation: nt-ripple 1150ms cubic-bezier(0.1, 0.6, 0.3, 1) infinite both; }
+.node-task[data-phase="running"] .nt-ripple.late { animation-delay: 130ms; }
+@keyframes nt-hop {
+  0%, 100% { transform: translateY(21px) scale(1.14, 0.86); animation-timing-function: cubic-bezier(0.3, 0, 0.6, 1); }
+  15% { transform: translateY(15px) scale(0.93, 1.08); animation-timing-function: cubic-bezier(0.15, 0.6, 0.45, 1); }
+  50% { transform: translateY(-15px) scale(1); animation-timing-function: cubic-bezier(0.55, 0, 0.85, 0.4); }
+  88% { transform: translateY(17px) scale(0.95, 1.06); animation-timing-function: ease-out; }
+}
+@keyframes nt-thud {
+  0%, 100% { transform: scale(1.012, 0.98); }
+  16%, 90% { transform: none; }
+}
+@keyframes nt-shadow {
+  0%, 100% { transform: scale(1.12); }
+  50% { transform: scale(0.55); opacity: 0.06; }
+}
+@keyframes nt-ripple {
+  0% { opacity: 0.55; transform: scale(0.3); }
+  62%, 100% { opacity: 0; transform: scale(1); }
+}
+
+/* On: one deep crouch, a leap past its place, and it settles into the mark. */
+.node-task[data-kind="create"]:not([data-phase="running"]) .nt-beat { animation: nt-dock 720ms both; }
+.node-task[data-kind="create"]:not([data-phase="running"]) .nt-echo { opacity: 0; }
+.node-task[data-kind="create"]:not([data-phase="running"]) .nt-step { animation: nt-catch 720ms both; }
+.node-task[data-kind="create"]:not([data-phase="running"]) .nt-shadow-bar { opacity: 0.07; transform: scale(0.75); transition: opacity 300ms 160ms, transform 300ms 160ms; }
+.node-task[data-kind="create"]:not([data-phase="running"]) .nt-halo { animation: nt-halo 620ms 500ms var(--ease-out) forwards; }
+.node-task[data-kind="create"]:not([data-phase="running"]) .nt-sheen { animation: nt-sheen 700ms 500ms cubic-bezier(0.4, 0, 0.3, 1) forwards; }
+@keyframes nt-dock {
+  0% { transform: translateY(21px) scale(1.14, 0.86); animation-timing-function: ease-out; }
+  20% { transform: translateY(21px) scale(1.2, 0.76); animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1); }
+  54% { transform: translateY(-13px) scale(0.95, 1.06); animation-timing-function: cubic-bezier(0.5, 0, 0.7, 1); }
+  74% { transform: translateY(2px) scale(1.03, 0.98); animation-timing-function: ease-out; }
+  88% { transform: translateY(-1px); }
+  100% { transform: none; }
+}
+@keyframes nt-catch {
+  0% { transform: scale(1.012, 0.98); }
+  20%, 60% { transform: none; }
+  76% { transform: scale(1.02, 0.975); }
+  100% { transform: none; }
+}
+@keyframes nt-halo {
+  from { opacity: 0.7; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.75, 1.28); }
+}
+@keyframes nt-sheen {
+  from { opacity: 1; transform: skewX(-18deg); }
+  to { opacity: 1; transform: translateX(230px) skewX(-18deg); }
+}
+
+/* Coming off: every tile is back in place by the end of a loop. */
+.nt-tile, .nt-dust { transform-origin: 50% 50% !important; }
+.node-task[data-kind="delete"] .nt-shadow-bar { opacity: 0.07; transform: scale(0.75); transition: opacity 400ms; }
+.node-task[data-phase="running"] .nt-tile { animation: nt-loosen 1700ms calc(var(--turn) * 68ms) infinite; }
+.node-task[data-phase="running"] .nt-dust { animation: nt-dust 1700ms calc(var(--turn) * 260ms) linear infinite both; }
+.nt-dust { opacity: 0; }
+@keyframes nt-loosen {
+  0%, 56%, 100% { transform: none; opacity: 1; }
+  24% { transform: translate(3.5px, -3.5px) scale(0.58); opacity: 0.55; animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+}
+@keyframes nt-dust {
+  0% { opacity: 0; transform: none; }
+  12% { opacity: 0.9; }
+  70%, 100% { opacity: 0; transform: translate(30px, -34px) rotate(70deg) scale(0.3); }
+}
+.node-task[data-kind="delete"]:not([data-phase="running"]) .nt-tile { animation: nt-drift 720ms calc(var(--turn) * 42ms) cubic-bezier(0.3, 0, 0.5, 1) both; }
+.node-task[data-kind="delete"]:not([data-phase="running"]) .nt-shadow-bar { opacity: 0; }
+@keyframes nt-drift {
+  0% { transform: none; opacity: 1; }
+  100% { transform: translate(var(--drift), var(--rise)) rotate(var(--spin)) scale(0.1); opacity: 0; }
+}
+
+/* The node just created, pointed out once as its dialog closes. */
+.singbox-management .has-arrived { animation: node-arrived 1600ms var(--ease-out) both; }
+@keyframes node-arrived {
+  0% { transform: translateY(10px) scale(0.985); box-shadow: 0 0 0 2px var(--signal); }
+  35% { transform: none; box-shadow: 0 0 0 2px var(--signal); }
+  100% { box-shadow: 0 0 0 2px transparent; }
+}

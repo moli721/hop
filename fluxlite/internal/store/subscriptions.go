@@ -154,9 +154,13 @@ func (s *Store) DeleteSubscription(ctx context.Context, id int64) error {
 	_, e := s.db.ExecContext(ctx, `DELETE FROM subscriptions WHERE id=?`, id)
 	return e
 }
+
+// SubscriptionForUser returns the owned subscription this node was made for, or
+// nil. Collections only list nodes, any number of them the same one, and have
+// no say over how it runs.
 func (s *Store) SubscriptionForUser(ctx context.Context, id int64) (*Subscription, error) {
 	var parent int64
-	e := s.db.QueryRowContext(ctx, `SELECT subscription_id FROM subscription_members WHERE user_id=?`, id).Scan(&parent)
+	e := s.db.QueryRowContext(ctx, `SELECT m.subscription_id FROM subscription_members m JOIN subscriptions s ON s.id=m.subscription_id WHERE m.user_id=? AND s.mode='owned'`, id).Scan(&parent)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -197,7 +201,7 @@ func (s *Store) RecordSubscriptionCounters(ctx context.Context, userID, rawIn, r
 		if _, e = tx.ExecContext(ctx, `UPDATE subscriptions SET used_bytes=CASE WHEN used_bytes > ? THEN ? ELSE used_bytes+? END WHERE id=?`, max-delta, max, delta, id); e != nil {
 			return e
 		}
-		_, e = tx.ExecContext(ctx, `UPDATE subscription_members SET last_in=?,last_out=? WHERE user_id=?`, rawIn, rawOut, userID)
+		_, e = tx.ExecContext(ctx, `UPDATE subscription_members SET last_in=?,last_out=? WHERE subscription_id=? AND user_id=?`, rawIn, rawOut, id, userID)
 		return e
 	})
 }
@@ -217,7 +221,7 @@ func (s *Store) DeleteSubscriptionMemberAndUser(ctx context.Context, id int64) e
 // FailSubscriptionMeasurement revokes exports and future starts before any SSH
 // stop is attempted. Unlimited groups do not claim a metered quota guarantee.
 func (s *Store) FailSubscriptionMeasurement(ctx context.Context, userID int64) error {
-	_, e := s.db.ExecContext(ctx, `UPDATE subscriptions SET enabled=0,status='error' WHERE mode='owned' AND quota_bytes>0 AND id=(SELECT subscription_id FROM subscription_members WHERE user_id=?)`, userID)
+	_, e := s.db.ExecContext(ctx, `UPDATE subscriptions SET enabled=0,status='error' WHERE mode='owned' AND quota_bytes>0 AND id IN (SELECT subscription_id FROM subscription_members WHERE user_id=?)`, userID)
 	return e
 }
 

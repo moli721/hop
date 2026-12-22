@@ -4,6 +4,7 @@ import type { Node, SingBoxCipher, SingBoxProtocol, SingBoxUserInput } from "../
 import { DateField } from "../components/DateField";
 import { Flag } from "../components/Flag";
 import { Banner, Modal } from "../components/Modal";
+import { useNodeTask } from "../components/NodeTask";
 import { defaultFamily, NodeAddressFields } from "../components/NodeAddressFields";
 import { regionOf } from "../lib/region";
 
@@ -50,16 +51,25 @@ interface Props {
   nodes: Node[];
   input: SingBoxUserInput;
   onChange: (input: SingBoxUserInput) => void;
-  busy: boolean;
-  error: string;
-  onCreate: () => void;
+  onCreate: () => Promise<void>;
   onClose: () => void;
+}
+
+function problemWith(input: SingBoxUserInput): string {
+  if (!input.name.trim() || !input.node_id) return "请输入节点名称并选择机器";
+  if (!Number.isInteger(input.port) || input.port < 0 || input.port > 65535) return "端口必须是 0-65535 的整数";
+  if (!Number.isFinite(input.quota_bytes) || input.quota_bytes < 0) return "请输入有效流量额度";
+  if (![input.upload_limit_mbps, input.download_limit_mbps].every((value) => Number.isInteger(value) && value >= 0 && value <= 100000)) return "限速必须是 0-100000 的整数 Mbps";
+  if (input.expires_at && !(new Date(input.expires_at).getTime() > Date.now())) return "请选择未来的过期时间，或留空表示永久";
+  return "";
 }
 
 // Machine and protocol are picked from cards because both are "which one of a
 // few", and seeing them side by side is the decision. Quota and expiry get
 // one-tap presets with a field for anything else.
-export function CreateNodeDialog({ nodes, input, onChange, busy, error, onCreate, onClose }: Props) {
+export function CreateNodeDialog({ nodes, input, onChange, onCreate, onClose }: Props) {
+  const { running, run, panel } = useNodeTask(onClose);
+  const [error, setError] = useState("");
   const [expiryDays, setExpiryDays] = useState<number | null>(input.expires_at ? null : 0);
   const [allProtocols, setAllProtocols] = useState(PROTOCOLS.findIndex((p) => p.id === input.protocol) >= COMMON_PROTOCOLS);
   const set = <K extends keyof SingBoxUserInput>(key: K, value: SingBoxUserInput[K]) => onChange({ ...input, [key]: value });
@@ -71,18 +81,27 @@ export function CreateNodeDialog({ nodes, input, onChange, busy, error, onCreate
     set("expires_at", days === 0 ? "" : toDateTimeLocal(new Date(Date.now() + days * 86_400_000)));
   }
 
+  function submit() {
+    const problem = problemWith(input);
+    setError(problem);
+    if (problem) return;
+    const name = input.name.trim();
+    run({ kind: "create", running: `正在创建「${name}」`, note: `正在 ${machine?.name ?? "机器"} 上写入配置，启动服务`, finished: `「${name}」创建好了` }, onCreate)
+      .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
+  }
+
   const limits = [
     input.port ? `端口 ${input.port}` : "自动端口",
     input.upload_limit_mbps || input.download_limit_mbps ? `限速 ↑${input.upload_limit_mbps || "∞"} ↓${input.download_limit_mbps || "∞"} Mbps` : "不限速",
   ].join(" · ");
 
-  return (
-    <Modal title="创建节点" subtitle="选好机器和协议，面板会在机器上部署一个独立的 sing-box 服务。" size="wide" onClose={onClose}>
+  return <>
+    <Modal title="创建节点" subtitle="选好机器和协议，面板会在机器上部署一个独立的 sing-box 服务。" size="wide" covered={running} onClose={onClose}>
       <form
         className="dialog-form"
         onSubmit={(event) => {
           event.preventDefault();
-          onCreate();
+          submit();
         }}
       >
         {error && <Banner kind="err">{error}</Banner>}
@@ -228,12 +247,13 @@ export function CreateNodeDialog({ nodes, input, onChange, busy, error, onCreate
           <button type="button" className="btn ghost" onClick={onClose}>
             取消
           </button>
-          <button className="btn primary" disabled={busy || !input.name || !input.node_id}>
+          <button className="btn primary" disabled={!input.name || !input.node_id}>
             <Plus size={15} />
-            {busy ? "部署中…" : "创建并部署"}
+            创建并部署
           </button>
         </div>
       </form>
     </Modal>
-  );
+    {panel}
+  </>;
 }

@@ -10,7 +10,7 @@ import { Flag } from "../components/Flag";
 import { Banner, Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
 import { regionOf, TONE_CYCLE } from "../lib/region";
-import { pickable, subscriptionFormats, subscriptionImportURL, subscriptionInput, subscriptionMemberDetails, subscriptionURL } from "../lib/subscriptions";
+import { subscriptionFormats, subscriptionImportURL, subscriptionInput, subscriptionMemberDetails, subscriptionURL } from "../lib/subscriptions";
 import { SwitchField } from "../components/DrawerForm";
 import "./management-redesign.css";
 import { protocolMeta } from "./SingBoxCreate";
@@ -146,7 +146,7 @@ export function Subscriptions() {
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409) {
         await load();
-        throw new Error(`${message(cause)}。节点归属已刷新，请重新选择未占用的节点。`);
+        throw new Error(`${message(cause)}。节点列表已刷新，请重新选择。`);
       }
       throw cause;
     }
@@ -166,8 +166,8 @@ export function Subscriptions() {
     });
   }
 
-  const memberCount = subscriptions.reduce((sum, subscription) => sum + (subscription.members?.length ?? 0), 0);
-  const freeCount = candidates.filter((node) => node.subscription_id === null).length;
+  const listed = new Set(subscriptions.flatMap((subscription) => (subscription.members ?? []).map((member) => member.user_id)));
+  const unlistedCount = candidates.filter((node) => !listed.has(node.user_id)).length;
 
   return <div className="management-page subscriptions-management">
     <PageHeader title="客户端订阅"
@@ -182,8 +182,8 @@ export function Subscriptions() {
       <dl className="stat-strip">
         <SummaryFigure icon={Rss} tone="lime" label="订阅" value={subscriptions.length} />
         {isEmbedMode() && <SummaryFigure icon={Check} tone="lilac" label="已启用订阅" value={subscriptions.filter((sub) => sub.enabled).length} />}
-        <SummaryFigure icon={Layers} tone="sky" label="已收录节点" value={memberCount} />
-        <SummaryFigure icon={Unplug} tone="peach" label="未收录节点" value={freeCount} note={freeCount ? "可加入新订阅" : undefined} />
+        <SummaryFigure icon={Layers} tone="sky" label="已收录节点" value={listed.size} />
+        <SummaryFigure icon={Unplug} tone="peach" label="未收录节点" value={unlistedCount} />
       </dl>
     )}
 
@@ -324,13 +324,12 @@ function SubscriptionEditor({ subscription, candidates, onSave, onClose }: {
   subscription: Subscription | null; candidates: SubscriptionCandidate[];
   onSave: (input: SubscriptionInput, existing: Subscription | null) => Promise<void>; onClose: () => void;
 }) {
-  const ownID = subscription?.id;
   const [name, setName] = useState(subscription?.name ?? "");
   const [selected, setSelected] = useState<number[]>(() => subscription?.members.map((m) => m.user_id) ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);
-  const open = candidates.filter((node) => pickable(node, ownID));
+  const open = candidates.filter((node) => !node.owned);
   const availableSelection = selected.filter((id) => open.some((node) => node.user_id === id));
 
   async function submit(event: FormEvent) {
@@ -339,7 +338,7 @@ function SubscriptionEditor({ subscription, candidates, onSave, onClose }: {
     pending.current = true;
     setBusy(true);
     setError("");
-    try { await onSave(subscriptionInput(name, availableSelection, candidates, ownID), subscription); }
+    try { await onSave(subscriptionInput(name, availableSelection, candidates), subscription); }
     catch (cause) { setError(message(cause)); }
     finally { pending.current = false; setBusy(false); }
   }
@@ -351,7 +350,7 @@ function SubscriptionEditor({ subscription, candidates, onSave, onClose }: {
 
   return <Modal
     title={subscription ? `编辑订阅 · ${subscription.name}` : "创建订阅"}
-    subtitle={subscription ? "勾选要放进这条订阅的节点；链接不变，客户端下次更新订阅时生效。" : "挑几个节点打包成一条链接；每个节点只能属于一个订阅。"}
+    subtitle={subscription ? "勾选要放进这条订阅的节点；链接不变，客户端下次更新订阅时生效。" : "挑几个节点打包成一条链接；同一个节点可以放进多条订阅。"}
     size="wide" onClose={() => { if (!busy) onClose(); }}>
     <form className="dialog-form" onSubmit={(event) => void submit(event)}>
       {error && <Banner kind="err">{error}</Banner>}
@@ -364,14 +363,13 @@ function SubscriptionEditor({ subscription, candidates, onSave, onClose }: {
             <span className="sub-pick-count"><b>{count}</b> / {Math.min(100, open.length)} 已选</span>
             {open.length > 0 && (
               <button type="button" className="btn sm ghost" onClick={() => setSelected(allSelected ? [] : open.slice(0, 100).map((node) => node.user_id))}>
-                {allSelected ? "全不选" : subscription ? "全选可用节点" : "全选空闲节点"}
+                {allSelected ? "全不选" : "全选"}
               </button>
             )}
           </div>
-          {!candidates.length && <p className="field-hint">暂无可用节点，请先去「代理节点」创建。</p>}
+          {!open.length && <p className="field-hint">暂无可用节点，请先去「代理节点」创建。</p>}
           <div className="sub-pick" role="group" aria-label="选择节点">
-            {candidates.map((node) => {
-              const occupied = !pickable(node, ownID);
+            {open.map((node) => {
               const checked = availableSelection.includes(node.user_id);
               const code = regionOf(node.node_name);
               return (
@@ -380,16 +378,15 @@ function SubscriptionEditor({ subscription, candidates, onSave, onClose }: {
                   type="button"
                   role="checkbox"
                   aria-checked={checked}
-                  className={`sub-pick-item${checked ? " active" : ""}${occupied ? " is-occupied" : ""}`}
-                  disabled={occupied || (!checked && count >= 100)}
-                  title={occupied ? `已属于「${node.subscription_name}」` : undefined}
+                  className={`sub-pick-item${checked ? " active" : ""}`}
+                  disabled={!checked && count >= 100}
                   onClick={() => toggle(node.user_id)}
                 >
                   <span className="sub-pick-text">
                     <strong>{node.name}</strong>
                     <small>{code && <Flag code={code} className="sb-where-flag" />}{node.node_name} · {protocolMeta(node.protocol).label}</small>
                   </span>
-                  {occupied ? <span className="sub-pick-owner">{node.subscription_name}</span> : <span className="sub-pick-check" aria-hidden>{checked && <Check size={13} />}</span>}
+                  <span className="sub-pick-check" aria-hidden>{checked && <Check size={13} />}</span>
                 </button>
               );
             })}

@@ -6,8 +6,8 @@ import { subscriptionFormats, subscriptionInput, subscriptionMemberDetails, subs
 import { telegramTab } from "../src/lib/telegram.ts";
 
 const candidates = [
-  { user_id: 1, node_id: 4, name: "A", node_name: "server", protocol: "trojan", port: 24443, subscription_id: null, subscription_name: "" },
-  { user_id: 2, node_id: 4, name: "B", node_name: "server", protocol: "trojan", port: 24444, subscription_id: 7, subscription_name: "朋友" },
+  { user_id: 1, node_id: 4, name: "A", node_name: "server", protocol: "trojan", port: 24443, owned: false },
+  { user_id: 2, node_id: 4, name: "B", node_name: "server", protocol: "trojan", port: 24444, owned: true },
 ];
 
 test("member details resolve a single node by user ID without adding unrelated candidates", () => {
@@ -65,8 +65,7 @@ test("collection selection accepts only existing unoccupied nodes and trimmed na
   assert.throws(() => subscriptionInput("自用", [], candidates));
   assert.throws(() => subscriptionInput("自用", [1, 1], candidates));
   assert.throws(() => subscriptionInput("自用", [99], candidates));
-  assert.throws(() => subscriptionInput("自用", [2], candidates), /朋友/);
-  assert.deepEqual(subscriptionInput("朋友", [1, 2], candidates, 7).user_ids, [1, 2], "editing keeps the subscription's own nodes");
+  assert.throws(() => subscriptionInput("自用", [2], candidates), /不可用/);
   assert.throws(() => subscriptionInput("自用", [NaN], candidates));
   const many = Array.from({ length: 101 }, (_, i) => ({ ...candidates[0], user_id: i + 1 }));
   assert.equal(subscriptionInput("自用", many.slice(0, 100).map(n => n.user_id), many).user_ids.length, 100);
@@ -165,7 +164,7 @@ test("view and reset have separate controls and failed views cannot leave a stal
 });
 
 
-test("subscription UI exposes member details and four collection actions with occupied-node selection", () => {
+test("subscription UI exposes member details and four collection actions", () => {
   const source = readFileSync(new URL("../src/pages/Subscriptions.tsx", import.meta.url), "utf8");
   const cards = source.slice(source.indexOf("{subscriptions.map"), source.indexOf("{editor &&"));
   // Two ways into the member list (count chip, "还有 N 个") plus the four collection actions.
@@ -175,8 +174,6 @@ test("subscription UI exposes member details and four collection actions with oc
   assert.doesNotMatch(source, /quota_bytes|expires_at|subscriptionPort|subscriptionSNI|exportSingBoxUser|previewSubscription/);
   assert.match(source, /useState<number\[\]>\(\(\) => subscription\?\.members\.map\(\(m\) => m\.user_id\) \?\? \[\]\)/);
   assert.match(source, /aria-checked=\{checked\}/);
-  assert.match(source, /disabled=\{occupied/);
-  assert.match(source, /已属于/);
   assert.match(source, /cause\.status === 409[\s\S]*await load\(\)/);
   assert.match(source, /旧独立额度订阅需要先迁移/);
   assert.match(source, /subscription\.mode !== "collection"/);
@@ -223,7 +220,7 @@ test("the editor is prefilled from the subscription, blocks duplicate saves, and
   assert.match(editor, /useState\(subscription\?\.name \?\? ""\)/);
   assert.match(editor, /if \(pending\.current\) return/);
   assert.match(editor, /fieldset disabled=\{busy\}/);
-  assert.match(editor, /subscriptionInput\(name, availableSelection, candidates, ownID\)/);
+  assert.match(editor, /subscriptionInput\(name, availableSelection, candidates\)/);
   assert.match(editor, /catch \(cause\) \{ setError\(message\(cause\)\); \}/);
   assert.match(editor, /if \(!busy\) onClose\(\)/);
   assert.match(save, /await api\.updateSubscription\(existing\.id, input\)/);

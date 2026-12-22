@@ -441,7 +441,7 @@ func (s *Service) SetSingBoxEnabled(ctx context.Context, id int64, enabled bool)
 	if err != nil {
 		return err
 	}
-	if owner != nil && owner.Mode != "collection" {
+	if owner != nil {
 		release, err := s.lockSubscription(ctx, owner.ID)
 		if err != nil {
 			return err
@@ -709,7 +709,7 @@ func (s *Service) collectSingBoxUserTraffic(ctx context.Context, u *model.SingBo
 	if ownerErr != nil {
 		return ownerErr
 	}
-	if owner != nil && owner.Mode != "collection" {
+	if owner != nil {
 		return nil
 	}
 

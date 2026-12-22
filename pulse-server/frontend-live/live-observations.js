@@ -2261,7 +2261,7 @@ function pruneDeletedNodes(validIds){
 function sparklineSvg(points,opts={}){
   const wide=!!opts.wide;
   const w=wide?540:180, h=wide?52:34;
-  const color=opts.color||'#117a65';
+  const color=opts.color||'var(--ds-data)';
   const ok=(points||[]).filter(p=>p.status==='ok'&&typeof p.rtt_ms==='number');
   if(ok.length<2){
     const yMid=(h*0.68).toFixed(1);

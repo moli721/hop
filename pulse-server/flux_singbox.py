@@ -866,7 +866,7 @@ def _load_forwarder_subscription_targets(
                 'JOIN singbox_users u ON u.id = m.user_id '
                 'JOIN nodes n ON n.id = u.node_id '
                 'WHERE m.subscription_id = ? '
-                'ORDER BY m.rowid',
+                'ORDER BY m.user_id',
                 (actual_sid,),
             ).fetchall()
     except sqlite3.Error:

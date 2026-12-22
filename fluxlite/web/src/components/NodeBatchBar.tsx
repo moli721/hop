@@ -1,14 +1,13 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { api, notifyPulse, type Node, type NodeBatchAction, type SingBoxUser } from "../api";
+import { api, notifyPulse, type NodeBatchAction, type SingBoxUser } from "../api";
 import { toDateTimeLocal } from "../pages/SingBoxCreate";
 import { DateField } from "./DateField";
-import { DeletionImpact } from "./DeletionImpact";
 import { Banner, Modal } from "./Modal";
 
 const GB = 1024 ** 3;
 
-type Kind = "expiry" | "top_up" | "reduce" | "reset" | "delete";
+type Kind = "expiry" | "top_up" | "reduce" | "reset";
 type Mode = "extend" | "date" | "permanent" | "reduce" | "set_quota";
 
 const TITLES: Record<Kind, string> = {
@@ -16,7 +15,6 @@ const TITLES: Record<Kind, string> = {
   top_up: "批量增加本周期流量额度",
   reduce: "批量减少或重设流量额度",
   reset: "确认批量清零已用流量？",
-  delete: "确认批量删除代理节点？",
 };
 
 const EXPIRY_MODES: Array<[Mode, string]> = [["extend", "顺延 / 增减天数"], ["date", "统一指定到期日"], ["permanent", "统一设为永久"]];
@@ -35,15 +33,15 @@ async function runBatch(ids: number[], action: NodeBatchAction, verb: string) {
 
 interface BarProps {
   selected: SingBoxUser[];
-  nodes: Node[];
   /** Nodes the current search and filter show. */
   visibleIds: number[];
   onSelect: (ids: number[]) => void;
   onExit: () => void;
-  onDone: (action: NodeBatchAction["action"]) => Promise<void>;
+  onDelete: () => void;
+  onDone: () => Promise<void>;
 }
 
-export function NodeBatchBar({ selected, nodes, visibleIds, onSelect, onExit, onDone }: BarProps) {
+export function NodeBatchBar({ selected, visibleIds, onSelect, onExit, onDelete, onDone }: BarProps) {
   const [dialog, setDialog] = useState<Kind | null>(null);
   const [busy, setBusy] = useState(false);
   const ids = selected.map((user) => user.id);
@@ -54,7 +52,7 @@ export function NodeBatchBar({ selected, nodes, visibleIds, onSelect, onExit, on
     setBusy(true);
     try {
       await runBatch(ids, action, verb);
-      await onDone(action.action);
+      await onDone();
     } catch (err) {
       notifyPulse("error", err instanceof Error ? err.message : String(err));
     } finally {
@@ -79,10 +77,10 @@ export function NodeBatchBar({ selected, nodes, visibleIds, onSelect, onExit, on
           <button className="btn sm" onClick={() => setDialog("reset")}>清零流量</button>
           <button className="btn sm" onClick={() => void runNow({ action: "enable" }, "批量开启节点")}>批量开启</button>
           <button className="btn sm" onClick={() => void runNow({ action: "disable" }, "批量关闭节点")}>批量关闭</button>
-          <button className="btn sm hop-danger-btn" onClick={() => setDialog("delete")}>一键删除</button>
+          <button className="btn sm hop-danger-btn" onClick={onDelete}>一键删除</button>
         </fieldset>
       </div>
-      {dialog && ids.length > 0 && <BatchDialog kind={dialog} selected={selected} nodes={nodes} onClose={() => setDialog(null)} onDone={onDone} />}
+      {dialog && ids.length > 0 && <BatchDialog kind={dialog} selected={selected} onClose={() => setDialog(null)} onDone={onDone} />}
     </>,
     document.body,
   );
@@ -91,12 +89,11 @@ export function NodeBatchBar({ selected, nodes, visibleIds, onSelect, onExit, on
 interface DialogProps {
   kind: Kind;
   selected: SingBoxUser[];
-  nodes: Node[];
   onClose: () => void;
-  onDone: (action: NodeBatchAction["action"]) => Promise<void>;
+  onDone: () => Promise<void>;
 }
 
-function BatchDialog({ kind, selected, nodes, onClose, onDone }: DialogProps) {
+function BatchDialog({ kind, selected, onClose, onDone }: DialogProps) {
   const [mode, setMode] = useState<Mode>(kind === "reduce" ? "reduce" : "extend");
   const [days, setDays] = useState("30");
   const [includePermanent, setIncludePermanent] = useState(false);
@@ -108,7 +105,6 @@ function BatchDialog({ kind, selected, nodes, onClose, onDone }: DialogProps) {
 
   /** The request this dialog describes, or what is wrong with its input. */
   function plan(): [NodeBatchAction, string] | string {
-    if (kind === "delete") return [{ action: "delete" }, "批量删除节点"];
     if (kind === "reset") return [{ action: "reset_usage" }, "批量清零已用流量"];
     if (kind === "expiry") {
       if (mode === "permanent") return [{ action: "set_expiry", permanent: true }, "批量设为永久有效"];
@@ -142,7 +138,7 @@ function BatchDialog({ kind, selected, nodes, onClose, onDone }: DialogProps) {
     try {
       await runBatch(selected.map((user) => user.id), ...planned);
       onClose();
-      await onDone(planned[0].action);
+      await onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setBusy(false);
@@ -186,10 +182,6 @@ function BatchDialog({ kind, selected, nodes, onClose, onDone }: DialogProps) {
     >
       <form className="dialog-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         {error && <Banner kind="err">{error}</Banner>}
-        {kind === "delete" && <>
-          <p>将停止并删除所选节点在各机器上的服务和配置，此操作不可撤销。</p>
-          <DeletionImpact users={selected} nodes={nodes} />
-        </>}
         {kind === "reset" && <p>将清零所选节点本周期的已用流量（额度和到期时间不变；因流量用尽停下的节点会重新开启，手动关闭的保持关闭）。</p>}
         {kind === "expiry" && <>
           {modes(EXPIRY_MODES)}
@@ -219,7 +211,7 @@ function BatchDialog({ kind, selected, nodes, onClose, onDone }: DialogProps) {
         </>}
         <div className="modal-actions">
           <button type="button" className="btn ghost" disabled={busy} onClick={onClose}>取消</button>
-          <button className={`btn ${kind === "delete" ? "hop-danger-btn" : "primary"}`} disabled={busy}>{busy ? "执行中…" : kind === "delete" ? "确认全部删除" : "确认执行"}</button>
+          <button className="btn primary" disabled={busy}>{busy ? "执行中…" : "确认执行"}</button>
         </div>
       </form>
     </Modal>

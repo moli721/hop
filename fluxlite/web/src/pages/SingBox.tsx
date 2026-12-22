@@ -3,7 +3,7 @@ import { ChevronDown, CircleMinus, CirclePlus, Info, Pencil, Plus, QrCode, Refre
 import { api, isEmbedMode, type Node, type NodeAddress, type SingBoxDiscovery, type SingBoxPortMove, type SingBoxUser, type SingBoxUserInput } from "../api";
 import { CopyButton } from "../components/CopyButton";
 import { DateField } from "../components/DateField";
-import { DeletionImpact } from "../components/DeletionImpact";
+import { DeleteNodesDialog } from "../components/DeleteNodesDialog";
 import { PulseNodesButton } from "../components/EmptyState";
 import { Flag } from "../components/Flag";
 import { AddressBadge, defaultFamily, NodeAddressFields } from "../components/NodeAddressFields";
@@ -128,6 +128,9 @@ export function SingBox() {
   const [nodes, setNodes] = useState<Node[]>([]);
   const [discovered, setDiscovered] = useState<SingBoxDiscovery[]>([]);
   const [input, setInput] = useState<SingBoxUserInput>(emptyInput);
+  const [deleting, setDeleting] = useState<SingBoxUser[] | null>(null);
+  /** The node just created, pointed out in the list once the dialog is gone. */
+  const [arrivedId, setArrivedId] = useState(0);
   const [exported, setExported] = useState<SingBoxExportView | null>(null);
   const [exportDialog, setExportDialog] = useState<{ id: number; family?: SingBoxAddressFamily; families: SingBoxAddressFamily[] } | null>(null);
   const [exportError, setExportError] = useState("");
@@ -186,16 +189,36 @@ export function SingBox() {
     return () => { cancelled = true; window.clearTimeout(timer); exportRequest.current++; exportPending.current = false; };
   }, []);
 
+  // A new node lands at the end of the list, which may be out of sight.
+  useEffect(() => {
+    if (!creating && arrivedId) document.querySelector(".has-arrived")?.scrollIntoView({ block: "nearest" });
+  }, [creating, arrivedId]);
+
   async function create() {
-    if (!input.name.trim() || !input.node_id) { setError("请输入节点名称并选择机器"); return; }
-    if (!Number.isInteger(input.port) || input.port < 0 || input.port > 65535) { setError("端口必须是 0-65535 的整数"); return; }
-    if (!Number.isFinite(input.quota_bytes) || input.quota_bytes < 0) { setError("请输入有效流量额度"); return; }
-    if (![input.upload_limit_mbps, input.download_limit_mbps].every((value) => Number.isInteger(value) && value >= 0 && value <= 100000)) { setError("限速必须是 0-100000 的整数 Mbps"); return; }
-    if (input.expires_at && (!hasExpiry(input.expires_at) || new Date(input.expires_at).getTime() <= Date.now())) { setError("请选择未来的过期时间，或留空表示永久"); return; }
     setBusy(true); setError(""); setNotice("");
-    try { await api.createSingBoxUser({ ...input, address_family: input.address_family ?? defaultFamily(nodes.find((node) => node.id === input.node_id)), public_host: input.public_host.trim(), expires_at: input.expires_at ? new Date(input.expires_at).toISOString() : null }); setNotice("用户节点已创建"); setCreating(false); setInput((old) => ({ ...emptyInput(), node_id: old.node_id })); await load(); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
+    try {
+      const user = await api.createSingBoxUser({ ...input, address_family: input.address_family ?? defaultFamily(nodes.find((node) => node.id === input.node_id)), public_host: input.public_host.trim(), expires_at: input.expires_at ? new Date(input.expires_at).toISOString() : null });
+      setInput((old) => ({ ...emptyInput(), node_id: old.node_id }));
+      setArrivedId(user.id);
+      await load();
+    } finally { setBusy(false); }
+  }
+
+  /** Returns what is left to say when only some of them could be deleted. */
+  async function deleteNodes(users: SingBoxUser[]): Promise<string | void> {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      let problem: string | undefined;
+      if (users.length === 1) await api.deleteSingBoxUser(users[0].id);
+      else {
+        const { succeeded_count, failed } = await api.batchSingBoxUsers(users.map((user) => user.id), { action: "delete" });
+        if (failed.length > 0) problem = `删掉了 ${succeeded_count} 个，还有 ${failed.length} 个没删成${failed[0].error ? `（${failed[0].error}）` : ""}。`;
+      }
+      setDiscovered((items) => items.filter((item) => !users.some((user) => item.node_id === user.node_id && item.port === user.port)));
+      setBatchMode(false);
+      await load();
+      return problem;
+    } finally { setBusy(false); }
   }
 
   async function action(fn: () => Promise<unknown>, ok: string) {
@@ -320,12 +343,9 @@ export function SingBox() {
     finally { setBusy(false); }
   }
 
-  async function removeUser(user: SingBoxUser) {
-    if (!await confirm({ title: user.source === "external" ? "移除扫描记录？" : "删除节点？", body: user.source === "external" ? "只移除面板记录，不会修改机器上的配置或服务。" : <>
-      <p>将停止并删除 {user.name} 在机器上的独立服务和配置，此操作不可撤销。</p>
-      <DeletionImpact users={[user]} nodes={nodes} />
-    </>, danger: true, confirmLabel: "确认删除" })) return;
-    await action(async () => { await api.deleteSingBoxUser(user.id); setDiscovered((items) => items.filter((item) => item.node_id !== user.node_id || item.port !== user.port)); }, "节点记录已删除");
+  async function forgetExternal(user: SingBoxUser) {
+    if (!await confirm({ title: "移除扫描记录？", body: "只移除面板记录，不会修改机器上的配置或服务。", danger: true, confirmLabel: "移除" })) return;
+    await action(() => api.deleteSingBoxUser(user.id), "扫描记录已移除");
   }
 
   async function resetUser(user: SingBoxUser) {
@@ -359,7 +379,7 @@ export function SingBox() {
   function selectable(user: SingBoxUser) {
     const chosen = selected.some((item) => item.id === user.id);
     return {
-      className: `selectable${chosen ? " selected" : ""}`,
+      className: `selectable${chosen ? " selected" : ""}${!creating && user.id === arrivedId ? " has-arrived" : ""}`,
       onClick: (event: MouseEvent<HTMLElement>) => {
         if ((event.target as Element).closest("button, a, input, select, textarea, summary")) return;
         const box = event.currentTarget.getBoundingClientRect();
@@ -384,7 +404,7 @@ export function SingBox() {
           ] : []),
           { label: "清零本周期流量", icon: RotateCcw, onSelect: () => void resetUser(user) },
           { label: "客户端信息", icon: Info, onSelect: () => setInfoUser(user) },
-          { label: "删除节点", icon: Trash2, danger: true, onSelect: () => void removeUser(user) },
+          { label: "删除节点", icon: Trash2, danger: true, onSelect: () => setDeleting([user]) },
         ]} />
       </div>
     );
@@ -499,7 +519,7 @@ export function SingBox() {
     <div className={`management-page singbox-management${selecting ? " selecting" : ""}`}>
       <PageHeader title="代理节点" actions={<>
         {managedUsers.length > 0 && <ViewSwitch view={view} onChange={chooseView} />}
-        <button className="btn primary" disabled={needsMachine} onClick={() => { setError(""); setCreating(true); }}><Plus size={15} />创建节点</button>
+        <button className="btn primary" disabled={needsMachine} onClick={() => { setError(""); setArrivedId(0); setCreating(true); }}><Plus size={15} />创建节点</button>
       </>} />
       {error && !creating && !editUser && !quotaDialog && <Banner kind="err">{error}</Banner>}
       {notice && <Banner kind="ok">{notice}</Banner>}
@@ -571,7 +591,7 @@ export function SingBox() {
                   <div className="sb-card-title"><h3>{user.name}</h3><WhereLine user={user} /></div>
                   {onlineChipOf(user)}
                   <button className="btn sm" disabled={busy} onClick={() => openQuotaDialog(user, true)}>接管</button>
-                  <button className="btn sm ghost icon-action danger" aria-label="移除记录" title="只从面板移除记录，不删除远程配置" disabled={busy} onClick={() => void removeUser(user)}><Trash2 size={15} /></button>
+                  <button className="btn sm ghost icon-action danger" aria-label="移除记录" title="只从面板移除记录，不删除远程配置" disabled={busy} onClick={() => void forgetExternal(user)}><Trash2 size={15} /></button>
                 </div>
               ))}
             </div>
@@ -585,11 +605,8 @@ export function SingBox() {
           visibleIds={shownManaged.map((user) => user.id)}
           onSelect={setSelectedIds}
           onExit={exitBatch}
-          nodes={nodes}
-          onDone={(action) => {
-            if (action === "delete") setBatchMode(false);
-            return load();
-          }}
+          onDelete={() => setDeleting(selected)}
+          onDone={load}
         />
       )}
 
@@ -607,12 +624,11 @@ export function SingBox() {
           nodes={nodes}
           input={input}
           onChange={setInput}
-          busy={busy}
-          error={error}
-          onCreate={() => void create()}
+          onCreate={create}
           onClose={() => setCreating(false)}
         />
       )}
+      {deleting && <DeleteNodesDialog users={deleting} nodes={nodes} onDelete={deleteNodes} onClose={() => setDeleting(null)} />}
 
       {exportDialog && (
         <Modal title="导出节点" subtitle="扫码导入，或复制链接 / 客户端配置。" size="wide" onClose={closeExportDialog}>

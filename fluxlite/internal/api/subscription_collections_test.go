@@ -39,7 +39,7 @@ func TestCollectionHTTPContract(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 	w = recoveryHTTP(t, h, "GET", "/api/subscriptions/candidates", cookie, "192.0.2.3", nil)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"subscription_id":null`) || strings.Contains(w.Body.String(), "secret") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"owned":false`) || strings.Contains(w.Body.String(), "secret") {
 		t.Fatal(w.Code, w.Body)
 	}
 	w = recoveryHTTP(t, h, "POST", "/api/subscriptions", cookie, "192.0.2.3", map[string]any{"name": "old", "entries": []any{}})
@@ -60,7 +60,7 @@ func TestCollectionHTTPContract(t *testing.T) {
 	if e = json.Unmarshal(w.Body.Bytes(), &created); e != nil {
 		t.Fatal(e)
 	}
-	w = recoveryHTTP(t, h, "POST", "/api/subscriptions", cookie, "192.0.2.3", body)
+	w = recoveryHTTP(t, h, "POST", "/api/subscriptions", cookie, "192.0.2.3", map[string]any{"name": "missing", "user_ids": []int64{u.ID, 9999}})
 	if w.Code != 409 {
 		t.Fatal(w.Code, w.Body)
 	}
@@ -126,7 +126,7 @@ func TestCollectionHTTPContract(t *testing.T) {
 }
 
 // A collection's nodes can be changed after it is made: added, taken out,
-// never taken from another subscription, and the link stays the same.
+// shared with another subscription, and the link stays the same.
 func TestCollectionMembersEdit(t *testing.T) {
 	srv, st, _, cookie := recoveryServer(t)
 	ctx := context.Background()
@@ -180,14 +180,17 @@ func TestCollectionMembersEdit(t *testing.T) {
 	if hashAfter, _, _ := st.SubscriptionTokenMaterial(ctx, mine); !bytes.Equal(hashBefore, hashAfter) {
 		t.Fatal("the link changed")
 	}
-	if w = recoveryHTTP(t, h, "PATCH", url, cookie, "192.0.2.3", map[string]any{"user_ids": []int64{ids[1], ids[2]}}); w.Code != 409 {
-		t.Fatal("took another subscription's node", w.Code, w.Body)
-	}
-	if v, _ = st.SubscriptionByID(ctx, other); len(v.Members) != 1 || v.Members[0].UserID != ids[2] {
-		t.Fatal("the other subscription lost its node")
+	if w = recoveryHTTP(t, h, "PATCH", url, cookie, "192.0.2.3", map[string]any{"user_ids": []int64{ids[1], 9999}}); w.Code != 409 {
+		t.Fatal("took a node that is not there", w.Code, w.Body)
 	}
 	if v, _ = st.SubscriptionByID(ctx, mine); len(v.Members) != 1 {
 		t.Fatal("a refused change was half applied")
+	}
+	if w = recoveryHTTP(t, h, "PATCH", url, cookie, "192.0.2.3", map[string]any{"user_ids": []int64{ids[1], ids[2]}}); w.Code != 200 {
+		t.Fatal("share another subscription's node", w.Code, w.Body)
+	}
+	if v, _ = st.SubscriptionByID(ctx, other); len(v.Members) != 1 || v.Members[0].UserID != ids[2] {
+		t.Fatal("the other subscription lost its node")
 	}
 	for _, bad := range [][]int64{{}, {ids[1], ids[1]}} {
 		if w = recoveryHTTP(t, h, "PATCH", url, cookie, "192.0.2.3", map[string]any{"user_ids": bad}); w.Code != 400 {

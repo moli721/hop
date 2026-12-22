@@ -28,8 +28,8 @@ export interface SubscriptionCandidate {
   node_name: string;
   protocol: SingBoxProtocol;
   port: number;
-  subscription_id: number | null;
-  subscription_name: string;
+  /** 旧版独立额度订阅的专属节点，不能再放进别的订阅。 */
+  owned: boolean;
 }
 export interface SubscriptionInput {
   name: string;

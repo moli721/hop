@@ -1136,6 +1136,15 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await cmpClick(`[data-cmp-pick="${id}"]`);
   assert(await ev(`${unfocusedPicker} && !!document.querySelector('#clear-compare') && !!document.querySelector('.cmp-picked-bar [data-cmp-open]')`));
   await cmpClick(`[data-cmp-pick="${id2}"]`);
+  // Surfaces are neutral grey in both themes; only what is alive is green (#6bce66). Marks up to 12px (dots) and chart lines are not surfaces.
+  const greenSurfaces=`(()=>{const probe=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+   return [...document.querySelectorAll('body,main,main *')].filter(el=>{if(el.offsetWidth<=12)return false;
+    probe.clearRect(0,0,1,1);probe.fillStyle=getComputedStyle(el).backgroundColor;probe.fillRect(0,0,1,1);const [r,g,b,a]=probe.getImageData(0,0,1,1).data;
+    return a>20&&g>r+5&&g>b&&!(r===107&&g===206)}).map(el=>el.className)})()`;
+  for(const theme of ['dark','light']){
+   await ev(`document.documentElement.dataset.theme='${theme}'`);
+   assert.deepEqual(await ev(greenSurfaces),[],`No green-tinted surfaces on the compare page (${theme})`);
+  }
   assert(await ev(`${unfocusedPicker} && state.compare.length===2 && document.querySelectorAll('.cmp-picked-bar .cmp-chip').length===2 &&
    document.querySelectorAll('#cmp-pop-list [aria-selected=true]').length===2 && document.querySelectorAll('.cmp-matrix-tbl thead th').length===3 &&
    document.querySelector('.cmp-matrix-tbl thead').textContent.includes('现场测试 VPS') && document.querySelector('.cmp-matrix-tbl thead').textContent.includes('SG-Landing') &&
@@ -1692,7 +1701,9 @@ with server.PulseServer(("127.0.0.1", 0), sys.argv[2], None, "http://127.0.0.1",
   await ev("fl.doc.querySelectorAll('.hop-fam-btn')[1].click()");
   await ev("fl.fill(fl.doc.querySelector('.hop-nat-grid input[type=number]'),'46088')");
   await ev("fl.doc.querySelector('.dialog-form').requestSubmit()");
-  await until(()=>ev("fl.node('HK-v6-A')?.querySelector('.family-badge')?.textContent==='IPv6 · 外:46088'"));
+  await until(()=>ev("fl.doc.querySelector('.node-task[data-kind=create] h2')?.textContent==='正在创建「HK-v6-A」'"));
+  await until(()=>ev("fl.doc.querySelector('.node-task h2')?.textContent==='「HK-v6-A」创建好了'"));
+  await until(()=>ev("!fl.doc.querySelector('.modal') && fl.node('HK-v6-A')?.querySelector('.family-badge')?.textContent==='IPv6 · 外:46088'"));
   await ev("fl.button('HK-v6-A 的更多操作').click()");
   await until(()=>ev("[...fl.doc.querySelectorAll('.more-menu button')].map(b=>b.textContent).join()==='编辑,清零本周期流量,客户端信息,删除节点'"));
   await ev("fl.button('编辑',fl.doc.querySelector('.more-menu')).click()");
@@ -1719,7 +1730,9 @@ with server.PulseServer(("127.0.0.1", 0), sys.argv[2], None, "http://127.0.0.1",
   await ev("fl.button('一键删除').click()");
   await until(()=>ev("!!fl.button('确认全部删除') && fl.doc.querySelectorAll('.modal .impact li').length===2"));
   await ev("fl.button('确认全部删除').click()");
-  await until(()=>ev("fl.doc.querySelectorAll('.sb-card').length===0 && !fl.doc.querySelector('.hop-batch-bar') && document.querySelector('#notice').textContent.includes('批量删除节点完成：成功 2 个')"));
+  await until(()=>ev("fl.doc.querySelector('.node-task[data-kind=delete] h2')?.textContent==='正在删除 2 个节点'"));
+  await until(()=>ev("fl.doc.querySelector('.node-task h2')?.textContent==='2 个节点已删除'"));
+  await until(()=>ev("!fl.doc.querySelector('.modal') && fl.doc.querySelectorAll('.sb-card').length===0 && !fl.doc.querySelector('.hop-batch-bar')"));
   await call('Page.navigate',{url:fluxUrls.pulse+'/fl/?tab=singbox'});
   await until(()=>ev("location.pathname==='/admin' && location.hash==='#fl-singbox' && document.querySelector('#app-shell')?.hidden===false && ui.view==='fl-singbox'"));
   // 6. On a phone every page is one tap away from 菜单, without scrolling sideways.

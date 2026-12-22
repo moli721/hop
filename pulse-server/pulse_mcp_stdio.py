@@ -13,7 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-BRIDGE_VERSION = '1.6.0'
+BRIDGE_VERSION = '1.7.0'
 DEFAULT_TIMEOUT_SEC = 120.0
 
 

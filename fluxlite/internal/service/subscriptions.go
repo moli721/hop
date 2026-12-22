@@ -477,7 +477,7 @@ func (s *Service) subscriptionStartAllowed(ctx context.Context, id int64) error 
 	if e != nil {
 		return e
 	}
-	if v != nil && v.Mode != "collection" && !v.Allowed(time.Now()) {
+	if v != nil && !v.Allowed(time.Now()) {
 		return ErrSubscriptionPolicy
 	}
 	return nil
@@ -487,7 +487,7 @@ func (s *Service) subscriptionIndependentOnly(ctx context.Context, id int64) err
 	if e != nil {
 		return e
 	}
-	if v != nil && v.Mode != "collection" {
+	if v != nil {
 		return ErrSubscriptionPolicy
 	}
 	return nil

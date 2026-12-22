@@ -109,7 +109,10 @@ func TestCollectionLocalLifecycleAndNodePolicy(t *testing.T) {
 		t.Fatal(e)
 	}
 }
-func TestCollectionExclusivityAndAtomicRollback(t *testing.T) {
+
+// A node can be in any number of collections, and leaving one does not touch
+// the others. A refused selection leaves nothing behind.
+func TestCollectionsShareNodesAndRollBack(t *testing.T) {
 	ctx := context.Background()
 	s, n := subscriptionTestService(t)
 	u := collectionUser(t, s, n.ID, 10001)
@@ -120,46 +123,61 @@ func TestCollectionExclusivityAndAtomicRollback(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _, e := s.CreateSubscription(ctx, SubscriptionInput{Name: "race", UserIDs: []int64{u.ID}})
+			_, _, e := s.CreateSubscription(ctx, SubscriptionInput{Name: "shared", UserIDs: []int64{u.ID}})
 			out <- e
 		}()
 	}
 	wg.Wait()
 	close(out)
-	wins := 0
 	for e := range out {
-		if e == nil {
-			wins++
-		} else if !errors.Is(e, store.ErrConflict) {
+		if e != nil {
 			t.Fatal(e)
 		}
 	}
-	if wins != 1 {
-		t.Fatal(wins)
-	}
-	for _, ids := range [][]int64{{other.ID, u.ID}, {other.ID, 99999}, {other.ID, other.ID}} {
+	for _, ids := range [][]int64{{other.ID, 99999}, {other.ID, other.ID}} {
 		if _, _, e := s.CreateSubscription(ctx, SubscriptionInput{Name: "rollback", UserIDs: ids}); e == nil {
 			t.Fatal("invalid accepted")
 		}
 	}
-	owner, e := s.store.SubscriptionForUser(ctx, other.ID)
-	if e != nil || owner != nil {
-		t.Fatal("partial occupancy", e)
-	}
 	all, e := s.ListSubscriptions(ctx)
-	if e != nil || len(all) != 1 {
+	if e != nil || len(all) != 2 || len(all[0].Members) != 1 || len(all[1].Members) != 1 {
 		t.Fatal("partial subscription", e)
 	}
-	other.Source = model.SingBoxExternal
-	if e = s.store.UpdateSingBoxUser(ctx, other); e != nil {
-		t.Fatal(e)
-	}
-	if _, _, e = s.CreateSubscription(ctx, SubscriptionInput{Name: "external", UserIDs: []int64{other.ID}}); !errors.Is(e, store.ErrConflict) {
-		t.Fatal(e)
-	}
 	candidates, e := s.SubscriptionCandidates(ctx)
-	if e != nil || len(candidates) != 1 || candidates[0].SubscriptionID == nil {
+	if e != nil || len(candidates) != 2 || candidates[0].Owned {
+		t.Fatal("a shared node must be listed once and stay free", candidates, e)
+	}
+	if e = s.DeleteSubscription(ctx, all[0].ID); e != nil {
+		t.Fatal(e)
+	}
+	kept, e := s.store.SubscriptionByID(ctx, all[1].ID)
+	if e != nil || len(kept.Members) != 1 {
+		t.Fatal("deleting one collection emptied another", e)
+	}
+	// A node made for an owned subscription is metered there and stays there.
+	owned := &store.Subscription{Name: "owned", Enabled: true, Status: "active", QuotaBytes: 100}
+	if e = s.store.CreateSubscription(ctx, owned, bytes.Repeat([]byte{7}, 32)); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.store.AddSubscriptionMember(ctx, owned.ID, store.SubscriptionMember{UserID: other.ID, NodeID: n.ID, Protocol: string(other.Protocol)}); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.CreateSubscription(ctx, SubscriptionInput{Name: "taken", UserIDs: []int64{other.ID}}); !errors.Is(e, store.ErrConflict) {
+		t.Fatal(e)
+	}
+	if candidates, e = s.SubscriptionCandidates(ctx); e != nil || !candidates[1].Owned {
 		t.Fatal(candidates, e)
+	}
+	u.Source = model.SingBoxExternal
+	if e = s.store.UpdateSingBoxUser(ctx, u); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.CreateSubscription(ctx, SubscriptionInput{Name: "external", UserIDs: []int64{u.ID}}); !errors.Is(e, store.ErrConflict) {
+		t.Fatal(e)
+	}
+	// Deleting the node takes it out of every collection.
+	if e = s.store.DeleteSingBoxUser(ctx, u.ID); e != nil {
+		t.Fatal(e)
 	}
 }
 func TestCollectionRegularSamplerProcessesMember(t *testing.T) {

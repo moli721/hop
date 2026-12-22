@@ -46,7 +46,7 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 	v, t, e := s.svc.CreateSubscription(r.Context(), in)
 	if e != nil {
 		if errors.Is(e, store.ErrConflict) {
-			writeError(w, 409, "节点不存在、不可管理或已被其他订阅占用")
+			writeError(w, 409, "有节点已不存在、不是面板创建的，或属于旧版独立额度订阅")
 			return
 		}
 		if v != nil {
@@ -75,7 +75,7 @@ func (s *Server) handleSubscriptionUpdate(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if errors.Is(e, store.ErrConflict) {
-			writeError(w, 409, "节点不存在、不可管理或已被其他订阅占用")
+			writeError(w, 409, "有节点已不存在、不是面板创建的，或属于旧版独立额度订阅")
 			return
 		}
 		if v != nil {

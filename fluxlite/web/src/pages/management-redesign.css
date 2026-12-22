@@ -884,14 +884,12 @@
 }
 .sub-pick-item.active { border-color: var(--ink); background: var(--card); }
 .dark .sub-pick-item.active { border-color: var(--signal); }
-.sub-pick-item.is-occupied { cursor: not-allowed; opacity: 0.55; }
 .sub-pick-text { flex: 1; min-width: 0; }
 .sub-pick-text strong { display: block; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sub-pick-text small { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted-foreground); overflow: hidden; white-space: nowrap; }
 .sub-pick-check { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--border); }
 .sub-pick-item.active .sub-pick-check { background: var(--ink); color: var(--signal); box-shadow: none; }
 .dark .sub-pick-item.active .sub-pick-check { background: var(--signal); color: var(--ink); }
-.sub-pick-owner { flex: none; max-width: 90px; padding: 1px 8px; border-radius: 999px; background: var(--card); font-size: 10.5px; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .sub-formats { margin-bottom: 14px; flex-wrap: wrap; }
 

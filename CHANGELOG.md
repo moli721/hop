@@ -2,6 +2,15 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [1.7.0] - 2026-12-22
+
+### Added
+- Creating and deleting proxy nodes plays a short animation until the work is done. If it fails, the form comes back with everything you entered. A new node is highlighted in the list.
+
+### Changed
+- A proxy node can be in several subscriptions. Existing subscriptions, their links and their nodes stay as they are.
+- The public pages use neutral greys throughout. Dark green backgrounds left over from the previous look are gone, most visibly on Compare, the latency map and the network map. Green now marks what is online or best.
+
 ## [1.6.0] - 2026-12-22
 
 ### Fixed

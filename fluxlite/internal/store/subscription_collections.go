@@ -8,18 +8,19 @@ import (
 )
 
 type SubscriptionCandidate struct {
-	UserID           int64  `json:"user_id"`
-	NodeID           int64  `json:"node_id"`
-	Name             string `json:"name"`
-	NodeName         string `json:"node_name"`
-	Protocol         string `json:"protocol"`
-	Port             int    `json:"port"`
-	SubscriptionID   *int64 `json:"subscription_id"`
-	SubscriptionName string `json:"subscription_name"`
+	UserID   int64  `json:"user_id"`
+	NodeID   int64  `json:"node_id"`
+	Name     string `json:"name"`
+	NodeName string `json:"node_name"`
+	Protocol string `json:"protocol"`
+	Port     int    `json:"port"`
+	// Owned nodes were made for one owned subscription and cannot be put in a
+	// collection; every other node can be in any number of them.
+	Owned bool `json:"owned"`
 }
 
 func (s *Store) SubscriptionCandidates(ctx context.Context) ([]SubscriptionCandidate, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT u.id,u.node_id,u.name,n.name,u.protocol,u.port,m.subscription_id,COALESCE(s.name,'') FROM singbox_users u JOIN nodes n ON n.id=u.node_id LEFT JOIN subscription_members m ON m.user_id=u.id LEFT JOIN subscriptions s ON s.id=m.subscription_id WHERE u.source='managed' ORDER BY u.id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT u.id,u.node_id,u.name,n.name,u.protocol,u.port,EXISTS(SELECT 1 FROM subscription_members m JOIN subscriptions s ON s.id=m.subscription_id WHERE m.user_id=u.id AND s.mode='owned') FROM singbox_users u JOIN nodes n ON n.id=u.node_id WHERE u.source='managed' ORDER BY u.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -27,7 +28,7 @@ func (s *Store) SubscriptionCandidates(ctx context.Context) ([]SubscriptionCandi
 	out := []SubscriptionCandidate{}
 	for rows.Next() {
 		var v SubscriptionCandidate
-		if err = rows.Scan(&v.UserID, &v.NodeID, &v.Name, &v.NodeName, &v.Protocol, &v.Port, &v.SubscriptionID, &v.SubscriptionName); err != nil {
+		if err = rows.Scan(&v.UserID, &v.NodeID, &v.Name, &v.NodeName, &v.Protocol, &v.Port, &v.Owned); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -35,8 +36,7 @@ func (s *Store) SubscriptionCandidates(ctx context.Context) ([]SubscriptionCandi
 	return out, rows.Err()
 }
 
-// A single write transaction reserves all selected nodes or none. The primary
-// key on user_id is the final exclusivity guard across concurrent requests.
+// A single write transaction takes all selected nodes or none.
 func (s *Store) CreateSubscriptionCollection(ctx context.Context, v *Subscription, ids []int64, hash, secret []byte) error {
 	if len(ids) < 1 || len(ids) > 100 {
 		return ErrConflict
@@ -73,7 +73,7 @@ func (s *Store) CreateSubscriptionCollection(ctx context.Context, v *Subscriptio
 }
 
 // addCollectionMember puts one panel-made node into a collection; a node
-// that is missing, external, or already in a subscription is a conflict.
+// that is missing, external, or made for an owned subscription is a conflict.
 func addCollectionMember(ctx context.Context, tx *sql.Tx, subscriptionID, uid int64) (SubscriptionMember, error) {
 	var m SubscriptionMember
 	var source string
@@ -84,11 +84,11 @@ func addCollectionMember(ctx context.Context, tx *sql.Tx, subscriptionID, uid in
 	if err != nil {
 		return m, err
 	}
-	var occupied int
-	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM subscription_members WHERE user_id=?`, uid).Scan(&occupied); err != nil {
+	var owned int
+	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM subscription_members m JOIN subscriptions s ON s.id=m.subscription_id WHERE m.user_id=? AND s.mode='owned'`, uid).Scan(&owned); err != nil {
 		return m, err
 	}
-	if occupied != 0 {
+	if owned != 0 {
 		return m, ErrConflict
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO subscription_members(subscription_id,user_id,node_id,protocol) VALUES(?,?,?,?)`, subscriptionID, uid, m.NodeID, m.Protocol)
@@ -96,7 +96,7 @@ func addCollectionMember(ctx context.Context, tx *sql.Tx, subscriptionID, uid in
 }
 
 // SetSubscriptionCollectionMembers makes a collection hold exactly ids: the
-// ones left out are released, the new ones taken as when it was created. The
+// ones left out are taken out, the new ones added as when it was created. The
 // link stays the same.
 func (s *Store) SetSubscriptionCollectionMembers(ctx context.Context, id int64, ids []int64) error {
 	if len(ids) < 1 || len(ids) > 100 {

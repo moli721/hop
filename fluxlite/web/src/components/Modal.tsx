@@ -8,11 +8,13 @@ interface ModalProps {
   /** 标题下一行灰字，说清这个弹窗要做成什么。 */
   subtitle?: ReactNode;
   size?: "wide";
+  /** Kept mounted but unseen while another panel stands in for it. */
+  covered?: boolean;
   onClose: () => void;
   children: ReactNode;
 }
 
-export function Modal({ title, subtitle, size, onClose, children }: ModalProps) {
+export function Modal({ title, subtitle, size, covered, onClose, children }: ModalProps) {
   const titleId = useId();
   const backdropRef = useRef<HTMLDivElement>(null);
 
@@ -30,7 +32,7 @@ export function Modal({ title, subtitle, size, onClose, children }: ModalProps) 
   return createPortal(
     <div
       ref={backdropRef}
-      className="modal-backdrop"
+      className={`modal-backdrop${covered ? " is-covered" : ""}`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

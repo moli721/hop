@@ -187,7 +187,7 @@ function compareOptions(){
    <span class="cmp-opt-info"><b>${esc(n.name)}</b><small>${esc(info)}</small></span>
    <span class="cmp-opt-meta">${Number.isFinite(bestMs)?`<em class="cmp-opt-ms">${Math.round(bestMs)}ms</em>`:''}${n.price?`<span class="cmp-opt-price">${esc(ctx.liveText(n.price))}</span>`:''}</span>
   </button>`;
- }).join('')||'<div class="cmp-pop-empty">没有匹配的节点</div>';
+ }).join('')||'<div class="cmp-pop-empty">没有匹配的机器</div>';
 }
 function compareFooter(){
  const count=state.compare.length;
@@ -207,7 +207,7 @@ function comparePopover(){
  </div>`;
 }
 function compareLabel(count){
- return `${count>=5?'管理已选':'＋ 添加节点'} <span class="cmp-caret" aria-hidden="true">▾</span>`;
+ return `${count>=5?'管理已选':'＋ 添加机器'} <span class="cmp-caret" aria-hidden="true">▾</span>`;
 }
 const compareClear='<button type="button" class="btn" id="clear-compare">清空</button>';
 const compareNodes=()=>state.compare.map(ctx.nodeById).filter(Boolean);
@@ -470,7 +470,7 @@ function statCard(rows){
   <div class="cmp-section-head"><div><h3>延迟对比</h3><small>${esc(ui.prov)} · ${esc(ui.carrier)} · ${ui.family.toUpperCase()} · ${ranges[ui.range]}</small></div></div>
   ${verdict}
   <div class="cmp-stat-scroll"><table class="cmp-stat-tbl">
-   <thead><tr>${['节点','平均','中位','P95','抖动','丢包','最新'].map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
+   <thead><tr>${['机器','平均','中位','P95','抖动','丢包','最新'].map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
    <tbody>${rows.map(r=>`<tr><th scope="row">${swatch(r.i)}${esc(r.n.name)}</th>
     ${r.loading?'<td>…</td>'.repeat(6):r.noV6?'<td colspan="6" class="cmp-muted">无公网 IPv6</td>':`<td>${ms(r.avg)}</td><td>${ms(r.median)}</td><td>${ms(r.p95)}</td><td>${ms(r.jitter)}</td>
     <td class="${r.loss>=1?'is-loss':''}">${pct(r.loss)}</td><td>${live(r.n,'lat-last')}</td>`}</tr>`).join('')}</tbody>
@@ -539,7 +539,7 @@ function chartCard(rows){
  const failed=rows.some(r=>r.error);
  if(!series.some(s=>s.raw.length)){
   const message=!series.length?'点击图例显示曲线':rows.some(r=>r.loading)?'正在加载延迟趋势…':
-   failed?'延迟趋势加载失败':rows.every(r=>r.noV6)?'所选节点均无公网 IPv6':'当前范围暂无样本';
+   failed?'延迟趋势加载失败':rows.every(r=>r.noV6)?'所选机器均无公网 IPv6':'当前范围暂无样本';
   svg.push(`<text class="cmp-chart-message" x="${(left+right)/2}" y="${(top+bottom)/2}" text-anchor="middle">${message}</text>`);
  }
  return `<section class="card live-card cmp-chart-card">

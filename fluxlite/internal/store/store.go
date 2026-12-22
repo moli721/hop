@@ -689,6 +689,26 @@ func init() {
 			last_report_at DATETIME
 		)`,
 		`ALTER TABLE node_metrics ADD COLUMN source TEXT NOT NULL DEFAULT 'ssh'`)
+
+	// Hop's own: a node can be in several collections, so membership is keyed
+	// by both. Databases in use have counted this slot; migrations taken from
+	// a later FluxLite go after it.
+	migrations = append(migrations,
+		`BEGIN IMMEDIATE;
+		CREATE TABLE subscription_members_v2 (
+			subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE RESTRICT,
+			user_id         INTEGER NOT NULL REFERENCES singbox_users(id) ON DELETE RESTRICT,
+			node_id         INTEGER NOT NULL REFERENCES nodes(id) ON DELETE RESTRICT,
+			protocol        TEXT NOT NULL,
+			last_in         INTEGER NOT NULL DEFAULT 0,
+			last_out        INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (subscription_id, user_id)
+		);
+		INSERT INTO subscription_members_v2 SELECT subscription_id, user_id, node_id, protocol, last_in, last_out FROM subscription_members;
+		DROP TABLE subscription_members;
+		ALTER TABLE subscription_members_v2 RENAME TO subscription_members;
+		CREATE INDEX idx_subscription_members_user ON subscription_members(user_id);
+		COMMIT;`)
 }
 
 // retiredMigration holds the place of a migration whose feature was withdrawn
