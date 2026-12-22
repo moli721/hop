@@ -445,7 +445,7 @@
 .mon-chip.is-custom.c0{border-color:#f3c2d6}.mon-chip.is-custom.c1{border-color:#f5ccb8}.mon-chip.is-custom.c2{border-color:#edd9a8}.mon-chip.is-custom.c3{border-color:#d4e4a5}.mon-chip.is-custom.c4{border-color:#b2ebd4}
 .mon-chip.is-custom.c5{border-color:#dbdbd9}.mon-chip.is-custom.c6{border-color:#bdd8fb}.mon-chip.is-custom.c7{border-color:#d6c4fb}.mon-chip.is-custom.c8{border-color:#ecc0f4}.mon-chip.is-custom.c9{border-color:#d4d4d2}
 .mon-proto-mini{margin-left:6px;padding:1px 5px;border-radius:5px;background:#f3f3f1;color:#696967;font-style:normal;font-size:10.5px;font-weight:650}
-.live-custom-td{min-width:220px}
+[data-lat-cell="custom"]{min-width:220px}
 .home-custom-pills{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .home-custom-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;border:1px solid #e1e1df;background:#fff;color:#343432;font-size:12px;font-weight:560;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s}
 .home-custom-pill:hover{background:#f6f6f4;border-color:#8ec5ae}
