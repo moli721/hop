@@ -21,6 +21,7 @@ from hop.forwarding.singbox import (
     load_subscription_plans, resolve_export_targets, resolve_node_endpoints, rewrite_client_config_json,
     rewrite_share_uri, rewrite_subscription_payload, save_singbox_profile, validate_singbox_profile_input,
 )
+from hop.request_body import read_request_body
 
 MAX_PROXY_BODY_BYTES = 32 * 1024 * 1024
 MAX_PROXY_HEADER_BYTES = 65536
@@ -256,26 +257,11 @@ class ForwarderRequest:
 
     def read_body(self) -> bytes:
         try:
-            return self._read_body()
-        except ValueError as exc:
-            raise Problem(413, str(exc)) from exc
-
-    def _read_body(self) -> bytes:
-        headers, source = self.handler.headers, self.handler.rfile
-        if headers.get('Transfer-Encoding', '').strip().lower() != 'chunked':
-            size = int(headers.get('Content-Length') or 0)
-            if not 0 <= size <= MAX_PROXY_BODY_BYTES:
-                raise ValueError('请求体超出代理限额')
-            return source.read(size)
-        body = bytearray()
-        while size := int(source.readline(4096).split(b';', 1)[0].strip() or b'0', 16):
-            if size < 0 or len(body) + size > MAX_PROXY_BODY_BYTES:
-                raise ValueError('请求体超出代理限额')
-            body += source.read(size)
-            source.read(2)
-        while source.readline(4096) not in (b'', b'\r\n', b'\n'):
-            pass
-        return bytes(body)
+            return read_request_body(self.handler, MAX_PROXY_BODY_BYTES)
+        except OverflowError:
+            raise Problem(413, '请求体超出代理限额') from None
+        except ValueError:
+            raise Problem(400, '请求长度无效') from None
 
     def upstream_headers(self, left_out: frozenset[str]) -> list[tuple[str, str]]:
         """What the browser sent, plus where the request came from."""
