@@ -398,6 +398,20 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
         self.admin_event(f'{kind}_done', node_id)
         self.invalidate_event(kind, node_id)
 
+    def forget_node(self, node_id: int) -> None:
+        """Drop everything held in memory about a deleted machine."""
+        with self.live_lock:
+            for held in (
+                self.live_telemetry, self.live_latencies, self.speed_triggers, self.ipquality_triggers,
+                self.benchmark_triggers, self.bgp_triggers, self.route_triggers, self.route_trigger_opts,
+                self.block_triggers, self.agent_upgrade_triggers, self.forward_enroll_tasks,
+            ):
+                held.pop(node_id, None)
+            self.traffic_cache = None
+            self.admin_traffic_cache = None
+        self.clear_node_peer_state(node_id)
+        self.clear_node_task_runs(node_id)
+
     def clear_node_task_runs(self, node_id: int) -> None:
         """Drop cached periodic task timestamps when a node is re-enrolled or deleted."""
         with self.live_lock:

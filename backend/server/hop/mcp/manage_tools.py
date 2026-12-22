@@ -26,6 +26,7 @@ from hop.monitoring.traffic_ledger import (
 from hop.nodes.agents import parse_semver
 from hop.nodes.fields import auto_group_from_geo, node_fields, text
 from hop.nodes.overview import apply_target_to_nodes_overview, prune_overview_latency_for_target
+from hop.nodes.removal import delete_node_records
 from hop.nodes.renewal import validate_auto_renew, validate_expires_at, validate_renew_cycle
 from hop.nodes.sorting import next_node_sort_order
 from hop.schema import next_node_id, next_target_id
@@ -329,46 +330,8 @@ class ManageTools:
                     if row is None:
                         raise ToolError(f'机器不存在（node_id={nid}）', code='node_not_found')
                     snap_name = str(row['name'])
-                    for tbl in (
-                        'heartbeats', 'telemetry_history', 'node_traffic_daily', 'node_reports',
-                        'route_traces', 'route_changes', 'speed_samples', 'benchmark_samples',
-                        'scheduled_tasks', 'block_checks', 'target_nodes',
-                    ):
-                        c.execute(f'DELETE FROM {tbl} WHERE node_id=?', (nid,))
-                    enqueue_latency_purge(c, 'node', nid)
-                    c.execute(
-                        'DELETE FROM alert_states WHERE state_key IN (?,?,?,?) OR state_key LIKE ?',
-                        (f'node_online:{nid}', f'expiry:{nid}', f'route:{nid}', f'traffic:{nid}', f'block:{nid}:%'),
-                    )
-                    peer_tids = [
-                        int(r['id'])
-                        for r in c.execute('SELECT id FROM observation_targets WHERE peer_node_id=?', (nid,)).fetchall()
-                    ]
-                    if peer_tids:
-                        peer_ph = ','.join('?' for _ in peer_tids)
-                        for ptid in peer_tids:
-                            enqueue_latency_purge(c, 'target', ptid)
-                        c.execute(f'DELETE FROM route_traces WHERE target_id IN ({peer_ph})', (*peer_tids,))
-                        c.execute(f'DELETE FROM route_changes WHERE target_id IN ({peer_ph})', (*peer_tids,))
-                        c.execute(f'DELETE FROM observation_targets WHERE id IN ({peer_ph})', (*peer_tids,))
-                        for ptid in peer_tids:
-                            prune_overview_latency_for_target(c, ptid, keep_node_ids=set())
-                    c.execute('DELETE FROM forwarder_node_links WHERE monitor_node_id=?', (nid,))
-                    c.execute('DELETE FROM forwarder_manual_unlinks WHERE monitor_node_id=?', (nid,))
-                    c.execute('DELETE FROM forwarder_pending_tickets WHERE monitor_node_id=?', (nid,))
-                    c.execute('DELETE FROM forwarder_ssh_deployments WHERE monitor_node_id=?', (nid,))
-                    c.execute('DELETE FROM nodes WHERE id=?', (nid,))
-                    with self.server.live_lock:
-                        for attr in (
-                            'live_telemetry', 'live_latencies', 'speed_triggers', 'ipquality_triggers',
-                            'benchmark_triggers', 'bgp_triggers', 'route_triggers', 'route_trigger_opts',
-                            'block_triggers', 'agent_upgrade_triggers',
-                        ):
-                            getattr(self.server, attr).pop(nid, None)
-                        self.server.traffic_cache = None
-                        self.server.admin_traffic_cache = None
-                    self.server.clear_node_peer_state(nid)
-                    self.server.clear_node_task_runs(nid)
+                    delete_node_records(c, nid)
+                    self.server.forget_node(nid)
                     audit(c, 'delete', nid, target_name=snap_name)
                     self._record_write_audit(
                         c, token_row=token_row, tool_name='hop_node_manage',

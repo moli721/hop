@@ -13,7 +13,6 @@ from hop.api.request import Request
 from hop.api.routes import route
 from hop.audit import audit
 from hop.checks.block import query_block_summaries
-from hop.checks.route_settings import load_route_config, save_route_config
 from hop.checks.tasks import bump_node_trigger
 from hop.errors import Problem
 from hop.forwarding.bridge import ForwarderBridgeError, build_unified_install_command
@@ -22,8 +21,6 @@ from hop.forwarding.nodes import (
     validate_forwarder_node_update,
 )
 from hop.heartbeats import BUCKET_SECONDS, HISTORY_SECONDS
-from hop.monitoring.latency_rollup import enqueue_latency_purge
-from hop.monitoring.latency_settings import load_cn_latency_display, save_cn_latency_display
 from hop.monitoring.traffic_ledger import (
     apply_cycle_used_target, parse_tests_config, parse_traffic_config, query_daily_traffic_ledger,
     serialize_tests_config, serialize_traffic_config, validate_tests_config, validate_traffic_config,
@@ -31,7 +28,7 @@ from hop.monitoring.traffic_ledger import (
 from hop.nodes.agents import REGISTER_SECONDS, parse_semver
 from hop.nodes.enrollment import build_monitor_install_shell, enrollment_preset, store_enrollment
 from hop.nodes.fields import auto_group_from_geo, node_fields, telemetry_data, text
-from hop.nodes.overview import prune_overview_latency_for_target
+from hop.nodes.removal import delete_node_records
 from hop.nodes.renewal import validate_auto_renew, validate_expires_at, validate_renew_cycle
 from hop.nodes.sorting import (
     load_node_sort_config, next_node_sort_order, save_node_sort_config, sort_node_rows,
@@ -514,58 +511,8 @@ class NodesApi(Request):
                 c.execute("DELETE FROM alert_states WHERE state_key=?",(f'node_online:{i}',))
             elif action=='delete':
                 if body.get('confirm') is not True: raise Problem(400,'需要确认删除')
-                c.execute('DELETE FROM heartbeats WHERE node_id=?',(i,))
-                c.execute('DELETE FROM telemetry_history WHERE node_id=?',(i,))
-                c.execute('DELETE FROM node_traffic_daily WHERE node_id=?',(i,))
-                c.execute('DELETE FROM node_reports WHERE node_id=?',(i,))
-                enqueue_latency_purge(c, 'node', i)
-                c.execute('DELETE FROM route_traces WHERE node_id=?',(i,))
-                c.execute('DELETE FROM route_changes WHERE node_id=?',(i,))
-                c.execute('DELETE FROM speed_samples WHERE node_id=?',(i,))
-                c.execute('DELETE FROM benchmark_samples WHERE node_id=?',(i,))
-                c.execute('DELETE FROM scheduled_tasks WHERE node_id=?',(i,))
-                c.execute('DELETE FROM block_checks WHERE node_id=?',(i,))
-                c.execute('DELETE FROM target_nodes WHERE node_id=?',(i,))
-                c.execute("DELETE FROM alert_states WHERE state_key IN (?,?,?,?) OR state_key LIKE ?",(f'node_online:{i}',f'expiry:{i}',f'route:{i}',f'traffic:{i}',f'block:{i}:%'))
-                peer_tids = [int(r['id']) for r in c.execute('SELECT id FROM observation_targets WHERE peer_node_id=?',(i,)).fetchall()]
-                if peer_tids:
-                    peer_ph = ','.join('?' for _ in peer_tids)
-                    for ptid in peer_tids:
-                        enqueue_latency_purge(c, 'target', ptid)
-                    c.execute(f'DELETE FROM route_traces WHERE target_id IN ({peer_ph})',(*peer_tids,))
-                    c.execute(f'DELETE FROM route_changes WHERE target_id IN ({peer_ph})',(*peer_tids,))
-                    c.execute(f'DELETE FROM observation_targets WHERE id IN ({peer_ph})',(*peer_tids,))
-                    for ptid in peer_tids:
-                        prune_overview_latency_for_target(c, ptid, keep_node_ids=set())
-                c.execute('DELETE FROM forwarder_node_links WHERE monitor_node_id=?', (i,))
-                c.execute('DELETE FROM forwarder_manual_unlinks WHERE monitor_node_id=?', (i,))
-                c.execute('DELETE FROM forwarder_pending_tickets WHERE monitor_node_id=?', (i,))
-                c.execute('DELETE FROM forwarder_ssh_deployments WHERE monitor_node_id=?', (i,))
-                cn_cur = load_cn_latency_display(c)
-                rt_cur = load_route_config(c)
-                c.execute('DELETE FROM nodes WHERE id=?',(i,))
-                if i in set(cn_cur['node_ids']):
-                    cn_cur['node_ids'] = [x for x in cn_cur['node_ids'] if x != i]
-                    save_cn_latency_display(c, cn_cur)
-                if i in set(rt_cur['node_ids']):  # type: ignore[arg-type]
-                    rt_cur['node_ids'] = [x for x in rt_cur['node_ids'] if x != i]  # type: ignore[union-attr]
-                    save_route_config(c, rt_cur)
-                with self.server.live_lock:
-                    self.server.live_telemetry.pop(i,None)
-                    self.server.live_latencies.pop(i,None)
-                    self.server.speed_triggers.pop(i,None)
-                    self.server.ipquality_triggers.pop(i,None)
-                    self.server.benchmark_triggers.pop(i,None)
-                    self.server.bgp_triggers.pop(i,None)
-                    self.server.route_triggers.pop(i,None)
-                    self.server.route_trigger_opts.pop(i,None)
-                    self.server.block_triggers.pop(i,None)
-                    self.server.agent_upgrade_triggers.pop(i,None)
-                    self.server.forward_enroll_tasks.pop(i,None)
-                    self.server.traffic_cache = None
-                    self.server.admin_traffic_cache = None
-                self.server.clear_node_peer_state(i)
-                self.server.clear_node_task_runs(i)
+                delete_node_records(c, i)
+                self.server.forget_node(i)
             snap_name = nf[0] if action == 'edit' else row['name']
             snap_det = ''
             if action == 'edit':
