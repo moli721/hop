@@ -7,7 +7,6 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
-from typing import Any
 
 from hop.failure_limit import FailureLimit
 
@@ -88,17 +87,3 @@ class McpSessionStore:
         with self._lock:
             for sid in [sid for sid, (owner, _) in self._sessions.items() if owner == token_id]:
                 del self._sessions[sid]
-
-
-def index_block_list(entries: list[dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
-    """Index query_block_summaries per-node list by 'ipv4' / 'ipv6'."""
-    out: dict[str, dict[str, Any]] = {}
-    for item in entries or ():
-        if not isinstance(item, dict):
-            continue
-        fam_num = item.get('family')
-        if fam_num == 4:
-            out['ipv4'] = item
-        elif fam_num == 6:
-            out['ipv6'] = item
-    return out
