@@ -8,9 +8,8 @@
 
 ## 已知限制
 
-- 控制端面向 Linux 主机（`systemd` 一键部署或 Docker 容器）构建；受控端支持主流 Linux 发行版（`systemd` 与 Alpine `OpenRC`），暂未提供 Windows Server 原生受控端服务封装。
+- 控制端用 Docker 部署在 Linux 主机上；受控端支持主流 Linux 发行版（`systemd` 与 Alpine `OpenRC`），暂未提供 Windows Server 原生受控端服务封装。
 - 控制端基于 SQLite WAL 双库单机垂直扩展，单实例可轻松承载数十至上百台 1 秒级实时心跳节点与数百条转发链路，暂不面向多主跨地域分布式数据库场景设计。
-- 创建 sing-box 代理节点要求目标受控 VPS 上已安装可执行的 `sing-box` 二进制（Realm 转发内核则由面板在接入时自动分发静态构建版，无需预装）。
 
 ## 后续规划
 
