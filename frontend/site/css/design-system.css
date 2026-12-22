@@ -9,7 +9,7 @@
  --ds-on:#1b1c1a;--ds-on-ink:#fff;
  --ds-accent:#6bce66;--ds-accent-ink:#10240f;--ds-good:#2a7d27;
  --ds-accent-2:color-mix(in srgb,var(--ds-accent) 42%,var(--ds-card));
- --ds-data:#3a3c39;--ds-data-2:#c3c7c1;--ds-data-3:#7c827a;
+ --ds-data:#3a3c39;--ds-data-3:#7c827a;
  --ds-warn:#b86e00;--ds-warn-fill:#f2a43a;--ds-warn-soft:#fbf0dc;
  --ds-bad:#d2382f;--ds-bad-soft:#fbe6e4;
  --ds-pop:0 16px 40px rgba(20,22,19,.12),0 2px 6px rgba(20,22,19,.06);
@@ -24,7 +24,7 @@
  --ds-line:#2b2c2a;--ds-line-2:#232422;
  --ds-on:#f1f1ee;--ds-on-ink:#131311;
  --ds-good:#6bce66;
- --ds-data:#d8dad5;--ds-data-2:#454844;--ds-data-3:#8d9289;
+ --ds-data:#d8dad5;--ds-data-3:#8d9289;
  --ds-warn:#f4b04c;--ds-warn-fill:#f2a43a;--ds-warn-soft:rgba(242,164,58,.14);
  --ds-bad:#ff6d62;--ds-bad-soft:rgba(255,109,98,.14);
  --ds-pop:0 16px 40px rgba(0,0,0,.5),0 0 0 1px #2b2c2a;
@@ -49,7 +49,6 @@
 :root[data-theme] .live-nav a:hover{background:var(--ds-fill);color:var(--ds-ink)}
 :root[data-theme] .live-nav a.on{background:var(--ds-accent);color:var(--ds-accent-ink);font-weight:600;box-shadow:none}
 :root[data-theme] .live-nav a.on svg{opacity:1}
-.live-nav a[hidden]{display:none!important}
 /* Top right: the theme switch and the arrow into the admin share one pill, built like the main nav so both bars line up.
    The arrow opens to its name on hover; a tap goes straight in. */
 :root[data-theme] .topright{gap:2px;padding:4px;border-radius:var(--ds-r-pill);background:var(--ds-card)}
@@ -89,10 +88,8 @@
 #live-app .home-ctl-btn:hover,#live-app .home-ctl-btn.is-open,#live-app .km-ctl-btn:hover,#live-app .km-ctl-btn.is-open{background:var(--ds-fill-2);color:var(--ds-ink)}
 #live-app .home-ctl-btn.has-active,#live-app .km-ctl-btn.is-active{background:var(--ds-ctl);box-shadow:inset 0 0 0 1.5px var(--ds-ink);color:var(--ds-ink)}
 #live-app .home-ctl-btn em{background:var(--ds-on);color:var(--ds-on-ink)}
-#live-app .home-icon-btn{width:30px;height:30px;border:0;border-radius:50%;background:none;color:var(--ds-ink-3)}
-#live-app .home-icon-btn:hover{background:var(--ds-fill);color:var(--ds-ink)}
 #live-app .btn{border-radius:var(--ds-r-pill);box-shadow:none}
-#live-app .lu-pick.btn{height:30px;padding:0 14px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-fill);color:var(--ds-ink);font-size:12.5px;font-weight:500}
+#live-app .lu-pick.btn{height:30px;padding:0 14px;border:0;border-radius:var(--ds-r-pill);color:var(--ds-ink);font-size:12.5px;font-weight:500}
 #live-app .lu-pick.btn:hover{background:var(--ds-fill-2);color:var(--ds-ink)}
 #live-app .lu-pick.btn.is-picked{background:none;box-shadow:inset 0 0 0 1px var(--ds-line),inset 0 0 0 1px var(--ds-ink-3);color:var(--ds-ink-2)}
 
@@ -119,7 +116,7 @@
 #live-app .hp-row:hover{background:var(--ds-fill);color:var(--ds-ink)}
 #live-app .hp-row.on{background:var(--ds-fill);color:var(--ds-ink);font-weight:600}
 #live-app .hp-head,#live-app .km-pop-head,#live-app .ov-pg-title{color:var(--ds-ink-3)}
-#live-app .hp-meta-tag,#live-app .km-dir-btn,#live-app .hp-dir-btn,#live-app .hp-reset{border:0;border-radius:var(--ds-r-pill);background:var(--ds-fill);color:var(--ds-ink-2)}
+#live-app .km-dir-btn,#live-app .hp-dir-btn,#live-app .hp-reset{border:0;border-radius:var(--ds-r-pill);background:var(--ds-fill);color:var(--ds-ink-2)}
 
 /* Tags */
 #live-app .km-tag,#live-app .live-route-tag,#live-app .lc-route-pill,#live-app .lc-meta-pill,#live-app .km-price-pill{display:inline-flex;align-items:center;padding:2px 8px;border:0;border-radius:var(--ds-r-sm);background:var(--ds-fill);box-shadow:none;color:var(--ds-ink-2);font-family:inherit;font-size:12px;font-weight:500}
@@ -127,8 +124,8 @@
 #live-app .live-route-tag:hover,#live-app .lc-route-pill:hover{background:var(--ds-fill-2);color:var(--ds-ink);transform:none;filter:none}
 #live-app .lc-route-pill.is-empty{background:none;color:var(--ds-ink-3)}
 #live-app .live-off-tag,#live-app .km-top-tag.tone-bad{display:inline-flex;align-items:center;padding:2px 9px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-bad-soft);color:var(--ds-bad);font-size:12px;font-weight:600}
-#live-app .live-exp-pill,#live-app .live-exp-pill.is-perm,#live-app .live-blk-pill.is-ok,#live-app .live-blk-pill.is-muted{border:0;background:var(--ds-fill);color:var(--ds-ink-2)}
-#live-app .live-exp-pill.is-soon,#live-app .live-exp-pill.is-over,#live-app .live-blk-pill.is-warn,#live-app .live-blk-pill.is-bad{border:0;background:var(--ds-warn-soft);color:var(--ds-warn)}
+#live-app .live-blk-pill.is-ok,#live-app .live-blk-pill.is-muted{border:0;background:var(--ds-fill);color:var(--ds-ink-2)}
+#live-app .live-blk-pill.is-warn,#live-app .live-blk-pill.is-bad{border:0;background:var(--ds-warn-soft);color:var(--ds-warn)}
 
 /* Table */
 #live-app .lu-table .tbl th,#live-app .tbl th{height:44px;padding-top:0;padding-bottom:0;background:none;border-radius:0;border-bottom:1px solid var(--ds-line);color:var(--ds-ink-2);font-size:13px;font-weight:500;letter-spacing:0;text-transform:none}
@@ -165,7 +162,6 @@
 #live-app .mon-range-tabs button.on,#live-app .intl-tabs button.on{background:var(--ds-on);color:var(--ds-on-ink);box-shadow:none}
 #live-app :is(.mon-proto-pill,.mon-prov-pill,.mon-pin-btn,.mon-tool-btn,.mon-slider-reset,.net-dd-btn,.cmp-picker-btn){border:0;background:var(--ds-ctl);color:var(--ds-ink);box-shadow:none}
 #live-app :is(.mon-prov-pill,.mon-pin-btn,.mon-tool-btn,.mon-slider-reset,.net-dd-btn):hover{background:var(--ds-fill-2);color:var(--ds-ink)}
-#live-app .mon-tool-btn.on{background:var(--ds-on);color:var(--ds-on-ink)}
 #live-app :is(.mon-slider-track,.obs-rank-wrap,.cmp-scope-bar,.cmp-matrix-scroll,.net-map-legend){border-color:var(--ds-line)}
 #live-app .mon-slider-sel{border-color:var(--ds-ink-3)}
 #live-app .obs-rank-row.is-sel td{background:var(--ds-fill)}
@@ -202,7 +198,7 @@
 #live-app .net-map-stage button{border:0;background:var(--ds-fill);box-shadow:none;color:var(--ds-ink)}
 
 @media (max-width:760px){
- :root[data-theme] .live-nav{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);width:100%;margin-left:0}
+ :root[data-theme] .live-nav{grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);width:100%;margin-left:0}
  :root[data-theme] .live-nav a{justify-content:center;gap:5px;padding:0 6px;font-size:13.5px}
 }
 /* Detail pages: one popover look for the route protocol list and the chart options, empty and failed
