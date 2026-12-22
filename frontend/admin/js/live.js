@@ -7,11 +7,10 @@ const liveNodeFields = [
 ];
 
 function updateStreamIndicator() {
-  const dot = $('ov-live-dot'), label = $('ov-live-label');
-  dot?.classList.remove('is-err');
-  dot?.classList.toggle('is-paused', document.hidden);
-  if (label) label.textContent = ui.sseConnected ? '实时' : '每 5 秒刷新';
-  $('ov-live-pill')?.setAttribute('title', ui.sseConnected ? '机器每次上报都会立即更新，最快每秒一次' : '实时连接已断开，每 5 秒自动刷新一次');
+  $('ov-live-dot').classList.remove('is-err');
+  $('ov-live-dot').classList.toggle('is-paused', document.hidden);
+  $('ov-live-label').textContent = ui.sseConnected ? '实时' : '每 5 秒刷新';
+  $('ov-live-pill').setAttribute('title', ui.sseConnected ? '机器每次上报都会立即更新，最快每秒一次' : '实时连接已断开，每 5 秒自动刷新一次');
 }
 function stopAdminStream() {
   clearTimeout(adminHideTimer);
@@ -23,7 +22,7 @@ function stopAdminStream() {
   updateStreamIndicator();
 }
 function startAdminStream() {
-  if (!ui.authenticated || document.hidden || adminStream || !window.EventSource) return;
+  if (!ui.authenticated || document.hidden || adminStream) return;
   const stream = adminStream = new EventSource('/api/admin/stream');
   function connected() {
     if (stream !== adminStream || ui.sseConnected) return;
@@ -96,18 +95,13 @@ function applyAdminLive({ now, latest_agent_version, nodes }) {
     if (ui.view === 'overview' && !ui.ovHovering) renderOverviewDashboard();
     if (ui.view === 'nodes') patchAdminNodesLive();
   }
-  if ($('agent-upgrade-dialog')?.open && ui.upgradeNodeIds.length) renderUpgradeDialog();
+  if ($('agent-upgrade-dialog').open && ui.upgradeNodeIds.length) renderUpgradeDialog();
 }
-function stopOverviewPolling() {
-  clearInterval(ui.ovTimer);
-  ui.ovTimer = 0;
-}
+const stopOverviewPolling = () => clearInterval(ui.ovTimer);
 function startOverviewPolling() {
   stopOverviewPolling();
-  if (!ui.authenticated || ui.view !== 'overview') return;
   ui.ovTimer = setInterval(async () => {
-    if (!ui.authenticated || ui.sseConnected || ui.view !== 'overview' || document.hidden || ui.ovHovering) return;
-    if (document.querySelector('dialog[open]')) return;
+    if (ui.sseConnected || document.hidden || ui.ovHovering || document.querySelector('dialog[open]')) return;
     try {
       await Promise.all([loadNodes(), loadOverview(true)]);
     } catch { /* 静默等待下一次心跳刷新 */ }
@@ -123,8 +117,7 @@ async function loadOverview(silent = false) {
     renderOverviewDashboard();
   } catch (err) {
     if (run === ui.overviewRun) {
-      const dot = $('ov-live-dot');
-      if (dot && !ui.sseConnected && !err?.silent) dot.classList.add('is-err');
+      if (!ui.sseConnected && !err.silent) $('ov-live-dot').classList.add('is-err');
     }
     if (!silent) throw err;
   }

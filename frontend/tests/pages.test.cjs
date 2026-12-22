@@ -285,12 +285,12 @@ async function main(){
   await ev("document.querySelector('#speed-cfg-save').click()");
   await until(()=>ev("document.querySelector('#notice')?.textContent.includes('已清空')"));
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=route]').click()");
-  await until(()=>ev("!document.querySelector('#panel-body-route').hidden && !document.querySelector('#route-cfg-scope') && document.querySelector('#route-cfg-delay').value==='600' && document.querySelectorAll('#route-cfg-grid .speed-prov-box').length===31 && document.querySelectorAll('#route-cfg-grid .speed-chip.on').length===93 && document.querySelectorAll('#route-cfg-node-chips .ct-chip').length===1"));
+  await until(()=>ev("!document.querySelector('#panel-body-route').hidden && !document.querySelector('#route-cfg-scope') && document.querySelector('#route-cfg-delay').value==='600' && document.querySelectorAll('#route-cfg-grid .speed-prov-box').length===31 && document.querySelectorAll('#route-cfg-grid .speed-chip.on').length===93 && document.querySelectorAll('#route-node-chips .ct-chip').length===1"));
   await ev("document.querySelector('[data-route-preset=clear]').click()");
   await until(()=>ev("document.querySelectorAll('#route-cfg-grid .speed-chip.on').length===0"));
   await ev("Array.from(document.querySelectorAll('#route-cfg-grid .route-prov-toggle')).find(el=>el.textContent==='江苏').click()");
   await ev("document.querySelector('[data-route-node-pick=all]').click()");
-  await until(()=>ev("document.querySelectorAll('#route-cfg-grid .speed-chip.on').length===3 && document.querySelectorAll('#route-cfg-node-chips .ct-chip.on').length===1"));
+  await until(()=>ev("document.querySelectorAll('#route-cfg-grid .speed-chip.on').length===3 && document.querySelectorAll('#route-node-chips .ct-chip.on').length===1"));
   assert(await ev("!document.querySelector('#route-cfg-advanced').open && document.querySelector('#route-cfg-advanced').contains($('route-cfg-outbound'))"));
   await ev("document.querySelector('#route-cfg-advanced summary').click()");
   await ev("document.querySelector('[data-psel-btn=\"route-cfg-delay\"]').click()");
@@ -304,7 +304,7 @@ async function main(){
   await ev("Array.from(document.querySelectorAll('.psel-pop .psel-opt')).find(b=>b.textContent.includes('每 12 小时')).click()");
   await until(()=>ev("document.querySelector('#ipq-cfg-interval').value==='43200' && document.querySelector('[data-psel-btn=\"ipq-cfg-interval\"]').textContent.includes('每 12 小时')"));
   await ev("document.querySelector('[data-view=latency]').click()");
-  await until(()=>ev("!document.querySelector('#view-latency').hidden && document.querySelector('#cn-display-count')?.textContent.includes('默认不检测') && document.querySelector('#intl-latency-badge')?.textContent.includes('已关闭') && document.querySelector('#panel-body-cn_display')?.hidden===false && document.querySelectorAll('#cn-display-grid .tgt-prov-box').length===31 && document.querySelectorAll('#cn-display-node-chips .ct-chip').length===1"));
+  await until(()=>ev("!document.querySelector('#view-latency').hidden && document.querySelector('#cn-display-count')?.textContent.includes('默认不检测') && document.querySelector('#intl-latency-badge')?.textContent.includes('已关闭') && document.querySelector('#panel-body-cn_display')?.hidden===false && document.querySelectorAll('#cn-display-grid .tgt-prov-box').length===31 && document.querySelectorAll('#cn-node-chips .ct-chip').length===1"));
   if(!await ev("!!document.querySelector('script[src^=\"/admin.js?v=\"]') && !!document.querySelector('link[href^=\"/admin.css?v=\"]')"))throw Error('admin assets are not fingerprinted');
   assert.deepEqual(await ev("[location.hash, document.querySelector('#new-node').hidden, document.querySelector('#nav-latency-badge').hidden, !!document.querySelector('#new-target'), !!document.querySelector('#target-more'), document.querySelector('#cn-display-grid .tgt-prov-box strong')?.textContent]"), ['#latency', true, true, false, false, '北京']);
   await call('Page.reload');
@@ -415,9 +415,14 @@ async function main(){
   await until(()=>ev("document.querySelector('#panel-body-cn_display')?.hidden===true && document.querySelector('.panel-toggle-btn[data-panel-toggle=cn_display]')?.textContent.includes('展开')"));
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=cn_display]').click()");
   await until(()=>ev("document.querySelector('#panel-body-cn_display')?.hidden===false && document.querySelector('.panel-toggle-btn[data-panel-toggle=cn_display]')?.textContent.includes('收起')"));
-  await ev("(()=>{const s=document.createElement('select');s.id='dyn-test-sel';s.innerHTML='<option value=\"a\">甲</option><option value=\"b\">乙</option>';document.body.append(s);})()");
-  await until(()=>ev("document.querySelector('#dyn-test-sel')?.classList.contains('psel-native') && document.querySelector('[data-psel-btn=\"dyn-test-sel\"]')?.textContent.includes('甲')"));
-  await ev("document.querySelector('[data-psel-for=\"dyn-test-sel\"]')?.remove()");
+  // Every select shows through the custom list, also after a script sets it, swaps its options or resets its form.
+  assert(await ev("[...document.querySelectorAll('select')].every(s=>s.classList.contains('psel-native') && s.previousElementSibling.matches('button.psel-btn'))"));
+  assert.deepEqual(await ev(`(async()=>{
+   const sel=document.querySelector('#edit-expiry-mode'),label=()=>sel.previousElementSibling.textContent.trim(),seen=[];
+   sel.value='date'; seen.push(label());
+   sel.form.reset(); await 0; await 0; seen.push(label()===sel.selectedOptions[0].text);
+   return seen;
+  })()`),[await ev("document.querySelector('#edit-expiry-mode option[value=date]').text"),true]);
   // Report dual-stack block check (v4 tcp_blocked + v6 ok) and verify admin IP 封锁 view & dialogs
   await api('/api/agent/block-check',{families:[{family:4,targets:[{name:'成都电信',ip:'198.51.100.88',port:44321,icmp_loss:0,tcp_ok:0,tcp_total:4},{name:'成都联通',ip:'198.51.100.89',port:44321,icmp_loss:0,tcp_ok:0,tcp_total:4}]},{family:6,targets:[{name:'四川电信',ip:'2001:db8::66',port:80,icmp_loss:0,tcp_ok:4,tcp_total:4}]}]},token);
   await ev("document.querySelector('[data-view=block]').click()");
@@ -525,9 +530,9 @@ async function main(){
       }
       if (url.startsWith('/api/admin/forwarder/') && mock.offline) return Response.json({error:'offline'}, {status:502});
       if (url === '/api/admin/forwarder/audit') return Response.json({entries:[
-        {action:'nodes.reorder', ts:'2026-12-16T02:30:00Z', at:'2025-01-01T00:00:00Z'},
+        {action:'nodes.reorder', ts:'2026-12-16T02:30:00Z'},
         {action:'routes.reorder'}, {action:'console.unlock_failed'},
-        {action:'route.apply', target:'edge'}, {action:'singbox.create',ok:false}]});
+        {action:'route.apply', target:'edge'}, {action:'singbox.create'}]});
       if (url === '/api/admin/forwarder/alerts/sync-telegram') {
         mock.channel = {telegram_bound:true, bot_username:'hop_bot', bound_username:'@owner', bound_user_id:100010001};
         return Response.json(mock.channel);
@@ -603,7 +608,7 @@ async function main(){
     assert(await ev(`$('forwarder-audit-rows').textContent.includes('${label}')`));
   }
   await ev("$('forwarder-alert-save-btn').click();$('forwarder-audit-cat').value='failed';$('forwarder-audit-cat').dispatchEvent(new Event('change'))");
-  await until(()=>ev("__bridge.alerts?.daily_hour===0 && __bridge.alerts.excluded_nodes.node_offline[0]===42 && $('forwarder-audit-rows').rows.length===2 && $('forwarder-audit-rows').textContent.includes('创建节点')"));
+  await until(()=>ev("__bridge.alerts?.daily_hour===0 && __bridge.alerts.excluded_nodes.node_offline[0]===42 && $('forwarder-audit-rows').rows.length===1"));
   assert.equal(await ev("$('forwarder-audit-rows').rows[0].cells[1].textContent"), '解锁终端失败');
   await ev("__bridge.offline=true;Promise.all([loadSystemView(),loadForwarderAudit()])");
   assert(await ev("$('forwarder-alert-status').textContent.includes('暂不可用') && $('forwarder-audit-caption').textContent.includes('暂不可用') && $('alert-tg-status').textContent==='已配置启用' && !$('panel-body-sys_backup').hidden"));

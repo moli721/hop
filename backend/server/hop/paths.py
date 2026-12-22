@@ -31,7 +31,7 @@ STATIC_FILES = {
 
 # The admin page's script: js/<name>.js in this order, served as one /admin.js.
 ADMIN_SCRIPTS = (
-    'theme', 'common', 'flags', 'machine-form', 'session', 'overview', 'live', 'machines', 'audit',
-    'forwarding', 'navigation', 'enrollment', 'machine-actions', 'latency-targets', 'custom-latency',
+    'theme', 'common', 'flags', 'page', 'machine-form', 'session', 'overview', 'live', 'machines', 'audit',
+    'forwarding', 'navigation', 'enrollment', 'machine-actions', 'chips', 'latency-targets', 'custom-latency',
     'check-settings', 'check-tasks', 'block-check', 'select', 'account', 'machine-order', 'agent-upgrade', 'system',
 )

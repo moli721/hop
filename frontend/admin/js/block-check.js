@@ -1,456 +1,209 @@
 /* IP 封锁检测（6 级双栈判定、明细弹窗与测试点管理） */
-const BLOCK_BAD_KINDS = new Set(['ip_blocked', 'tcp_blocked', 'tcp_down']);
-const BLOCK_INTERVAL_LABELS = new Map([
-  [0, '仅手动触发'], [3600, '每 1 小时'], [10800, '每 3 小时'],
-  [21600, '每 6 小时'], [43200, '每 12 小时'], [86400, '每 24 小时']
-]);
-function isBlockedVerdict(kind) { return BLOCK_BAD_KINDS.has(kind); }
-function blockPillTone(kind) {
-  if (kind === 'ok') return 'is-ok';
-  if (kind === 'partial') return 'is-warn';
-  if (BLOCK_BAD_KINDS.has(kind)) return 'is-bad';
-  return 'is-muted';
+const isBlockedVerdict = kind => ['ip_blocked', 'tcp_blocked', 'tcp_down'].includes(kind);
+const blockTone = kind => kind === 'ok' ? 'is-ok' : kind === 'partial' ? 'is-warn' : isBlockedVerdict(kind) ? 'is-bad' : 'is-muted';
+const nodeBlockStates = n => ui.blockOverview?.blocks[n.id] || n.block_summary || [];
+const checkedAt = states => Math.max(0, ...states.map(s => s.checked_at));
+// Worst first, which is also the order of the table; a machine without an Agent comes last.
+const BLOCK_RANKS = ['blocked', 'partial', 'untested', 'ok', 'offline'];
+function blockVerdict(n) {
+  if (!n.connected) return 'offline';
+  const kinds = nodeBlockStates(n).map(s => s.kind);
+  if (!kinds.length) return 'untested';
+  return kinds.some(isBlockedVerdict) ? 'blocked' : kinds.some(kind => kind === 'partial' || kind === 'no_tool') ? 'partial' : 'ok';
 }
-function nodeBlockStates(n) {
-  if (!n) return [];
-  const fromOv = ui.blockOverview?.blocks?.[String(n.id)];
-  if (Array.isArray(fromOv)) return fromOv;
-  return Array.isArray(n.block_summary) ? n.block_summary : [];
-}
+const blockFilters = {
+  all: () => true, ok: n => blockVerdict(n) === 'ok', blocked: n => blockVerdict(n) === 'blocked', partial: n => ['partial', 'untested'].includes(blockVerdict(n)),
+};
 function clearBlockPollTimers() {
-  for (const t of ui.blockPollTimers) clearTimeout(t);
+  ui.blockPollTimers.forEach(clearTimeout);
   ui.blockPollTimers = [];
 }
-function scheduleBlockPostPoll() {
+// The results come in some seconds after a check was asked for.
+function pollBlockResults() {
   clearBlockPollTimers();
-  for (const delay of [8000, 18000]) {
-    ui.blockPollTimers.push(setTimeout(async () => {
-      if (!ui.authenticated) return;
-      try {
-        await loadNodes();
-        if (ui.view === 'block' || $('block-detail-dialog')?.open) await loadBlockOverview();
-      } catch { /* 静默等待下一次刷新 */ }
-    }, delay));
-  }
-}
-function classifyBlockNode(states) {
-  if (!states.length) return 'untested';
-  if (states.some(s => isBlockedVerdict(s.kind))) return 'blocked';
-  if (states.some(s => s.kind === 'partial' || s.kind === 'no_tool')) return 'partial';
-  return 'ok';
+  ui.blockPollTimers = [8000, 18000].map(delay => setTimeout(async () => {
+    if (!ui.authenticated) return;
+    try {
+      await loadNodes();
+      if (ui.view === 'block' || $('block-detail-dialog').open) await loadBlockOverview();
+    } catch { /* 静默等待下一次刷新 */ }
+  }, delay));
 }
 function renderBlockPage() {
-  const ov = ui.blockOverview;
-  const cfg = ov?.config;
-  const sel = $('block-cfg-interval');
-  if (sel && cfg && typeof cfg.interval === 'number') {
-    const val = cfg.enabled === false ? '0' : String(cfg.interval);
-    if (sel.value !== val) sel.value = val;
-  }
-  const connectedNodes = ui.nodes.filter(n => n.connected);
-  let testedCnt = 0, okCnt = 0, blockedCnt = 0, otherCnt = 0, latestAt = 0;
-  for (const n of connectedNodes) {
-    const st = nodeBlockStates(n);
-    const cls = classifyBlockNode(st);
-    if (st.length) testedCnt++;
-    if (cls === 'ok') okCnt++;
-    else if (cls === 'blocked') blockedCnt++;
-    else otherCnt++;
-    for (const s of st) if (Number(s.checked_at) > latestAt) latestAt = Number(s.checked_at);
-  }
-  if ($('blk-stat-total')) $('blk-stat-total').textContent = ui.loaded ? String(connectedNodes.length) : '—';
-  if ($('blk-stat-tested')) $('blk-stat-tested').textContent = ui.loaded ? `已测 ${testedCnt} / ${connectedNodes.length} 台` : '检测覆盖统计';
-  if ($('blk-stat-ok')) $('blk-stat-ok').textContent = ui.loaded ? String(okCnt) : '—';
-  if ($('blk-stat-blocked')) $('blk-stat-blocked').textContent = ui.loaded ? String(blockedCnt) : '—';
-  if ($('blk-stat-other')) $('blk-stat-other').textContent = ui.loaded ? String(otherCnt) : '—';
-  document.querySelectorAll('#block-stats [data-block-filter]').forEach(btn => {
-    btn.classList.toggle('is-active', btn.dataset.blockFilter === ui.blockFilter);
-  });
+  const config = ui.blockOverview?.config, connected = ui.nodes.filter(n => n.connected), count = filter => connected.filter(blockFilters[filter]).length;
+  if (config) $('block-cfg-interval').value = config.enabled ? config.interval : 0;
+  const stats = { total: connected.length, ok: count('ok'), blocked: count('blocked'), other: count('partial') };
+  for (const [name, value] of Object.entries(stats)) $('blk-stat-' + name).textContent = ui.loaded ? value : '—';
+  $('blk-stat-tested').textContent = ui.loaded ? `已测 ${connected.filter(n => nodeBlockStates(n).length).length} / ${connected.length} 台` : '检测覆盖统计';
+  for (const btn of pickButtons('block-filter')) btn.classList.toggle('is-active', btn.dataset.blockFilter === ui.blockFilter);
 
-  const sumEl = $('block-summary');
-  if (sumEl) {
-    const ivVal = cfg ? (cfg.enabled === false ? 0 : cfg.interval) : 21600;
-    const ivTxt = BLOCK_INTERVAL_LABELS.get(ivVal) || '每 6 小时';
-    const tList = Array.isArray(cfg?.targets) ? cfg.targets : [];
-    const v4n = tList.filter(t => t.enabled && t.host).length;
-    const v6n = tList.filter(t => t.enabled_v6 && t.host_v6).length;
-    const targetTxt = tList.length ? `已启用 ${v4n} 个 IPv4 / ${v6n} 个 IPv6 测试点` : '默认川渝双栈测试点';
-    const timeTxt = latestAt ? `最近检测 ${time(latestAt)}` : '尚无检测结果';
-    sumEl.textContent = `${ivTxt}自动检测 · ${targetTxt} · ${timeTxt}`;
-  }
+  const latest = checkedAt(connected.flatMap(nodeBlockStates));
+  const points = config ? `已启用 ${config.targets.filter(t => t.enabled && t.host).length} 个 IPv4 / ${config.targets.filter(t => t.enabled_v6 && t.host_v6).length} 个 IPv6 测试点` : '默认川渝双栈测试点';
+  $('block-summary').textContent = `${blockIntervalName()}自动检测 · ${points} · ${latest ? `最近检测 ${time(latest)}` : '尚无检测结果'}`;
 
-  const tbody = $('block-rows');
-  if (!tbody) return;
-  tbody.replaceChildren();
-  const sorted = [...ui.nodes].sort((a, b) => {
-    const rank = n => {
-      if (!n.connected) return 4;
-      const c = classifyBlockNode(nodeBlockStates(n));
-      return c === 'blocked' ? 0 : c === 'partial' ? 1 : c === 'untested' ? 2 : 3;
-    };
-    return rank(a) - rank(b) || a.id - b.id;
-  });
-  const filtered = sorted.filter(n => {
-    if (ui.blockFilter === 'all') return true;
-    if (!n.connected) return false;
-    const c = classifyBlockNode(nodeBlockStates(n));
-    if (ui.blockFilter === 'ok') return c === 'ok';
-    if (ui.blockFilter === 'blocked') return c === 'blocked';
-    return c === 'partial' || c === 'untested';
-  });
-  const cardName = document.querySelector(`#block-stats [data-block-filter="${ui.blockFilter}"] .stat-label`)?.textContent || '';
-  empty($('block-empty'), filtered.length ? '' : !ui.loaded ? '正在读取机器列表…'
+  const rank = n => BLOCK_RANKS.indexOf(blockVerdict(n));
+  const nodes = ui.nodes.filter(blockFilters[ui.blockFilter]).sort((a, b) => rank(a) - rank(b) || a.id - b.id);
+  const filterName = document.querySelector(`[data-block-filter="${ui.blockFilter}"] .stat-label`).textContent;
+  empty($('block-empty'), nodes.length ? '' : !ui.loaded ? '正在读取机器列表…'
     : !ui.nodes.length ? '还没有机器，先在「机器」页点「新增机器」。'
     : ui.blockFilter === 'blocked' ? '没有疑似被封锁的机器。'
-    : `没有「${cardName}」的机器，点「已接入机器」查看全部。`);
-
-  const frag = document.createDocumentFragment();
-  for (const n of filtered) {
-    const row = make('tr');
-    row.dataset.blockNodeId = String(n.id);
-    const states = nodeBlockStates(n);
-
-    const nodeTd = make('td', undefined, 'profile-cell');
-    const wrap = make('div', undefined, 'node-profile-wrap');
-    const info = make('div', undefined, 'node-profile-info');
-    const titleRow = make('div', undefined, 'node-title-row');
-    titleRow.append(make('span', n.name, 'node-name'), buildProtoTags(n));
-    const meta = make('span', [text(n.location) || resolveCountryCode(n), text(n.provider), statusNames.get(n.status) || n.status].filter(Boolean).join(' · ') || '—', 'node-meta-line');
-    info.append(titleRow, meta);
-    wrap.append(buildFlagElement(n), info);
-    nodeTd.append(wrap);
-
-    const stateTd = make('td');
-    const pills = make('div', undefined, 'blk-pills');
-    if (!n.connected) {
-      pills.append(make('span', '未接入 Agent', 'blk-pill is-muted'));
-    } else if (!states.length) {
-      pills.append(make('span', '等待检测（需 Agent 2.8+）', 'blk-pill is-muted'));
-    } else {
-      for (const s of states) {
-        const btn = make('button', undefined, 'blk-pill ' + blockPillTone(s.kind));
-        btn.type = 'button';
-        btn.title = `${s.note || s.label}（点击查看测试点明细）`;
-        btn.append(make('i', ''), make('em', `v${s.family}`), make('span', s.label || s.kind));
-        btn.addEventListener('click', () => openBlockDetailDialog(n, states));
-        pills.append(btn);
-      }
-    }
-    stateTd.append(pills);
-
-    const timeTd = make('td');
-    const nodeLatest = states.reduce((mx, s) => Math.max(mx, Number(s.checked_at) || 0), 0);
-    if (nodeLatest > 0) {
-      timeTd.append(make('span', time(nodeLatest), 'blk-time'));
-      const totalPts = states.reduce((acc, s) => acc + (Array.isArray(s.targets) ? s.targets.length : 0), 0);
-      timeTd.append(make('span', `双栈共 ${totalPts} 个测试点`, 'blk-time-sub'));
-    } else {
-      timeTd.append(make('span', '—', 'blk-time'));
-    }
-
-    const actTd = make('td', undefined, 'cell-ops');
-    const acts = make('div', undefined, 'row-actions');
-    const retestBtn = make('button', '重测', 'btn small');
-    retestBtn.type = 'button';
-    retestBtn.disabled = !n.connected;
-    if (!n.connected) retestBtn.title = '接入 Agent 后可触发封锁检测';
-    retestBtn.addEventListener('click', () => busy(retestBtn, () => triggerBlockNodes([n.id], retestBtn, `「${n.name}」`)));
-    const detailBtn = make('button', '明细', 'btn small');
-    detailBtn.type = 'button';
-    detailBtn.disabled = !states.length;
-    detailBtn.addEventListener('click', () => openBlockDetailDialog(n, states));
-    acts.append(retestBtn, detailBtn);
-    actTd.append(acts);
-
-    row.append(nodeTd, stateTd, timeTd, actTd);
-    frag.append(row);
-  }
-  tbody.append(frag);
+    : `没有「${filterName}」的机器，点「已接入机器」查看全部。`);
+  $('block-rows').replaceChildren(...nodes.map(blockRow));
   updateSidebarStats();
-
-  if ($('block-detail-dialog')?.open && ui.blockDetailNodeId) {
-    const curNode = nodeById(ui.blockDetailNodeId);
-    if (curNode) renderBlockDetailBody(curNode, nodeBlockStates(curNode));
-  }
+  const shown = $('block-detail-dialog').open && nodeById(ui.blockDetailNodeId);
+  if (shown) showBlockDetail(shown);
+}
+const blockIntervalName = () => $('block-cfg-interval').selectedOptions[0].textContent;
+const mutedPill = label => h('span.blk-pill.is-muted', label);
+function blockRow(n) {
+  const states = nodeBlockStates(n), latest = checkedAt(states), showDetail = () => openBlockDetailDialog(n);
+  return h('tr', { 'data-block-node-id': n.id },
+    h('td.profile-cell', h('div.node-profile-wrap', buildFlagElement(n), h('div.node-profile-info',
+      h('div.node-title-row', h('span.node-name', n.name), buildProtoTags(n)),
+      h('span.node-meta-line', [n.location || resolveCountryCode(n), n.provider, statusNames.get(n.status)].filter(Boolean).join(' · '))))),
+    h('td', h('div.blk-pills', !n.connected ? mutedPill('未接入 Agent') : !states.length ? mutedPill('等待检测（需 Agent 2.8+）')
+      : states.map(s => h('button.blk-pill.' + blockTone(s.kind), { title: `${s.note || s.label}（点击查看测试点明细）`, click: showDetail }, h('i'), h('em', `v${s.family}`), h('span', s.label))))),
+    h('td', h('span.blk-time', time(latest || null)), latest > 0 && h('span.blk-time-sub', `双栈共 ${states.flatMap(s => s.targets).length} 个测试点`)),
+    h('td.cell-ops', h('div.row-actions',
+      h('button.btn.small', { disabled: !n.connected, title: n.connected ? null : '接入 Agent 后可触发封锁检测', click: e => busy(e.currentTarget, () => runBlockCheck(n)) }, '重测'),
+      h('button.btn.small', { disabled: !states.length, click: showDetail }, '明细'))));
 }
 async function loadBlockOverview() {
   const run = ++ui.blockRun;
-  const [ov, stasks] = await Promise.all([
-    api('/api/admin/block/overview'),
-    api('/api/admin/scheduled-tasks').catch(() => null)
-  ]);
+  const [overview, tasks] = await Promise.all([api('/api/admin/block/overview'), api('/api/admin/scheduled-tasks').catch(() => null)]);
   if (run !== ui.blockRun) return;
-  ui.blockOverview = ov;
-  if (stasks && Array.isArray(stasks.tasks)) applyScheduledTasksData(stasks);
+  ui.blockOverview = overview;
+  if (tasks) showScheduledTasks(tasks);
   renderBlockPage();
   renderNodes();
 }
-function renderBlockDetailBody(node, states) {
-  $('block-detail-title').textContent = `封锁检测 · ${node.name}`;
-  const latest = states.reduce((mx, s) => Math.max(mx, Number(s.checked_at) || 0), 0);
-  $('block-detail-meta').textContent = latest
-    ? `最后检测 ${time(latest)} · 每测试点 4 包 ICMP + 4 次 TCP 并发探测`
-    : '该机器尚无封锁检测结果（升级 Agent 2.8.0+ 后自动采集，或点击右下角立即重测）';
-  const retestBtn = $('block-detail-retest');
-  if (retestBtn) retestBtn.disabled = !node.connected;
 
-  const body = $('block-detail-body');
-  body.replaceChildren();
-  if (!states.length) {
-    body.append(make('p', '暂无检测明细。', 'empty'));
-    return;
-  }
-  for (const s of states) {
-    const sec = make('section', undefined, 'blk-detail-sec');
-    const head = make('div', undefined, 'blk-detail-head');
-    const fam = make('div', undefined, 'blk-detail-fam');
-    fam.append(make('span', `IPv${s.family}`), (() => {
-      const p = make('span', undefined, 'blk-pill is-static ' + blockPillTone(s.kind));
-      p.append(make('i', ''), make('span', s.label || s.kind));
-      return p;
-    })());
-    head.append(fam, make('span', s.checked_at ? time(s.checked_at) : '—', 'muted'));
-    sec.append(head);
-    if (s.note) sec.append(make('p', s.note, 'blk-detail-note'));
-
-    const targets = Array.isArray(s.targets) ? s.targets : [];
-    if (targets.length) {
-      const wrap = make('div', undefined, 'table-wrap');
-      const tbl = make('table', undefined, 'blk-detail-tbl');
-      const thead = make('thead');
-      const htr = make('tr');
-      for (const h of ['测试点', '地址（仅后台可见）', 'ping 丢包', 'TCP 连上']) htr.append(make('th', h));
-      thead.append(htr);
-      const tb = make('tbody');
-      for (const t of targets) {
-        const tr = make('tr');
-        tr.append(make('td', t.name || '—'));
-        const addrStr = t.ip ? (t.ip.includes(':') ? `[${t.ip}]:${t.port || 80}` : `${t.ip}:${t.port || 80}`) : '解析失败';
-        tr.append(make('td', addrStr, 'blk-detail-addr'));
-        const lossTd = make('td');
-        if (t.icmp_loss === null || t.icmp_loss === undefined) {
-          lossTd.append(make('span', '—', 'blk-num-muted'));
-        } else {
-          const lossCls = t.icmp_loss === 0 ? 'blk-num-ok' : (t.icmp_loss >= 100 ? 'blk-num-bad' : 'blk-num-warn');
-          lossTd.append(make('span', `${t.icmp_loss}%`, lossCls));
-        }
-        const tcpTd = make('td');
-        const tot = Number(t.tcp_total) || 0, ok = Number(t.tcp_ok) || 0;
-        const tcpCls = tot <= 0 ? 'blk-num-muted' : (ok === tot ? 'blk-num-ok' : (ok === 0 ? 'blk-num-bad' : 'blk-num-warn'));
-        tcpTd.append(make('span', tot > 0 ? `${ok} / ${tot}` : '—', tcpCls));
-        tr.append(lossTd, tcpTd);
-        tb.append(tr);
-      }
-      tbl.append(thead, tb);
-      wrap.append(tbl);
-      sec.append(wrap);
-    }
-    body.append(sec);
-  }
-}
-function openBlockDetailDialog(node, states) {
-  ui.blockDetailNodeId = node.id;
-  renderBlockDetailBody(node, Array.isArray(states) ? states : nodeBlockStates(node));
+// ── 明细 ──
+function openBlockDetailDialog(n) {
+  ui.blockDetailNodeId = n.id;
+  showBlockDetail(n);
   open('block-detail-dialog');
 }
-function updateBlockTargetsCounter() {
-  const en4 = ui.blockDraftTargets.filter(t => t.enabled && text(t.host)).length;
-  const en6 = ui.blockDraftTargets.filter(t => t.enabled_v6 && text(t.host_v6)).length;
-  const over = en4 > 12 || en6 > 12;
-  const cntEl = $('block-targets-count');
-  if (cntEl) {
-    cntEl.textContent = `已启用 IPv4 ${en4} / 12 · IPv6 ${en6} / 12${over ? '（超出上限 12）' : ''}`;
-    cntEl.classList.toggle('blk-count-over', over);
-  }
-  if ($('block-targets-save')) $('block-targets-save').disabled = over;
-  if ($('block-targets-save-run')) $('block-targets-save-run').disabled = over;
+function showBlockDetail(n) {
+  const states = nodeBlockStates(n), latest = checkedAt(states);
+  $('block-detail-title').textContent = `封锁检测 · ${n.name}`;
+  $('block-detail-meta').textContent = latest ? `最后检测 ${time(latest)} · 每测试点 4 包 ICMP + 4 次 TCP 并发探测`
+    : '该机器尚无封锁检测结果（升级 Agent 2.8.0+ 后自动采集，或点击右下角立即重测）';
+  $('block-detail-retest').disabled = !n.connected;
+  $('block-detail-body').replaceChildren(...states.length ? states.map(blockSection) : [h('p.empty', '暂无检测明细。')]);
 }
-function renderBlockTargetsDraft() {
-  const listEl = $('block-targets-list');
-  if (!listEl) return;
-  listEl.replaceChildren();
-  const frag = document.createDocumentFragment();
-  ui.blockDraftTargets.forEach((t, idx) => {
-    const row = make('div', undefined, 'blk-target-row' + (t.preset ? '' : ' is-custom'));
-    const mkSw = (label, checked, disabled, onChange) => {
-      const lbl = make('label', undefined, 'blk-sw');
-      const cb = make('input');
-      cb.type = 'checkbox';
-      cb.checked = !!checked;
-      cb.disabled = !!disabled;
-      cb.addEventListener('change', () => { onChange(cb.checked); updateBlockTargetsCounter(); });
-      lbl.append(cb, make('span', label));
-      return lbl;
-    };
-    if (t.preset) {
-      const info = make('div', undefined, 'blk-target-info');
-      const title = make('div', undefined, 'blk-target-title');
-      title.append(make('span', t.name), make('span', '预设', 'blk-target-tag'));
-      const addrs = make('div', undefined, 'blk-target-addrs');
-      if (t.host) addrs.append(make('span', `v4: ${t.host}:${t.port || 80}`));
-      if (t.host_v6) addrs.append(make('span', `v6: ${t.host_v6}:${t.port || 80}`));
-      info.append(title, addrs);
-      const toggles = make('div', undefined, 'blk-target-toggles');
-      toggles.append(
-        mkSw('IPv4', t.enabled && !!t.host, !t.host, v => { t.enabled = v; }),
-        mkSw('IPv6', t.enabled_v6 && !!t.host_v6, !t.host_v6, v => { t.enabled_v6 = v; })
-      );
-      row.append(info, toggles);
-    } else {
-      const grid = make('div', undefined, 'blk-custom-grid');
-      const nameIn = make('input'); nameIn.placeholder = '名称（如 杭州电信）'; nameIn.maxLength = 60; nameIn.value = t.name || '';
-      nameIn.addEventListener('input', () => { t.name = nameIn.value; });
-      const h4In = make('input'); h4In.placeholder = 'IPv4 地址或域名（选填）'; h4In.maxLength = 253; h4In.value = t.host || '';
-      const h6In = make('input'); h6In.placeholder = 'IPv6 地址或域名（选填）'; h6In.maxLength = 253; h6In.value = t.host_v6 || '';
-      const portIn = make('input'); portIn.type = 'number'; portIn.min = '1'; portIn.max = '65535'; portIn.placeholder = '端口'; portIn.value = String(t.port || 80);
-      portIn.addEventListener('input', () => { t.port = Number(portIn.value) || 80; });
-      grid.append(nameIn, h4In, h6In, portIn);
-
-      const foot = make('div', undefined, 'blk-custom-foot');
-      const toggles = make('div', undefined, 'blk-target-toggles');
-      const sw4 = mkSw('IPv4', t.enabled && !!text(t.host), !text(t.host), v => { t.enabled = v; });
-      const sw6 = mkSw('IPv6', t.enabled_v6 && !!text(t.host_v6), !text(t.host_v6), v => { t.enabled_v6 = v; });
-      h4In.addEventListener('input', () => {
-        t.host = h4In.value.trim();
-        const cb = sw4.querySelector('input');
-        cb.disabled = !t.host;
-        if (!t.host) { t.enabled = false; cb.checked = false; }
-        else if (!cb.checked) { t.enabled = true; cb.checked = true; }
-        updateBlockTargetsCounter();
-      });
-      h6In.addEventListener('input', () => {
-        t.host_v6 = h6In.value.trim();
-        const cb = sw6.querySelector('input');
-        cb.disabled = !t.host_v6;
-        if (!t.host_v6) { t.enabled_v6 = false; cb.checked = false; }
-        else if (!cb.checked) { t.enabled_v6 = true; cb.checked = true; }
-        updateBlockTargetsCounter();
-      });
-      toggles.append(sw4, sw6);
-      const delBtn = make('button', '删除', 'btn small danger-link');
-      delBtn.type = 'button';
-      delBtn.addEventListener('click', () => {
-        ui.blockDraftTargets.splice(idx, 1);
-        renderBlockTargetsDraft();
-      });
-      foot.append(toggles, delBtn);
-      row.append(grid, foot);
-    }
-    frag.append(row);
-  });
-  listEl.append(frag);
-  updateBlockTargetsCounter();
+const blockSection = s => h('section.blk-detail-sec',
+  h('div.blk-detail-head',
+    h('div.blk-detail-fam', h('span', `IPv${s.family}`), h('span.blk-pill.is-static.' + blockTone(s.kind), h('i'), h('span', s.label))),
+    h('span.muted', time(s.checked_at))),
+  s.note && h('p.blk-detail-note', s.note),
+  s.targets.length > 0 && h('div.table-wrap', h('table.blk-detail-tbl',
+    h('thead', h('tr', ['测试点', '地址（仅后台可见）', 'ping 丢包', 'TCP 连上'].map(name => h('th', name)))),
+    h('tbody', s.targets.map(blockTargetResult)))));
+function blockTargetResult({ name, ip, port, icmp_loss: loss, tcp_ok: ok, tcp_total: total }) {
+  const cell = (label, tone) => h('td', h('span.blk-num-' + tone, label));
+  return row(name, h('td.blk-detail-addr', ip ? `${ip.includes(':') ? `[${ip}]` : ip}:${port}` : '解析失败'),
+    loss === null ? cell('—', 'muted') : cell(`${loss}%`, loss === 0 ? 'ok' : loss >= 100 ? 'bad' : 'warn'),
+    total ? cell(`${ok} / ${total}`, ok === total ? 'ok' : ok ? 'warn' : 'bad') : cell('—', 'muted'));
 }
-async function openBlockTargetsDialog() {
-  if (!ui.blockOverview) {
-    try { await loadBlockOverview(); } catch (err) { report(err); return; }
-  }
-  const src = ui.blockOverview?.config?.targets || ui.blockOverview?.presets || [];
-  ui.blockDraftTargets = src.map(t => ({
-    name: text(t.name),
-    host: text(t.host),
-    host_v6: text(t.host_v6),
-    port: Number(t.port) || 80,
-    enabled: !!t.enabled,
-    enabled_v6: !!t.enabled_v6,
-    preset: !!t.preset
-  }));
-  empty($('block-targets-error'), '');
-  renderBlockTargetsDraft();
-  open('block-targets-dialog');
+// Checks one machine, or every connected one.
+async function runBlockCheck(n = null) {
+  const { triggered } = await api(n ? `/api/admin/nodes/${n.id}/block/trigger` : '/api/admin/block/trigger', { body: {} });
+  pollBlockResults();
+  tell(n ? `已向 「${n.name}」 下发 IP 封锁检测指令，约 8～15 秒内更新结果。` : `已向 ${triggered} 台已接入机器下发 IP 封锁全检指令，约 10～20 秒内陆续更新结果。`);
 }
-async function saveBlockTargets(triggerAll, btn) {
-  if (!btn || btn.disabled) return;
-  btn.disabled = true;
-  empty($('block-targets-error'), '');
+onClick('block-run-all', () => runBlockCheck());
+onClick('block-detail-retest', () => runBlockCheck(nodeById(ui.blockDetailNodeId)));
+onPick('block-filter', filter => { ui.blockFilter = filter; renderBlockPage(); });
+async function saveBlockConfig(change) {
+  const interval = Number($('block-cfg-interval').value);
+  const saved = await api('/api/admin/block/config', { body: { enabled: interval > 0, interval, ...change } });
+  if (ui.blockOverview) ui.blockOverview.config = saved.config;
+  return saved;
+}
+$('block-cfg-interval').addEventListener('change', async () => {
   try {
-    const cleaned = ui.blockDraftTargets.map(t => ({
-      name: text(t.name),
-      host: text(t.host),
-      host_v6: text(t.host_v6),
-      port: Math.trunc(Number(t.port) || 80),
-      enabled: !!t.enabled && !!text(t.host),
-      enabled_v6: !!t.enabled_v6 && !!text(t.host_v6),
-      preset: !!t.preset
-    }));
-    const interval = Number($('block-cfg-interval')?.value ?? 21600);
-    const res = await api('/api/admin/block/config', {
-      body: { enabled: interval > 0, interval, targets: cleaned, trigger_all: triggerAll }
-    });
-    if (ui.blockOverview) ui.blockOverview.config = res.config;
-    close('block-targets-dialog');
+    const { config } = await saveBlockConfig();
     renderBlockPage();
-    if (triggerAll) {
-      scheduleBlockPostPoll();
-      tell(`测试点配置已保存，并向 ${res.triggered || 0} 台已接入机器下发立即检测。`);
-    } else {
-      tell('IP 封锁检测测试点配置已保存。');
-    }
-  } catch (err) {
-    if (!err.silent) {
-      if ($('block-targets-dialog')?.open) empty($('block-targets-error'), err.message);
-      else report(err);
-    }
-  } finally {
-    btn.disabled = false;
-    updateBlockTargetsCounter();
-  }
-}
-async function triggerBlockNodes(nodeIds, btn, label) {
-  const res = nodeIds && nodeIds.length === 1
-    ? await api(`/api/admin/nodes/${nodeIds[0]}/block/trigger`, { body: {} })
-    : await api('/api/admin/block/trigger', { body: nodeIds ? { node_ids: nodeIds } : {} });
-  scheduleBlockPostPoll();
-  if (nodeIds && nodeIds.length === 1) {
-    tell(`已向 ${label || '目标机器'} 下发 IP 封锁检测指令，约 8～15 秒内更新结果。`);
-  } else {
-    tell(`已向 ${res.triggered || 0} 台已接入机器下发 IP 封锁全检指令，约 10～20 秒内陆续更新结果。`);
-  }
-}
-document.querySelectorAll('#block-stats [data-block-filter]').forEach(btn => btn.addEventListener('click', () => {
-  ui.blockFilter = btn.dataset.blockFilter || 'all';
-  renderBlockPage();
-}));
-$('block-cfg-interval')?.addEventListener('change', async () => {
-  const interval = Number($('block-cfg-interval')?.value ?? 21600);
-  try {
-    const res = await api('/api/admin/block/config', { body: { enabled: interval > 0, interval } });
-    if (ui.blockOverview) ui.blockOverview.config = res.config;
-    renderBlockPage();
-    tell(interval > 0 ? `已更新 IP 封锁自动检测周期为 ${BLOCK_INTERVAL_LABELS.get(interval) || (interval + ' 秒')}。` : '已切换为仅手动触发 IP 封锁检测。');
+    tell(config.interval ? `已更新 IP 封锁自动检测周期为 ${blockIntervalName()}。` : '已切换为仅手动触发 IP 封锁检测。');
   } catch (err) { report(err); }
 });
-$('block-open-targets')?.addEventListener('click', () => openBlockTargetsDialog());
-$('block-run-all')?.addEventListener('click', e => busy(e.currentTarget, () => triggerBlockNodes(null, e.currentTarget)));
-$('block-detail-retest')?.addEventListener('click', e => {
-  const n = nodeById(ui.blockDetailNodeId);
-  if (n) busy(e.currentTarget, () => triggerBlockNodes([n.id], e.currentTarget, `「${n.name}」`));
+
+// ── 测试点 ──
+const MAX_BLOCK_TARGETS = 12;
+function showBlockTargetCount() {
+  const count = (enabled, host) => ui.blockDraftTargets.filter(t => t[enabled] && t[host]).length;
+  const v4 = count('enabled', 'host'), v6 = count('enabled_v6', 'host_v6'), isOver = Math.max(v4, v6) > MAX_BLOCK_TARGETS;
+  $('block-targets-count').textContent = `已启用 IPv4 ${v4} / ${MAX_BLOCK_TARGETS} · IPv6 ${v6} / ${MAX_BLOCK_TARGETS}${isOver ? `（超出上限 ${MAX_BLOCK_TARGETS}）` : ''}`;
+  $('block-targets-count').classList.toggle('blk-count-over', isOver);
+  $('block-targets-save').disabled = $('block-targets-save-run').disabled = isOver;
+}
+// The switch of one address family; it needs an address, and filling one in turns it on.
+function familySwitch(t, label, enabled, host) {
+  const box = h('input', { type: 'checkbox', checked: t[enabled] && !!t[host], disabled: !t[host], change: () => { t[enabled] = box.checked; showBlockTargetCount(); } });
+  const setHost = value => {
+    t[host] = value.trim();
+    box.disabled = !t[host];
+    t[enabled] = box.checked = !!t[host];
+    showBlockTargetCount();
+  };
+  return [h('label.blk-sw', box, h('span', label)), setHost];
+}
+function blockTargetRow(t) {
+  const [switchV4, setV4] = familySwitch(t, 'IPv4', 'enabled', 'host'), [switchV6, setV6] = familySwitch(t, 'IPv6', 'enabled_v6', 'host_v6');
+  const switches = h('div.blk-target-toggles', switchV4, switchV6);
+  if (t.preset) return h('div.blk-target-row',
+    h('div.blk-target-info', h('div.blk-target-title', h('span', t.name), h('span.blk-target-tag', '预设')),
+      h('div.blk-target-addrs', t.host && h('span', `v4: ${t.host}:${t.port}`), t.host_v6 && h('span', `v6: ${t.host_v6}:${t.port}`))),
+    switches);
+  const field = (placeholder, value, limits, set) => h('input', { placeholder, value, ...limits, input: e => set(e.target.value) });
+  return h('div.blk-target-row.is-custom',
+    h('div.blk-custom-grid',
+      field('名称（如 杭州电信）', t.name, { maxlength: 60 }, value => { t.name = value; }),
+      field('IPv4 地址或域名（选填）', t.host, { maxlength: 253 }, setV4),
+      field('IPv6 地址或域名（选填）', t.host_v6, { maxlength: 253 }, setV6),
+      field('端口', t.port, { type: 'number', min: 1, max: 65535 }, value => { t.port = Number(value) || 80; })),
+    h('div.blk-custom-foot', switches, h('button.btn.small.danger-link', { click: () => {
+      ui.blockDraftTargets = ui.blockDraftTargets.filter(x => x !== t);
+      showBlockTargets();
+    } }, '删除')));
+}
+function showBlockTargets() {
+  $('block-targets-list').replaceChildren(...ui.blockDraftTargets.map(blockTargetRow));
+  showBlockTargetCount();
+}
+$('block-open-targets').addEventListener('click', async () => {
+  try { if (!ui.blockOverview) await loadBlockOverview(); } catch (err) { return report(err); }
+  ui.blockDraftTargets = ui.blockOverview.config.targets.map(t => ({ ...t }));
+  empty($('block-targets-error'), '');
+  showBlockTargets();
+  open('block-targets-dialog');
 });
-$('block-add-target')?.addEventListener('click', () => {
+$('block-add-target').addEventListener('click', () => {
   ui.blockDraftTargets.push({ name: '', host: '', host_v6: '', port: 443, enabled: false, enabled_v6: false, preset: false });
-  renderBlockTargetsDraft();
-  const listEl = $('block-targets-list');
-  const lastInput = listEl?.lastElementChild?.querySelector('input');
-  if (lastInput) { lastInput.scrollIntoView({ block: 'nearest' }); lastInput.focus(); }
+  showBlockTargets();
+  const name = $('block-targets-list').lastElementChild.querySelector('input');
+  name.scrollIntoView({ block: 'nearest' });
+  name.focus();
 });
-document.querySelectorAll('[data-block-preset]').forEach(btn => btn.addEventListener('click', () => {
-  const mode = btn.dataset.blockPreset;
-  for (const t of ui.blockDraftTargets) {
-    if (!t.preset) continue;
-    if (mode === 'default') {
-      t.enabled = t.name.startsWith('成都') && !!t.host;
-      t.enabled_v6 = t.name.startsWith('四川') && !!t.host_v6;
-    } else if (mode === 'bsg') {
-      const isBsg = /^(北京|上海|广东)/.test(t.name);
-      t.enabled = isBsg && !!t.host;
-      t.enabled_v6 = isBsg && !!t.host_v6;
-    } else if (mode === 'all-presets') {
-      t.enabled = !!t.host;
-      t.enabled_v6 = !!t.host_v6;
-    }
+// Which presets measure over IPv4 and which over IPv6, by the start of their names.
+const blockPresets = { default: [/^成都/, /^四川/], bsg: [/^(北京|上海|广东)/, /^(北京|上海|广东)/], 'all-presets': [/^/, /^/] };
+onPick('block-preset', name => {
+  const [v4, v6] = blockPresets[name];
+  for (const t of ui.blockDraftTargets.filter(t => t.preset)) {
+    t.enabled = v4.test(t.name) && !!t.host;
+    t.enabled_v6 = v6.test(t.name) && !!t.host_v6;
   }
-  renderBlockTargetsDraft();
-}));
-$('block-targets-save')?.addEventListener('click', e => saveBlockTargets(false, e.currentTarget));
-$('block-targets-save-run')?.addEventListener('click', e => saveBlockTargets(true, e.currentTarget));
-$('block-detail-dialog')?.addEventListener('close', () => { if (!$('block-detail-dialog').open) ui.blockDetailNodeId = null; });
+  showBlockTargets();
+});
+onSaveOrRun('block-targets', async trigger_all => {
+  await showFailureIn($('block-targets-error'), async () => {
+    const targets = ui.blockDraftTargets.map(t => ({ ...t, name: t.name.trim(), port: Math.trunc(t.port) }));
+    const { triggered } = await saveBlockConfig({ targets, trigger_all });
+    close('block-targets-dialog');
+    renderBlockPage();
+    if (trigger_all) pollBlockResults();
+    tell(trigger_all ? `测试点配置已保存，并向 ${triggered} 台已接入机器下发立即检测。` : 'IP 封锁检测测试点配置已保存。');
+  });
+});
+$('block-detail-dialog').addEventListener('close', () => { if (!$('block-detail-dialog').open) ui.blockDetailNodeId = null; });
