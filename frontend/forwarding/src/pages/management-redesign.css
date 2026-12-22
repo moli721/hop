@@ -1,5 +1,4 @@
 /* Scoped management workspace styles. */
-.management-page { --item-accent: var(--mint, #78dfbf); }
 
 @media(max-width:680px) {
   .machines-management .node-grid,
@@ -59,9 +58,7 @@
 .management-page .sort-handle:hover:not(:disabled) { background: var(--muted); }
 .management-page .sort-handle:disabled { opacity: .35; cursor: default; }
 .management-page .sort-handle:focus-visible { outline: 2px solid var(--muted-foreground); outline-offset: 1px; }
-.management-page .sortable-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .management-page .is-drag-target { outline: 1px dashed var(--muted-foreground); outline-offset: -2px; }
-
 
 /* ===== Routes =====
  * A route reads left to right as one line: entry, the measured leg, target.
@@ -1002,182 +999,6 @@ li.audit-line:hover em:not(.is-blocked) { background: var(--card); }
 @media (prefers-reduced-motion: reduce) {
   .live-pill i::after, .audit-line.is-fresh { animation: none; }
 }
-
-/* ===== Audit log =====
- * One card per day. Rows hang off a thin rail through their category tiles so
- * a burst of related changes reads as one sequence; failures break the rail
- * colour and are the only red on the page. */
-.log-day { margin-bottom: 18px; }
-.log-day-label { display: flex; align-items: baseline; gap: 10px; margin: 0 8px 8px; font-size: 14px; font-weight: 600; }
-.log-day-label small { font-size: 12px; font-weight: 400; color: var(--muted-foreground); }
-.log-list { position: relative; margin: 0; padding: 8px 10px; list-style: none; border-radius: var(--card-radius); background: var(--card); box-shadow: var(--card-shadow); }
-.log-row {
-  position: relative;
-  display: grid;
-  grid-template-columns: 64px 32px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 10px;
-  border-radius: 14px;
-  transition: background-color 160ms var(--ease-out);
-}
-.log-row:hover { background: var(--muted); }
-.log-row + .log-row::before {
-  content: "";
-  position: absolute;
-  bottom: calc(50% + 16px);
-  left: calc(10px + 64px + 12px + 15px);
-  height: calc(100% - 32px);
-  border-left: 2px dotted var(--border);
-}
-.log-time { font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted-foreground); cursor: help; }
-.log-icon { position: relative; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 11px; background: var(--tone-soft, var(--muted)); color: var(--tone-ink, var(--muted-foreground)); }
-.log-row.tone-muted .log-icon { background: var(--muted); color: var(--muted-foreground); }
-.log-row.failed .log-icon { background: color-mix(in srgb, var(--err) 14%, var(--card)); color: var(--err); }
-.log-main { min-width: 0; }
-.log-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.log-title strong { flex: none; font-size: 13.5px; font-weight: 600; cursor: help; }
-.log-row.failed .log-title strong { color: var(--err); }
-.log-target { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 1px 10px; border-radius: 999px; background: var(--muted); font-family: var(--font-mono); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.log-target .chip-flag { margin-left: -4px; }
-.log-row:hover .log-target { background: var(--card); }
-.log-detail { margin: 3px 0 0; overflow: hidden; font-size: 12px; color: var(--muted-foreground); white-space: nowrap; text-overflow: ellipsis; }
-.log-who { display: grid; justify-items: end; gap: 2px; font-size: 12.5px; font-weight: 500; text-align: right; }
-.log-who code { font-size: 11px; font-weight: 400; color: var(--muted-foreground); }
-
-@media (max-width: 760px) {
-  .log-row { grid-template-columns: 32px minmax(0, 1fr); row-gap: 4px; }
-  .log-row + .log-row::before { left: calc(10px + 15px); }
-  .log-time { grid-column: 2; grid-row: 3; }
-  .log-icon { grid-row: 1 / 3; align-self: start; }
-  .log-who { grid-column: 2; grid-row: 3; justify-self: end; display: flex; align-items: baseline; gap: 8px; }
-  .log-detail { white-space: normal; }
-}
-
-/* ===== Account =====
- * A profile card that stays put on the left; on the right every setting is a
- * folded row (tile, one-line state, status pill) that opens into its form, so
- * the page reads as a checklist instead of a wall of password fields. */
-.account-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; }
-
-.account-profile {
-  position: sticky;
-  top: 16px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  overflow: hidden;
-  padding: 0 20px 20px;
-  border-radius: var(--card-radius);
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-  text-align: center;
-}
-.account-cover {
-  align-self: stretch;
-  height: 92px;
-  margin: 0 -20px;
-  background:
-    radial-gradient(circle at 18% 30%, var(--tone-sun) 0 9px, transparent 10px),
-    radial-gradient(circle at 84% 64%, var(--tone-peach) 0 14px, transparent 15px),
-    radial-gradient(circle at 64% 22%, var(--tone-sky) 0 5px, transparent 6px),
-    radial-gradient(circle at 36% 82%, var(--tone-lilac) 0 6px, transparent 7px),
-    var(--tone-lime-soft);
-}
-.account-avatar { position: relative; margin-top: -46px; }
-.account-avatar .avatar-preview { width: 92px; height: 92px; flex-basis: 92px; border: 4px solid var(--card); font-size: 34px; }
-.account-avatar-edit {
-  position: absolute;
-  right: -2px;
-  bottom: 2px;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 3px solid var(--card);
-  border-radius: 50%;
-  background: var(--ink);
-  color: var(--signal);
-  cursor: pointer;
-  transition: transform 160ms var(--ease-out);
-}
-.account-avatar-edit:hover:not(:disabled) { transform: scale(1.08); }
-.account-avatar-edit:disabled { opacity: 0.5; cursor: progress; }
-.account-name-big { margin: 12px 0 6px; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.account-profile .account-role-pill { background: var(--tone-lime-soft); color: var(--tone-lime-ink); }
-.account-avatar-clear { margin-top: 8px; padding: 0; border: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: 12px; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
-.account-avatar-clear:hover:not(:disabled) { color: var(--err); }
-
-.account-shield { display: flex; align-items: center; gap: 12px; align-self: stretch; margin: 18px 0 16px; padding: 12px 14px; border-radius: 16px; background: var(--tone-soft); color: var(--tone-ink); text-align: left; }
-.account-shield.warn { background: color-mix(in srgb, var(--warn) 13%, var(--card)); color: var(--warn); }
-.account-shield svg { flex: none; }
-.account-shield strong { display: block; font-size: 13px; font-weight: 600; }
-.account-shield small { display: block; font-size: 11.5px; opacity: 0.85; }
-.account-facts { align-self: stretch; margin-bottom: 18px; text-align: left; }
-.account-sessions { display: grid; gap: 8px; align-self: stretch; }
-.account-sessions .btn { justify-content: center; }
-
-.account-settings { min-width: 0; }
-.account-group { margin: 4px 6px 10px; font-size: 12px; font-weight: 500; letter-spacing: 0.08em; color: var(--muted-foreground); }
-.account-group:not(:first-child) { margin-top: 22px; }
-
-.setting-section { margin-bottom: 10px; border-radius: var(--card-radius); background: var(--card); box-shadow: var(--card-shadow); transition: box-shadow 200ms var(--ease-out); }
-.setting-section:hover,
-.setting-section.open { box-shadow: var(--card-shadow-hover); }
-.setting-head {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  width: 100%;
-  padding: 14px 18px 14px 14px;
-  border: 0;
-  border-radius: var(--card-radius);
-  background: none;
-  color: var(--foreground);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.setting-head:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.setting-icon { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 14px; background: var(--tone-soft); color: var(--tone-ink); transition: background-color 200ms var(--ease-out), color 200ms var(--ease-out); }
-.setting-section.open .setting-icon { background: var(--tone); color: #16171a; }
-.setting-text { flex: 1; min-width: 0; }
-.setting-text strong { display: block; font-size: 14.5px; font-weight: 600; }
-.setting-text small { display: block; overflow: hidden; margin-top: 1px; font-size: 12.5px; color: var(--muted-foreground); text-overflow: ellipsis; white-space: nowrap; }
-.setting-text small b { font-family: var(--font-mono); font-weight: 500; color: var(--foreground); }
-.setting-head .pill { flex: none; }
-.setting-chevron { flex: none; color: var(--muted-foreground); transition: transform 220ms var(--ease-out); }
-.setting-section.open .setting-chevron { transform: rotate(180deg); }
-
-.setting-body { padding: 4px 22px 22px 70px; animation: setting-in 220ms var(--ease-out); }
-@keyframes setting-in { from { opacity: 0; transform: translateY(-4px); } }
-.setting-note { margin: 0 0 16px; padding: 10px 14px; border-radius: 14px; background: var(--muted); font-size: 12.5px; color: var(--muted-foreground); }
-.setting-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
-.setting-form .switch-row { margin-bottom: 16px; background: var(--muted); }
-.setting-form .field-hint.flush { margin: -8px 0 16px 4px; }
-.otp-input { font-family: var(--font-mono); letter-spacing: 0.3em; }
-.otp-input::placeholder { font-family: var(--font-sans); letter-spacing: 0; }
-.recovery-reveal { margin-bottom: 18px; padding: 14px; border-radius: 16px; background: var(--tone-sun-soft); }
-.telegram-facts { margin-bottom: 18px; padding: 12px 14px; border-radius: 16px; background: var(--muted); }
-.telegram-facts dt { color: var(--muted-foreground); }
-
-@media (max-width: 1100px) {
-  .account-layout { grid-template-columns: minmax(0, 1fr); }
-  .account-profile { position: static; }
-}
-@media (max-width: 680px) {
-  .setting-body { padding: 4px 16px 18px; }
-  .setting-head .pill { display: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .setting-body { animation: none; }
-}
-
-/* How long a machine has left: red within a week or past, amber within a month. */
-.expiry-tag { margin-left: 4px; font-variant-numeric: tabular-nums; }
-.expiry-tag.is-err, .expiry-chip.is-err { border-color: transparent; background: color-mix(in srgb, var(--err) 13%, transparent); color: var(--err); }
-.expiry-tag.is-warn, .expiry-chip.is-warn { border-color: transparent; background: color-mix(in srgb, var(--warn) 16%, transparent); color: color-mix(in srgb, var(--warn) 80%, var(--foreground)); }
 .expiry-chip small { margin-left: 2px; opacity: 0.7; font-size: 10.5px; }
 /* Five figures share one row on a laptop screen; they wrap only below. */
 .stat-strip { column-gap: clamp(16px, 2vw, 48px); }

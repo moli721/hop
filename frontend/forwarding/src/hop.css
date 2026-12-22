@@ -12,8 +12,6 @@
   --muted-foreground: #5b5e5a;
   --primary: #1b1c1a;
   --primary-foreground: #ffffff;
-  --secondary: #efefed;
-  --secondary-foreground: #131311;
   --accent: #e4e5e2;
   --border: #e9e9e6;
   --ring: #131311;
@@ -22,7 +20,6 @@
   --ok: #6bce66;
   --warn: #b86e00;
   --err: #d2382f;
-  --mint: #3a3c39;
   --card-radius: 24px;
   --card-shadow: none;
   --card-shadow-hover: none;
@@ -50,8 +47,6 @@
   --muted-foreground: #a7aaa5;
   --primary: #f1f1ee;
   --primary-foreground: #131311;
-  --secondary: #262725;
-  --secondary-foreground: #f1f1ee;
   --accent: #30312f;
   --border: #2b2c2a;
   --ring: #f1f1ee;
@@ -60,7 +55,6 @@
   --ok: #6bce66;
   --warn: #f4b04c;
   --err: #ff6d62;
-  --mint: #d8dad5;
   --tone-lime-soft: #262725;
   --tone-lime-ink: #f1f1ee;
   --tone-sky-soft: #262725;
@@ -77,10 +71,8 @@
   background: color-mix(in srgb, var(--ink-text) 20%, transparent);
   color: var(--ink-text);
 }
-:root[data-hop-embed="1"] .dialog-steps li.current b,
 :root[data-hop-embed="1"].dark .choice-group button.active,
 :root[data-hop-embed="1"].dark .sub-pick-item.active .sub-pick-check,
-:root[data-hop-embed="1"].dark .mute-chip.muted,
 :root[data-hop-embed="1"].dark .date-pop-day.is-selected,
 :root[data-hop-embed="1"].dark .date-pop-months button.is-selected,
 :root[data-hop-embed="1"].dark .date-pop-time-quick button.active {
