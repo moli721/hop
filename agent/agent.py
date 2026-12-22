@@ -119,22 +119,25 @@ def read_token(from_stdin):
         raise AgentError("Hidden token input is unavailable. Pipe the token to --token-stdin.") from None
 
 
-class _PersistentTransport(threading.local):
-    """Keeps a connection to the panel open for each thread."""
+class _PersistentTransport:
+    """Keeps connections to the panel open. A thread takes one for itself as long as it needs it."""
 
     def __init__(self):
-        self.idle = {}
+        self.idle = []
 
     def close(self):
         while self.idle:
-            self.idle.popitem()[1].close()
+            self.idle.pop().close()
 
     def post(self, url, path, body, headers):
         panel = urllib.parse.urlsplit(url)
         while True:
-            # Only a fully consumed response can put the connection back.
-            conn = self.idle.pop(url, None)
+            try:
+                conn = self.idle.pop()
+            except IndexError:
+                conn = None
             reused = conn is not None
+            reusable = False
             try:
                 if not reused and panel.scheme == 'https':
                     conn = http.client.HTTPSConnection(panel.hostname, panel.port or 443, timeout=TIMEOUT, context=ssl.create_default_context())
@@ -150,8 +153,7 @@ class _PersistentTransport(threading.local):
                     # A bounded read can silently return a truncated Content-Length body.
                     if resp.length:
                         raise http.client.IncompleteRead(raw, resp.length)
-                    if not resp.will_close:
-                        self.idle[url] = conn
+                    reusable = not resp.will_close
                     return resp.status, raw
             except (OSError, http.client.HTTPException, ValueError) as err:
                 # The kept connection may have expired while idle. A fresh attempt never retries.
@@ -161,7 +163,10 @@ class _PersistentTransport(threading.local):
                     raise AgentError('TLS certificate verification failed. Check the server certificate and system clock.') from None
                 raise AgentError('Connection failed or timed out contacting the server.', retry=True) from None
             finally:
-                if conn is not None and url not in self.idle:
+                # Only a fully consumed response leaves the connection fit for another request.
+                if reusable:
+                    self.idle.append(conn)
+                elif conn is not None:
                     conn.close()
 
 

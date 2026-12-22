@@ -98,7 +98,7 @@ class PersistentTransportTests(unittest.TestCase):
         agent.post(self.url, '/close', {})
         self.assertTrue(self.server.closed.wait(2))
         agent.post(self.url, '/ok', {})
-        other = threading.Thread(target=agent._transport.close)
+        other = threading.Thread(target=agent.post, args=(self.url, '/ok', {}))
         other.start()
         other.join()
         agent.post(self.url, '/ok', {})
