@@ -31,6 +31,7 @@ from hop.checks.tasks import (
 from hop.errors import Problem
 from hop.monitoring.observations import normalize_trace_payload, record_route_trace
 from hop.monitoring.traffic_ledger import CN_PROVINCES
+from hop.nodes.view import save_node_report
 
 
 def _connected_nodes(c: sqlite3.Connection) -> list[int]:
@@ -81,13 +82,12 @@ class ChecksApi(Request):
             finally: self.server.bgp_slot.release()
         else:
             family=body.get('family')
-            try: data=normalize_ipquality(body.get('report'),family)
-            except (ValueError,OverflowError,RecursionError) as e: raise Problem(400,str(e)[:140]) from None
+            data=valid_or_400(normalize_ipquality,body.get('report'),family)
             if data['measured_at']>time.time()+300: raise Problem(400,'检测时间超出当前时间')
         with self.transaction() as c:
             latest=c.execute('SELECT agent_hash FROM nodes WHERE id=?',(i,)).fetchone()
             if not latest or latest['agent_hash']!=node['agent_hash']: raise Problem(409,'节点接入身份已变化，请刷新')
-            c.execute('INSERT INTO node_reports VALUES(?,?,?,?,?) ON CONFLICT(node_id,kind,family) DO UPDATE SET collected_at=excluded.collected_at,payload=excluded.payload',(i,kind,family,int(time.time()),json.dumps(data,ensure_ascii=False,allow_nan=False)))
+            save_node_report(c,i,kind,family,data)
             audit(c,'report_'+kind,i)
         self.server.invalidate_public_nodes(clear_reports=True)
         self.server.admin_event(f'{kind}_done', i)

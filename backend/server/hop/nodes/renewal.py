@@ -63,6 +63,21 @@ def validate_renew_cycle(value: object) -> str:
     return cleaned
 
 
+def expiry_fields(
+    body: dict, expires_at: str = '', auto_renew: bool = False, renew_cycle: str = '',
+) -> tuple[str, bool, str]:
+    """Validate the expiry settings in `body`; what it leaves out keeps the given value."""
+    if 'expires_at' in body:
+        expires_at = validate_expires_at(body['expires_at'])
+    if 'auto_renew' in body:
+        auto_renew = validate_auto_renew(body['auto_renew'])
+    if 'renew_cycle' in body:
+        renew_cycle = validate_renew_cycle(body['renew_cycle'])
+    # Only a machine with an expiry date can renew, and only a renewing one has a cycle.
+    auto_renew = bool(auto_renew) and expires_at not in ('', 'permanent')
+    return expires_at, auto_renew, renew_cycle if auto_renew else ''
+
+
 def infer_price_months(price: str) -> int | None:
     """Infer billing period in months from a formatted price string, or None if absent."""
     text_val = (price or '').strip().lower()

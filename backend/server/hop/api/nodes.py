@@ -9,7 +9,7 @@ from contextlib import nullcontext
 from urllib.parse import parse_qs, urlsplit
 
 from hop.accounts import TOKEN_RE, digest, secret
-from hop.api.request import Request
+from hop.api.request import Request, valid_or_400
 from hop.api.routes import route
 from hop.audit import audit
 from hop.checks.block import query_block_summaries
@@ -26,16 +26,38 @@ from hop.monitoring.traffic_ledger import (
     serialize_tests_config, serialize_traffic_config, validate_tests_config, validate_traffic_config,
 )
 from hop.nodes.agents import REGISTER_SECONDS, parse_semver
-from hop.nodes.enrollment import build_monitor_install_shell, enrollment_preset, store_enrollment
+from hop.nodes.enrollment import (
+    build_monitor_install_shell, enrollment_preset, new_node_settings, pack_preset, store_enrollment,
+)
 from hop.nodes.fields import auto_group_from_geo, node_fields, telemetry_data, text
 from hop.nodes.removal import delete_node_records
-from hop.nodes.renewal import validate_auto_renew, validate_expires_at, validate_renew_cycle
+from hop.nodes.renewal import expiry_fields
 from hop.nodes.sorting import (
     load_node_sort_config, next_node_sort_order, save_node_sort_config, sort_node_rows,
     validate_node_sort_payload,
 )
 from hop.nodes.view import node_json
-from hop.schema import next_node_id
+from hop.schema import next_node_id, write_setting
+
+
+LIVE_WINDOW_SECONDS = 300
+FALLBACK_WINDOW_SECONDS = 3600
+
+
+def _bandwidth_point(at: int, metrics: dict) -> list | None:
+    """[time, received, sent] in bytes per second; None when neither rate was measured."""
+    rates = [metrics.get('rx_bytes_per_second'), metrics.get('tx_bytes_per_second')]
+    return None if rates == [None, None] else [at, *(round(float(rate or 0), 1) for rate in rates)]
+
+
+def _auto_group(row, location: str) -> str:
+    return auto_group_from_geo(json.loads(row['geo_json']), location) if row['geo_json'] else ''
+
+
+def _chosen_ids(ids: object, error: str) -> list[int]:
+    if not isinstance(ids, list) or len(ids) > 500 or any(type(x) is not int or x < 1 for x in ids):
+        raise Problem(400, error)
+    return list(dict.fromkeys(ids))
 
 
 class NodesApi(Request):
@@ -49,7 +71,7 @@ class NodesApi(Request):
         linked_ids = set(links.values())
         with self.app.connection() as c:
             rows, sort_cfg, traffic, quotas, _ = self.app._node_snapshot(c, admin=True, ordered=True)
-            blocks = query_block_summaries(c, [r['id'] for r in rows], public=False) if rows else {}
+            blocks = query_block_summaries(c, [r['id'] for r in rows], public=False)
         nodes = []
         for row in rows:
             nid = row['id']
@@ -116,8 +138,7 @@ class NodesApi(Request):
                 if exc.status != 502 or cfg != validate_forwarder_enroll_config({}, allow_auto=True):
                     raise
                 warning = str(exc)
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
+        with self.transaction() as c:
             store_enrollment(c, token, now, deadline, auto_pub, preset)
             if ticket:
                 c.execute('INSERT INTO forwarder_pending_tickets(ticket_key,forwarder_token,monitor_node_id,created_at) '
@@ -139,10 +160,8 @@ class NodesApi(Request):
         auto_pub=ebody.get('auto_publish', True)
         if type(auto_pub) is not bool: raise Problem(400,'auto_publish 格式错误')
         preset = enrollment_preset(ebody)
-        preset_blob=json.dumps(preset,ensure_ascii=False) if any(preset.values()) else None
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
-            cur=c.execute('UPDATE quick_enrollments SET auto_publish=?, preset_json=? WHERE hash=? AND expires>?',(1 if auto_pub else 0,preset_blob,digest(token),now))
+        with self.transaction() as c:
+            cur=c.execute('UPDATE quick_enrollments SET auto_publish=?, preset_json=? WHERE hash=? AND expires>?',(auto_pub,pack_preset(preset),digest(token),now))
             if cur.rowcount==0: raise Problem(404,'接入令牌已使用或已过期，请重新生成命令')
             pending = c.execute('SELECT forwarder_token FROM forwarder_pending_tickets WHERE ticket_key=?',
                                 (digest(token),)).fetchone()
@@ -190,99 +209,51 @@ class NodesApi(Request):
     @route('GET', '/api/admin/overview')
     def admin_overview(self):
         now=int(time.time())
-        window_sec=300
-        cutoff=now-window_sec
+        window,step,source=LIVE_WINDOW_SECONDS,5,'live'
         with self.server.connection() as c:
-            node_ids=[r['id'] for r in c.execute('SELECT id FROM nodes ORDER BY id').fetchall()]
-        bandwidth={}
-        live_total_pts=0
+            node_ids=[r['id'] for r in c.execute('SELECT id FROM nodes ORDER BY id')]
         with self.server.live_lock:
-            for nid in node_ids:
-                pts=[]
-                for p in self.server.live_telemetry.get(nid,()):
-                    at=p.get('metrics_at') or p.get('seen_at') or 0
-                    if at<cutoff:
-                        continue
-                    m=p.get('metrics')
-                    if not isinstance(m,dict):
-                        continue
-                    rx=m.get('rx_bytes_per_second')
-                    tx=m.get('tx_bytes_per_second')
-                    if not (isinstance(rx,(int,float)) and rx>=0) and not (isinstance(tx,(int,float)) and tx>=0):
-                        continue
-                    pts.append([int(at),round(float(rx),1) if isinstance(rx,(int,float)) and rx>=0 else 0.0,round(float(tx),1) if isinstance(tx,(int,float)) and tx>=0 else 0.0])
-                if pts:
-                    bandwidth[str(nid)]=pts
-                    live_total_pts+=len(pts)
-        used_fallback=False
-        if live_total_pts<2 and node_ids:
-            fb_window=3600
-            fb_cutoff=now-fb_window
+            readings=[
+                (nid,p.get('metrics_at') or p.get('seen_at') or 0,p.get('metrics') or {})
+                for nid in node_ids for p in self.server.live_telemetry.get(nid,())
+            ]
+        points=[(nid,_bandwidth_point(at,metrics)) for nid,at,metrics in readings if at>=now-window]
+        points=[(nid,point) for nid,point in points if point]
+        if len(points)<2:
             with self.server.connection() as c:
-                placeholders=','.join('?' for _ in node_ids)
-                hrows=c.execute(
-                    f'SELECT node_id, bucket, metrics_at, metrics_json FROM telemetry_history '
-                    f'WHERE node_id IN ({placeholders}) AND bucket >= ? AND metrics_json IS NOT NULL '
-                    f'ORDER BY node_id, bucket',
-                    (*node_ids, fb_cutoff),
+                rows=c.execute(
+                    'SELECT node_id, bucket, metrics_at, metrics_json FROM telemetry_history '
+                    'WHERE node_id IN (SELECT id FROM nodes) AND bucket >= ? AND metrics_json IS NOT NULL '
+                    'ORDER BY node_id, bucket',
+                    (now-FALLBACK_WINDOW_SECONDS,),
                 ).fetchall()
-            fb_bw={}
-            for r in hrows:
-                try:
-                    m=json.loads(r['metrics_json'])
-                except ValueError:
-                    continue
-                if not isinstance(m,dict):
-                    continue
-                rx=m.get('rx_bytes_per_second')
-                tx=m.get('tx_bytes_per_second')
-                if not (isinstance(rx,(int,float)) and rx>=0) and not (isinstance(tx,(int,float)) and tx>=0):
-                    continue
-                at=int(r['metrics_at'] or r['bucket'])
-                fb_bw.setdefault(str(r['node_id']),[]).append([at,round(float(rx),1) if isinstance(rx,(int,float)) and rx>=0 else 0.0,round(float(tx),1) if isinstance(tx,(int,float)) and tx>=0 else 0.0])
-            if fb_bw:
-                for k,v in fb_bw.items():
-                    merged=sorted({pt[0]:pt for pt in (v+bandwidth.get(k,[]))}.values(),key=lambda x:x[0])
-                    bandwidth[k]=merged
-                window_sec=fb_window
-                used_fallback=True
-        return self.reply(200,{'now':now,'window_seconds':window_sec,'step_seconds':BUCKET_SECONDS if used_fallback else 5,'source':'history' if used_fallback else 'live','bandwidth':bandwidth})
+            history=[(r['node_id'],_bandwidth_point(r['metrics_at'] or r['bucket'],json.loads(r['metrics_json']))) for r in rows]
+            history=[(nid,point) for nid,point in history if point]
+            if history:
+                # The one live reading may also be the newest stored one.
+                merged={(nid,point[0]):point for nid,point in history+points}
+                points=[(nid,point) for (nid,_),point in sorted(merged.items())]
+                window,step,source=FALLBACK_WINDOW_SECONDS,BUCKET_SECONDS,'history'
+        bandwidth={}
+        for nid,point in points:
+            bandwidth.setdefault(str(nid),[]).append(point)
+        return self.reply(200,{
+            'now':now,'window_seconds':window,'step_seconds':step,'source':source,'bandwidth':bandwidth,
+        })
 
     @route('POST', '/api/admin/nodes/sort')
     def sort_nodes(self):
         body=self.body(65536)
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
+        with self.transaction() as c:
             cur_cfg=load_node_sort_config(c)
             cfg, req_order=validate_node_sort_payload(body, cur_cfg)
-            all_rows=c.execute('SELECT * FROM nodes ORDER BY id').fetchall()
-            final_order: list[int] = []
-            if cfg['mode']=='manual':
-                baseline=sort_node_rows(all_rows, cur_cfg)
-                existing={int(r['id']) for r in all_rows}
-                if req_order is not None:
-                    seen_ids: set[int] = set()
-                    for nid in req_order:
-                        if nid in existing and nid not in seen_ids:
-                            seen_ids.add(nid)
-                            final_order.append(nid)
-                    for r in baseline:
-                        nid=int(r['id'])
-                        if nid not in seen_ids:
-                            seen_ids.add(nid)
-                            final_order.append(nid)
-                    for idx, nid in enumerate(final_order, start=1):
-                        c.execute('UPDATE nodes SET sort_order=? WHERE id=?', (idx, nid))
-                else:
-                    has_unassigned=any(int(r['sort_order'] or 0)<=0 for r in all_rows)
-                    if has_unassigned:
-                        final_order=[int(r['id']) for r in baseline]
-                        for idx, nid in enumerate(final_order, start=1):
-                            c.execute('UPDATE nodes SET sort_order=? WHERE id=?', (idx, nid))
-                    else:
-                        final_order=[int(r['id']) for r in sort_node_rows(all_rows, cfg)]
-            else:
-                final_order=[int(r['id']) for r in sort_node_rows(all_rows, cfg)]
+            rows=c.execute('SELECT * FROM nodes ORDER BY id').fetchall()
+            final_order=[r['id'] for r in sort_node_rows(rows, cfg)]
+            if cfg['mode']=='manual' and (req_order is not None or any(not r['sort_order'] for r in rows)):
+                # Machines the page did not name keep their present order, after the named ones.
+                current=[r['id'] for r in sort_node_rows(rows, cur_cfg)]
+                final_order=[nid for nid in dict.fromkeys((*(req_order or ()), *current)) if nid in current]
+                c.executemany('UPDATE nodes SET sort_order=? WHERE id=?', enumerate(final_order, start=1))
             save_node_sort_config(c, cfg)
             audit(c, 'node_sort')
             forwarder_ids = []
@@ -301,48 +272,24 @@ class NodesApi(Request):
     @route('POST', '/api/admin/nodes/upgrade-agent')
     def upgrade_agents(self):
         body=self.body(32768) if int(self.headers.get('Content-Length') or '0')>0 else {}
-        raw_ids=body.get('node_ids')
-        if raw_ids is not None:
-            if not isinstance(raw_ids,list) or len(raw_ids)>500 or any(type(x) is not int or x<1 for x in raw_ids):
-                raise Problem(400,'目标机器 ID 列表格式错误')
-            req_ids=list(dict.fromkeys(raw_ids))
-        else:
-            req_ids=[]
+        req_ids=[] if body.get('node_ids') is None else _chosen_ids(body['node_ids'],'目标机器 ID 列表格式错误')
         now_ts=int(time.time())
         latest_ver=self.server.latest_agent_version or ''
-        latest_tup=parse_semver(latest_ver) if latest_ver else (0,0,0)
-        with self.server.connection() as c:
-            if req_ids:
-                ph=','.join('?' for _ in req_ids)
-                rows=c.execute(f'SELECT id,name,agent_hash,agent_version,last_seen FROM nodes WHERE id IN ({ph}) ORDER BY id',(*req_ids,)).fetchall()
-            else:
-                rows=c.execute('SELECT id,name,agent_hash,agent_version,last_seen FROM nodes WHERE agent_hash IS NOT NULL ORDER BY id').fetchall()
-            queued_ids=[]
-            ota_ready_ids=[]
-            legacy_ids=[]
-            already_latest_ids=[]
-            for r in rows:
-                if not r['agent_hash']:
+        latest=parse_semver(latest_ver)
+        queued_ids,ota_ready_ids,legacy_ids,already_latest_ids=[],[],[],[]
+        with self.transaction() as c:
+            for r in c.execute('SELECT id,agent_version FROM nodes WHERE agent_hash IS NOT NULL ORDER BY id'):
+                if req_ids and r['id'] not in req_ids:
                     continue
-                av=r['agent_version'] or ''
-                av_tup=parse_semver(av) if av else (0,0,0)
-                if latest_tup>(0,0,0) and av_tup>=latest_tup:
-                    already_latest_ids.append(int(r['id']))
+                version=parse_semver(r['agent_version'] or '')
+                if (0,0,0)<latest<=version:
+                    already_latest_ids.append(r['id'])
                     continue
-                nid=int(r['id'])
-                queued_ids.append(nid)
-                if av_tup>=(2,10,0):
-                    ota_ready_ids.append(nid)
-                else:
-                    legacy_ids.append(nid)
+                queued_ids.append(r['id'])
+                (ota_ready_ids if version>=(2,10,0) else legacy_ids).append(r['id'])
             if queued_ids:
-                c.execute('BEGIN IMMEDIATE')
                 if not req_ids:
-                    c.execute(
-                        "INSERT INTO app_settings(key,value) VALUES('agent.ota_global_trigger',?) "
-                        'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-                        (str(now_ts),),
-                    )
+                    write_setting(c,'agent.ota_global_trigger',str(now_ts))
                 audit(c,'agent_upgrade_trigger',None,detail=f'远程升级 {len(queued_ids)} 台机器 → v{latest_ver}')
         if queued_ids:
             with self.server.live_lock:
@@ -361,77 +308,50 @@ class NodesApi(Request):
     @route('POST', '/api/admin/nodes/batch')
     def change_nodes(self):
         body=self.body(32768)
-        raw_ids=body.get('node_ids')
-        if not isinstance(raw_ids,list) or not 1<=len(raw_ids)<=500 or any(type(x) is not int or x<1 for x in raw_ids):
-            raise Problem(400,'请选择 1–500 台有效机器')
-        nids=list(dict.fromkeys(raw_ids))
+        nids=_chosen_ids(body.get('node_ids') or None,'请选择 1–500 台有效机器')
         b_action=body.get('action')
         if b_action not in ('publish','unpublish','group'):
             raise Problem(400,'不支持的批量操作类型')
-        ph=','.join('?' for _ in nids)
         with self.server.node_mutation() as (c, prepare):
             prepare(*nids)
-            found={r['id']:r for r in c.execute(f'SELECT id,agent_hash,last_seen,geo_json,location FROM nodes WHERE id IN ({ph})',(*nids,)).fetchall()}
-            if not found: raise Problem(404,'选中的机器均不存在')
-            updated=0; skipped=0
-            if b_action=='publish':
-                for nid in nids:
-                    row=found.get(nid)
-                    if not row: continue
-                    if not (row['agent_hash'] and row['last_seen']):
-                        skipped+=1
-                        continue
-                    c.execute('UPDATE nodes SET published=1,auto_publish=0 WHERE id=?',(nid,))
-                    updated+=1
-            elif b_action=='unpublish':
-                for nid in nids:
-                    if nid not in found: continue
-                    c.execute('UPDATE nodes SET published=0,auto_publish=0 WHERE id=?',(nid,))
-                    updated+=1
-            elif b_action=='group':
+            found={r['id']:r for r in c.execute('SELECT id,agent_hash,last_seen,geo_json,location FROM nodes')}
+            rows=[found[nid] for nid in nids if nid in found]
+            if not rows: raise Problem(404,'选中的机器均不存在')
+            skipped=0
+            if b_action=='group':
                 grp=text(body,'group_name',80)
-                manual=1 if grp else 0
-                for nid in nids:
-                    row=found.get(nid)
-                    if not row: continue
-                    next_grp=grp
-                    if not next_grp and row['geo_json']:
-                        try: next_grp=auto_group_from_geo(json.loads(row['geo_json']), row['location'] or '')
-                        except Exception: next_grp=''
-                    c.execute('UPDATE nodes SET group_name=?,group_manual=? WHERE id=?',(next_grp,manual,nid))
-                    updated+=1
-            b_det = f'影响 {updated} 台机器'
-            if b_action == 'group':
-                b_det += f' · 分组「{grp}」' if grp else ' · 自动归组'
-            elif skipped:
-                b_det += f'（跳过 {skipped} 台）'
-            audit(c, f'batch_{b_action}', detail=b_det)
+                c.executemany(
+                    'UPDATE nodes SET group_name=?,group_manual=? WHERE id=?',
+                    [(grp or _auto_group(r,r['location']),bool(grp),r['id']) for r in rows],
+                )
+                note=f' · 分组「{grp}」' if grp else ' · 自动归组'
+            else:
+                if b_action=='publish':
+                    skipped=len(rows)
+                    rows=[r for r in rows if r['agent_hash'] and r['last_seen']]
+                    skipped-=len(rows)
+                c.executemany(
+                    'UPDATE nodes SET published=?,auto_publish=0 WHERE id=?',
+                    [(b_action=='publish',r['id']) for r in rows],
+                )
+                note=f'（跳过 {skipped} 台）' if skipped else ''
+            audit(c, f'batch_{b_action}', detail=f'影响 {len(rows)} 台机器{note}')
         self.server.bump_obs_version(invalidate=True)
         self.server.node_changed()
-        return self.reply(200,{'ok':True,'action':b_action,'updated':updated,'skipped':skipped})
+        return self.reply(200,{'ok':True,'action':b_action,'updated':len(rows),'skipped':skipped})
 
     @route('POST', '/api/admin/nodes')
     def add_node(self):
         cbody=self.body()
         fields=node_fields(cbody)
-        exp_val=validate_expires_at(cbody.get('expires_at',''))
-        ar_val=validate_auto_renew(cbody.get('auto_renew',False))
-        rc_val=validate_renew_cycle(cbody.get('renew_cycle',''))
-        if not exp_val or exp_val=='permanent':
-            ar_val=False; rc_val=''
-        elif not ar_val:
-            rc_val=''
-        try:
-            c_tr_cfg, c_target_used = validate_traffic_config(cbody.get('traffic_config'))
-            c_ts_cfg = validate_tests_config(cbody.get('tests_config'))
-        except ValueError as e:
-            raise Problem(400, str(e)) from None
-        if c_target_used is not None and int(c_tr_cfg['limit_bytes']) > 0:
-            c_tr_cfg = apply_cycle_used_target(None, None, c_tr_cfg, exp_val, c_target_used)
+        settings=new_node_settings(cbody)
         with self.server.connection() as c:
             i=next_node_id(c)
-            next_ord=next_node_sort_order(c)
-            c.execute('INSERT INTO nodes(id,name,provider,location,specs,price,expires_at,auto_renew,renew_cycle,group_name,group_manual,sort_order,traffic_config_json,tests_config_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(i,*fields[:5],exp_val,1 if ar_val else 0,rc_val,fields[5],1 if fields[5] else 0,next_ord,serialize_traffic_config(c_tr_cfg),serialize_tests_config(c_ts_cfg)))
+            c.execute(
+                'INSERT INTO nodes(id,name,provider,location,specs,price,group_name,group_manual,expires_at,auto_renew,renew_cycle,sort_order,traffic_config_json,tests_config_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (i,*fields,bool(fields[5]),*(settings[key] for key in ('expires_at','auto_renew','renew_cycle')),
+                 next_node_sort_order(c),serialize_traffic_config(settings['traffic_config']),serialize_tests_config(settings['tests_config'])),
+            )
             audit(c,'create',i,target_name=fields[0],detail=' · '.join(x for x in (fields[1],fields[2],fields[4]) if x))
         self.server.admin_event('node_changed', i)
         return self.reply(201,{'id':i})
@@ -448,49 +368,24 @@ class NodesApi(Request):
             row=c.execute('SELECT * FROM nodes WHERE id=?',(i,)).fetchone()
             if row is None: raise Problem(404,'机器不存在')
             if action=='edit':
-                if 'group_name' not in body:
-                    body['group_name']=row['group_name']
-                    manual_flag=row['group_manual']
-                else:
-                    manual_flag=1 if text(body,'group_name',80) else 0
-                nf=node_fields(body)
+                nf=node_fields({'group_name':row['group_name'],**body})
+                manual_flag=bool(nf[5]) if 'group_name' in body else row['group_manual']
                 if bridge.enabled:
                     link = c.execute('SELECT forwarder_node_id,sync_name FROM forwarder_node_links '
                                      'WHERE monitor_node_id=?', (i,)).fetchone()
                     if link and 'forwarder_config' in body:
                         validated_forwarder = validate_forwarder_node_update(body['forwarder_config'])
-                exp_val=validate_expires_at(body.get('expires_at')) if 'expires_at' in body else row['expires_at']
-                ar_val=validate_auto_renew(body.get('auto_renew')) if 'auto_renew' in body else bool(row['auto_renew'])
-                rc_val=validate_renew_cycle(body.get('renew_cycle')) if 'renew_cycle' in body else (row['renew_cycle'] or '')
-                if not exp_val or exp_val=='permanent':
-                    ar_val=False; rc_val=''
-                elif not ar_val:
-                    rc_val=''
-                if not nf[5] and not manual_flag and row['geo_json']:
-                    try:
-                        auto_grp=auto_group_from_geo(json.loads(row['geo_json']), nf[2])
-                    except Exception:
-                        auto_grp=''
-                    if auto_grp: nf[5]=auto_grp
-                cur_tr_cfg = parse_traffic_config(row['traffic_config_json'])
-                cur_ts_cfg = parse_tests_config(row['tests_config_json'])
-                target_used_bytes: int | None = None
-                try:
-                    if 'traffic_config' in body:
-                        next_tr_cfg, target_used_bytes = validate_traffic_config(body.get('traffic_config'), cur_tr_cfg)
-                    else:
-                        next_tr_cfg = cur_tr_cfg
-                    if 'tests_config' in body:
-                        next_ts_cfg = validate_tests_config(body.get('tests_config'), cur_ts_cfg)
-                    else:
-                        next_ts_cfg = cur_ts_cfg
-                except ValueError as e:
-                    raise Problem(400, str(e)) from None
+                expiry=expiry_fields(body,row['expires_at'],row['auto_renew'],row['renew_cycle'])
+                if not nf[5] and not manual_flag:
+                    nf[5]=_auto_group(row,nf[2])
+                next_tr_cfg,target_used_bytes=valid_or_400(
+                    validate_traffic_config,body.get('traffic_config'),parse_traffic_config(row['traffic_config_json']))
+                next_ts_cfg=valid_or_400(validate_tests_config,body.get('tests_config'),parse_tests_config(row['tests_config_json']))
                 if target_used_bytes is not None:
-                    next_tr_cfg = apply_cycle_used_target(c, i, next_tr_cfg, exp_val, target_used_bytes)
+                    next_tr_cfg = apply_cycle_used_target(c, i, next_tr_cfg, expiry[0], target_used_bytes)
                 if 'traffic_config' in body:
                     c.execute("DELETE FROM alert_states WHERE state_key=?", (f'traffic:{i}',))
-                c.execute('UPDATE nodes SET name=?,provider=?,location=?,specs=?,price=?,expires_at=?,auto_renew=?,renew_cycle=?,group_name=?,group_manual=?,traffic_config_json=?,tests_config_json=? WHERE id=?',(*nf[:5],exp_val,1 if ar_val else 0,rc_val,nf[5],manual_flag,serialize_traffic_config(next_tr_cfg),serialize_tests_config(next_ts_cfg),i))
+                c.execute('UPDATE nodes SET name=?,provider=?,location=?,specs=?,price=?,expires_at=?,auto_renew=?,renew_cycle=?,group_name=?,group_manual=?,traffic_config_json=?,tests_config_json=? WHERE id=?',(*nf[:5],*expiry,nf[5],manual_flag,serialize_traffic_config(next_tr_cfg),serialize_tests_config(next_ts_cfg),i))
                 with self.server.live_lock:
                     self.server.traffic_cache = None
                     self.server.admin_traffic_cache = None
@@ -513,13 +408,13 @@ class NodesApi(Request):
                 if body.get('confirm') is not True: raise Problem(400,'需要确认删除')
                 delete_node_records(c, i)
                 self.server.forget_node(i)
-            snap_name = nf[0] if action == 'edit' else row['name']
-            snap_det = ''
+            name, details = row['name'], ()
             if action == 'edit':
-                snap_det = ' · '.join(x for x in (nf[1], nf[2], nf[4], exp_val) if x)
+                name, details = nf[0], (nf[1], nf[2], nf[4], expiry[0])
             elif action == 'delete':
-                snap_det = ' · '.join(x for x in (row['provider'], row['location']) if x)
-            audit(c, ('unpublish' if action=='publish' and not body['published'] else action), i, target_name=snap_name, detail=snap_det)
+                details = (row['provider'], row['location'])
+            audit(c, 'unpublish' if action=='publish' and not body['published'] else action, i, target_name=name,
+                  detail=' · '.join(x for x in details if x))
         if action == 'delete':
             self.server.wake_latency_purge()
         if action in ('publish','delete','revoke'):

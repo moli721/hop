@@ -12,37 +12,42 @@ from hop.monitoring.traffic_ledger import (
     apply_cycle_used_target, validate_tests_config, validate_traffic_config,
 )
 from hop.nodes.fields import text
-from hop.nodes.renewal import validate_auto_renew, validate_expires_at, validate_renew_cycle
+from hop.nodes.renewal import expiry_fields
+
+
+def new_node_settings(body: dict) -> dict:
+    """Validate the expiry, traffic and probe settings of a machine about to be added."""
+    expires_at, auto_renew, renew_cycle = expiry_fields(body)
+    try:
+        traffic, used_bytes = validate_traffic_config(body.get('traffic_config'))
+        tests = validate_tests_config(body.get('tests_config'))
+    except ValueError as e:
+        raise Problem(400, str(e)) from None
+    if used_bytes is not None and traffic['limit_bytes'] > 0:
+        traffic = apply_cycle_used_target(None, None, traffic, expires_at, used_bytes)
+    return {
+        'expires_at': expires_at, 'auto_renew': auto_renew, 'renew_cycle': renew_cycle,
+        'traffic_config': traffic, 'tests_config': tests,
+    }
 
 
 def enrollment_preset(ebody: dict) -> dict:
     """Validate the same preset for the admin API and local operator CLI."""
-    p_exp=validate_expires_at(ebody.get('expires_at', ''))
-    p_ar=validate_auto_renew(ebody.get('auto_renew', False))
-    p_rc=validate_renew_cycle(ebody.get('renew_cycle', ''))
-    if not p_exp or p_exp=='permanent':
-        p_ar=False; p_rc=''
-    elif not p_ar:
-        p_rc=''
-    try:
-        p_tr_cfg, p_target_used = validate_traffic_config(ebody.get('traffic_config'))
-        p_ts_cfg = validate_tests_config(ebody.get('tests_config'))
-    except ValueError as e:
-        raise Problem(400, str(e)) from None
-    if p_target_used is not None and int(p_tr_cfg['limit_bytes']) > 0:
-        p_tr_cfg = apply_cycle_used_target(None, None, p_tr_cfg, p_exp, p_target_used)
+    settings = new_node_settings(ebody)
+    if settings['traffic_config']['limit_bytes'] <= 0:
+        settings['traffic_config'] = None
+    if all(settings['tests_config'].values()):
+        settings['tests_config'] = None
     return {
-        'name': text(ebody,'name',100),
-        'provider': text(ebody,'provider',100),
-        'location': text(ebody,'location',100),
-        'price': text(ebody,'price',70),
-        'group_name': text(ebody,'group_name',80),
-        'expires_at': p_exp,
-        'auto_renew': p_ar,
-        'renew_cycle': p_rc,
-        'traffic_config': p_tr_cfg if int(p_tr_cfg['limit_bytes']) > 0 else None,
-        'tests_config': p_ts_cfg if not all(p_ts_cfg.values()) else None,
+        **{key: text(ebody, key, limit) for key, limit in (
+            ('name', 100), ('provider', 100), ('location', 100), ('price', 70), ('group_name', 80),
+        )},
+        **settings,
     }
+
+
+def pack_preset(preset: dict) -> str | None:
+    return json.dumps(preset, ensure_ascii=False) if any(preset.values()) else None
 
 
 def store_enrollment(c: sqlite3.Connection, token: str, now: int, deadline: int,
@@ -51,9 +56,8 @@ def store_enrollment(c: sqlite3.Connection, token: str, now: int, deadline: int,
     c.execute('DELETE FROM quick_enrollments WHERE expires<=?', (now,))
     if c.execute('SELECT count(*) FROM quick_enrollments').fetchone()[0] >= 256:
         raise Problem(429, '未使用的接入命令已达上限，旧命令 15 分钟后自动失效，请稍后再生成')
-    blob = json.dumps(preset, ensure_ascii=False) if any(preset.values()) else None
     c.execute('INSERT INTO quick_enrollments(hash,expires,auto_publish,preset_json) VALUES (?,?,?,?)',
-              (digest(token), deadline, int(auto_publish), blob))
+              (digest(token), deadline, int(auto_publish), pack_preset(preset)))
     audit(c, 'enrollment', detail=detail)
 
 

@@ -42,10 +42,10 @@ def encode_json(payload) -> EncodedJson:
 
 
 def valid_or_400(check, *args, **kwargs):
-    """Run a validator and answer its ValueError text as a bad request."""
+    """Run a validator and answer its error text as a bad request."""
     try:
         return check(*args, **kwargs)
-    except ValueError as e:
+    except (ValueError, OverflowError, RecursionError) as e:
         raise Problem(400, str(e)) from None
 
 

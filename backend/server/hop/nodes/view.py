@@ -21,6 +21,14 @@ def node_set_key(node_ids) -> tuple[int, ...]:
     return tuple(sorted(int(x) for x in node_ids))
 
 
+def save_node_report(c: sqlite3.Connection, node_id: int, kind: str, family: str, data: dict) -> None:
+    c.execute(
+        'INSERT INTO node_reports VALUES(?,?,?,?,?) '
+        'ON CONFLICT(node_id,kind,family) DO UPDATE SET collected_at=excluded.collected_at,payload=excluded.payload',
+        (node_id, kind, family, int(time.time()), json.dumps(data, ensure_ascii=False, allow_nan=False)),
+    )
+
+
 def summarize_reports(rows):
     out={}
     for r in rows:
@@ -69,8 +77,6 @@ def public_os_label(raw_os: str | None) -> str:
     if not isinstance(raw_os, str) or not raw_os.strip():
         return ''
     head = raw_os.split('(', 1)[0].strip()
-    if not head:
-        return ''
     for pat, canonical in _PUBLIC_DISTRO_PATTERNS:
         m = pat.search(head)
         if m:
@@ -78,46 +84,29 @@ def public_os_label(raw_os: str | None) -> str:
             return f'{canonical} {ver}'.strip()[:28]
     if head.lower().startswith('linux'):
         return 'Linux'
-    cleaned = re.sub(r'[^A-Za-z0-9 ._/-]', '', head).strip()
-    return cleaned[:24] if cleaned else ''
+    return re.sub(r'[^A-Za-z0-9 ._/-]', '', head).strip()[:24]
 
 
 def public_traffic_quota(quota: dict[str, object] | None, today_bj: datetime.date) -> dict[str, object] | None:
     """Project an evaluated traffic quota into a redacted public summary (never exposes expires_at)."""
-    if not isinstance(quota, dict) or not quota.get('enabled'):
+    if not quota or not quota['enabled'] or not quota['limit_bytes']:
         return None
-    lim = int(quota.get('limit_bytes') or 0)
-    if lim <= 0:
-        return None
-    days_left: int | None = None
-    next_reset = quota.get('next_reset')
-    if isinstance(next_reset, str) and len(next_reset) == 10:
-        try:
-            days_left = max(0, (datetime.date.fromisoformat(next_reset) - today_bj).days)
-        except ValueError:
-            days_left = None
+    days_left = None
+    if quota['next_reset']:
+        days_left = max(0, (datetime.date.fromisoformat(quota['next_reset']) - today_bj).days)
     return {
-        'limit_bytes': lim,
-        'used_bytes': int(quota.get('used_bytes') or 0),
-        'remaining_bytes': int(quota.get('remaining_bytes') or 0),
-        'usage_pct': float(quota.get('usage_pct') or 0.0),
-        'mode': str(quota.get('mode') or 'sum'),
-        'reset_mode': str(quota.get('reset_mode') or 'auto'),
+        **{key: quota[key] for key in (
+            'limit_bytes', 'used_bytes', 'remaining_bytes', 'usage_pct', 'mode', 'reset_mode',
+        )},
         'days_left': days_left,
     }
 
 
 def resolve_ipv6_egress(row) -> bool | None:
     """Return sanitized public IPv6 egress availability (never exposes any raw IP address)."""
-    keys = row.keys()
-    pub_v6 = row['public_ipv6'] if 'public_ipv6' in keys else None
-    if isinstance(pub_v6, str) and pub_v6.strip():
+    if row['public_ipv6']:
         return True
-    v6_cfg = row['ipv6_configured'] if 'ipv6_configured' in keys else None
-    if v6_cfg is not None and int(v6_cfg) == 0:
-        return False
-    pub_at = row['public_ip_at'] if 'public_ip_at' in keys else None
-    if pub_at is not None and int(pub_at) > 0:
+    if row['ipv6_configured'] == 0 or row['public_ip_at']:
         return False
     return None
 
@@ -125,9 +114,8 @@ def resolve_ipv6_egress(row) -> bool | None:
 def node_json(row, admin=False, report_summary=None, network_summary=None, traffic_summary=None, block_summary=None, latest_agent_version='', traffic_quota=None, forwarder_info=None, *, cn_enabled=False, cn_probe_interval=60, intl_enabled=False):
     keys = ['id','name','provider','location','specs','price','last_seen','ipv6_configured']
     obj = {k:row[k] for k in keys}
-    row_keys = row.keys()
-    obj['group_name'] = (row['group_name'] or '') if 'group_name' in row_keys else ''
-    obj['sort_order'] = int(row['sort_order'] or 0) if 'sort_order' in row_keys else 0
+    obj['group_name'] = row['group_name'] or ''
+    obj['sort_order'] = row['sort_order'] or 0
     seen = row['last_seen']
     obj['status'] = 'pending' if seen is None else ('online' if row['agent_hash'] and time.time()-seen < ONLINE_SECONDS else 'offline')
     if obj['ipv6_configured'] is not None:
@@ -136,17 +124,12 @@ def node_json(row, admin=False, report_summary=None, network_summary=None, traff
     obj.update(telemetry_data(row), metrics_at=row['metrics_at'], management_probe_at=row['management_probe_at'])
     hardware=json.loads(row['hardware_json']) if row['hardware_json'] else None
     geo=json.loads(row['geo_json']) if row['geo_json'] else None
-    try:
-        ov_lat_raw = row['overview_latency_json']
-    except (IndexError, KeyError):
-        ov_lat_raw = None
-    obj['overview_latency'] = parse_overview_latency(ov_lat_raw)
-    ts_cfg = parse_tests_config(row['tests_config_json'] if 'tests_config_json' in row_keys else None)
+    obj['overview_latency'] = parse_overview_latency(row['overview_latency_json'])
     if not admin:
         obj['hardware']=hardware
         obj['geo']=geo
-        obj['os']=public_os_label(row['os']) if 'os' in row_keys else ''
-        obj['uptime_seconds']=int(row['uptime_seconds']) if ('uptime_seconds' in row_keys and row['uptime_seconds'] is not None) else None
+        obj['os']=public_os_label(row['os'])
+        obj['uptime_seconds']=row['uptime_seconds']
         if not obj['specs'] and hardware: obj['specs']=hardware_summary(hardware)
         if not obj['location'] and geo: obj['location']=geo_summary(geo)
         if report_summary: obj['reports_summary']=report_summary
@@ -161,25 +144,21 @@ def node_json(row, admin=False, report_summary=None, network_summary=None, traff
         if forwarder_info is not None:
             obj['forwarder'] = forwarder_info
             obj.update(public_ipv4=row['public_ipv4'], public_ipv6=row['public_ipv6'])
-        rc = (row['renew_cycle'] or '') if 'renew_cycle' in row_keys else ''
-        ar = bool(row['auto_renew']) if 'auto_renew' in row_keys else False
-        lar = row['last_auto_renew_at'] if 'last_auto_renew_at' in row_keys else None
-        tr_cfg = parse_traffic_config(row['traffic_config_json'] if 'traffic_config_json' in row_keys else None)
         av = row['agent_version'] or ''
-        outdated = bool(
-            row['agent_hash']
-            and av
-            and latest_agent_version
-            and parse_semver(av) < parse_semver(latest_agent_version)
-        )
         obj.update(
-            expires_at=row['expires_at'] if 'expires_at' in row_keys else '',
-            hardware=hardware, geo=geo, group_name=row['group_name'], published=bool(row['published']),
-            connected=bool(row['agent_hash']), enrollment_expires=row['enroll_expires'], hostname=row['hostname'],
-            os=row['os'], agent_version=row['agent_version'], uptime_seconds=row['uptime_seconds'],
-            auto_renew=ar, renew_cycle=rc, renew_months=resolve_renew_months(rc, row['price'] or ''),
-            last_auto_renew_at=lar, agent_outdated=outdated,
+            hardware=hardware, geo=geo, published=bool(row['published']),
+            connected=bool(row['agent_hash']), enrollment_expires=row['enroll_expires'],
+            **{key: row[key] for key in (
+                'expires_at', 'group_name', 'hostname', 'os', 'agent_version', 'uptime_seconds', 'last_auto_renew_at',
+            )},
+            auto_renew=bool(row['auto_renew']), renew_cycle=row['renew_cycle'] or '',
+            renew_months=resolve_renew_months(row['renew_cycle'], row['price'] or ''),
+            agent_outdated=bool(
+                row['agent_hash'] and av and latest_agent_version
+                and parse_semver(av) < parse_semver(latest_agent_version)
+            ),
             ota_capable=bool(av and parse_semver(av) >= (2, 10, 0)),
-            traffic_config=tr_cfg, traffic_quota=traffic_quota, tests_config=ts_cfg,
+            traffic_config=parse_traffic_config(row['traffic_config_json']), traffic_quota=traffic_quota,
+            tests_config=parse_tests_config(row['tests_config_json']),
         )
     return obj
