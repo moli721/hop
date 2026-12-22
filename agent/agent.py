@@ -1831,7 +1831,9 @@ def _collect_ip_quality(family, api_keys):
         ('AbuseIPDB', abuse.get('countryCode'), None),
         ('ip-api', ip_api.get('countryCode'), ip_api.get('city')),
         ('IPWHOIS', ipwhois.get('country_code'), ipwhois.get('city')),
-        ('ipapi', _dig(ipapi, 'location', 'country_code'), _dig(ipapi, 'location', 'city')),
+        # Without a key ipapi.is answers with a flat object.
+        ('ipapi', _dig(ipapi, 'location', 'country_code') or ipapi.get('country_code') or ipapi.get('country'),
+         _dig(ipapi, 'location', 'city') or ipapi.get('city')),
         ('ProxyCheck', pcheck.get('isocode'), pcheck.get('city')),
     ):
         place = {'Country': _country_code(country), 'City': _ipq_clean_text(city, 60)}

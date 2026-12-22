@@ -556,6 +556,16 @@ class IpQualityTests(unittest.TestCase):
         self.assertIn(f'https://api.ip2location.io/?ip={HOME}&key=k%262', urls)
         self.assertIn(f'https://api.ipapi.is/?q={HOME}&key=k3', urls)
 
+    def test_ipapi_answers_in_another_format_without_a_key(self):
+        flat = {'ip': HOME, 'is_bogon': False, 'company': 'Google LLC', 'asn': 'AS15169 Google LLC', 'city': 'Mountain View',
+                'region': 'California', 'country': 'United States', 'lat': 37.38, 'lon': -122.08, 'timezone': 'America/Los_Angeles'}
+        report, _ = self.report({'api4.ipify.org': HOME, 'api.ipapi.is': flat})
+        self.assertEqual(report['Geo'], {'ipapi': {'Country': None, 'City': 'Mountain View'}})
+        self.assertEqual((report['Type'], report['Score']), ({'Usage': {}, 'Company': {}}, {}))
+        report, _ = self.report({'api4.ipify.org': HOME, 'api.ipapi.is': {**flat, 'country_code': 'US'}})
+        self.assertEqual(report['Geo'], {'ipapi': {'Country': 'US', 'City': 'Mountain View'}})
+        self.assertEqual(report['Info']['Region'], {'Code': 'US'})
+
     def test_report_when_nearly_everything_is_unreachable(self):
         report, asked = self.report({'api4.ipify.org': HOME, 'ip-api.com/json': {'status': 'fail'}, 'stat.ripe.net': 'oops',
                                      'rdap.org/ip/': {'country': 'NL'}})
