@@ -1,18 +1,28 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/moli721/hop/backend/forwarder/internal/singbox"
 )
 
-func TestUpgradeV1ConfigsMovesCertificatePaths(t *testing.T) {
+func TestUpgradeV1ConfigsRenamesFolderAndTag(t *testing.T) {
 	ctx := context.Background()
 	s, node := subscriptionTestService(t)
 	bundle, err := singbox.Generate("hysteria2", "mine", 10001, "/etc/fluxlite/singbox/6", "")
 	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved = bytes.ReplaceAll(saved, []byte("hop-forwarder-mine"), []byte("fluxlite-mine"))
+	if err := json.Unmarshal(saved, bundle); err != nil {
 		t.Fatal(err)
 	}
 	u := seedExportBundle(t, s, node.ID, bundle, "mine")
@@ -28,8 +38,9 @@ func TestUpgradeV1ConfigsMovesCertificatePaths(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(plain), "fluxlite") || !strings.Contains(string(plain), "/etc/hop-forwarder/singbox/6/server.crt") {
-			t.Fatalf("saved config still points at the old folder: %s", plain)
+		if strings.Contains(string(plain), "fluxlite") || !strings.Contains(string(plain), "/etc/hop-forwarder/singbox/6/server.crt") ||
+			!strings.Contains(string(plain), `"hop-forwarder-mine"`) {
+			t.Fatalf("saved config still has old names: %s", plain)
 		}
 	}
 }

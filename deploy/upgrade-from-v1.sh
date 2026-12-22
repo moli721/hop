@@ -25,6 +25,7 @@ rename() { # rename OLD NEW: skip what is not there, never overwrite
 
 panel=${1:-}
 if [ -n "$panel" ]; then
+  panel=$(realpath "$panel")
   compose="$panel/docker-compose.yml"
   [ -f "$compose" ] || fail "$compose 不存在。"
   data=$(docker inspect pulse-observatory --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}') \
@@ -49,6 +50,10 @@ if [ -n "$panel" ]; then
   echo "备份在 $backup"
 
   say '给数据文件换名'
+  if [ "$data" = "$panel/pulse-data" ]; then
+    rename "$data" "$panel/hop-data"
+    data="$panel/hop-data"
+  fi
   for tail in '' -wal -shm; do
     rename "$data/pulse.sqlite3$tail" "$data/hop.sqlite3$tail"
     rename "$data/forwarder/fluxlite.db$tail" "$data/forwarder/forwarder.db$tail"
@@ -61,6 +66,7 @@ if [ -n "$panel" ]; then
     -e 's/PULSE_FLUX_|FLUXLITE_/HOP_FORWARDER_/g' -e 's/PULSE_/HOP_/g' \
     -e 's/^  pulse:/  hop:/' -e 's/pulse-observatory/hop/g' \
     -e 's#docker-entrypoint\.sh#hop-entrypoint#g' -e 's#/data/pulse\.sqlite3#/data/hop.sqlite3#g' \
+    -e 's#\./pulse-data:#./hop-data:#' \
     "$compose"
   if [ -f "$panel/.env" ]; then
     sed -i -E -e 's/^(PULSE_FLUX_|FLUXLITE_)/HOP_FORWARDER_/' -e 's/^PULSE_/HOP_/' "$panel/.env"
@@ -91,8 +97,9 @@ if [ ${#units[@]} -gt 0 ] || [ -d /etc/fluxlite ]; then
     if getent group "$user" >/dev/null; then groupmod -n "hop-forwarder-${user#fluxlite-}" "$user"; fi
   done
 
-  paths='s#/(etc|var/log)/fluxlite\b#/\1/hop-forwarder#g; s#/var/lib/fluxlite-singbox#/var/lib/hop-forwarder-singbox#g'
-  find /etc/hop-forwarder -type f \( -name '*.toml' -o -name '*.json' \) -exec sed -i -E "$paths" {} +
+  inside='s#/(etc|var/log)/fluxlite\b#/\1/hop-forwarder#g; s#/var/lib/fluxlite-singbox#/var/lib/hop-forwarder-singbox#g;
+    s/"fluxlite-/"hop-forwarder-/g; s/^# Managed by fluxlite/# Managed by hop-forwarder/'
+  find /etc/hop-forwarder -type f \( -name '*.toml' -o -name '*.json' \) -exec sed -i -E "$inside" {} +
   for f in "$SYSTEMD"/fluxlite-*.service.d; do
     rename "$f/10-fluxlite-user.conf" "$f/10-hop-forwarder-user.conf"
     sed -i 's/fluxlite/hop-forwarder/g' "$f"/*.conf

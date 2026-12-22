@@ -8,7 +8,7 @@ import (
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
-// UpgradeV1Configs points the node configs Hop 1.x saved at the folder 2.0 uses.
+// UpgradeV1Configs gives the node configs Hop 1.x saved the folder and tag 2.0 uses.
 //
 // They are sealed, so the database migration cannot reach the certificate paths
 // inside them, and the next port change would write the old folder back to the
@@ -27,6 +27,7 @@ func (s *Service) UpgradeV1Configs(ctx context.Context) error {
 			return fmt.Errorf("open config of %s: %w", u.Name, err)
 		}
 		renamed := bytes.ReplaceAll(plain, []byte("/etc/fluxlite/"), []byte("/etc/hop-forwarder/"))
+		renamed = bytes.ReplaceAll(renamed, []byte(`"fluxlite-`), []byte(`"hop-forwarder-`))
 		if bytes.Equal(renamed, plain) {
 			continue
 		}
