@@ -192,13 +192,14 @@ class PublicApi(Request):
         with self.server.live_lock:
             hit=self.server.latency_cache.get(key)
         if hit and time.monotonic()-hit[0]<20:
-            return self.reply(200,hit[1])
+            return self.reply_encoded(hit[1])
         with self.server.connection() as c:
             _require_published(c,i)
             detail=build_node_latency_detail(c,i,window,family,scope=scope,compact=fmt=='v2',include_points=points=='1')
+        answer=encode_json(detail)._replace(etag=None)
         with self.server.live_lock:
-            _remember(self.server.latency_cache,key,(time.monotonic(),detail),64)
-        return self.reply(200,detail)
+            _remember(self.server.latency_cache,key,(time.monotonic(),answer),64)
+        return self.reply_encoded(answer)
 
     @route('GET', '/api/nodes/{id}/routes')
     def node_routes(self, node_id):
