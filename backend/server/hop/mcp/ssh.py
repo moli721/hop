@@ -746,10 +746,10 @@ class _LoopbackWebSocket:
             while b'\r\n\r\n' not in buf:
                 piece = sock.recv(4096)
                 if not piece:
-                    raise _WebSocketHandshakeError(502, '转发引擎在 WebSocket 握手完成前关闭了连接')
+                    raise _WebSocketHandshakeError(502, '转发服务在 WebSocket 握手完成前关闭了连接')
                 buf.extend(piece)
                 if len(buf) > MAX_WS_HEADER_BYTES:
-                    raise _WebSocketHandshakeError(502, '转发引擎握手响应头过大')
+                    raise _WebSocketHandshakeError(502, '转发服务握手响应头过大')
 
             hdr_end = buf.index(b'\r\n\r\n') + 4
             hdr_text = bytes(buf[:hdr_end]).decode('latin-1', errors='replace')
@@ -866,7 +866,7 @@ class _LoopbackWebSocket:
                 (length,) = struct.unpack('!Q', self._read_exact(8, deadline))
 
             if length > MAX_WS_FRAME_BYTES:
-                raise ValueError('转发引擎返回的 WebSocket 帧超出安全上限')
+                raise ValueError('转发服务返回的 WebSocket 帧超出安全上限')
 
             mask_key = self._read_exact(4, deadline) if masked else b''
             payload = self._read_exact(length, deadline) if length > 0 else b''
@@ -966,7 +966,7 @@ def _unlock_forwarder_console_session(server: Any, token: str) -> tuple[bool, st
         if cand.is_file() and not cand.is_symlink():
             fwd_db = cand
         else:
-            return False, f'无法访问指定的转发引擎数据库（{cand}），请检查路径与读权限'
+            return False, f'无法访问指定的转发服务数据库（{cand}），请检查路径与读权限'
     else:
         server_db = getattr(server, 'db', None)
         if server_db:
@@ -976,7 +976,7 @@ def _unlock_forwarder_console_session(server: Any, token: str) -> tuple[bool, st
         if explicit_override:
             return (
                 False,
-                f'未找到 HOP_FORWARDER_DB 指定的转发引擎数据库（{explicit_override}），'
+                f'未找到 HOP_FORWARDER_DB 指定的转发服务数据库（{explicit_override}），'
                 '请检查环境变量路径与 hop 进程读写权限',
             )
         return False, None
@@ -992,14 +992,14 @@ def _unlock_forwarder_console_session(server: Any, token: str) -> tuple[bool, st
             if cur.rowcount == 0:
                 return (
                     False,
-                    f'转发引擎数据库（{fwd_db}）中未找到刚签发的临时会话，'
+                    f'转发服务数据库（{fwd_db}）中未找到刚签发的临时会话，'
                     '请确认 HOP_FORWARDER_DB 与当前运行的 hop-forwarder 实例一致',
                 )
         return True, None
     except sqlite3.Error as exc:
         return (
             False,
-            f'解锁转发引擎终端会话失败（请检查 HOP_FORWARDER_DB={fwd_db} 及其目录写权限）：{exc}',
+            f'解锁转发服务终端会话失败（请检查 HOP_FORWARDER_DB={fwd_db} 及其目录写权限）：{exc}',
         )
 
 
@@ -1037,7 +1037,7 @@ def execute_node_ssh(
     t0 = time.monotonic()
 
     if type(forwarder_node_id) is not int or forwarder_node_id <= 0:
-        return _make_result(ok=False, error='无效的转发引擎节点 ID（forwarder_node_id）', t0=t0)
+        return _make_result(ok=False, error='无效的转发服务节点 ID（forwarder_node_id）', t0=t0)
 
     if not isinstance(command, str) or not command.strip():
         return _make_result(ok=False, error='SSH 命令不能为空', t0=t0)
@@ -1062,7 +1062,7 @@ def execute_node_ssh(
     if bridge is None or not getattr(bridge, 'enabled', False):
         return _make_result(
             ok=False,
-            error='内置转发引擎桥接未启用，无法连接受控节点 SSH',
+            error='内置转发服务桥接未启用，无法连接受控节点 SSH',
             t0=t0,
         )
 
@@ -1132,13 +1132,13 @@ def _execute_node_ssh_locked(
         except ForwarderBridgeError as exc:
             return _make_result(
                 ok=False,
-                error=f'签发转发引擎临时会话失败：{exc}',
+                error=f'签发转发服务临时会话失败：{exc}',
                 t0=t0,
             )
 
         sso_token = str(sso.get('token') or '').strip() if isinstance(sso, dict) else ''
         if not sso_token:
-            return _make_result(ok=False, error='转发引擎未返回有效的临时会话令牌', t0=t0)
+            return _make_result(ok=False, error='转发服务未返回有效的临时会话令牌', t0=t0)
 
         unlocked_in_db, unlock_err = _unlock_forwarder_console_session(server, sso_token)
         if unlock_err is not None:
@@ -1156,13 +1156,13 @@ def _execute_node_ssh_locked(
                 return _make_result(
                     ok=False,
                     error=(
-                        '转发引擎拒绝终端连接（HTTP 403 终端未解锁）：'
+                        '转发服务拒绝终端连接（HTTP 403 终端未解锁）：'
                         '未能定位本地 forwarder.db 自动解锁会话，请检查 HOP_FORWARDER_DB 路径与写权限'
                     ),
                     t0=t0,
                 )
             if exc.status == 404:
-                return _make_result(ok=False, error=f'{label_prefix}在转发引擎中不存在', t0=t0)
+                return _make_result(ok=False, error=f'{label_prefix}在转发服务中不存在', t0=t0)
             return _make_result(
                 ok=False,
                 error=f'{label_prefix} WebSSH 握手被拒绝（HTTP {exc.status}）：{exc.message}',
@@ -1177,7 +1177,7 @@ def _execute_node_ssh_locked(
         except OSError as exc:
             return _make_result(
                 ok=False,
-                error=f'{label_prefix}连接转发引擎 WebSSH 失败：{exc}',
+                error=f'{label_prefix}连接转发服务 WebSSH 失败：{exc}',
                 t0=t0,
             )
 

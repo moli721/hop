@@ -1349,7 +1349,7 @@ def _call_upstream_raw(
         return resp.status, list(resp.msg.items()), raw_resp
     except OSError:
         return 502, [('Content-Type', 'application/json')], json.dumps(
-            {'error': '转发引擎暂不可用'}, ensure_ascii=False
+            {'error': '转发服务暂不可用'}, ensure_ascii=False
         ).encode('utf-8')
     finally:
         _close_quietly(conn)
@@ -1461,7 +1461,7 @@ def _proxy_http(
         resp = conn.getresponse()
     except OSError:
         _close_quietly(conn)
-        _send_proxy_error(handler, 502, '转发引擎暂不可用')
+        _send_proxy_error(handler, 502, '转发服务暂不可用')
         return
 
     ctype = (resp.getheader('Content-Type') or '').lower()
@@ -1583,7 +1583,7 @@ def _proxy_websocket(handler: Any, upstream_target: str, *, embed: bool) -> None
         up_sock = socket.create_connection((up_host, up_port), timeout=15.0)
         up_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     except OSError:
-        _send_proxy_error(handler, 502, '转发引擎暂不可用')
+        _send_proxy_error(handler, 502, '转发服务暂不可用')
         return
 
     lines = [f'{handler.command} {upstream_target} HTTP/1.1']
@@ -1623,7 +1623,7 @@ def _proxy_websocket(handler: Any, upstream_target: str, *, embed: bool) -> None
                 raise ValueError('Upstream handshake header too large')
     except (OSError, ValueError):
         _close_quietly(up_sock)
-        _send_proxy_error(handler, 502, '转发引擎握手失败')
+        _send_proxy_error(handler, 502, '转发服务握手失败')
         return
 
     hdr_end = buf.index(b'\r\n\r\n') + 4

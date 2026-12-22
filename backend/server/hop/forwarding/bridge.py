@@ -1,4 +1,4 @@
-"""Private Hop ↔ forwarder bridge. No public serializers depend on this module."""
+"""Private bridge between Hop and its forwarder. No public serializers depend on this module."""
 from __future__ import annotations
 
 import hashlib
@@ -62,7 +62,7 @@ class ForwarderBridgeClient:
                      *, timeout: float = 3.0) -> object:
         """Send one signed request, translating failures into a stable error type."""
         if not self.enabled:
-            raise ForwarderBridgeError(400, '转发引擎桥接未启用')
+            raise ForwarderBridgeError(400, '转发服务桥接未启用')
         try:
             body = (b'' if payload is None else
                     json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
@@ -90,14 +90,14 @@ class ForwarderBridgeClient:
                 raise ForwarderBridgeError(exc.code, str(error.get('error') or exc.reason),
                                       str(error.get('code') or '')) from exc
         except (OSError, HTTPException, ValueError, RecursionError) as exc:
-            raise ForwarderBridgeError(502, f'转发引擎暂不可用：{exc}') from exc
+            raise ForwarderBridgeError(502, f'转发服务暂不可用：{exc}') from exc
 
     def _request(self, method: str, path: str, payload: dict | None = None,
                  *, timeout: float = 3.0) -> dict:
         """Enforce the object contract for all endpoints except the audit stream."""
         result = self._request_raw(method, path, payload, timeout=timeout)
         if not isinstance(result, dict):
-            raise ForwarderBridgeError(502, '转发引擎响应格式错误')
+            raise ForwarderBridgeError(502, '转发服务响应格式错误')
         return result
 
     def _public_json(self, method: str, path: str, payload: dict | None = None,
@@ -122,7 +122,7 @@ class ForwarderBridgeClient:
                     err = {}
             return exc.code, err if isinstance(err, dict) else {}
         except (OSError, HTTPException, ValueError) as exc:
-            raise ForwarderBridgeError(502, f'转发引擎暂不可用：{exc}') from exc
+            raise ForwarderBridgeError(502, f'转发服务暂不可用：{exc}') from exc
 
     def ensure_initialized(self, username: str = 'admin', password: str | None = None) -> bool:
         """Provision the initial forwarder operator account when its database is still empty."""
@@ -203,7 +203,7 @@ class ForwarderBridgeClient:
                     not isinstance(n, dict) or type(n.get('id')) is not int or n['id'] <= 0
                     or not isinstance(n.get('name'), str) for n in nodes
                 ):
-                    raise ForwarderBridgeError(502, '转发引擎机器列表格式错误')
+                    raise ForwarderBridgeError(502, '转发服务机器列表格式错误')
                 result = {'online': True, 'nodes': nodes,
                           'public_url': self.public_url or data.get('public_url', '')}
             except ForwarderBridgeError as exc:
@@ -271,7 +271,7 @@ class ForwarderBridgeClient:
     def list_audit(self, limit: int = 200) -> list[dict]:
         result = self._request_raw('GET', f'/audit?limit={int(limit)}')
         if not isinstance(result, list) or any(not isinstance(row, dict) for row in result):
-            raise ForwarderBridgeError(502, '转发引擎审计日志格式错误')
+            raise ForwarderBridgeError(502, '转发服务审计日志格式错误')
         return result
 
     def create_reenroll_ticket(self, forwarder_node_id: int) -> dict:

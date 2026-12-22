@@ -306,7 +306,7 @@ class ForwarderRouteOrchestrator:
             data = resp.read()
             status = resp.status
         except (OSError, http.client.HTTPException, ValueError) as exc:
-            return 502, {'error': f'转发引擎暂不可用：{exc}'}
+            return 502, {'error': f'转发服务暂不可用：{exc}'}
         finally:
             try:
                 conn.close()

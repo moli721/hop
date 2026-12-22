@@ -38,7 +38,7 @@ done
 [ "$(id -u)" = "0" ] || die "需要 root 权限执行"
 
 say ""
-say "hop-forwarder 节点卸载"
+say "Hop 转发服务：节点卸载"
 say ""
 
 # ---------- 停止并移除服务 ----------
@@ -68,7 +68,7 @@ if [ -d /run/systemd/system ]; then
     if [ -f /etc/systemd/system/hop-forwarder-agent.service ]; then
         systemctl disable --now hop-forwarder-agent.service 2>/dev/null || true
         rm -f /etc/systemd/system/hop-forwarder-agent.service
-        ok "已停止并删除 hop-forwarder agent"
+        ok "已停止并删除节点上的转发程序"
     fi
     systemctl daemon-reload 2>/dev/null || true
 else
@@ -82,7 +82,7 @@ else
         STOPPED=$((STOPPED + 1))
     done
 fi
-[ "$STOPPED" -gt 0 ] || warn "没有找到 hop-forwarder 的转发服务"
+[ "$STOPPED" -gt 0 ] || warn "没有找到 Hop 的转发服务"
 
 # ---------- 移除配置与日志 ----------
 step 2/6 "删除配置与日志"
@@ -273,7 +273,7 @@ say ""
 say "提示：如果面板里还有链路经过本机，请先在面板上停止或删除那些链路，"
 say "      否则删不掉节点记录。"
 say ""
-say "hop-forwarder 不创建任何转发规则，它只跑 realm 进程 —— 上面删掉的计数链只统计"
+say "Hop 不创建任何转发规则，它只跑 realm 进程 —— 上面删掉的计数链只统计"
 say "字节数，不做判决。机器上如果有 DNAT/端口转发规则，那是别的工具建的，"
 say "本脚本不会碰，请用那个工具清理。"
 say ""

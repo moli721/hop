@@ -23,7 +23,7 @@ die()  { printf '  \033[31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 [ "$(id -u)" = "0" ] || die "需要 root 权限执行"
 
 say ""
-say "hop-forwarder 节点注册"
+say "Hop 转发服务：节点注册"
 say "面板: $PANEL"
 say ""
 

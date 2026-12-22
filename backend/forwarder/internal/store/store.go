@@ -709,6 +709,16 @@ func init() {
 		ALTER TABLE subscription_members_v2 RENAME TO subscription_members;
 		CREATE INDEX idx_subscription_members_user ON subscription_members(user_id);
 		COMMIT;`)
+
+	// Hop 2.0 names its services, folders and keys on every machine
+	// hop-forwarder; deploy/upgrade-from-v1.sh renames them there.
+	migrations = append(migrations,
+		`BEGIN IMMEDIATE;
+		UPDATE singbox_users SET service_name = 'hop-forwarder-' || substr(service_name, 10) WHERE service_name LIKE 'fluxlite-%';
+		UPDATE singbox_users SET config_path = '/etc/hop-forwarder/' || substr(config_path, 15) WHERE config_path LIKE '/etc/fluxlite/%';
+		UPDATE enroll_tokens SET authorized_key = replace(authorized_key, ' fluxlite-', ' hop-forwarder-');
+		UPDATE audit_logs SET actor = 'hop' WHERE actor = 'pulse';
+		COMMIT;`)
 }
 
 // retiredMigration holds the place of a migration whose feature was withdrawn

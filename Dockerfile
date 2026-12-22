@@ -15,7 +15,7 @@ RUN npm run build
 # The forwarding service, with its pages and node agents inside the binary.
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS forwarder
 ARG TARGETARCH
-ARG FORWARDER_VERSION=0.32.1
+ARG VERSION=dev
 WORKDIR /src
 COPY backend/forwarder/go.mod backend/forwarder/go.sum ./
 RUN go mod download
@@ -25,11 +25,11 @@ COPY --from=forwarding-pages /src/backend/forwarder/internal/webui/dist ./intern
 RUN set -eux; \
     for arch in amd64 arm64; do \
       GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath \
-        -ldflags="-s -w -X main.version=${FORWARDER_VERSION}" \
+        -ldflags="-s -w -X main.version=${VERSION#v}" \
         -o "internal/agentbin/dist/hop-forwarder-agent-linux-${arch}" ./cmd/agent; \
     done; \
     GOOS=linux GOARCH="${TARGETARCH}" CGO_ENABLED=0 go build -trimpath \
-      -ldflags="-s -w -X main.version=${FORWARDER_VERSION}" \
+      -ldflags="-s -w -X main.version=${VERSION#v}" \
       -o /out/hop-forwarder ./cmd/forwarder
 
 FROM caddy:2-alpine AS gateway

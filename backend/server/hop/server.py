@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 from shlex import quote
 from typing import cast
+from hop.upgrade import rename_v1_tables
 from hop.paths import AGENT_SCRIPT, DATA_DIR, RESET_PASSWORD_COMMAND, STATIC_FILES
 from hop.forwarding.bridge import (
     ForwarderBridgeClient, ForwarderBridgeError, build_unified_install_command,
@@ -1249,6 +1250,7 @@ class HopServer(ThreadingHTTPServer):
             c.execute('PRAGMA journal_mode=WAL')
             c.executescript(SCHEMA+ADMIN_SCHEMA+TRAFFIC_LEDGER_SCHEMA)
             c.execute('BEGIN IMMEDIATE')
+            rename_v1_tables(c)
             ensure_forwarder_bridge_schema(c)
             ensure_mcp_schema(c)
             _ensure_audit_columns(c)
@@ -4312,7 +4314,7 @@ class Handler(BaseHTTPRequestHandler):
         age = sso.get('max_age') or SESSION_SECONDS
         if (not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,256}', token)
                 or type(age) is not int or age <= 0):
-            raise ForwarderBridgeError(502, '转发引擎会话格式错误')
+            raise ForwarderBridgeError(502, '转发服务会话格式错误')
         return sso, self.forwarder_session_cookie(token, age)
 
     def forwarder_sso(self) -> None:
@@ -4580,14 +4582,14 @@ class Handler(BaseHTTPRequestHandler):
             ticket = issue({'name': name, **cfg})
         except ForwarderBridgeError as exc:
             if exc.status in (400, 409):
-                reason = ('该机器名称已在转发引擎中使用' if 'already exists' in exc.message
+                reason = ('该机器名称已在转发服务中使用' if 'already exists' in exc.message
                           else f'转发接入参数无效：{exc.message}')
                 raise Problem(exc.status, reason) from exc
             raise
         command, token = ticket.get('command'), ticket.get('token')
         if (not isinstance(command, str) or not command.strip() or len(command.splitlines()) != 1
                 or not isinstance(token, str) or not token.strip()):
-            raise Problem(502, '转发引擎未返回有效的安装票据')
+            raise Problem(502, '转发服务未返回有效的安装票据')
         return ticket
 
     @staticmethod
@@ -4599,7 +4601,7 @@ class Handler(BaseHTTPRequestHandler):
         if row is None:
             raise Problem(404, '机器不存在')
         if c.execute('SELECT 1 FROM forwarder_node_links WHERE monitor_node_id=?', (nid,)).fetchone():
-            raise Problem(409, '该机器已接入转发引擎')
+            raise Problem(409, '该机器已接入转发服务')
         return row
 
     def _forwarder_attach(self, nid: int, body: dict) -> None:
@@ -4700,10 +4702,10 @@ class Handler(BaseHTTPRequestHandler):
             })
             node = res.get('node')
             if not isinstance(node, dict):
-                raise ForwarderBridgeError(502, '转发引擎未返回机器资料')
+                raise ForwarderBridgeError(502, '转发服务未返回机器资料')
             fid = node.get('id')
             if type(fid) is not int or not 0 < fid < 2**63:
-                raise ForwarderBridgeError(502, '转发引擎未返回有效的机器编号')
+                raise ForwarderBridgeError(502, '转发服务未返回有效的机器编号')
         except ForwarderBridgeError as exc:
             with self.app.connection() as c:
                 c.execute('DELETE FROM forwarder_ssh_deployments WHERE ticket_key=?', (key,))
@@ -4821,7 +4823,7 @@ class Handler(BaseHTTPRequestHandler):
         with self.app.forwarder_link_lock:
             fb = bridge.list_nodes(force_refresh=manual or bool(used))
             if manual and not fb['online']:
-                raise Problem(502, '转发引擎暂不可用，无法同步机器')
+                raise Problem(502, '转发服务暂不可用，无法同步机器')
             with self.app.connection() as c:
                 c.execute('BEGIN IMMEDIATE')
                 cutoff = int(time.time()) - 86400
@@ -4974,13 +4976,13 @@ class Handler(BaseHTTPRequestHandler):
             result = self.app.forwarder_bridge.delete_node(link[0], force=bool(body.get('force_forwarder')),
                                                          auto_force_unreachable=True)
             if result.get('ok') is not True:
-                raise Problem(502, '转发引擎未确认删除，已保留本地机器')
+                raise Problem(502, '转发服务未确认删除，已保留本地机器')
         except ForwarderBridgeError as exc:
             if exc.status == 404 and exc.code == 'node_not_found':
                 return
             if exc.status == 409 or exc.code in ('node_in_use', 'subscription_policy'):
-                raise Problem(409, f'该机器在转发引擎中仍挂载着链路或订阅，请先解除后再删除：{exc.message}') from exc
-            raise Problem(502, f'转发引擎删除失败，已保留本地机器：{exc.message}') from exc
+                raise Problem(409, f'该机器在转发服务中仍挂载着链路或订阅，请先解除后再删除：{exc.message}') from exc
+            raise Problem(502, f'转发服务删除失败，已保留本地机器：{exc.message}') from exc
 
     def dispatch(self):
         path=self.path.split('?',1)[0]
@@ -5682,7 +5684,7 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith('/api/admin/forwarder/') or (method == 'POST' and (
                     forwarder_action or path == '/api/admin/nodes/ssh-deploy')):
                 if not self.app.forwarder_bridge.enabled:
-                    raise Problem(400, '转发引擎桥接未启用')
+                    raise Problem(400, '转发服务桥接未启用')
                 if method == 'POST' and path == '/api/admin/forwarder/reconcile':
                     return self._forwarder_reconcile(self.body(65536))
                 if path.startswith('/api/admin/forwarder/'):
@@ -6355,7 +6357,7 @@ class Handler(BaseHTTPRequestHandler):
                 if mode not in ('probe_only', 'full', 'forward_only'):
                     raise Problem(400, '无效的接入模式')
                 if mode != 'probe_only' and not self.app.forwarder_bridge.enabled:
-                    raise Problem(400, '转发引擎桥接未启用')
+                    raise Problem(400, '转发服务桥接未启用')
                 auto_pub=ebody.get('auto_publish', True)
                 if type(auto_pub) is not bool: raise Problem(400,'auto_publish 格式错误')
                 preset = enrollment_preset(ebody)
@@ -7080,7 +7082,7 @@ class Handler(BaseHTTPRequestHandler):
                         ft = bridge.create_reenroll_ticket(link[0])
                         command = ft.get('command')
                         if not isinstance(command, str) or not command.strip() or len(command.splitlines()) != 1:
-                            raise ForwarderBridgeError(502, '转发引擎未返回有效的重装命令')
+                            raise ForwarderBridgeError(502, '转发服务未返回有效的重装命令')
                         monitor_cmd = build_monitor_install_shell(self.server.public_url, token) + ' --reinstall'
                         result.update(forwarder_ticket=ft, combined_command=build_unified_install_command(command, monitor_cmd))
                     except ForwarderBridgeError as exc:
@@ -7211,10 +7213,10 @@ def _issue_enrollment(ns: argparse.Namespace) -> dict:
 def _forwarder_reconcile(ns: argparse.Namespace) -> dict:
     bridge = ForwarderBridgeClient()
     if not bridge.enabled:
-        raise SystemExit('转发引擎桥接未启用')
+        raise SystemExit('转发服务桥接未启用')
     fb = bridge.list_nodes(force_refresh=True)
     if not fb['online']:
-        raise SystemExit('转发引擎离线，未变更绑定')
+        raise SystemExit('转发服务离线，未变更绑定')
     with _cli_transaction(_resolve_cli_db(ns.db)) as c:
         ensure_forwarder_bridge_schema(c)
         links = reconcile_forwarder_links(c, fb['nodes'], explicit_pairs=ns.pair, online=True)

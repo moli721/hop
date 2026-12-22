@@ -260,7 +260,7 @@ function Shell() {
             <span className="brand-mark">
               <Zap size={16} />
             </span>
-            <span className="brand-name">hop-forwarder<span className="brand-dot">.</span></span>
+            <span className="brand-name">Hop<span className="brand-dot">.</span></span>
           </div>
           <button className="icon-btn mobile-close" onClick={() => setMobileOpen(false)} aria-label="关闭导航"><X size={18} /></button>
         </div>

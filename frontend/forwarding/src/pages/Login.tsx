@@ -200,7 +200,7 @@ export function LoginLayout({ children, alert }: { children: ReactNode; alert?: 
     <main className="auth-page">
       <Suspense fallback={null}><RelayMap /></Suspense>
       <header className="auth-top">
-        <span className="auth-brand"><span className="brand-mark"><Zap size={16} aria-hidden="true" /></span>hop-forwarder<span className="brand-dot">.</span></span>
+        <span className="auth-brand"><span className="brand-mark"><Zap size={16} aria-hidden="true" /></span>Hop<span className="brand-dot">.</span></span>
         <span className="auth-tagline">Lightweight relay panel</span>
         <button type="button" className="icon-btn auth-theme-toggle" onClick={toggle} aria-label={theme === "dark" ? "切换浅色模式" : "切换深色模式"} title={theme === "dark" ? "切换浅色模式" : "切换深色模式"}>
           {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
@@ -213,7 +213,7 @@ export function LoginLayout({ children, alert }: { children: ReactNode; alert?: 
           <p className="auth-safe-note"><LockKeyhole size={13} aria-hidden="true" />仅限授权管理员访问</p>
         </section>
       </div>
-      <footer className="auth-footer">hop-forwarder · 轻量网络管理面板</footer>
+      <footer className="auth-footer">Hop · 转发管理</footer>
     </main>
   );
 }

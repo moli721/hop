@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 import warnings
 
-VERSION = "2.13.1"
+VERSION = "2.14.0"
 INTERVAL = 1
 RETRY_MIN_DELAY = 2
 PROBE_INTERVAL = 300

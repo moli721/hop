@@ -25,12 +25,8 @@ jobs:
 
       - name: Lint shell scripts & run agent uninstall test
         run: |
-          sh -n install.sh
-          sh -n docker-entrypoint.sh
-          sh -n hop-server/install-agent.sh
-          sh -n hop-server/uninstall-agent.sh
-          sh -n hop-server/update-agent.sh
-          bash deploy/test-uninstall.sh
+          for f in install.sh deploy/*.sh agent/*.sh; do sh -n "$f"; done
+          bash agent/tests/test_uninstall.sh
 
       - name: Privacy & secret leak guard
         run: |
@@ -43,10 +39,10 @@ jobs:
           ]
           violations = []
           for f in files:
-              if f.endswith((".png", ".ico", ".woff2", ".gz")):
+              if f.endswith((".png", ".webp", ".ico", ".woff2", ".gz")):
                   continue
-              # the forwarder's own tests use fake key headers as fixtures.
-              if f.startswith("hop-forwarder/") and f.endswith("_test.go"):
+              # The forwarding service's own tests use fake key headers as fixtures.
+              if f.startswith("backend/forwarder/") and f.endswith("_test.go"):
                   continue
               with open(f, "r", encoding="utf-8", errors="ignore") as fp:
                   txt = fp.read()
@@ -59,41 +55,44 @@ jobs:
           print(f"Privacy guard passed across {len(files)} tracked files.")
           PY
 
-      - name: Run Python unit & flow test suites
-        run: |
-          python -B -m unittest discover -s hop-server -p "test_*.py"
-          python hop-server/test_flow.py
+      - name: Test the monitoring agent
+        working-directory: agent
+        run: python -B -m unittest discover -s tests
+
+      - name: Test the main service
+        working-directory: backend/server
+        run: python -B -m unittest discover -s tests
 
       - name: Test & build the forwarding pages
-        working-directory: hop-forwarder/web
+        working-directory: frontend/forwarding
         run: |
           npm ci
           npm test
           npm run build
 
-      - name: Build release frontend & run headless browser E2E
+      - name: Build the public pages & test every page in a browser
         run: |
-          find hop-server -type f \( -name '*.js' -o -name '*.cjs' \) ! -path '*/public/*' -print0 | xargs -0 -n 1 node --check
-          node hop-server/frontend-live/build-release.cjs
-          HOP_TEST_BROWSER="$(command -v google-chrome)" node hop-server/test_frontend.cjs
+          git ls-files 'frontend/*.js' 'frontend/*.cjs' | xargs -n 1 node --check
+          node frontend/site/build.cjs
+          HOP_TEST_BROWSER="$(command -v google-chrome)" node frontend/tests/pages.test.cjs
 
   forwarder:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: hop-forwarder
+        working-directory: backend/forwarder
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: hop-forwarder/go.mod
-          cache-dependency-path: hop-forwarder/go.sum
+          go-version-file: backend/forwarder/go.mod
+          cache-dependency-path: backend/forwarder/go.sum
 
       - name: Test the forwarding service
         run: |
           # The binary embeds the built pages; the tests only need the folder to exist.
-          mkdir -p web/dist && echo '<!doctype html>' > web/dist/index.html
+          mkdir -p internal/webui/dist && echo '<!doctype html>' > internal/webui/dist/index.html
           go vet ./...
           go test ./...
 
@@ -127,6 +126,7 @@ jobs:
           target: app
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: VERSION=${{ github.ref_name }}
           tags: |
             ghcr.io/${{ github.repository_owner }}/hop:latest
             ghcr.io/${{ github.repository_owner }}/hop:${{ github.ref_name }}

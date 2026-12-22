@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 from urllib.parse import quote as url_quote, urlsplit
 
+from hop import __version__
 from hop.monitoring.alerts import query_alert_logs
 from hop.checks.benchmark import query_node_benchmarks
 from hop.checks.block import query_block_summaries
@@ -65,7 +66,7 @@ from hop.monitoring.traffic_ledger import (
 SUPPORTED_MCP_VERSIONS: tuple[str, ...] = ('2025-06-18', '2025-03-26', '2024-11-05')
 DEFAULT_MCP_VERSION = '2025-06-18'
 MCP_SERVER_NAME = 'hop'
-MCP_SERVER_VERSION = '1.7.2'
+MCP_SERVER_VERSION = __version__
 MCP_INSTRUCTIONS = (
     'Hop 原生运维与网络观测 MCP 服务。'
     '提供集群与单机实时遥测、国内三网分时/晚高峰延迟、单线程测速、去回程路由追踪、'
@@ -1308,11 +1309,11 @@ class McpRuntime:
         """Issue one temporary forwarder SSO token reused across all loopback calls in a single tool run."""
         bridge = self.server.forwarder_bridge
         if not bridge.enabled:
-            raise _ToolError('内置转发引擎桥接未启用（HOP_FORWARDER_BRIDGE_SECRET 未配置）', code='forwarder_disabled')
+            raise _ToolError('内置转发服务桥接未启用（HOP_FORWARDER_BRIDGE_SECRET 未配置）', code='forwarder_disabled')
         sso = bridge.issue_sso()
         tok = str(sso.get('token') or '')
         if not tok:
-            raise _ToolError('转发引擎未能签发内部会话令牌', code='forwarder_sso_failed')
+            raise _ToolError('转发服务未能签发内部会话令牌', code='forwarder_sso_failed')
         try:
             yield tok
         finally:
@@ -1340,7 +1341,7 @@ class McpRuntime:
         data: Any,
         *,
         ok_codes: tuple[int, ...] = (200, 201),
-        action_label: str = '转发引擎请求',
+        action_label: str = '转发服务请求',
     ) -> Any:
         from hop import server as srv
 
@@ -2101,7 +2102,7 @@ class McpRuntime:
                 disqualified.append({'node_id': nid, 'name': name, 'reason': '机器当前离线'})
                 continue
             if require_forwarder and (fid is None or not forwarder_online):
-                disqualified.append({'node_id': nid, 'name': name, 'reason': '未绑定在线的转发引擎节点'})
+                disqualified.append({'node_id': nid, 'name': name, 'reason': '未绑定在线的转发服务节点'})
                 continue
             if family == 'ipv6' and not r['public_ipv6'] and not (fnode and fnode.get('ipv6_capable')):
                 disqualified.append({'node_id': nid, 'name': name, 'reason': '无可用 IPv6 地址'})
@@ -2245,7 +2246,7 @@ class McpRuntime:
 
             final_score = round(max(1.0, min(100.0, raw_total - load_penalty)), 1)
             if fid is not None and forwarder_online:
-                reasons.append(f'转发引擎已就绪（forwarder_node_id={fid}）')
+                reasons.append(f'转发服务已就绪（forwarder_node_id={fid}）')
 
             candidates.append({
                 'node_id': nid,
@@ -2398,7 +2399,7 @@ class McpRuntime:
             if monitor_nid is not None and forwarder_nid is None:
                 forwarder_nid = p2f.get(int(monitor_nid))
                 if forwarder_nid is None:
-                    raise _ToolError(f'探针机器 #{monitor_nid} 尚未绑定转发引擎节点', code='forwarder_unlinked')
+                    raise _ToolError(f'探针机器 #{monitor_nid} 尚未绑定转发服务节点', code='forwarder_unlinked')
 
         with self._forwarder_session() as tok:
             st, raw_users = self._forwarder_loopback('GET', '/api/singbox/users', session_token=tok)
@@ -2863,12 +2864,12 @@ class McpRuntime:
                         try:
                             del_res = bridge.delete_node(fid, force=force_forwarder, auto_force_unreachable=True)
                             if del_res.get('ok') is not True:
-                                raise _ToolError('转发引擎未确认删除，已保留本地机器', code='forwarder_delete_failed')
+                                raise _ToolError('转发服务未确认删除，已保留本地机器', code='forwarder_delete_failed')
                         except ForwarderBridgeError as exc:
                             if not (exc.status == 404 and exc.code == 'node_not_found'):
                                 if exc.status == 409 or exc.code in ('node_in_use', 'subscription_policy'):
                                     raise _ToolError(
-                                        f'该机器在转发引擎中仍挂载着链路或订阅，请先解除后再删除：{exc.message}',
+                                        f'该机器在转发服务中仍挂载着链路或订阅，请先解除后再删除：{exc.message}',
                                         code='node_in_use',
                                     ) from exc
                                 raise
@@ -3226,7 +3227,7 @@ class McpRuntime:
                 if fid is None:
                     nrow = c.execute('SELECT name FROM nodes WHERE id=?', (int(pid),)).fetchone()
                     lbl = f"「{nrow['name']}」(#{pid})" if nrow else f'#{pid}'
-                    raise _ToolError(f'探针机器 {lbl} 尚未绑定转发引擎，无法作为转发跳点', code='forwarder_unlinked')
+                    raise _ToolError(f'探针机器 {lbl} 尚未绑定转发服务，无法作为转发跳点', code='forwarder_unlinked')
                 resolved.append(fid)
             return resolved
         return None
@@ -3298,7 +3299,7 @@ class McpRuntime:
                     st, created = self._forwarder_loopback('POST', '/api/routes', route_input, session_token=tok)
                     self._forwarder_expect_ok(st, created, ok_codes=(200, 201), action_label='创建转发链路')
                     if not isinstance(created, dict) or type(created.get('id')) is not int:
-                        raise _ToolError('转发引擎返回链路格式异常', code='forwarder_bad_response')
+                        raise _ToolError('转发服务返回链路格式异常', code='forwarder_bad_response')
                     rid = int(created['id'])
                     if created.get('enabled') is True:
                         actual_nodes = extract_route_nodes(created) or req_nodes
@@ -3470,7 +3471,7 @@ class McpRuntime:
                 if forwarder_nid is None and args.get('node_id') is not None:
                     forwarder_nid = p2f.get(int(args['node_id']))
                     if forwarder_nid is None:
-                        raise _ToolError(f"探针机器 #{args['node_id']} 尚未绑定转发引擎节点", code='forwarder_unlinked')
+                        raise _ToolError(f"探针机器 #{args['node_id']} 尚未绑定转发服务节点", code='forwarder_unlinked')
                 if type(forwarder_nid) is not int:
                     raise _ToolError('create 需提供 node_id 或 forwarder_node_id', code='invalid_params')
                 name = (args.get('name') or '').strip()
@@ -3721,7 +3722,7 @@ class McpRuntime:
     ) -> tuple[int, int | None, str]:
         """Resolve (forwarder_node_id, monitor_node_id_or_None, display_label) for hop_ssh_exec."""
         if not self.server.forwarder_bridge.enabled:
-            raise _ToolError('内置转发引擎未启用，无法使用节点 SSH 远程执行功能', code='forwarder_disabled')
+            raise _ToolError('内置转发服务未启用，无法使用节点 SSH 远程执行功能', code='forwarder_disabled')
 
         req_fid = args.get('forwarder_node_id')
         req_pid = args.get('node_id')
@@ -3747,7 +3748,7 @@ class McpRuntime:
                 fid_hit = p2f.get(pid)
                 if fid_hit is None:
                     raise _ToolError(
-                        f"节点「{prow['name']}」(#{pid}) 尚未绑定转发引擎 SSH 凭据，无法执行远程命令",
+                        f"节点「{prow['name']}」(#{pid}) 尚未绑定转发服务 SSH 凭据，无法执行远程命令",
                         code='forwarder_unlinked',
                     )
                 return fid_hit, pid, str(prow['name'])
@@ -3759,7 +3760,7 @@ class McpRuntime:
                     fid_hit = p2f.get(pid)
                     if fid_hit is None:
                         raise _ToolError(
-                            f"节点「{prow['name']}」(#{pid}) 尚未绑定转发引擎 SSH 凭据，无法执行远程命令",
+                            f"节点「{prow['name']}」(#{pid}) 尚未绑定转发服务 SSH 凭据，无法执行远程命令",
                             code='forwarder_unlinked',
                         )
                     return fid_hit, pid, str(prow['name'])
@@ -3864,7 +3865,7 @@ class McpRuntime:
             {
                 'name': 'hop_cluster_overview',
                 'tier': 'read',
-                'description': '获取全集群机器健康总览、全局带宽/流量 KPI、配额告警状态及转发引擎绑定清单（支持按分组、在线状态、关键词筛选）。',
+                'description': '获取全集群机器健康总览、全局带宽/流量 KPI、配额告警状态及转发服务绑定清单（支持按分组、在线状态、关键词筛选）。',
                 'annotations': ro_ann,
                 'handler': self._tool_cluster_overview,
                 'inputSchema': {
@@ -3878,7 +3879,7 @@ class McpRuntime:
                         },
                         'published_only': {'type': 'boolean', 'description': '是否仅返回前台已公开机器，默认 false'},
                         'keyword': {'type': 'string', 'description': '按名称、服务商、地区、主机名或 IP 模糊搜索'},
-                        'include_forwarder': {'type': 'boolean', 'description': '是否附带内置转发引擎节点状态，默认 true'},
+                        'include_forwarder': {'type': 'boolean', 'description': '是否附带内置转发服务节点状态，默认 true'},
                     },
                     'additionalProperties': False,
                 },
@@ -4054,7 +4055,7 @@ class McpRuntime:
                         'min_remaining_gb': {'type': 'number', 'minimum': 0, 'description': '最低剩余配额流量（GiB）'},
                         'require_forwarder_ready': {
                             'type': 'boolean',
-                            'description': '是否仅推荐已接入且在线的转发引擎机器，默认 false',
+                            'description': '是否仅推荐已接入且在线的转发服务机器，默认 false',
                         },
                         'top_k': {'type': 'integer', 'minimum': 1, 'maximum': 20, 'description': '返回前 K 台推荐，默认 5'},
                     },
@@ -4064,7 +4065,7 @@ class McpRuntime:
             {
                 'name': 'hop_forwarder_routes_query',
                 'tier': 'read',
-                'description': '查询内置转发引擎的所有单跳/多跳 Realm 转发链路、各跳端口运行状态、链路流量消耗、在线活跃客户端及异步编排器状态。',
+                'description': '查询内置转发服务的所有单跳/多跳 Realm 转发链路、各跳端口运行状态、链路流量消耗、在线活跃客户端及异步编排器状态。',
                 'annotations': ro_ann,
                 'handler': self._tool_forwarder_routes_query,
                 'inputSchema': {
@@ -4090,7 +4091,7 @@ class McpRuntime:
                     'properties': {
                         'user_id': {'type': 'integer', 'minimum': 1, 'description': '可选指定单个代理节点 ID'},
                         'node_id': {'type': 'integer', 'minimum': 1, 'description': '按探针机器 ID 过滤'},
-                        'forwarder_node_id': {'type': 'integer', 'minimum': 1, 'description': '按转发引擎节点 ID 过滤'},
+                        'forwarder_node_id': {'type': 'integer', 'minimum': 1, 'description': '按转发服务节点 ID 过滤'},
                         'include_export': {
                             'type': 'boolean',
                             'description': '是否导出节点连接 URI 与客户端配置（自动剥离二维码图片），默认 false',
@@ -4132,7 +4133,7 @@ class McpRuntime:
             {
                 'name': 'hop_audit_alerts_query',
                 'tier': 'read',
-                'description': '查询管理后台安全与运维审计日志、告警通知投递历史、待执行定时检测任务，以及转发引擎操作与流量审计记录。',
+                'description': '查询管理后台安全与运维审计日志、告警通知投递历史、待执行定时检测任务，以及转发服务操作与流量审计记录。',
                 'annotations': ro_ann,
                 'handler': self._tool_audit_alerts_query,
                 'inputSchema': {
@@ -4141,7 +4142,7 @@ class McpRuntime:
                         'include_audit': {'type': 'boolean', 'description': '包含探针后台审计日志，默认 true'},
                         'include_alerts': {'type': 'boolean', 'description': '包含告警通知投递记录，默认 true'},
                         'include_scheduled_tasks': {'type': 'boolean', 'description': '包含定时检测预约任务，默认 true'},
-                        'include_forwarder_audit': {'type': 'boolean', 'description': '包含转发引擎审计日志，默认 false'},
+                        'include_forwarder_audit': {'type': 'boolean', 'description': '包含转发服务审计日志，默认 false'},
                         'include_traffic_audit': {'type': 'boolean', 'description': '包含转发连接审计明细，默认 false'},
                         'action_filter': {'type': 'string', 'description': '按审计动作名或前缀筛选（如 mcp_）'},
                         'node_id': {'type': 'integer', 'minimum': 1, 'description': '按机器 ID 过滤'},
@@ -4189,7 +4190,7 @@ class McpRuntime:
                             'type': 'object',
                             'description': '单机探针检测开关配置（ipquality IP 质量、bgp BGP/RPKI、block 封锁检测、benchmark 性能跑分；延迟、测速与去回程路由追踪统一由延迟任务与质量检测配置）',
                         },
-                        'also_delete_forwarder': {'type': 'boolean', 'description': '删除机器时是否同步从转发引擎移除，默认 true'},
+                        'also_delete_forwarder': {'type': 'boolean', 'description': '删除机器时是否同步从转发服务移除，默认 true'},
                         'force_forwarder': {'type': 'boolean', 'description': '远端不可达时是否强制移除转发节点，默认 false'},
                         'confirm': {'type': 'boolean', 'description': 'action=delete 时必须显式传 true 确认删除'},
                     },
@@ -4311,7 +4312,7 @@ class McpRuntime:
                             'type': 'array',
                             'items': {'type': 'integer', 'minimum': 1},
                             'maxItems': 16,
-                            'description': '按顺序排列的转发引擎节点 ID 列表（与 monitor_node_ids 二选一）',
+                            'description': '按顺序排列的转发服务节点 ID 列表（与 monitor_node_ids 二选一）',
                         },
                         'target': {'type': 'string', 'maxLength': 256, 'description': '最终落地目标地址 host:port 或 [ipv6]:port'},
                         'protocol': {'type': 'string', 'enum': ['tcp+udp', 'tcp'], 'description': '转发协议，默认 tcp+udp'},
@@ -4362,7 +4363,7 @@ class McpRuntime:
                         },
                         'user_id': {'type': 'integer', 'minimum': 1, 'description': '代理节点 ID（除 create 外必填）'},
                         'node_id': {'type': 'integer', 'minimum': 1, 'description': 'create 时指定探针机器 ID'},
-                        'forwarder_node_id': {'type': 'integer', 'minimum': 1, 'description': 'create 时指定转发引擎节点 ID'},
+                        'forwarder_node_id': {'type': 'integer', 'minimum': 1, 'description': 'create 时指定转发服务节点 ID'},
                         'name': {'type': 'string', 'maxLength': 100, 'description': '代理节点名称'},
                         'protocol': {
                             'type': 'string',
@@ -4429,7 +4430,7 @@ class McpRuntime:
                     'required': ['command'],
                     'properties': {
                         'node_id': {'type': 'integer', 'minimum': 1, 'description': '探针机器 ID（与 forwarder_node_id / node_name 三选一）'},
-                        'forwarder_node_id': {'type': 'integer', 'minimum': 1, 'description': '转发引擎节点 ID'},
+                        'forwarder_node_id': {'type': 'integer', 'minimum': 1, 'description': '转发服务节点 ID'},
                         'node_name': {'type': 'string', 'description': '机器名称精确或子串匹配'},
                         'command': {'type': 'string', 'maxLength': 16384, 'description': '要执行的非交互式 Shell 命令'},
                         'timeout_sec': {

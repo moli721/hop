@@ -2726,7 +2726,7 @@ function renderNodes() {
       const label = f.route_count > 0 || f.singbox_count > 0
         ? `转发 · ${f.route_count || 0}链路/${f.singbox_count || 0}节点` : '转发已接入';
       const tag = make('span', label, 'badge forwarder-badge');
-      tag.title = ui.forwarderOnline ? `SSH ${f.ssh_port} · 端口池 ${f.port_start}–${f.port_end} · Realm ${f.realm_version || '未知'}` : '转发引擎暂时离线';
+      tag.title = ui.forwarderOnline ? `SSH ${f.ssh_port} · 端口池 ${f.port_start}–${f.port_end} · Realm ${f.realm_version || '未知'}` : '转发服务暂时离线';
       metaRow.append(tag);
     } else if (ui.forwarderEnabled && n.forwarder) {
       metaRow.append(control('＋ 开启转发', 'btn small forwarder-open-attach-btn', 'forwarder-attach', n.id));
@@ -2972,8 +2972,8 @@ function postForwarder(message) {
 function showForwarderView() {
   if (!ui.view.startsWith('fl-')) return;
   const frame = $('forwarder-frame');
-  const error = !ui.forwarderEnabled ? '转发引擎桥接未启用。' : ui.forwarderOnline === null ? '正在连接转发引擎…'
-    : !ui.forwarderOnline ? '转发引擎暂时离线，请稍后重试。' : forwarderSSOError;
+  const error = !ui.forwarderEnabled ? '转发服务桥接未启用。' : ui.forwarderOnline === null ? '正在连接转发服务…'
+    : !ui.forwarderOnline ? '转发服务暂时离线，请稍后重试。' : forwarderSSOError;
   $('forwarder-offline-text').textContent = error;
   $('forwarder-offline-box').hidden = !error;
   frame.hidden = !!error;
@@ -3002,7 +3002,7 @@ async function renewForwarderSSO() {
   forwarderSSOPending = true;
   try {
     const res = await api('/api/admin/forwarder/sso', { body: {} });
-    if (!res.ok) throw new ApiError(res.error || '暂时无法登录转发引擎。');
+    if (!res.ok) throw new ApiError(res.error || '暂时无法登录转发服务。');
     forwarderSSOError = '';
     postForwarder({ type: 'hop:sso-ready' });
   } catch (err) {
@@ -3228,7 +3228,7 @@ function fillEditForwarder(n) {
   editForwarderFields.disabled = !available;
   $('edit-forwarder-status').textContent = available
     ? `Realm ${f.realm_version || '未知'} · 端口池 ${f.port_start}–${f.port_end}`
-    : linked ? '转发引擎暂不可用，仍可编辑探针资料' : '尚未开启';
+    : linked ? '转发服务暂不可用，仍可编辑探针资料' : '尚未开启';
   editForwarderFields.dataset.authType = f?.auth_type || 'key';
   if (available) fillForwarderFields(editForwarderFields, f);
 }
@@ -3314,7 +3314,7 @@ async function requestAttachCommand() {
     const forwarder_config = readForwarderFields(forwarderAttachForm);
     const data = await api(`/api/admin/nodes/${id}/forwarder-enroll`, { body: { forwarder_config, auto_agent: true } });
     if (!active()) return;
-    if (!text(data.command)) throw new ApiError('转发引擎未返回补装命令。');
+    if (!text(data.command)) throw new ApiError('转发服务未返回补装命令。');
     $('forwarder-attach-command').textContent = data.command;
     $('forwarder-attach-copy').disabled = false;
     if (data.auto_dispatched) {
@@ -3556,7 +3556,7 @@ async function syncEnrollPreset(showToast = false) {
       enrollState.presetDirty = false;
       const preset = readEnrollPreset();
       if (!enrollState.combined && forwarderPresetSummary(preset.forwarder_config).length) {
-        throw new ApiError('当前仅有探针命令，请在转发引擎恢复后重新生成。');
+        throw new ApiError('当前仅有探针命令，请在转发服务恢复后重新生成。');
       }
       const r = await api('/api/admin/enrollments/preset', { body: { token, ...preset } });
       if (token !== enrollState.activeToken) return false;
@@ -3973,7 +3973,7 @@ function runNodeAction(action, n, triggerBtn) {
         const result = await api(`/api/admin/nodes/${n.id}/${action}`, { body: {} });
         await loadNodes();
         const warning = result.forwarder_warning || result.warning || result.error || result.realm?.error || result.agent?.error
-          || (result.ok === false ? text(result.message) || '请检查转发引擎状态。' : '');
+          || (result.ok === false ? text(result.message) || '请检查转发服务状态。' : '');
         tell(`「${n.name}」${label}${warning ? '未完成。' + warning : '完成。' + forwarderActionSummary(action, result)}`, !!warning);
       });
       break;
@@ -6208,7 +6208,7 @@ $('task-run-submit')?.addEventListener('click', e => {
   }).finally(() => updateTaskSchedulePreview());
 });
 
-/* IP 封锁检测（参考 hop-forwarder 6 级双栈判定、明细弹窗与测试点管理） */
+/* IP 封锁检测（6 级双栈判定、明细弹窗与测试点管理） */
 const BLOCK_BAD_KINDS = new Set(['ip_blocked', 'tcp_blocked', 'tcp_down']);
 const BLOCK_INTERVAL_LABELS = new Map([
   [0, '仅手动触发'], [3600, '每 1 小时'], [10800, '每 3 小时'],

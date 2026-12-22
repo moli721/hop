@@ -707,7 +707,7 @@ class ForwarderBridgeTests(unittest.TestCase):
         self.assertEqual(self.mock.order, [15, 12])
         delete = f'{NODES}/{hk}/delete'
         failure = self.request(delete, {'confirm': True}, 409)
-        self.assertIn('转发引擎', failure['error'])
+        self.assertIn('转发服务', failure['error'])
         self.assertEqual(self.links()[hk], 12)
         self.assertEqual(self.mock.deletes, [(12, {'force': ['0'], 'auto_force_unreachable': ['1']})])
         self.mock.nodes[12]['route_count'] = 0
@@ -856,7 +856,7 @@ class ForwarderBridgeTests(unittest.TestCase):
             # Upgraded agent (latest version) heartbeat immediately receives forward_enroll
             hb_new = self.agent_post(
                 '/api/agent/heartbeat',
-                {'hostname': 'miaomiao-2', 'os': 'Debian 13', 'agent_version': '2.13.1', 'uptime_seconds': 123},
+                {'hostname': 'miaomiao-2', 'os': 'Debian 13', 'agent_version': self.srv.latest_agent_version, 'uptime_seconds': 123},
                 bearer=atok,
             )
             self.assertNotIn('agent_upgrade', hb_new)

@@ -37,7 +37,7 @@ Go 单二进制内嵌前端，专注 SSH 纳管（可选轻量 Agent 实时监�
 
 | 维度 | 支持范围 |
 | --- | --- |
-| **转发引擎** | Realm（TCP / TCP+UDP · 任意跳数 · IPv6 入口 · NAT 避让 · 抓包验证 · 漂移自愈） |
+| **转发服务** | Realm（TCP / TCP+UDP · 任意跳数 · IPv6 入口 · NAT 避让 · 抓包验证 · 漂移自愈） |
 | **节点协议** | SS2022 (`AES-128` / `AES-256` / `ChaCha20`) · AnyTLS · VLESS (`Reality` / `TLS`) · Hysteria2 · TUIC · Trojan · VMess |
 | **订阅格式** | Clash / Mihomo · Base64 (v2rayN) · Shadowrocket · Loon · Quantumult X |
 | **运维与采集** | SSH / ProxyJump 纳管 · 10s 资源采样（可选 agent 3s 实时推送）· 3s 连接审计 · Web 终端 |

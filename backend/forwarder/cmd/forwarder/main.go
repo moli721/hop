@@ -101,6 +101,9 @@ func run() error {
 	ap := applier.New(pool, realmSource)
 	vf := verifier.New(pool)
 	svc := service.New(st, sealer, pool, ap, vf, realmSource, logger)
+	if err := svc.UpgradeV1Configs(ctx); err != nil {
+		return fmt.Errorf("upgrade saved node configs: %w", err)
+	}
 	svc.EnableAgents(version)
 	geo := ipgeo.New(filepath.Join(*dataDir, "ipgeo"))
 	if err := geo.Load(); err != nil {
