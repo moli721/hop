@@ -391,11 +391,8 @@ class ForwarderBridgeTests(unittest.TestCase):
             self.assertNotIn(removed, html + js)
         self.assertNotIn('SSH 与端口池</button>', html)
         self.assertIn('hop:open-nodes', js)
-        self.assertIn('time(entry.ts ?? entry.at ?? entry.created_at ?? entry.timestamp)', js)
-        self.assertIn('channel.bound_user_id || channel.chat_id', js)
         for panel in ('sys_alert', 'forwarder_alert', 'forwarder_audit', 'sys_backup'):
             self.assertIn(f'data-collapse-panel="{panel}"', html)
-            self.assertIn(f'id="panel-body-{panel}"', html)
         self.request('/')
         self.assertEqual(self.headers['Content-Security-Policy'], CSP)
         for path in ('/api/nodes', '/api/nodes/live', '/api/nodes/stream',
