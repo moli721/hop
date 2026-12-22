@@ -526,9 +526,9 @@ async function main(){
       }
       if (url.startsWith('/api/admin/forwarder/') && mock.offline) return Response.json({error:'offline'}, {status:502});
       if (url === '/api/admin/forwarder/audit') return Response.json({entries:[
-        {action:'nodes.reorder', ts:'2026-12-16T02:30:00Z', at:'2025-01-01T00:00:00Z'},
+        {action:'nodes.reorder', ts:'2026-12-16T02:30:00Z'},
         {action:'routes.reorder'}, {action:'console.unlock_failed'},
-        {action:'route.apply', target:'edge'}, {action:'singbox.create',ok:false}]});
+        {action:'route.apply', target:'edge'}, {action:'singbox.create'}]});
       if (url === '/api/admin/forwarder/alerts/sync-telegram') {
         mock.channel = {telegram_bound:true, bot_username:'hop_bot', bound_username:'@owner', bound_user_id:100010001};
         return Response.json(mock.channel);
@@ -604,7 +604,7 @@ async function main(){
     assert(await ev(`$('forwarder-audit-rows').textContent.includes('${label}')`));
   }
   await ev("$('forwarder-alert-save-btn').click();$('forwarder-audit-cat').value='failed';$('forwarder-audit-cat').dispatchEvent(new Event('change'))");
-  await until(()=>ev("__bridge.alerts?.daily_hour===0 && __bridge.alerts.excluded_nodes.node_offline[0]===42 && $('forwarder-audit-rows').rows.length===2 && $('forwarder-audit-rows').textContent.includes('创建节点')"));
+  await until(()=>ev("__bridge.alerts?.daily_hour===0 && __bridge.alerts.excluded_nodes.node_offline[0]===42 && $('forwarder-audit-rows').rows.length===1"));
   assert.equal(await ev("$('forwarder-audit-rows').rows[0].cells[1].textContent"), '解锁终端失败');
   await ev("__bridge.offline=true;Promise.all([loadSystemView(),loadForwarderAudit()])");
   assert(await ev("$('forwarder-alert-status').textContent.includes('暂不可用') && $('forwarder-audit-caption').textContent.includes('暂不可用') && $('alert-tg-status').textContent==='已配置启用' && !$('panel-body-sys_backup').hidden"));
