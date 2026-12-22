@@ -88,10 +88,10 @@ class SpeedCatalogTests(unittest.TestCase):
 
         # First carrier entered wins (163 handed off to Unicom stays 163)
         hops_handoff = [{'asn': 2914}, {'asn': 4134}, {'asn': 4837}]
-        self.assertEqual(observations.infer_route_label(hops_handoff, '联通'), '163')
-        self.assertEqual(observations.infer_route_label([{'asn': 4809}, {'asn': 4809}], '电信'), 'CN2 GIA')
-        self.assertEqual(observations.infer_route_label([{'asn': 4134}, {'asn': 4809}], '电信'), 'CN2 GT')
-        self.assertEqual(observations.infer_route_label([{'asn': 58807}, {'asn': 9808}], '移动'), 'CMIN2')
+        self.assertEqual(observations.infer_route_label(hops_handoff), '163')
+        self.assertEqual(observations.infer_route_label([{'asn': 4809}, {'asn': 4809}]), 'CN2 GIA')
+        self.assertEqual(observations.infer_route_label([{'asn': 4134}, {'asn': 4809}]), 'CN2 GT')
+        self.assertEqual(observations.infer_route_label([{'asn': 58807}, {'asn': 9808}]), 'CMIN2')
 
     def test_hop_geo_formatting_and_route_change_recovery(self):
         geo = agent._format_hop_geo_entry({

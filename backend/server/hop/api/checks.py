@@ -79,7 +79,7 @@ class ChecksApi(Request):
             if not c.execute('SELECT 1 FROM nodes WHERE id=?',(i,)).fetchone(): raise Problem(404,'节点不存在')
             target=c.execute('SELECT id,category,region,carrier FROM observation_targets WHERE id=?',(tid,)).fetchone()
             if not target: raise Problem(404,'观测端点不存在')
-            try: norm=normalize_trace_payload(body,carrier=target['carrier'])
+            try: norm=normalize_trace_payload(body)
             except ValueError as e: raise Problem(400,str(e)) from None
             record_route_trace(c, i, dict(target), norm)
             audit(c,'report_trace',i)

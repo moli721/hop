@@ -57,7 +57,6 @@ class NetworkCache:
                 self.pulses_cache.clear()
             if invalidate:
                 self.network_summary_cache = None
-                self.network_matrix_cache = None
                 self.latency_cache.clear()
                 self.report_summary_cache = None
                 self.route_detail_cache.clear()
@@ -72,123 +71,63 @@ class NetworkCache:
             for k in [k for k in self.peer_probe_results if k[0] == node_id or k[1] == node_id]:
                 self.peer_probe_results.pop(k, None)
 
-    def _refresh_summary_async(self, pub_ids: list[int]) -> None:
-        """Recompute build_network_summaries in background without blocking HTTP readers."""
-        t_key = node_set_key(pub_ids)
+    def _build_network_data(self, c, pub_ids: list[int]) -> tuple[dict[int, dict], dict]:
+        """Read the summaries and the matrix made from them, and cache both (caller holds _summary_build_lock)."""
+        with self.live_lock:
+            version = self.obs_version
+        summaries = build_network_summaries(c, pub_ids)
+        data = summaries, build_network_matrix(c, pub_ids, summaries)
+        with self.live_lock:
+            self.network_summary_cache = (node_set_key(pub_ids), version, time.monotonic(), data)
+        return data
+
+    def _refresh_network_data(self, pub_ids: list[int]) -> None:
+        """Rebuild the cached network data in the background, without blocking HTTP readers."""
         try:
-            if self._closing:
-                return
             with self._summary_build_lock:
-                if self._closing:
-                    return
-                with self.live_lock:
-                    ver = self.obs_version
-                with self.connection() as c:
-                    summaries = build_network_summaries(c, pub_ids)
-                with self.live_lock:
-                    self.network_summary_cache = (t_key, ver, time.monotonic(), summaries)
+                if not self._closing:
+                    with self.connection() as c:
+                        self._build_network_data(c, pub_ids)
         except Exception:
-            logging.debug('Async network summary refresh failed', exc_info=True)
+            logging.debug('Network data refresh failed', exc_info=True)
         finally:
             with self.live_lock:
                 self._net_summary_refreshing = False
 
-    def _refresh_matrix_async(self, pub_ids: list[int]) -> None:
-        """Recompute build_network_matrix in background without blocking HTTP readers."""
-        t_key = node_set_key(pub_ids)
-        try:
-            if self._closing:
-                return
-            with self._matrix_build_lock:
-                if self._closing:
-                    return
-                with self.live_lock:
-                    ver = self.obs_version
-                with self.connection() as c:
-                    matrix = build_network_matrix(c, pub_ids)
-                with self.live_lock:
-                    self.network_matrix_cache = (t_key, ver, time.monotonic(), matrix)
-        except Exception:
-            logging.debug('Async network matrix refresh failed', exc_info=True)
-        finally:
-            with self.live_lock:
-                self._net_matrix_refreshing = False
+    def _cached_network_data(self, pub_ids: list[int]) -> tuple[dict[int, dict], dict] | None:
+        """Cached data for these machines. Over HTTPS stale data is served while a thread rebuilds it."""
+        with self.live_lock:
+            cached = self.network_summary_cache
+            if not cached or cached[0] != node_set_key(pub_ids):
+                return None
+            _, version, built_at, data = cached
+            age, current = time.monotonic() - built_at, version == self.obs_version
+            if not self.public_url.startswith('https://'):
+                return data if current and age < SUMMARY_CACHE_FRESH_SECONDS else None
+            fresh = age < (SUMMARY_CACHE_STALE_SECONDS if current else SUMMARY_CACHE_FRESH_SECONDS)
+            if not fresh and not self._net_summary_refreshing:
+                self._net_summary_refreshing = True
+                Thread(target=self._refresh_network_data, args=(list(pub_ids),), name='hop-net-summary', daemon=True).start()
+            return data
+
+    def _network_data(self, c, pub_ids: list[int]) -> tuple[dict[int, dict], dict]:
+        data = self._cached_network_data(pub_ids)
+        if data is None:
+            with self._summary_build_lock:
+                data = self._cached_network_data(pub_ids) or self._build_network_data(c, pub_ids)
+        return data
 
     def get_network_summaries(self, c, pub_ids: list[int]) -> dict[int, dict]:
-        """Return cached public network summaries with singleflight & stale-while-revalidate."""
-        if not pub_ids:
-            return {}
-        t_key = node_set_key(pub_ids)
-        now_mono = time.monotonic()
-        is_prod = self.public_url.startswith('https://')
-        with self.live_lock:
-            cur_ver = self.obs_version
-            cached = self.network_summary_cache
-            if cached and cached[0] == t_key:
-                age = now_mono - cached[2]
-                if not is_prod:
-                    if cached[1] == cur_ver and age < SUMMARY_CACHE_FRESH_SECONDS:
-                        return cached[3]
-                else:
-                    if age < SUMMARY_CACHE_FRESH_SECONDS or (cached[1] == cur_ver and age < SUMMARY_CACHE_STALE_SECONDS):
-                        return cached[3]
-                    if not self._net_summary_refreshing:
-                        self._net_summary_refreshing = True
-                        Thread(target=self._refresh_summary_async, args=(list(pub_ids),), name='hop-net-summary', daemon=True).start()
-                    return cached[3]
-        with self._summary_build_lock:
-            now_mono = time.monotonic()
-            with self.live_lock:
-                cur_ver = self.obs_version
-                cached = self.network_summary_cache
-                if cached and cached[0] == t_key:
-                    age = now_mono - cached[2]
-                    if is_prod or (cached[1] == cur_ver and age < SUMMARY_CACHE_FRESH_SECONDS):
-                        return cached[3]
-            summaries = build_network_summaries(c, pub_ids)
-            with self.live_lock:
-                self.network_summary_cache = (t_key, cur_ver, time.monotonic(), summaries)
-            return summaries
+        return self._network_data(c, pub_ids)[0] if pub_ids else {}
 
     def get_network_matrix(self, c, pub_ids: list[int]) -> dict:
         """Return cached origin/mesh matrix merged with fresh on-demand peer probes and safe node_caps."""
         now_epoch = int(time.time())
         if not pub_ids:
             return {'origin_to_node': {}, 'node_to_node': {}, 'node_caps': {}, 'generated_at': now_epoch}
-        t_key = node_set_key(pub_ids)
-        now_mono = time.monotonic()
-        is_prod = self.public_url.startswith('https://')
-        base = None
-        with self.live_lock:
-            cur_ver = self.obs_version
-            cached = self.network_matrix_cache
-            if cached and cached[0] == t_key:
-                age = now_mono - cached[2]
-                if not is_prod:
-                    if cached[1] == cur_ver and age < SUMMARY_CACHE_FRESH_SECONDS:
-                        base = cached[3]
-                else:
-                    if age < SUMMARY_CACHE_FRESH_SECONDS or (cached[1] == cur_ver and age < SUMMARY_CACHE_STALE_SECONDS):
-                        base = cached[3]
-                    else:
-                        if not self._net_matrix_refreshing:
-                            self._net_matrix_refreshing = True
-                            Thread(target=self._refresh_matrix_async, args=(list(pub_ids),), name='hop-net-matrix', daemon=True).start()
-                        base = cached[3]
-        if base is None:
-            with self._matrix_build_lock:
-                now_mono = time.monotonic()
-                with self.live_lock:
-                    cur_ver = self.obs_version
-                    cached = self.network_matrix_cache
-                    if cached and cached[0] == t_key and (is_prod or (cached[1] == cur_ver and now_mono - cached[2] < SUMMARY_CACHE_FRESH_SECONDS)):
-                        base = cached[3]
-                if base is None:
-                    base = build_network_matrix(c, pub_ids)
-                    with self.live_lock:
-                        self.network_matrix_cache = (t_key, cur_ver, time.monotonic(), base)
+        base = self._network_data(c, pub_ids)[1]
         pub_set = set(pub_ids)
-        merged_n2n = {k: dict(v) for k, v in (base.get('node_to_node') or {}).items()}
+        merged_n2n = {k: dict(v) for k, v in base['node_to_node'].items()}
         with self.live_lock:
             for (src, dst, fam), rec in list(self.peer_probe_results.items()):
                 if src not in pub_set or dst not in pub_set:
@@ -221,10 +160,10 @@ class NetworkCache:
                 'peer_probe': parse_semver(r['agent_version']) >= PEER_PROBE_MIN_AGENT,
             }
         return {
-            'origin_to_node': base.get('origin_to_node') or {},
+            'origin_to_node': base['origin_to_node'],
             'node_to_node': merged_n2n,
             'node_caps': node_caps,
-            'generated_at': base.get('generated_at', now_epoch),
+            'generated_at': base['generated_at'],
         }
 
     def _prune_peer_queues_locked(self, now_mono: float, now_epoch: int) -> None:

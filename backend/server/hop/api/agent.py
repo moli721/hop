@@ -457,7 +457,7 @@ class AgentApi(Request):
                 if next_snap:
                     self.server.live_latencies[row['id']]=next_snap
                 cached_sum = self.server.network_summary_cache
-                node_sum = (cached_sum[3].get(row['id']) or {}) if cached_sum else None
+                node_sum = (cached_sum[3][0].get(row['id']) or {}) if cached_sum else None
                 need_immediate = bool(
                     node_sum is not None and (
                         (cn_live and not node_sum.get('cn'))

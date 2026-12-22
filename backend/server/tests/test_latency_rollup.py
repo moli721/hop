@@ -10,14 +10,13 @@ from pathlib import Path
 from hop.monitoring.latency_rollup import (
     WM_1H_KEY,
     WM_5M_KEY,
-    delete_target_samples,
     drain_latency_purge_queue,
     enqueue_latency_purge,
     ensure_rollup_schema,
     get_watermark,
     recent_sample_counts,
     run_latency_maintenance,
-    tiered_rows,
+    tiered_samples,
 )
 from hop.monitoring.observations import build_network_summaries, build_node_latency_detail
 from hop.schema import ADMIN_SCHEMA, SCHEMA
@@ -154,7 +153,7 @@ class RollupTests(unittest.TestCase):
                 'INSERT INTO latency_samples(node_id,target_id,family,bucket,measured_at,status,rtt_ms,sent,lost) VALUES(1,1,?,?,?,?,?,3,0)',
                 ('ipv4', NOW + 60, NOW + 61, 'ok', 12.5),
             )
-            rows = list(tiered_rows(c, '5m', NOW - 3600, node_ids=[1], family='ipv4', target_ids=[1]))
+            rows = tiered_samples(c, '5m', NOW - 3600, [1], [1])[1, 1, 'ipv4']
             self.assertTrue(rows)
             self.assertEqual(rows[-1][3], NOW + 61)
             self.assertEqual([r[3] for r in rows], sorted(r[3] for r in rows))
@@ -165,7 +164,7 @@ class RollupTests(unittest.TestCase):
                 self.assertTrue(sh['points'], rng)
                 self.assertIsNotNone(sh['peak_stats']['median_ms'], rng)
 
-    def test_counts_and_target_delete_cover_every_tier(self) -> None:
+    def test_counts_cover_every_tier(self) -> None:
         with self.connect() as c:
             before = recent_sample_counts(c, NOW - 86400)
         run_latency_maintenance(self.connect, now=NOW)
@@ -174,10 +173,6 @@ class RollupTests(unittest.TestCase):
             for tid in (1, 2):
                 for fam in ('ipv4', 'ipv6'):
                     self.assertLessEqual(abs(before[tid][fam] - after[tid][fam]), 5)
-            delete_target_samples(c, 1)
-            for table in ('latency_samples', 'latency_rollup_5m', 'latency_rollup_1h'):
-                self.assertEqual(c.execute(f'SELECT count(*) FROM {table} WHERE target_id=1').fetchone()[0], 0, table)
-                self.assertGreater(c.execute(f'SELECT count(*) FROM {table} WHERE target_id=2').fetchone()[0], 0, table)
             plan = ' '.join(str(r[3]) for r in c.execute('EXPLAIN QUERY PLAN DELETE FROM latency_samples WHERE target_id=1'))
             self.assertIn('latency_target_idx', plan)
 
@@ -206,33 +201,33 @@ class RollupTests(unittest.TestCase):
             )
         run_latency_maintenance(self.connect, now=NOW + 600)
         with self.connect() as c:
-            rows_v4 = list(tiered_rows(c, '1h', NOW - 86400, node_ids=[1], family='ipv4', target_ids=[1]))
-            rows_v6 = list(tiered_rows(c, '1h', NOW - 86400, node_ids=[1], family='ipv6', target_ids=[1]))
+            samples = tiered_samples(c, '1h', NOW - 86400, [1], [1])
+            rows_v4, rows_v6 = samples[1, 1, 'ipv4'], samples[1, 1, 'ipv6']
         self.assertTrue(any(r[3] == NOW + 310 for r in rows_v4))
         self.assertEqual(rows_v4[-1][3], NOW + 610)
         self.assertEqual([r[3] for r in rows_v4], sorted(r[3] for r in rows_v4))
-        self.assertFalse(any(r[4] == 'unavailable' for r in rows_v6))
+        self.assertFalse(any(r[3] == NOW + 610 for r in rows_v6))
 
-    def test_filtered_tiers_use_primary_key_ranges_and_match_broad_reads(self) -> None:
+    def test_tier_reads_use_primary_key_ranges(self) -> None:
         since = NOW - 86400 + 1
         with self.connect() as c:
-            filters = dict(node_ids=[1, 1], family='ipv4', target_ids=[2, 1, 2])
-            raw = list(tiered_rows(c, 'raw', since, **filters))
-            self.assertEqual(raw, list(tiered_rows(c, '1h', since, **filters)))
-            self.assertTrue(all(row[3] >= since for row in raw))
-            self.assertFalse(list(tiered_rows(c, 'raw', since, node_ids=[], family='ipv4', target_ids=[1])))
-            self.assertFalse(list(tiered_rows(c, 'raw', since, node_ids=[1], family='ipv4', target_ids=[])))
+            raw = tiered_samples(c, 'raw', since, [1], [2, 1], ('ipv4',))
+            self.assertEqual(raw, tiered_samples(c, '1h', since, [1], [2, 1], ('ipv4',)))
+            self.assertEqual(set(raw), {(1, 1, 'ipv4'), (1, 2, 'ipv4')})
+            self.assertTrue(all(row[3] >= since for rows in raw.values() for row in rows))
+            self.assertFalse(tiered_samples(c, 'raw', since, [], [1]))
+            self.assertFalse(tiered_samples(c, 'raw', since, [1], []))
 
         run_latency_maintenance(self.connect, now=NOW)
         with self.connect() as c:
             statements = []
             c.set_trace_callback(statements.append)
-            rows = list(tiered_rows(c, '1h', since, **filters))
+            samples = tiered_samples(c, '1h', since, [1], [2, 1], ('ipv4',))
             c.set_trace_callback(None)
-            self.assertEqual([r[3] for r in rows], sorted(r[3] for r in rows))
-            self.assertCountEqual(rows, tiered_rows(c, '1h', since, node_ids=[1], family='ipv4'))
+            for rows in samples.values():
+                self.assertEqual([r[3] for r in rows], sorted(r[3] for r in rows))
             reads = [sql for sql in statements if 'FROM latency_' in sql]
-            self.assertEqual(len(reads), 6)  # Two targets, three tiers each.
+            self.assertEqual(len(reads), 3)
             for sql in reads:
                 plan = ' '.join(r[3] for r in c.execute('EXPLAIN QUERY PLAN ' + sql))
                 self.assertIn('sqlite_autoindex_latency_samples_1' if 'FROM latency_samples' in sql
@@ -240,21 +235,6 @@ class RollupTests(unittest.TestCase):
                 for column in ('node_id=', 'target_id=', 'family=', 'bucket>'):
                     self.assertIn(column, plan)
                 self.assertNotIn('TEMP B-TREE', plan)
-
-    def test_tail_query_uses_node_bucket_index_without_temp_btree(self) -> None:
-        run_latency_maintenance(self.connect, now=NOW)
-        with self.connect() as c:
-            wm5 = get_watermark(c, WM_5M_KEY)
-            self.assertIsNotNone(wm5)
-            plan_rows = c.execute(
-                "EXPLAIN QUERY PLAN SELECT node_id,target_id,family,measured_at,status,rtt_ms,sent,lost,1 "
-                "FROM latency_samples WHERE bucket>=? AND +measured_at>=? AND status!='unavailable' AND node_id IN (1)",
-                (wm5, NOW - 7 * 86400),
-            ).fetchall()
-            plan = ' | '.join(str(r[3]) for r in plan_rows)
-            self.assertIn('latency_node_bucket_idx', plan)
-            self.assertNotIn('latency_node_idx', plan)
-            self.assertNotIn('TEMP B-TREE', plan)
 
     def test_async_purge_queue_micro_batches_and_target_cutoff_isolation(self) -> None:
         with self.connect() as c:
