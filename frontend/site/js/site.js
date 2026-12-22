@@ -906,7 +906,7 @@ function homeMenu(key,cls,label,popover){
  const open=state.openMenu===key;
  return `<div class="home-dd-wrap"><button type="button" class="${cls}${open?' is-open':''}" data-toggle-menu="${key}" aria-expanded="${open}">${label}</button>${open?popover():''}</div>`;
 }
-const homePop=(cls,label,body)=>`<div class="home-pop ${cls}" role="dialog" aria-label="${label}">${body}</div>`;
+const homePop=(cls,label,body,role='dialog')=>`<div class="home-pop ${cls}" role="${role}" aria-label="${label}">${body}</div>`;
 const menuSection=(title,action,body)=>`<div class="hp-sec"><div class="hp-head"><span>${title}</span>${action}</div>${body}</div>`;
 const menuRow=(attr,value,label,on)=>`<button type="button" class="hp-row${on?' on':''}" ${attr}="${value}"><span>${label}</span>${on?'<b>✓</b>':''}</button>`;
 const menuChips=(attr,items,current)=>`<div class="hp-chips">${items.map(([value,label])=>`<button type="button" class="hp-chip${value===current?' on':''}" ${attr}="${liveEsc(value)}">${liveEsc(label)}</button>`).join('')}</div>`;
@@ -947,7 +947,7 @@ function quickTaxonomyBar(countries,groups){
 function viewMenuHtml(){
  const table=state.view==='table';
  return homeMenu('view','home-ctl-btn',`<span aria-hidden="true">${table?'▤':'◫'}</span> ${table?'表格':'卡片'} ${CARET}`,
-  ()=>homePop('view-pop','切换视图',menuRow('data-pick-view','table','▤ 表格视图',table)+menuRow('data-pick-view','card','◫ 卡片视图',!table)));
+  ()=>homePop('view-pop','切换视图',menuRow('data-pick-view','table','▤ 表格视图',table)+menuRow('data-pick-view','card','◫ 卡片视图',!table),'menu'));
 }
 // Summary windows are available for domestic carriers only. For other routes
 // use a live peak sample (20:00–01:00 UTC+8), never an all-day aggregate.
@@ -1356,7 +1356,7 @@ function renderBgpView(items){
  const d=current.data||{}, graph=buildBgpGraph(d);
  reportState.bgpGraph=graph; reportState.bgpZoom=1; reportState.bgpPan={x:0,y:0,drag:null};
  const rpki=Object.entries(d.rpki||{}), states=rpki.map(([,v])=>v);
- const [rpkiText,rpkiTone]=states.length&&states.every(v=>v==='valid')?['RPKI 有效','valid']:states.some(v=>v==='invalid_asn'||v==='invalid_length')?['RPKI 无效','invalid']:['RPKI 未知','unknown'];
+ const [rpkiText,rpkiTone]=states.length&&states.every(v=>v==='valid')?['RPKI 有效','valid']:['RPKI 未知','unknown'];
  const edgesSvg=graph.edges.map(e=>{const a=graph.byAsn.get(e.from),b=graph.byAsn.get(e.to),x1=a.x+76,x2=b.x-79,mx=(x1+x2)/2;const cls=e.peerT1?'live-bgp-edge peer-t1':'live-bgp-edge';const mk=e.peerT1?'url(#bgp-arr-peer)':'url(#bgp-arr-up)';return `<path class="${cls}" data-bgp-edge="${e.from}|${e.to}" data-count="${e.count}" marker-end="${mk}" d="M${x1} ${a.y} C${mx} ${a.y} ${mx} ${b.y} ${x2} ${b.y}"/>`;}).join('');
  const nodesSvg=graph.nodes.map(n=>`<g class="live-bgp-node ${n.tier}" data-bgp-node="${n.asn}" data-name="${liveEsc(n.name)}" data-tier="${n.tier}" data-count="${n.count}" tabindex="0"><title>${liveEsc('AS'+n.asn+(n.name?' · '+n.name:''))}</title><rect x="${n.x-76}" y="${n.y-21}" width="152" height="42" rx="9"/><text class="bgp-as" x="${n.x}" y="${n.name?n.y-2:n.y+5}">AS${n.asn}</text>${n.name?`<text class="bgp-name" x="${n.x}" y="${n.y+13}">${liveEsc(n.name)}</text>`:''}</g>`).join('');
  const stage=graph.nodes.length?`<div class="live-bgp-stage" id="live-bgp-stage"><svg class="live-bgp-svg" role="img" aria-label="全球 BGP 路径拓扑图，支持拖动与滚轮缩放"><defs><marker id="bgp-arr-up" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L7 4 L0 7 Z" fill="#b79c56"/></marker><marker id="bgp-arr-peer" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L7 4 L0 7 Z" fill="#7aa6bd"/></marker></defs><g id="live-bgp-canvas">${edgesSvg}${nodesSvg}</g></svg><div class="live-bgp-ctl"><button type="button" data-bgp-ctl="in" aria-label="放大">＋</button><button type="button" data-bgp-ctl="out" aria-label="缩小">−</button><button type="button" data-bgp-ctl="reset" aria-label="复位">↺</button><button type="button" data-bgp-ctl="full" aria-label="全屏">⛶</button></div><div class="live-bgp-tip" id="live-bgp-tip" role="status" aria-live="polite"></div><div class="live-bgp-legend"><span><i class="lg-source"></i>源网络</span><span><i class="lg-transit"></i>中转网络</span><span><i class="lg-tier1"></i>Tier 1</span><span><i class="lg-edge"></i>观测传播路径</span><span><i class="lg-peer"></i>Tier 1 互联</span></div></div>`:'<p class="muted">暂无可绘制的起源或路径。</p>';
