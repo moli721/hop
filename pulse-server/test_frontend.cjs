@@ -1720,6 +1720,14 @@ with server.PulseServer(("127.0.0.1", 0), sys.argv[2], None, "http://127.0.0.1",
   await until(()=>ev("!!fl.button('全选当前 (2)')"));
   await ev("fl.button('全选当前 (2)').click()");
   await until(()=>ev("fl.doc.querySelector('.hop-bar-count').textContent==='已选 2 个节点' && fl.doc.querySelectorAll('.sb-card.selected').length===2"));
+  // The selection mark never covers the node's name, in cards or in the list.
+  await ev("window.markClear=(sel)=>[...fl.doc.querySelectorAll(sel)].every(el=>{const m=fl.doc.defaultView.getComputedStyle(el,'::before'),b=el.getBoundingClientRect(),n=el.querySelector('h3').getBoundingClientRect(); return parseFloat(m.width)>=16 && (parseFloat(m.left)+parseFloat(m.width)<=n.left-b.left || parseFloat(m.top)+parseFloat(m.height)<=n.top-b.top);})");
+  for(const [view,item] of [['紧凑卡片','.sb-card'],['横向列表','.sb-lane'],['宽松卡片','.sb-card']]){
+    await ev(`fl.button('${view}').click()`);
+    await until(()=>ev(`fl.button('${view}').getAttribute('aria-pressed')==='true' && fl.doc.querySelectorAll('${item}.selectable').length===2`));
+    assert(await ev(`markClear('${item}.selectable')`),`selection mark covers the name: ${view}`);
+  }
+  await until(()=>ev("fl.doc.querySelectorAll('.sb-card.selected').length===2"));
   await ev("fl.node('Seed-v4').querySelector('.sb-usage').click()");
   await until(()=>ev("fl.doc.querySelector('.hop-bar-count').textContent==='已选 1 个节点'"));
   await ev("fl.button('全选当前 (2)').click()");

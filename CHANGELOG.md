@@ -2,6 +2,15 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [1.7.2] - 2026-12-22
+
+### Changed
+- The traffic audit log reads as a sentence: who, through which node, when, and what they opened. Well-known sites show their name, addresses that apps use to test latency are marked, and visits by the same person through the same node are listed together. The summary figures above the log are gone.
+- Foreign countries are shown in Chinese wherever an IP address is located.
+
+### Fixed
+- The selection mark on proxy nodes sits on the edge of the card or row and no longer covers the name.
+
 ## [1.7.1] - 2026-12-22
 
 ### Fixed

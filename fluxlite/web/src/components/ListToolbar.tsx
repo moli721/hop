@@ -64,7 +64,7 @@ export function ListToolbar({ search, onSearch, searchLabel, placeholder, filter
           <kbd title="按 / 键开始搜索">/</kbd>
         )}
       </label>
-      <ChipStrip label={filterLabel} active={filter}>
+      {filters.length > 0 && <ChipStrip label={filterLabel} active={filter}>
         {filters.map((option) => (
           <button
             key={option.value}
@@ -81,7 +81,7 @@ export function ListToolbar({ search, onSearch, searchLabel, placeholder, filter
             {option.count !== undefined && <b>{option.count}</b>}
           </button>
         ))}
-      </ChipStrip>
+      </ChipStrip>}
     </div>
   );
 }

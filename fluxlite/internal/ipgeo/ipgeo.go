@@ -336,20 +336,24 @@ func describe(raw string) Location {
 	}
 	domestic := country == "中国"
 	var parts []string
-	if !domestic && country != "" {
-		parts = append(parts, country)
+	name := country
+	if zh := countryNames[field(4)]; !domestic && zh != "" {
+		name = zh
+	}
+	if !domestic && name != "" {
+		parts = append(parts, name)
 	}
 	places := []string{province, city}
 	if !domestic && city != "" {
 		places = []string{city}
 	}
 	for _, p := range places {
-		if p != "" && !slices.Contains(parts, p) {
+		if p != "" && p != country && !slices.Contains(parts, p) {
 			parts = append(parts, p)
 		}
 	}
-	if len(parts) == 0 && country != "" {
-		parts = append(parts, country)
+	if len(parts) == 0 && name != "" {
+		parts = append(parts, name)
 	}
 	sep := " "
 	if domestic {

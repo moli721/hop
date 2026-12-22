@@ -352,14 +352,12 @@
   color: var(--tone-sky-ink, #0284c7);
 }
 
-/* Card & list row selection checkbox */
-.singbox-management .sb-card.selectable,
-.singbox-management .sb-lane.selectable {
+/* The selection mark sits on the card's corner (a row's left edge), clear of the name. */
+.singbox-management .selectable {
   position: relative;
 }
 
-.singbox-management.selecting .sb-card.selectable,
-.singbox-management.selecting .sb-lane.selectable {
+.singbox-management.selecting .selectable {
   cursor: pointer;
 }
 
@@ -367,11 +365,16 @@
 .singbox-management .sb-lane.selectable::before {
   content: "";
   position: absolute;
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  border: 1.5px solid color-mix(in srgb, var(--muted-foreground, #6b7280) 45%, var(--border, #d1d5db));
-  background: var(--card, #ffffff);
+  top: -3px;
+  bottom: auto;
+  left: -3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--muted-foreground) 70%, var(--card));
+  background: var(--card);
+  box-shadow: 0 0 0 3px var(--background);
+  box-sizing: border-box;
   display: grid;
   place-items: center;
   font-size: 11.5px;
@@ -379,33 +382,25 @@
   line-height: 1;
   color: var(--primary-foreground);
   opacity: 0;
-  transition: opacity 0.14s ease, background 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+  cursor: pointer;
+  transition: opacity 0.14s ease, background 0.14s ease, border-color 0.14s ease;
   z-index: 3;
 }
 
-.singbox-management .sb-card.selectable::before {
-  top: 10px;
-  left: 10px;
+.singbox-management .dense .sb-card.selectable::before {
+  top: -5px;
+  left: -5px;
+  width: 20px;
+  height: 20px;
 }
 
 .singbox-management .sb-lane.selectable::before {
-  left: 10px;
-  top: 50%;
-  transform: translateY(-50%);
+  top: calc(50% - 11px);
+  left: -11px;
 }
 
-.singbox-management.selecting .sb-lane.selectable {
-  padding-left: 36px;
-}
-
-.singbox-management.selecting .sb-card.selectable .sb-card-head {
-  padding-left: 22px;
-}
-
-.singbox-management .sb-card.selectable:hover::before,
-.singbox-management .sb-lane.selectable:hover::before,
-.singbox-management.selecting .sb-card.selectable::before,
-.singbox-management.selecting .sb-lane.selectable::before {
+.singbox-management .selectable:hover::before,
+.singbox-management.selecting .selectable::before {
   opacity: 1;
 }
 

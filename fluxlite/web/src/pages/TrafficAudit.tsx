@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, Globe, Network, Pause, Play, Radar, Server, type LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight, Pause, Play, Radar } from "lucide-react";
 import { api, ApiError, type TrafficAuditPage, type TrafficAuditRecord } from "../api";
 import { Banner } from "../components/Modal";
 import { EmptyState } from "../components/EmptyState";
@@ -10,44 +10,36 @@ import { useLiveEvents } from "../lib/live-events";
 import { isStandIn, useOnlineIPs } from "../lib/online-ips";
 import { readPreference, writePreference } from "../lib/preferences";
 import { OnlineClients } from "./OnlineClients";
-import { regionOf, TONE_CYCLE } from "../lib/region";
+import { regionOf } from "../lib/region";
+import { siteOf, splitTarget } from "../lib/sites";
 import "./management-redesign.css";
 
 const REFRESH_MS = 3000;
 // 推送在线时新记录随到随取，轮询只是兜底。
 const LIVE_FALLBACK_MS = 30000;
 
-/** "host:port" → host 与 :port 分开画；IPv6 的方括号留在 host 里。 */
-function splitTarget(target: string): [string, string] {
-  const cut = target.lastIndexOf(":");
-  if (cut <= 0 || target.slice(cut + 1).includes("]")) return [target, ""];
-  return [target.slice(0, cut), target.slice(cut)];
+/** One person's run of visits through one node. */
+interface Visit {
+  key: string;
+  records: TrafficAuditRecord[];
 }
 
-const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
-
-// 头像取站点主域的首字母，颜色由主域决定：同一个网站在整页里永远是同一个圆。
-function siteOf(host: string): { letter: string; tone: string } {
-  if (IPV4.test(host) || host.startsWith("[")) return { letter: "#", tone: "muted" };
-  const labels = host.split(".");
-  const main = labels.length >= 2 ? labels[labels.length - 2] : host;
-  let hash = 0;
-  for (const char of main) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return { letter: main.charAt(0).toUpperCase(), tone: TONE_CYCLE[hash % TONE_CYCLE.length] };
+/** Puts neighbouring records of the same person and node under one heading. */
+function visitsOf(records: TrafficAuditRecord[]): Visit[] {
+  const visits: Visit[] = [];
+  for (const record of records) {
+    const key = [record.node, record.client, record.client_ip].join("|");
+    const last = visits[visits.length - 1];
+    if (last?.key === key) last.records.push(record);
+    else visits.push({ key, records: [record] });
+  }
+  return visits;
 }
 
-function minuteOf(at: Date): string {
-  return at.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
-function SummaryFigure({ icon: Icon, tone, label, value, note }: { icon: LucideIcon; tone: string; label: string; value: number; note?: string }) {
-  return (
-    <div className={`tone-${tone}`}>
-      <i><Icon size={16} /></i>
-      <dt>{label}</dt>
-      <dd>{value}{note && <small>{note}</small>}</dd>
-    </div>
-  );
+/** The clock time, with the date in front once it is not today. */
+function timeOf(at: Date): string {
+  const clock = at.toLocaleTimeString("zh-CN", { hour12: false });
+  return at.toDateString() === new Date().toDateString() ? clock : `${at.getMonth() + 1}-${at.getDate()} ${clock}`;
 }
 
 type AuditTab = "feed" | "online";
@@ -127,8 +119,6 @@ function AuditFeed({ switcher }: { switcher: ReactNode }) {
   const last = Math.min(page * pageSize, total);
 
   const machines = data?.machines ?? [];
-  const distinctTargets = new Set(items.map((r) => splitTarget(r.target)[0])).size;
-  const distinctNodes = new Set(items.map((r) => r.node)).size;
 
   const togglePause = () => {
     if (paused) {
@@ -140,19 +130,17 @@ function AuditFeed({ switcher }: { switcher: ReactNode }) {
     setUntil(Math.max(1, ...items.map((r) => r.id)));
   };
 
-  let lastMinute = "";
-
   return (
     <div className="management-page audit-management">
       <PageHeader
         title="流量审计"
         titleAside={switcher}
-        desc={`谁通过哪个节点访问了什么。只保留最近 ${data?.capacity ?? 1000} 条，面板重启后从头开始。`}
+        desc={`谁用哪个节点访问了什么。只保留最近 ${data?.capacity ?? 1000} 条，面板重启后从头开始。`}
         actions={
           <>
             <span className={`live-pill${paused ? " paused" : ""}`} role="status">
               <i />
-              {paused ? "已暂停" : `实时 · 每 ${REFRESH_MS / 1000} 秒`}
+              {paused ? "已暂停" : "实时更新"}
             </span>
             <button className={`btn ${paused ? "primary" : ""}`} onClick={togglePause}>
               {paused ? <Play size={15} /> : <Pause size={15} />}
@@ -163,13 +151,6 @@ function AuditFeed({ switcher }: { switcher: ReactNode }) {
       />
 
       {error && <Banner kind="err">{error}</Banner>}
-
-      <dl className="stat-strip">
-        <SummaryFigure icon={Radar} tone="lime" label="记录" value={total} note={`/ ${data?.capacity ?? 1000} 条上限`} />
-        <SummaryFigure icon={Server} tone="sky" label="机器" value={machines.length} />
-        <SummaryFigure icon={Globe} tone="lilac" label="本页网站" value={distinctTargets} />
-        <SummaryFigure icon={Network} tone="peach" label="本页节点" value={distinctNodes} />
-      </dl>
 
       <ListToolbar
         search={query}
@@ -185,7 +166,7 @@ function AuditFeed({ switcher }: { switcher: ReactNode }) {
           setMachine(value);
           setPage(1);
         }}
-        filters={[
+        filters={machines.length < 2 ? [] : [
           { value: "", label: "全部机器" },
           ...machines.map((m) => {
             const code = regionOf(m);
@@ -196,30 +177,33 @@ function AuditFeed({ switcher }: { switcher: ReactNode }) {
 
       <div className="audit-bar">
         <span className="audit-range">
-          {paused && <b className="audit-frozen">已冻结</b>}
-          第 <strong>{first}–{last}</strong> 条，共 {total} 条
+          {pages > 1 && <>第 <strong>{first}–{last}</strong> 条，</>}共 <strong>{total}</strong> 条
         </span>
-        <Pager page={page} pages={pages} onPage={setPage} />
+        {pages > 1 && <Pager page={page} pages={pages} onPage={setPage} />}
       </div>
 
-      <div className="audit-feed">
-        {items.length === 0 ? (
-          <EmptyState icon={<Radar size={22} />} title="还没有记录" desc="节点访问网站后，几秒内就会出现在这里。" />
-        ) : (
-          items.map((r) => {
-            const at = new Date(r.at);
-            const minute = minuteOf(at);
-            const showMinute = minute !== lastMinute;
-            lastMinute = minute;
-            return (
-              <Fragment key={r.id}>
-                {showMinute && <div className="audit-minute">{minute}</div>}
-                <AuditRow record={r} at={at} fresh={!paused && r.id > freshAbove} />
-              </Fragment>
-            );
-          })
-        )}
-      </div>
+      {items.length === 0 ? (
+        query || machine
+          ? <EmptyState icon={<Radar size={22} />} title="没有符合条件的记录" desc="换个关键词或机器试试。" />
+          : <EmptyState icon={<Radar size={22} />} title="还没有记录" desc="有人用节点访问网站后，几秒内就会出现在这里。" />
+      ) : (
+        <div className="audit-feed">
+          <div className="audit-cols" aria-hidden="true">
+            <span>谁</span>
+            <span>用的节点</span>
+            <span className="audit-line"><span>时间</span><span>访问了什么</span></span>
+          </div>
+          {visitsOf(items).map(({ key, records }) => (
+            <section className="audit-visit" key={`${key}|${records[records.length - 1].id}`}>
+              <AuditClient record={records[0]} />
+              <AuditNode record={records[0]} />
+              <ol>
+                {records.map((r) => <AuditLine key={r.id} record={r} fresh={!paused && r.id > freshAbove} />)}
+              </ol>
+            </section>
+          ))}
+        </div>
+      )}
 
       {pages > 1 && (
         <div className="audit-bar bottom">
@@ -265,45 +249,51 @@ function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (
   );
 }
 
-/** 谁连的：有用户名先写用户名，下面一行是来源地址和它在哪。 */
+/** Who: the user's name if the node gives its users one worth reading, else the place they connect from. */
 function AuditClient({ record: r }: { record: TrafficAuditRecord }) {
-  const where = [r.client_where, r.client_isp].filter(Boolean).join(" · ");
-  if (!r.client && !r.client_ip) return <span className="audit-client" />;
+  const place = [r.client_where, r.client_isp].filter(Boolean).join(" · ");
+  // A node made here has one user, named after the node; other tools call theirs "default".
+  const user = r.client && r.client !== "default" && r.client !== r.name ? r.client : "";
+  const [title, ...rest] = [user, place, r.client_ip].filter(Boolean);
   return (
-    <span className="audit-client" title={[r.client, r.client_ip, where].filter(Boolean).join("\n")}>
-      {r.client ? <b>{r.client}</b> : <code>{r.client_ip}</code>}
-      <small>{r.client ? [r.client_ip, where].filter(Boolean).join(" · ") : where}</small>
-    </span>
+    <div className="audit-who">
+      <b>{title ?? "未知来源"}</b>
+      {rest.map((line) => <small key={line}>{line}</small>)}
+    </div>
   );
 }
 
-function AuditRow({ record: r, at, fresh }: { record: TrafficAuditRecord; at: Date; fresh: boolean }) {
-  const [host, port] = splitTarget(r.target);
-  const site = siteOf(host);
+function AuditNode({ record: r }: { record: TrafficAuditRecord }) {
   const code = regionOf(r.machine);
+  // A node the panel did not make has no name of its own, only "machine:port".
+  const unnamed = r.name === `${r.machine}:${r.port}`;
   return (
-    <div className={`audit-row${fresh ? " is-fresh" : ""}`}>
-      <time className="audit-time" dateTime={r.at} title={at.toLocaleString("zh-CN")}>
-        :{String(at.getSeconds()).padStart(2, "0")}
-      </time>
-      <span className={`audit-site tone-${site.tone}`} aria-hidden>{site.letter}</span>
-      <span className="audit-target">
-        <strong>{host}</strong>
-        {port && <span className="audit-port">{port}</span>}
-        {r.blocked && <span className="audit-blocked">已拦截</span>}
-        {r.count > 1 && <span className="audit-count" title={`同一个人在同一节点连续访问了 ${r.count} 次`}>×{r.count}</span>}
-      </span>
-      <AuditClient record={r} />
-      <span className="audit-node">
-        <span className="audit-node-name">
-          {code && <Flag code={code} className="chip-flag" />}
-          {r.name}
-        </span>
-        <span className="audit-node-meta">
-          {r.port ? `${r.machine} · :${r.port}` : r.machine}
-          {r.protocol && ` · ${r.protocol}`}
-        </span>
-      </span>
+    <div className="audit-via">
+      <b>{code && <Flag code={code} className="chip-flag" />}{unnamed ? r.machine : r.name}</b>
+      <small>{unnamed ? `外部节点，端口 ${r.port}` : r.machine}</small>
     </div>
+  );
+}
+
+function AuditLine({ record: r, fresh }: { record: TrafficAuditRecord; fresh: boolean }) {
+  const [host, port] = splitTarget(r.target);
+  const site = siteOf(host, port);
+  const address = port === "443" || port === "80" || port === "" ? host : `${host}:${port}`;
+  const at = new Date(r.at);
+  return (
+    <li className={`audit-line${fresh ? " is-fresh" : ""}`}>
+      <time dateTime={r.at} title={at.toLocaleString("zh-CN")}>{timeOf(at)}</time>
+      <span className="audit-what">
+        <b>{site.name ?? address}</b>
+        {site.name && <span className="audit-host">{address}</span>}
+        {site.probe && (
+          <em title="代理软件常打开这个地址来测节点通不通、快不快，通常不代表有人在看网页">
+            {site.probe === "yes" ? "测延迟" : "多半是测延迟"}
+          </em>
+        )}
+        {r.blocked && <em className="is-blocked">已拦截</em>}
+      </span>
+      {r.count > 1 && <span className="audit-times">{r.count} 次</span>}
+    </li>
   );
 }

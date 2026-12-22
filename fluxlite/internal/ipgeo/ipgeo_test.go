@@ -24,10 +24,12 @@ func TestDescribe(t *testing.T) {
 		{"中国|北京市|北京市|移动|CN", Location{Region: "北京市", ISP: "移动"}},
 		{"中国|四川省|0|电信|CN", Location{Region: "四川省", ISP: "电信"}},
 		{"中国|0|0|0|CN", Location{Region: "中国"}},
-		{"United States|California|Mountain View|Google LLC|US", Location{Region: "United States Mountain View", ISP: "Google LLC"}},
-		{"Australia|Queensland|Brisbane|0|AU", Location{Region: "Australia Brisbane"}},
-		{"Singapore|Singapore|Singapore|0|SG", Location{Region: "Singapore"}},
-		{"Japan|Tokyo|0|0|JP", Location{Region: "Japan Tokyo"}},
+		{"United States|California|Mountain View|Google LLC|US", Location{Region: "美国 Mountain View", ISP: "Google LLC"}},
+		{"Australia|Queensland|Brisbane|0|AU", Location{Region: "澳大利亚 Brisbane"}},
+		{"Singapore|Singapore|Singapore|0|SG", Location{Region: "新加坡"}},
+		{"Viet Nam|Hanoi|Hanoi|0|VN", Location{Region: "越南 Hanoi"}},
+		{"Atlantis|0|Harbor|0|0", Location{Region: "Atlantis Harbor"}},
+		{"Japan|Tokyo|0|0|JP", Location{Region: "日本 Tokyo"}},
 		{"Reserved|Reserved|Reserved|0|0", Location{Region: "内网或保留地址"}},
 		{"", Location{}},
 	}
@@ -198,10 +200,10 @@ func TestRealDatabases(t *testing.T) {
 	defer l.Close()
 	for addr, want := range map[string]string{
 		"125.69.1.69":    "四川省成都市",
-		"8.8.8.8":        "United States",
+		"8.8.8.8":        "美国",
 		"192.168.1.1":    "内网或保留地址",
 		"240e:398::1":    "四川省",
-		"::ffff:8.8.8.8": "United States",
+		"::ffff:8.8.8.8": "美国",
 	} {
 		if got := l.Lookup(netip.MustParseAddr(addr)); !strings.HasPrefix(got.Region, want) {
 			t.Errorf("%s = %+v, want region starting %q", addr, got, want)

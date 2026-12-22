@@ -683,7 +683,7 @@ class _MockMcpHttpHandler(BaseHTTPRequestHandler):
                     'id': msg['id'],
                     'result': {
                         'protocolVersion': '2025-06-18',
-                        'serverInfo': {'name': 'pulse-observatory', 'version': '1.7.1'},
+                        'serverInfo': {'name': 'pulse-observatory', 'version': '1.7.2'},
                         'capabilities': {'tools': {'listChanged': False}},
                     },
                 },
@@ -786,7 +786,7 @@ class TestPulseMcpStdioBridge(unittest.TestCase):
             self.assertNotIn(b'\n', line1[:-1])
             parsed1 = json.loads(line1.decode('utf-8'))
             self.assertEqual(parsed1['id'], 1)
-            self.assertEqual(parsed1['result']['serverInfo']['version'], '1.7.1')
+            self.assertEqual(parsed1['result']['serverInfo']['version'], '1.7.2')
 
             # 2. notifications/initialized (202) + notifications/fail_500 (500) + tools/list (200)
             # Neither notification may emit any line or blank line to stdout!

@@ -924,13 +924,12 @@
 .chip-flag { width: 16px; height: 16px; margin-left: -4px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1.5px var(--card); }
 
 /* ===== Traffic audit =====
- * A live feed rather than a table: rows are grouped under minute headings so
- * each row only carries its second, every site gets a stable letter avatar,
- * and rows that arrived since the last refresh flash once. */
+ * A log read left to right: who, through which node, when and what. Neighbouring
+ * records of the same person and node share one heading; new rows flash once. */
 .live-pill {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   padding: 7px 14px;
   border-radius: 999px;
   background: var(--card);
@@ -946,10 +945,8 @@
 
 .audit-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 4px 12px; }
 .audit-bar.bottom { justify-content: center; margin-top: 16px; }
-.audit-range { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted-foreground); }
-.audit-range strong { font-family: var(--font-mono); font-weight: 500; color: var(--foreground); }
-.audit-frozen { padding: 1px 9px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 14%, var(--card)); color: var(--warn); font-size: 11.5px; font-weight: 500; }
-
+.audit-range { font-size: 12.5px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.audit-range strong { font-weight: 600; color: var(--foreground); }
 .audit-pager { display: inline-flex; align-items: center; gap: 4px; padding: 4px; border-radius: 999px; background: var(--card); box-shadow: var(--card-shadow); }
 .audit-pager-step,
 .audit-pager-go { display: grid; place-items: center; height: 30px; border: 0; border-radius: 999px; background: transparent; color: var(--foreground); font: inherit; font-size: 12.5px; cursor: pointer; }
@@ -962,65 +959,48 @@
 .audit-pager-label b { font-family: var(--font-mono); font-weight: 500; color: var(--foreground); }
 .audit-pager input { width: 64px; height: 30px; margin: 0 0 0 4px; padding: 0 10px; border: 0; background: var(--muted); font-size: 12.5px; text-align: center; }
 
-.audit-feed { padding: 8px 10px 10px; border-radius: var(--card-radius); background: var(--card); box-shadow: var(--card-shadow); }
-.audit-minute {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 6px 4px 2px;
-  padding: 4px 0;
-  background: var(--card);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--muted-foreground);
-}
-.audit-minute::after { content: ""; flex: 1; border-top: 1px dashed var(--border); }
-.audit-row {
-  display: grid;
-  grid-template-columns: 40px 32px minmax(0, 1fr) minmax(150px, 0.45fr) minmax(170px, 0.55fr);
-  align-items: center;
-  gap: 12px;
-  padding: 7px 10px;
-  border-radius: 14px;
-  transition: background-color 160ms var(--ease-out);
-}
-.audit-row:hover { background: var(--muted); }
-.audit-row.is-fresh { animation: audit-fresh 1.8s var(--ease-out); }
+.audit-feed { padding: 0 20px 8px; border-radius: var(--card-radius); background: var(--card); box-shadow: var(--card-shadow); }
+.audit-cols,
+.audit-visit { display: grid; grid-template-columns: minmax(150px, 0.8fr) minmax(150px, 0.8fr) minmax(0, 2.4fr); gap: 0 20px; }
+.audit-cols { padding: 14px 0 8px; font-size: 11.5px; font-weight: 500; line-height: 1.45; color: var(--muted-foreground); }
+.audit-cols .audit-line { padding-block: 0; font-size: inherit; }
+.audit-visit { padding: 8px 0; border-top: 1px solid var(--border); }
+.audit-visit ol { margin: 0; padding: 0; list-style: none; }
+.audit-who,
+.audit-via { position: sticky; top: 8px; align-self: start; display: grid; gap: 1px; min-width: 0; padding: 6px 0; line-height: 1.45; }
+.audit-who b,
+.audit-via b { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.audit-who small,
+.audit-via small { font-size: 12px; color: var(--muted-foreground); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.audit-via .chip-flag { margin: 0 6px 0 0; vertical-align: -3px; }
+.audit-line { display: grid; grid-template-columns: minmax(62px, auto) minmax(0, 1fr) auto; align-items: baseline; gap: 14px; padding: 6px 10px; border-radius: 10px; font-size: 13px; line-height: 1.45; }
+li.audit-line:hover { background: var(--muted); }
+.audit-line.is-fresh { animation: audit-fresh 1.8s var(--ease-out); }
 @keyframes audit-fresh {
   from { background: color-mix(in srgb, var(--signal) 32%, var(--card)); }
   to { background: transparent; }
 }
-.audit-time { font-family: var(--font-mono); font-size: 12px; color: var(--muted-foreground); cursor: help; }
-.audit-site { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--tone-soft, var(--muted)); color: var(--tone-ink, var(--muted-foreground)); font-family: var(--font-mono); font-size: 13px; font-weight: 600; }
-.audit-site.tone-muted { background: var(--muted); color: var(--muted-foreground); }
-.audit-target { display: flex; align-items: baseline; gap: 2px; min-width: 0; }
-.audit-target strong { overflow: hidden; font-family: var(--font-mono); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.audit-port { flex: none; font-family: var(--font-mono); font-size: 12px; color: var(--muted-foreground); }
-.audit-count { flex: none; margin-left: 8px; padding: 0 8px; border-radius: 999px; background: var(--ink); color: var(--signal); font-family: var(--font-mono); font-size: 11px; }
-.audit-blocked { flex: none; margin-left: 8px; padding: 0 8px; border-radius: 999px; background: color-mix(in oklch, var(--err) 14%, transparent); color: var(--err); font-size: 11px; font-weight: 500; }
-.audit-client { display: grid; min-width: 0; line-height: 1.35; }
-.audit-client b, .audit-client code { overflow: hidden; font-size: 12.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.audit-client code { font-family: var(--font-mono); font-weight: 500; }
-.audit-client small { overflow: hidden; font-size: 11px; color: var(--muted-foreground); text-overflow: ellipsis; white-space: nowrap; }
-.audit-client small:empty { display: none; }
-.audit-node { display: grid; justify-items: end; min-width: 0; text-align: right; }
-.audit-node-name { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 10px 2px 6px; border-radius: 999px; background: var(--muted); font-size: 12.5px; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.audit-node-name .chip-flag { margin-left: 0; }
-.audit-row:hover .audit-node-name { background: var(--card); }
-.audit-node-meta { margin-top: 2px; font-family: var(--font-mono); font-size: 11px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.audit-line time,
+.audit-times { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted-foreground); white-space: nowrap; }
+.audit-what { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; min-width: 0; }
+.audit-what b { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.audit-host { min-width: 0; font-size: 12px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.audit-what em { padding: 0 8px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); font-size: 11.5px; font-style: normal; cursor: help; }
+.audit-what em.is-blocked { background: color-mix(in oklch, var(--err) 14%, transparent); color: var(--err); cursor: default; }
+li.audit-line:hover em:not(.is-blocked) { background: var(--card); }
 
 @media (max-width: 760px) {
-  .audit-row { grid-template-columns: 34px 28px minmax(0, 1fr); row-gap: 4px; }
-  .audit-client, .audit-node { grid-column: 3; justify-items: start; text-align: left; }
-  .audit-site { width: 28px; height: 28px; font-size: 12px; }
+  .audit-feed { padding: 4px 14px 8px; }
+  .audit-cols { display: none; }
+  .audit-visit { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 16px; padding: 12px 0 8px; }
+  .audit-visit:nth-child(2) { border-top: 0; }
+  .audit-who, .audit-via { position: static; padding: 0; }
+  .audit-visit ol { grid-column: 1 / -1; margin: 6px -10px 0; }
+  .audit-line { gap: 10px; }
   .audit-bar { justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .live-pill i::after, .audit-row.is-fresh { animation: none; }
+  .live-pill i::after, .audit-line.is-fresh { animation: none; }
 }
 
 /* ===== Audit log =====

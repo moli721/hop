@@ -383,7 +383,7 @@ export function SingBox() {
       onClick: (event: MouseEvent<HTMLElement>) => {
         if ((event.target as Element).closest("button, a, input, select, textarea, summary")) return;
         const box = event.currentTarget.getBoundingClientRect();
-        const onCheckbox = event.clientX - box.left <= 38 && (view === "list" || event.clientY - box.top <= 42);
+        const onCheckbox = event.clientX - box.left <= 20 && (view === "list" || event.clientY - box.top <= 20);
         if (!selecting && !onCheckbox) return;
         setBatchMode(true);
         setSelectedIds((ids) => chosen ? ids.filter((id) => id !== user.id) : [...ids, user.id]);

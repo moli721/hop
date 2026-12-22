@@ -67,7 +67,7 @@ ROOT = Path(__file__).resolve().parent
 SUPPORTED_MCP_VERSIONS: tuple[str, ...] = ('2025-06-18', '2025-03-26', '2024-11-05')
 DEFAULT_MCP_VERSION = '2025-06-18'
 MCP_SERVER_NAME = 'pulse-observatory'
-MCP_SERVER_VERSION = '1.7.1'
+MCP_SERVER_VERSION = '1.7.2'
 MCP_INSTRUCTIONS = (
     '心率跳动（Pulse Observatory）原生运维与网络观测 MCP 服务。'
     '提供集群与单机实时遥测、国内三网分时/晚高峰延迟、单线程测速、去回程路由追踪、'
