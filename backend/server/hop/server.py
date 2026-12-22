@@ -142,11 +142,8 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
         self.traffic_cache = None
         self.admin_traffic_cache = None
         self.network_summary_cache = None
-        self.network_matrix_cache = None
         self._net_summary_refreshing = False
-        self._net_matrix_refreshing = False
         self._summary_build_lock = Lock()
-        self._matrix_build_lock = Lock()
         self._http_inflight = 0
         self._http_inflight_lock = Lock()
         self._http_pool = ThreadPoolExecutor(max_workers=MAX_HTTP_WORKERS, thread_name_prefix='hop-http')
