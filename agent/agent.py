@@ -2,7 +2,6 @@
 """Hop heartbeat agent. Requires Python 3.10+; intended for Linux VPSes."""
 
 import argparse
-import ast
 import concurrent.futures
 import contextlib
 import datetime
@@ -121,67 +120,52 @@ def read_token(from_stdin):
 
 
 class _PersistentTransport(threading.local):
-    """Each thread owns its idle connections, one per server origin."""
+    """Keeps a connection to the panel open for each thread."""
 
     def __init__(self):
-        self.connections = {}
+        self.idle = {}
 
     def close(self):
-        while self.connections:
-            _, conn = self.connections.popitem()
-            conn.close()
+        while self.idle:
+            self.idle.popitem()[1].close()
 
     def post(self, url, path, body, headers):
-        parts = urllib.parse.urlsplit(base_url(url))
-        scheme, host = parts.scheme, parts.hostname
-        port = parts.port or (443 if scheme == 'https' else 80)
-        origin = (scheme, host, port)
+        panel = urllib.parse.urlsplit(url)
         while True:
             # Only a fully consumed response can put the connection back.
-            conn = self.connections.pop(origin, None)
+            conn = self.idle.pop(url, None)
             reused = conn is not None
             try:
-                if not reused:
-                    if scheme == 'https':
-                        conn = http.client.HTTPSConnection(host, port, timeout=TIMEOUT, context=ssl.create_default_context())
-                    else:
-                        conn = http.client.HTTPConnection(host, port, timeout=TIMEOUT)
+                if not reused and panel.scheme == 'https':
+                    conn = http.client.HTTPSConnection(panel.hostname, panel.port or 443, timeout=TIMEOUT, context=ssl.create_default_context())
+                elif not reused:
+                    conn = http.client.HTTPConnection(panel.hostname, panel.port or 80, timeout=TIMEOUT)
                 conn.request('POST', path, body=body, headers=headers)
                 with conn.getresponse() as resp:
-                    status = resp.status
-                    if 300 <= status < 400:
-                        raise AgentError(f'HTTP {status}: redirect blocked; configure the final server HTTPS origin.')
+                    if 300 <= resp.status < 400:
+                        raise AgentError(f'HTTP {resp.status}: redirect blocked; configure the final server HTTPS origin.')
                     raw = resp.read(MAX_JSON + 1)
                     if len(raw) > MAX_JSON:
                         raise AgentError('Server response exceeded the size limit.')
                     # A bounded read can silently return a truncated Content-Length body.
                     if resp.length:
                         raise http.client.IncompleteRead(raw, resp.length)
-                    keep_alive = not resp.will_close and 'close' not in resp.getheader('Connection', '').lower()
-                if keep_alive:
-                    self.connections[origin] = conn
-                return status, raw
-            except (OSError, EOFError, http.client.HTTPException, ValueError) as err:
-                # The popped socket may have expired while idle. A fresh attempt never retries.
-                if reused and isinstance(err, (OSError, EOFError, http.client.CannotSendRequest, http.client.BadStatusLine)):
+                    if not resp.will_close:
+                        self.idle[url] = conn
+                    return resp.status, raw
+            except (OSError, http.client.HTTPException, ValueError) as err:
+                # The kept connection may have expired while idle. A fresh attempt never retries.
+                if reused and isinstance(err, (OSError, http.client.CannotSendRequest, http.client.BadStatusLine)):
                     continue
-                if (isinstance(err, ssl.SSLCertVerificationError)
-                        or isinstance(getattr(err, 'reason', None), ssl.SSLCertVerificationError)):
+                if isinstance(err, ssl.SSLCertVerificationError):
                     raise AgentError('TLS certificate verification failed. Check the server certificate and system clock.') from None
-                if 'Tunnel connection failed: 407' in str(err):
-                    raise AgentError('HTTP 407: outbound proxy requires authentication.') from None
                 raise AgentError('Connection failed or timed out contacting the server.', retry=True) from None
             finally:
-                if conn is not None and origin not in self.connections:
+                if conn is not None and url not in self.idle:
                     conn.close()
 
 
 _transport = _PersistentTransport()
-
-
-def close_persistent_connections():
-    """Close only the calling thread's cached connections."""
-    _transport.close()
 
 
 def post(url, path, payload, token=None):
@@ -191,14 +175,12 @@ def post(url, path, payload, token=None):
         headers['Authorization'] = 'Bearer ' + token
     body = json.dumps(payload, separators=(',', ':')).encode('utf-8')
     status, raw = _transport.post(url, path, body, headers)
-    if status == 401:
-        raise AgentError('HTTP 401: enrollment token or stored agent credential was rejected.')
-    if status == 403:
-        raise AgentError('HTTP 403: server denied this agent or enrollment request.')
-    if status == 407:
-        raise AgentError('HTTP 407: outbound proxy requires authentication.')
     if not 200 <= status < 300:
-        raise AgentError(f'HTTP {status}: server rejected the request.', retry=status in (408, 425, 429) or 500 <= status < 600)
+        reason = {
+            401: 'enrollment token or stored agent credential was rejected.',
+            403: 'server denied this agent or enrollment request.',
+        }.get(status, 'server rejected the request.')
+        raise AgentError(f'HTTP {status}: {reason}', retry=status in (408, 425, 429) or status >= 500)
     try:
         result = json.loads(raw)
     except (ValueError, RecursionError):
@@ -394,8 +376,7 @@ def store_state(path, data):
     fd, temp = tempfile.mkstemp(prefix='.app-agent-', dir=path.parent)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as fp:
-            if os.name == 'posix':
-                os.fchmod(fp.fileno(), 0o600)
+            os.fchmod(fp.fileno(), 0o600)
             json.dump(data, fp, separators=(',', ':'))
             fp.write('\n')
             fp.flush()
@@ -411,14 +392,13 @@ def store_state(path, data):
 
 def load_state(path):
     try:
-        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
         if path.is_symlink():
             raise AgentError('State must not be a symbolic link.')
-        with os.fdopen(os.open(path, flags), 'rb') as fp:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as fp:
             info = os.fstat(fp.fileno())
             if not stat.S_ISREG(info.st_mode):
                 raise AgentError('State must be a regular file.')
-            if os.name == 'posix' and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600):
+            if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600:
                 raise AgentError('State must be owned by the agent user with permissions 0600.')
             raw = fp.read(MAX_JSON + 1)
         if len(raw) > MAX_JSON:
@@ -2423,234 +2403,103 @@ def run_block_check(allow_loopback, send, cfg):
         send('/api/agent/block-check', {'families': reports})
 
 
-def _parse_agent_semver(val):
-    if not isinstance(val, str):
-        return (0, 0, 0)
-    m = re.fullmatch(r'v?([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})', val.strip(), re.I)
-    if not m:
-        return (0, 0, 0)
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
-
-
-def _extract_source_version(raw_bytes, filename='<agent.py>'):
-    compile(raw_bytes, filename, 'exec')
-    tree = ast.parse(raw_bytes)
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'VERSION' for t in node.targets):
-            val = ast.literal_eval(node.value)
-            if isinstance(val, str) and _parse_agent_semver(val) > (0, 0, 0):
-                return val.strip()
-    return ''
+def _version(text):
+    return tuple(int(part) for part in re.fullmatch(r'(\d+)\.(\d+)\.(\d+)', text).groups())
 
 
 class SelfUpgradeRunner:
-    """In-place OTA self-upgrader triggered via authenticated HTTPS heartbeat with SHA-256 & AST verification."""
+    """Replaces this file with the panel's newer one and restarts, when the owner asks for that on the panel."""
+
     def __init__(self, url, state_path):
-        self.enabled = (sys.platform == 'linux' and isinstance(url, str) and url.startswith('https://'))
-        self.state_path = Path(state_path)
-        self._last_attempt_at = 0.0
-        self._last_trigger = 0
+        self.url = url
+        self.enabled = sys.platform == 'linux' and url.startswith('https://')
+        self.state_path = state_path
+        self.tried = None
+        self.tried_at = 0.0
 
-    def maybe_upgrade(self, url, cfg):
-        if not self.enabled or not isinstance(cfg, dict):
-            return False
-        target_ver = cfg.get('target_version')
-        expected_sha = cfg.get('sha256')
-        trigger_at = cfg.get('trigger_at', 0)
-        if not isinstance(target_ver, str) or not isinstance(expected_sha, str) or type(trigger_at) is not int or trigger_at <= 0:
-            return False
-        expected_sha = expected_sha.strip().lower()
-        if not re.fullmatch(r'[0-9a-f]{64}', expected_sha):
-            return False
-        if _parse_agent_semver(target_ver) <= _parse_agent_semver(VERSION):
-            return False
-        now_mono = time.monotonic()
-        if trigger_at == self._last_trigger and (now_mono - self._last_attempt_at) < 60.0:
-            return False
-        self._last_trigger = trigger_at
-        self._last_attempt_at = now_mono
-
+    def maybe_upgrade(self, offer):
+        if not self.enabled or _version(offer['target_version']) <= _version(VERSION):
+            return
+        # The panel repeats the request until the new version reports in.
+        if offer['trigger_at'] == self.tried and time.monotonic() - self.tried_at < 60:
+            return
+        self.tried, self.tried_at = offer['trigger_at'], time.monotonic()
+        script = Path(__file__).resolve()
+        if not os.access(script.parent, os.W_OK):
+            return
+        partial = script.with_name(f'.agent.py.ota.{os.getpid()}')
         try:
-            script_path = Path(__file__).resolve()
-        except OSError:
-            return False
-        if not script_path.is_file() or script_path.is_symlink():
-            return False
-        script_dir = script_path.parent
-        if not os.access(script_dir, os.W_OK):
-            return False
-
-        tmp_path = script_dir / f'.agent.py.ota.{os.getpid()}'
-        try:
-            req = urllib.request.Request(
-                f'{url.rstrip("/")}/agent.py',
-                headers={'Accept': 'text/plain', 'User-Agent': f'HopAgent/{VERSION}'},
-            )
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-            with opener.open(req, timeout=25.0) as resp:
-                if resp.status != 200:
-                    return False
-                raw = resp.read(524288 + 1)
-            if not raw or len(raw) > 524288 or b'\x00' in raw:
-                return False
-            if hashlib.sha256(raw).hexdigest().lower() != expected_sha:
-                return False
-            parsed_ver = _extract_source_version(raw, str(script_path))
-            if parsed_ver != target_ver or _parse_agent_semver(parsed_ver) <= _parse_agent_semver(VERSION):
-                return False
-
-            with open(tmp_path, 'wb') as f_out:
-                f_out.write(raw)
-                f_out.flush()
-                os.fsync(f_out.fileno())
-            os.chmod(tmp_path, 0o644)
-
-            chk = subprocess.run(
-                [sys.executable, '-B', str(tmp_path), '--help'],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=10.0,
-            )
-            if chk.returncode != 0:
-                return False
-
-            try:
-                bak_path = self.state_path.resolve().parent / 'agent.py.previous'
-                shutil.copy2(script_path, bak_path)
-            except Exception:
-                pass
-
-            os.replace(tmp_path, script_path)
-            try:
-                dir_fd = os.open(str(script_dir), os.O_RDONLY)
-                try:
-                    os.fsync(dir_fd)
-                finally:
-                    os.close(dir_fd)
-            except OSError:
-                pass
-
-            print(f'OTA upgraded Hop Agent v{VERSION} -> v{parsed_ver}; restarting in-place.', file=sys.stderr, flush=True)
-            os.execv(sys.executable, [sys.executable, '-B', str(script_path), 'run', '--state', str(self.state_path)])
-        except Exception as exc:
-            print(f'OTA self-upgrade skipped ({exc}).', file=sys.stderr, flush=True)
-            return False
+            with _open(f'{self.url}/agent.py', timeout=25.0, redirects=False) as response:
+                source = response.read(512 * 1024)
+            version = re.search(rb'^VERSION = "([\d.]+)"', source, re.M)
+            if hashlib.sha256(source).hexdigest() != offer['sha256'] or not version or version[1].decode() != offer['target_version']:
+                return
+            with open(partial, 'wb') as fp:
+                fp.write(source)
+                fp.flush()
+                os.fsync(fp.fileno())
+            partial.chmod(0o644)
+            subprocess.run([sys.executable, '-B', partial, '--help'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=True)
+            with contextlib.suppress(OSError):
+                shutil.copy2(script, self.state_path.resolve().parent / 'agent.py.previous')
+            os.replace(partial, script)
+            print(f"OTA upgraded Hop Agent v{VERSION} -> v{offer['target_version']}; restarting in-place.", file=sys.stderr, flush=True)
+            os.execv(sys.executable, [sys.executable, '-B', str(script), 'run', '--state', str(self.state_path)])
+        except (OSError, http.client.HTTPException, subprocess.SubprocessError) as err:
+            print(f'OTA self-upgrade skipped ({err}).', file=sys.stderr, flush=True)
         finally:
-            try:
-                if tmp_path.exists():
-                    tmp_path.unlink()
-            except OSError:
-                pass
-        return False
-
-
-_ANSI_ESCAPE_RE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
-_FWD_TOKEN_RE = re.compile(r'^[A-Za-z0-9_-]{12,128}$')
+            partial.unlink(missing_ok=True)
 
 
 class ForwardEnrollRunner:
-    """Safely execute one-time built-in forwarder SSH key & Realm enrollment in background."""
+    """Installs the forwarder with the panel's own script, once per one-time token."""
 
-    def __init__(self, url, *, allow_loopback=None):
-        self.allow_loopback = (
-            bool(isinstance(url, str) and url.startswith('http://127.0.0.1'))
-            if allow_loopback is None
-            else bool(allow_loopback)
-        )
-        self._lock = threading.Lock()
-        self._busy = False
-        self._last_trigger = 0
-        self._done_tokens = set()
+    def __init__(self, url, allow_loopback=False):
+        self.allow_loopback = allow_loopback or url.startswith('http://127.0.0.1')
+        self.background = Background('hop-forward-enroll')
+        self.last_trigger = 0
+        self.done = set()
 
-    def maybe_run(self, url, agent_token, cfg):
-        if not isinstance(cfg, dict):
+    def maybe_run(self, url, agent_token, task):
+        panel_url, enroll_token, trigger_at = task['panel_url'].rstrip('/'), task['token'], task['trigger_at']
+        if (not re.fullmatch('[A-Za-z0-9_-]{12,128}', enroll_token) or re.search(r'[\s\x00-\x1f]', panel_url)
+                or not panel_url.startswith(('https://', 'http://127.0.0.1') if self.allow_loopback else 'https://')
+                or self.background.running() or trigger_at <= self.last_trigger or enroll_token in self.done):
             return False
-        panel_url = str(cfg.get('panel_url') or '').strip().rstrip('/')
-        enroll_tok = str(cfg.get('token') or '').strip()
-        trigger_at = cfg.get('trigger_at', 0)
-        if not panel_url or not enroll_tok or type(trigger_at) is not int or trigger_at <= 0:
-            return False
-        if not _FWD_TOKEN_RE.fullmatch(enroll_tok):
-            return False
-        valid_scheme = panel_url.startswith('https://') or (self.allow_loopback and panel_url.startswith('http://127.0.0.1'))
-        if not valid_scheme or any(ch.isspace() or ord(ch) < 32 for ch in panel_url):
-            return False
-        with self._lock:
-            if self._busy or trigger_at <= self._last_trigger or enroll_tok in self._done_tokens:
-                return False
-            self._busy = True
-            self._last_trigger = trigger_at
-        threading.Thread(
-            target=self._execute,
-            args=(url, agent_token, panel_url, enroll_tok, trigger_at),
-            name='hop-forward-enroll',
-            daemon=True,
-        ).start()
+        self.last_trigger = trigger_at
+        self.background.start(self._execute, url, agent_token, panel_url, enroll_token, trigger_at)
         return True
 
-    def _report(self, url, agent_token, enroll_tok, trigger_at, ok_flag, exit_code, detail):
-        clean_det = _ANSI_ESCAPE_RE.sub('', str(detail or '')).strip()
-        lines = [ln.strip() for ln in clean_det.splitlines() if ln.strip()]
-        summary = ' | '.join(lines[-4:])[:360] if lines else ''
+    def _execute(self, url, agent_token, panel_url, enroll_token, trigger_at):
         try:
-            post(
-                url,
-                '/api/agent/forward-enroll',
-                {
-                    'token': enroll_tok,
-                    'trigger_at': trigger_at,
-                    'ok': bool(ok_flag),
-                    'exit_code': int(exit_code),
-                    'detail': summary,
-                },
-                token=agent_token,
-            )
-        except Exception:
-            pass
-
-    def _execute(self, url, agent_token, panel_url, enroll_tok, trigger_at):
-        try:
-            if sys.platform != 'linux' and not self.allow_loopback:
-                self._report(url, agent_token, enroll_tok, trigger_at, False, 1, '目标系统非 Linux，无法自动安装转发内核')
-                return
-            if hasattr(os, 'geteuid') and os.geteuid() != 0 and not self.allow_loopback:
-                self._report(url, agent_token, enroll_tok, trigger_at, False, 1, '当前探针非 root 运行，请使用单行命令或 SSH 激活')
-                return
-            req = urllib.request.Request(
-                f'{panel_url}/enroll.sh',
-                headers={'Accept': 'text/plain', 'User-Agent': f'HopAgent/{VERSION}'},
-            )
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-            with opener.open(req, timeout=25.0) as resp:
-                if resp.status != 200:
-                    self._report(url, agent_token, enroll_tok, trigger_at, False, resp.status, f'拉取转发脚本失败 (HTTP {resp.status})')
-                    return
-                raw = resp.read(262144 + 1)
-            if not raw or len(raw) > 262144 or b'\x00' in raw or not raw.lstrip().startswith(b'#!/bin/sh'):
-                self._report(url, agent_token, enroll_tok, trigger_at, False, 1, '转发安装脚本校验未通过')
-                return
-            shell_bin = '/bin/sh' if Path('/bin/sh').is_file() else (shutil.which('sh') or '/bin/sh')
-            proc = subprocess.run(
-                [shell_bin, '-s', '--', panel_url, enroll_tok],
-                input=raw,
-                capture_output=True,
-                timeout=180.0,
-            )
-            out_txt = (proc.stdout or b'').decode('utf-8', errors='replace')
-            err_txt = (proc.stderr or b'').decode('utf-8', errors='replace')
-            combined = (out_txt + '\n' + err_txt).strip()
-            ok_flag = proc.returncode == 0
-            if ok_flag:
-                with self._lock:
-                    self._done_tokens.add(enroll_tok)
-            self._report(url, agent_token, enroll_tok, trigger_at, ok_flag, proc.returncode, combined)
+            exit_code, output = self._install(panel_url, enroll_token)
         except subprocess.TimeoutExpired:
-            self._report(url, agent_token, enroll_tok, trigger_at, False, 124, '自动安装转发内核超时，请使用下方单行命令或 SSH 激活')
-        except Exception as exc:
-            self._report(url, agent_token, enroll_tok, trigger_at, False, 1, f'自动开启转发异常：{exc}')
-        finally:
-            with self._lock:
-                self._busy = False
+            exit_code, output = 124, '自动安装转发内核超时，请使用下方单行命令或 SSH 激活'
+        except Exception as err:
+            exit_code, output = 1, f'自动开启转发异常：{err}'
+        if exit_code == 0:
+            self.done.add(enroll_token)
+        lines = [line.strip() for line in re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', output).splitlines() if line.strip()]
+        deliver(url, agent_token, '/api/agent/forward-enroll', {
+            'token': enroll_token,
+            'trigger_at': trigger_at,
+            'ok': exit_code == 0,
+            'exit_code': exit_code,
+            'detail': ' | '.join(lines[-4:])[:360],
+        })
+
+    def _install(self, panel_url, enroll_token):
+        """(exit code, output) of the panel's script."""
+        if not self.allow_loopback and sys.platform != 'linux':
+            return 1, '目标系统非 Linux，无法自动安装转发内核'
+        if not self.allow_loopback and os.geteuid() != 0:
+            return 1, '当前探针非 root 运行，请使用单行命令或 SSH 激活'
+        with _open(f'{panel_url}/enroll.sh', timeout=25.0, redirects=False) as response:
+            script = response.read(262144 + 1)
+        if len(script) > 262144 or b'\x00' in script or not script.lstrip().startswith(b'#!/bin/sh'):
+            return 1, '转发安装脚本校验未通过'
+        result = subprocess.run(['/bin/sh', '-s', '--', panel_url, enroll_token], input=script, capture_output=True, timeout=180)
+        return result.returncode, (result.stdout + b'\n' + result.stderr).decode('utf-8', 'replace')
 
 
 def run(path, once):
@@ -2689,7 +2538,7 @@ def run(path, once):
         if once:
             return
         if tasks.get('agent_upgrade'):
-            upgrade.maybe_upgrade(url, tasks['agent_upgrade'])
+            upgrade.maybe_upgrade(tasks['agent_upgrade'])
         if tasks.get('forward_enroll'):
             enroll.maybe_run(url, token, tasks['forward_enroll'])
         for key, check in checks.items():

@@ -72,7 +72,7 @@ class PersistentTransportTests(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(thread.join)
         self.addCleanup(self.server.shutdown)
-        self.addCleanup(agent.close_persistent_connections)
+        self.addCleanup(agent._transport.close)
 
     def test_reuse_and_per_request_headers(self):
         for index, token in enumerate(('first', None, 'last')):
@@ -98,12 +98,12 @@ class PersistentTransportTests(unittest.TestCase):
         agent.post(self.url, '/close', {})
         self.assertTrue(self.server.closed.wait(2))
         agent.post(self.url, '/ok', {})
-        other = threading.Thread(target=agent.close_persistent_connections)
+        other = threading.Thread(target=agent._transport.close)
         other.start()
         other.join()
         agent.post(self.url, '/ok', {})
         self.assertEqual(self.server.accepted_tcp_connections, 2)
-        agent.close_persistent_connections()
+        agent._transport.close()
         agent.post(self.url, '/ok', {})
         self.assertEqual(self.server.accepted_tcp_connections, 3)
 
@@ -145,7 +145,6 @@ class PersistentTransportTests(unittest.TestCase):
         for path, message, retry in (
             ('/401', 'HTTP 401: enrollment token or stored agent credential was rejected.', False),
             ('/403', 'HTTP 403: server denied this agent or enrollment request.', False),
-            ('/407', 'HTTP 407: outbound proxy requires authentication.', False),
             ('/429', 'HTTP 429: server rejected the request.', True),
             ('/503', 'HTTP 503: server rejected the request.', True),
             ('/invalid', 'Server returned invalid JSON.', False),
