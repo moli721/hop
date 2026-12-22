@@ -1,18 +1,16 @@
 """Single-port HTTP, SSE, and WebSocket reverse proxy for the built-in forwarding engine."""
 from __future__ import annotations
 
-import hashlib
 import http.client
 import json
 import re
 import socket
 import threading
 from http.cookies import CookieError, SimpleCookie
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from hop.client_address import client_ip
 from hop.forwarding.orchestrator import (
     RESERVATION_WAIT_TIMEOUT,
     ForwarderRouteOrchestrator,
@@ -1704,134 +1702,3 @@ def _proxy_websocket(handler: Any, upstream_target: str, *, embed: bool) -> None
             tracker.release(pair)
 
     threading.Thread(target=run_tunnel, name='hop-forwarder-ws-tx', daemon=True).start()
-
-
-class ForwarderCompanionHandler(BaseHTTPRequestHandler):
-    """Dedicated HTTP/SSE/WebSocket handler for the zero-reload Caddy companion listener."""
-
-    protocol_version = 'HTTP/1.1'
-
-    def log_message(self, fmt: str, *args: object) -> None:
-        """Suppress URLs, headers, and tokens from standard error logs."""
-
-    def client_ip(self) -> str:
-        """The visitor's address, as the reverse proxy reports it."""
-        return client_ip(self)
-
-    def session_hash(self) -> str | None:
-        """Extract SHA-256 digest of hop_admin cookie when present."""
-        jar = SimpleCookie()
-        try:
-            jar.load(self.headers.get('Cookie') or '')
-        except CookieError:
-            return None
-        morsel = jar.get('hop_admin')
-        if morsel and re.fullmatch(r'[A-Za-z0-9_-]{20,256}', morsel.value):
-            return hashlib.sha256(morsel.value.encode('utf-8')).hexdigest()
-        return None
-
-    def reply(self, code: int, payload: dict[str, Any]) -> None:
-        """Send a JSON response with strict security headers."""
-        raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-        self.send_response(code)
-        self.send_header('Content-Type', 'application/json; charset=utf-8')
-        self.send_header('Content-Length', str(len(raw)))
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Referrer-Policy', 'no-referrer')
-        self.send_header(
-            'Content-Security-Policy',
-            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-        )
-        self.end_headers()
-        if self.command != 'HEAD':
-            self.wfile.write(raw)
-
-    def dispatch(self) -> None:
-        """Route only forwarder-bound traffic; reject unrelated paths with 404."""
-        path = self.path.split('?', 1)[0]
-        if is_internal_bridge_path(path):
-            self.reply(404, {'error': '页面或接口不存在'})
-            return
-        if not getattr(self.server.forwarder_bridge, 'enabled', False):
-            self.reply(404, {'error': '页面或接口不存在'})
-            return
-        if has_forwarder_embed_headers(self.headers) or path == '/fl' or path.startswith('/fl/'):
-            route = resolve_forwarder_proxy_route(
-                path, has_public_asset=False, headers=self.headers
-            )
-            if route is not None:
-                handle_forwarder_proxy(self, route)
-                return
-        route = resolve_forwarder_proxy_route(path, has_public_asset=False, headers=None)
-        if route is not None:
-            handle_forwarder_proxy(self, route)
-            return
-        self.reply(404, {'error': '页面或接口不存在'})
-
-    def _handle_all(self) -> None:
-        try:
-            self.dispatch()
-        except (TimeoutError, ConnectionError):
-            return
-        except Exception:
-            try:
-                self.reply(500, {'error': '服务暂时异常'})
-            except (OSError, ValueError):
-                pass
-
-    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = _handle_all
-
-
-class ForwarderCompanionServer(ThreadingHTTPServer):
-    """Companion loopback listener allowing existing Caddy handle_path /fl/* to pass without reload."""
-
-    daemon_threads = True
-    allow_reuse_address = True
-
-    def __init__(self, address: tuple[str, int], hop_server: Any) -> None:
-        """Delegate all bridge, tunnel, orchestrator, and host-isolation state to hop_server."""
-        self.app = hop_server
-        super().__init__(address, ForwarderCompanionHandler)
-
-    @property
-    def forwarder_bridge(self) -> Any:
-        return self.app.forwarder_bridge
-
-    @property
-    def forwarder_tunnels(self) -> ForwarderTunnelTracker:
-        return self.app.forwarder_tunnels
-
-    @property
-    def forwarder_orchestrator(self) -> ForwarderRouteOrchestrator:
-        return self.app.forwarder_orchestrator
-
-    @property
-    def public_url(self) -> str:
-        return self.app.public_url
-
-    @property
-    def _admin_url(self) -> str | None:
-        return self.app._admin_url
-
-    @property
-    def admin_url(self) -> str:
-        return self.app.admin_url
-
-    @property
-    def db(self) -> Any:
-        return getattr(self.app, 'db', None)
-
-    def connection(self) -> Any:
-        return self.app.connection()
-
-    def process_request_thread(self, request: Any, client_address: Any) -> None:
-        """Keep detached SSE and WebSocket sockets open after the handler returns."""
-        handler = None
-        try:
-            handler = self.RequestHandlerClass(request, client_address, self)
-        except Exception:
-            self.handle_error(request, client_address)
-        finally:
-            if not getattr(handler, '_sse_detached', False):
-                self.shutdown_request(request)

@@ -1,4 +1,4 @@
-"""Concurrency, instant-delete, auto-apply, and companion-port tests for ForwarderRouteOrchestrator."""
+"""Concurrency, instant-delete, and auto-apply tests for ForwarderRouteOrchestrator."""
 from __future__ import annotations
 
 import datetime
@@ -487,7 +487,7 @@ class StatefulMockForwarderHandler(BaseHTTPRequestHandler):
 
 
 class ForwarderOrchestratorTests(unittest.TestCase):
-    """Verify <0.08s instant deletion, per-node FIFO serialization, auto-apply, and companion proxy."""
+    """Verify <0.08s instant deletion, per-node FIFO serialization and auto-apply."""
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -529,11 +529,9 @@ class ForwarderOrchestratorTests(unittest.TestCase):
         path: str,
         body: dict[str, Any] | None = None,
         *,
-        port: int | None = None,
         cookie: str | None = None,
         headers: dict[str, str] | None = None,
     ) -> tuple[int, dict[str, str], Any]:
-        target_port = self.app.server_port if port is None else port
         raw = None if body is None else json.dumps(body).encode('utf-8')
         hdrs: dict[str, str] = {}
         if cookie is not None:
@@ -545,7 +543,7 @@ class ForwarderOrchestratorTests(unittest.TestCase):
             hdrs['Content-Type'] = 'application/json'
         if headers:
             hdrs.update(headers)
-        conn = http.client.HTTPConnection('127.0.0.1', target_port, timeout=10.0)
+        conn = http.client.HTTPConnection('127.0.0.1', self.app.server_port, timeout=10.0)
         try:
             conn.request(method, path, body=raw, headers=hdrs)
             resp = conn.getresponse()
@@ -900,77 +898,22 @@ class ForwarderOrchestratorTests(unittest.TestCase):
         self._wait_until(notice)  # written just after the route stops counting as deleting
         self.assertIn('HK-Edge', notice()[0])
 
-    def test_companion_port_stripped_prefix_html_injection_and_isolation(self) -> None:
-        comp_port = self.app.start_forwarder_companion('127.0.0.1', 0)
+    def test_forwarding_pages_are_never_cached(self) -> None:
         self.fwd.serve_html_on_root = True
-        r1 = self.fwd.seed_route('伴生端口链路', [10], entry_port=28000)
-
-        # 1. Stripped prefix request (simulating Caddy `handle_path /fl/*` with X-Forwarded-Prefix: /fl)
-        code_routes, _, routes = self._req(
+        code, headers, text = self._req(
             'GET',
-            '/api/routes',
-            port=comp_port,
-            headers={'X-Forwarded-Prefix': '/fl'},
-        )
-        self.assertEqual(code_routes, 200)
-        self.assertEqual(len(routes), 1)
-        self.assertEqual(routes[0]['id'], r1['id'])
-
-        # 2. SPA HTML request with If-Modified-Since must NOT return 304; must strip caching headers
-        code_html, html_hdrs, html_txt = self._req(
-            'GET',
-            '/routes',
-            port=comp_port,
+            '/fl/routes',
             headers={
-                'X-Forwarded-Prefix': '/fl',
                 'If-Modified-Since': 'Wed, 21 Oct 2026 07:28:00 GMT',
                 'Accept-Encoding': 'gzip, br',
             },
         )
-        self.assertEqual(code_html, 200)
-        self.assertEqual(html_hdrs.get('cache-control'), 'no-store')
-        self.assertIn('Sec-Fetch-Dest', html_hdrs.get('vary', ''))
+        self.assertEqual(code, 200)
+        self.assertEqual(headers.get('cache-control'), 'no-store')
+        self.assertIn('Sec-Fetch-Dest', headers.get('vary', ''))
         self.assertNotIn('if-modified-since', self.fwd.last_root_headers)
         self.assertNotIn('accept-encoding', self.fwd.last_root_headers)
-        self.assertIn('<div id="root"></div>', html_txt)
-
-        # Companion port also bounces direct top-level document navigation back to unified console
-        top_code, top_hdrs, _ = self._req(
-            'GET',
-            '/',
-            port=comp_port,
-            headers={'X-Forwarded-Prefix': '/fl', 'Sec-Fetch-Dest': 'document'},
-        )
-        self.assertEqual(top_code, 302)
-        self.assertEqual(top_hdrs.get('location'), '/admin#fl-routes')
-
-        # 3. Compat path without prefix header works on companion port (embed=False)
-        code_sub, _, sub_body = self._req('GET', '/sub/tok999', port=comp_port, cookie='')
-        self.assertEqual(code_sub, 200)
-        self.assertEqual(sub_body, {'sub': '/sub/tok999'})
-
-        # 4. Internal bridge paths and unrelated Hop admin paths are strictly 404 on companion port
-        for blocked in ('/api/internal/nodes', '/fl/api/internal/sso/issue', '/admin', '/api/admin/nodes', '/api/nodes'):
-            b_code, _, _ = self._req('GET', blocked, port=comp_port, headers={'X-Forwarded-Prefix': '/fl'} if 'internal' in blocked else {})
-            self.assertEqual(b_code, 404, blocked)
-
-        # 5. Dual-domain isolation enforced on companion port
-        self.app.public_url = 'https://public.example.test'
-        self.app._admin_url = 'https://admin.example.test'
-        pub_code, _, _ = self._req(
-            'GET',
-            '/api/routes',
-            port=comp_port,
-            headers={'Host': 'public.example.test', 'X-Forwarded-Prefix': '/fl'},
-        )
-        self.assertEqual(pub_code, 404)
-        adm_code, _, _ = self._req(
-            'GET',
-            '/api/routes',
-            port=comp_port,
-            headers={'Host': 'admin.example.test', 'X-Forwarded-Prefix': '/fl'},
-        )
-        self.assertEqual(adm_code, 200)
+        self.assertIn('<div id="root"></div>', text)
 
 
 if __name__ == '__main__':
