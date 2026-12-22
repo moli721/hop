@@ -486,7 +486,7 @@ def fetch_geo_info():
         data = _fetch_json(url, timeout=4.0)
         if not isinstance(data, dict):
             continue
-        code = _ipq_cc(data.get('country_code') or data.get('country'))
+        code = _country_code(data.get('country_code') or data.get('country'))
         latitude, longitude = data.get('latitude'), data.get('longitude')
         if latitude is None and isinstance(data.get('loc'), str):
             latitude, _, longitude = data['loc'].partition(',')
@@ -881,7 +881,7 @@ def _short_cn_name(text):
 
 def _format_hop_geo_entry(rec):
     """Turn ip-api.com's answer about a router into the fields of a hop."""
-    code = _ipq_cc(rec.get('countryCode')) or ''
+    code = _country_code(rec.get('countryCode')) or ''
     country, region, city = (_clean_geo_text(rec.get(key), 40) for key in ('country', 'regionName', 'city'))
     if code == 'CN':
         region, city = _short_cn_name(region), _short_cn_name(city)
@@ -1397,693 +1397,41 @@ _IPQ_IATA_ZH = {
     'LHR': '伦敦', 'CDG': '巴黎', 'SYD': '悉尼', 'MEL': '墨尔本', 'YYZ': '多伦多',
     'YVR': '温哥华', 'BOM': '孟买', 'MAA': '钦奈', 'GRU': '圣保罗',
 }
-_IPQ_CLAUDE_BLOCKED_CC = {'CN', 'HK', 'MO', 'RU', 'BY', 'KP', 'IR', 'SY', 'CU'}
-_IPQ_GEMINI_BLOCKED_CC = {'CN', 'HK', 'MO', 'RU', 'BY', 'KP', 'IR', 'SY', 'CU'}
-_IPQ_IQIYI_MOD_MAP = {
-    'us': 'US', 'tw': 'TW', 'ntw': 'TW', 'hk': 'HK', 'sg': 'SG', 'my': 'MY',
-    'th': 'TH', 'vn': 'VN', 'id': 'ID', 'ph': 'PH', 'kr': 'KR', 'jp': 'JP',
-    'gb': 'GB', 'au': 'AU', 'ca': 'CA', 'de': 'DE', 'fr': 'FR', 'in': 'IN',
+# Countries in which neither OpenAI, Anthropic nor Google offers its assistant.
+_IPQ_AI_BLOCKED = {'CN', 'HK', 'MO', 'RU', 'BY', 'KP', 'IR', 'SY', 'CU'}
+# {country: ((key, name, address, what the page says to visitors from elsewhere), ...)}
+_IPQ_LOCAL_SITES = {
+    'US': (
+        ('Hulu', 'Hulu', 'https://www.hulu.com/', ('not available in your region', 'outside the united states')),
+        ('Max', 'Max', 'https://www.max.com/', ('not available in your region', 'not yet available')),
+        ('ParamountPlus', 'Paramount+', 'https://www.paramountplus.com/', ('not available in your region', 'geo')),
+        ('Peacock', 'Peacock', 'https://www.peacocktv.com/', ('unavailable in your region', 'not yet available')),
+    ),
+    'KR': (
+        ('CoupangPlay', 'Coupang Play', 'https://www.coupangplay.com/', ('not available', 'access denied')),
+        ('TVING', 'TVING', 'https://www.tving.com/', ('not available', 'overseas')),
+    ),
+    'JP': (
+        ('Abema', 'Abema', 'https://api.abema.io/v1/ip/check?device=android', ()),
+        ('DMM', 'DMM', 'https://www.dmm.com/', ('not available in your region', 'foreign')),
+        ('TVer', 'TVer', 'https://tver.jp/', ('not available', 'overseas')),
+    ),
+    'HK': (
+        ('Viu', 'Viu', 'https://www.viu.com/', ('not available in your region', 'service not available')),
+        ('MyTVSuper', 'myTV SUPER', 'https://www.mytvsuper.com/', ('not available in your region',)),
+    ),
+    'TW': (
+        ('Bahamut', '巴哈姆特动画疯', 'https://ani.gamer.com.tw/', ('not available', 'forbidden')),
+        ('KKTV', 'KKTV', 'https://www.kktv.me/', ('not available',)),
+    ),
+    'SG': (
+        ('meWATCH', 'meWATCH', 'https://www.mewatch.sg/', ('not available in your region',)),
+    ),
+    'GB': (
+        ('BBCiPlayer', 'BBC iPlayer', 'https://www.bbc.co.uk/iplayer', ('only works in the uk', 'outside the uk')),
+        ('ITVX', 'ITVX', 'https://www.itv.com/', ('outside the uk', 'not available')),
+    ),
 }
-
-
-def _ipq_fetch(url, family='ipv4', *, headers=None, timeout=8.0, max_bytes=360000):
-    """Like _fetch, looking like a browser."""
-    headers = {
-        'User-Agent': _IPQ_UA,
-        'Accept': 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9',
-        **(headers or {}),
-    }
-    return _fetch(url, min(max_bytes, 131072) if _TINY_MEM_HOST else max_bytes, family=family, headers=headers, timeout=timeout)
-
-
-def _ipq_clean_text(val, max_len=80):
-    """Clean a short label and ensure no raw IP address or URL leaks."""
-    if not isinstance(val, str):
-        return None
-    s = re.sub(r'\s+', ' ', val).strip()
-    if not s or len(s) > max_len or s.lower() in ('null', 'unknown', 'n/a', 'none'):
-        return None
-    if re.search(r'\d{1,3}(?:\.\d{1,3}){3}', s) or ':' in s or '://' in s:
-        return None
-    return s
-
-
-def _ipq_cc(val):
-    """Normalize a 2-letter uppercase country code."""
-    if isinstance(val, str):
-        v = val.strip().upper()
-        if re.fullmatch(r'[A-Z]{2}', v):
-            return v
-    return None
-
-
-def _ipq_norm_type(val):
-    """Normalize IP usage / company type keywords across providers."""
-    if not isinstance(val, str):
-        return None
-    s = val.strip().lower()
-    if not s or s in ('null', 'unknown', 'n/a', 'none'):
-        return None
-    if any(k in s for k in ('hosting', 'datacenter', 'data center', 'server', 'dch', 'cdn', 'cloud')):
-        return 'Hosting'
-    if any(k in s for k in ('residential', 'isp', 'fixed line', 'consumer', 'broadband')):
-        return 'ISP'
-    if any(k in s for k in ('mobile', 'cellular', 'wireless')):
-        return 'Mobile'
-    if any(k in s for k in ('business', 'commercial', 'corporate', 'enterprise', 'company', 'com')):
-        return 'Business'
-    if any(k in s for k in ('education', 'edu', 'university')):
-        return 'Education'
-    if any(k in s for k in ('government', 'gov', 'military')):
-        return 'Government'
-    return _ipq_clean_text(val, 32)
-
-
-def _ipq_parse_scamalytics(html):
-    """Extract score, risk factors, and location from Scamalytics public IP HTML."""
-    out = {'score': None, 'factors': {}, 'country': None, 'city': None}
-    if not html:
-        return out
-    m_score = re.search(r'"score"\s*:\s*"?(\d{1,3})"?', html) or re.search(r'Fraud Score:\s*(\d{1,3})', html, re.I)
-    if m_score:
-        val = int(m_score.group(1))
-        if 0 <= val <= 100:
-            out['score'] = val
-    m_bl = re.search(r'"is_blacklisted_external"\s*:\s*(true|false)', html, re.I)
-    if m_bl:
-        out['factors']['Abuser'] = m_bl.group(1).lower() == 'true'
-    row_map = (
-        ('Anonymizing VPN', 'VPN'),
-        ('Tor Exit Node', 'Tor'),
-        ('Server', 'Server'),
-        ('Public Proxy', 'Proxy'),
-        ('Web Proxy', 'Proxy'),
-        ('Search Engine Robot', 'Robot'),
-    )
-    for label_text, fkey in row_map:
-        m = re.search(rf'{re.escape(label_text)}.*?<div class="risk ([^"]+)">\s*([^<]+?)\s*<', html, re.S | re.I)
-        if not m:
-            continue
-        ans = m.group(2).strip().lower()
-        if ans == 'yes':
-            out['factors'][fkey] = True
-        elif ans == 'no' and fkey not in out['factors']:
-            out['factors'][fkey] = False
-    m_cc = re.search(r'<th>Country Code</th>\s*<td>\s*([A-Z]{2})\s*</td>', html, re.I)
-    if m_cc:
-        out['country'] = _ipq_cc(m_cc.group(1))
-    m_city = re.search(r'<th>City</th>\s*<td>\s*([^<]{1,60})\s*</td>', html, re.I)
-    if m_city:
-        out['city'] = _ipq_clean_text(m_city.group(1), 60)
-    return out
-
-
-def _ipq_collect_intel(ip_str, api_keys=None):
-    """Query multiple free public + optional free-key intelligence databases concurrently."""
-    enc_ip = urllib.parse.quote(ip_str, safe='')
-    keys = api_keys if isinstance(api_keys, dict) else {}
-    k_abuse = str(keys.get('abuseipdb') or '').strip()
-    k_ip2loc = str(keys.get('ip2location') or '').strip()
-    k_ipapi = str(keys.get('ipapi_is') or '').strip()
-    results = {}
-
-    def _q_ipinfo():
-        st, _, _, body = _ipq_fetch(
-            f'https://ipinfo.io/widget/demo/{enc_ip}',
-            headers={'Referer': 'https://ipinfo.io/', 'Origin': 'https://ipinfo.io'},
-            timeout=8.0,
-        )
-        if st == 200 and body:
-            try:
-                return json.loads(body).get('data') or {}
-            except ValueError:
-                pass
-        return {}
-
-    def _q_scam():
-        st, _, _, body = _ipq_fetch(f'https://scamalytics.com/ip/{enc_ip}', timeout=9.0, max_bytes=220000)
-        return _ipq_parse_scamalytics(body) if st == 200 else {}
-
-    def _q_dbip():
-        st, _, _, body = _ipq_fetch(f'https://api.db-ip.com/v2/free/{enc_ip}', timeout=8.0, max_bytes=32000)
-        data = {}
-        if st == 200 and body:
-            try:
-                data = json.loads(body)
-            except ValueError:
-                data = {}
-        return data
-
-    def _q_ip2loc():
-        q = f'https://api.ip2location.io/?ip={enc_ip}'
-        if k_ip2loc:
-            q += '&key=' + urllib.parse.quote(k_ip2loc, safe='')
-        st, _, _, body = _ipq_fetch(q, timeout=8.0, max_bytes=64000)
-        if st == 200 and body:
-            try:
-                return json.loads(body)
-            except ValueError:
-                pass
-        return {}
-
-    def _q_abuseipdb():
-        if not k_abuse:
-            return {}
-        url = f'https://api.abuseipdb.com/api/v2/check?ipAddress={enc_ip}&maxAgeInDays=90'
-        st, _, _, body = _ipq_fetch(
-            url,
-            headers={'Key': k_abuse, 'Accept': 'application/json'},
-            timeout=8.0,
-            max_bytes=32000,
-        )
-        if st == 200 and body:
-            try:
-                return json.loads(body).get('data') or {}
-            except ValueError:
-                pass
-        return {}
-
-    def _q_ip_api():
-        url = f'http://ip-api.com/json/{enc_ip}?fields=status,countryCode,regionName,city,timezone,isp,org,as,hosting,proxy,mobile'
-        st, _, _, body = _ipq_fetch(url, timeout=8.0, max_bytes=16000)
-        if st == 200 and body:
-            try:
-                d = json.loads(body)
-                return d if d.get('status') == 'success' else {}
-            except ValueError:
-                pass
-        return {}
-
-    def _q_ipwhois():
-        st, _, _, body = _ipq_fetch(f'https://ipwho.is/{enc_ip}', timeout=8.0, max_bytes=32000)
-        if st == 200 and body:
-            try:
-                d = json.loads(body)
-                return d if d.get('success') else {}
-            except ValueError:
-                pass
-        return {}
-
-    def _q_ipapi_is():
-        q = f'https://api.ipapi.is/?q={enc_ip}'
-        if k_ipapi:
-            q += '&key=' + urllib.parse.quote(k_ipapi, safe='')
-        st, _, _, body = _ipq_fetch(q, timeout=8.0, max_bytes=64000)
-        if st == 200 and body:
-            try:
-                return json.loads(body)
-            except ValueError:
-                pass
-        return {}
-
-    def _q_proxycheck():
-        st, _, _, body = _ipq_fetch(
-            f'https://proxycheck.io/v2/{enc_ip}?vpn=1&asn=1&risk=1',
-            timeout=8.0,
-            max_bytes=32000,
-        )
-        if st == 200 and body:
-            try:
-                d = json.loads(body)
-                if d.get('status') == 'ok' and isinstance(d.get(ip_str), dict):
-                    return d[ip_str]
-            except ValueError:
-                pass
-        return {}
-
-    def _q_registered_meta():
-        meta = {'country': None, 'rir': None}
-        st, _, _, body = _ipq_fetch(
-            f'https://stat.ripe.net/data/whois/data.json?resource={enc_ip}',
-            timeout=9.0,
-            max_bytes=524288,
-        )
-        if st == 200 and body:
-            try:
-                j = json.loads(body)
-                data = j.get('data') or {}
-                auths = data.get('authorities') or []
-                if auths and isinstance(auths[0], str):
-                    meta['rir'] = auths[0].upper()[:16]
-                for bucket in (data.get('records') or [], data.get('irr_records') or []):
-                    for grp in bucket:
-                        for rec in grp:
-                            if str(rec.get('key', '')).lower() == 'country':
-                                cc = _ipq_cc(rec.get('value'))
-                                if cc and cc != 'EU' and not meta['country']:
-                                    meta['country'] = cc
-            except ValueError:
-                pass
-        if not meta['country']:
-            st2, _, _, body2 = _ipq_fetch(f'https://rdap.org/ip/{enc_ip}', timeout=8.0, max_bytes=120000)
-            if st2 == 200 and body2:
-                try:
-                    j2 = json.loads(body2)
-                    cc = _ipq_cc(j2.get('country'))
-                    if cc and cc != 'EU':
-                        meta['country'] = cc
-                    if not meta['country']:
-                        for ent in j2.get('entities') or []:
-                            vc = ent.get('vcardArray')
-                            if isinstance(vc, list) and len(vc) >= 2 and isinstance(vc[1], list):
-                                for item in vc[1]:
-                                    if isinstance(item, list) and len(item) >= 4 and item[0] == 'adr':
-                                        vals = item[3] if isinstance(item[3], list) else []
-                                        for part in reversed(vals):
-                                            c2 = _ipq_cc(part)
-                                            if c2 and c2 != 'EU':
-                                                meta['country'] = c2
-                                                break
-                except ValueError:
-                    pass
-        return meta
-
-    jobs = {
-        'ipinfo': _q_ipinfo,
-        'scam': _q_scam,
-        'dbip': _q_dbip,
-        'ip2loc': _q_ip2loc,
-        'abuseipdb': _q_abuseipdb,
-        'ip_api': _q_ip_api,
-        'ipwhois': _q_ipwhois,
-        'ipapi_is': _q_ipapi_is,
-        'proxycheck': _q_proxycheck,
-        'reg_meta': _q_registered_meta,
-    }
-    ipq_workers = 2 if _TINY_MEM_HOST else (min(3, len(jobs)) if _LOW_MEM_HOST else len(jobs))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=ipq_workers) as ex:
-        futs = {k: ex.submit(fn) for k, fn in jobs.items()}
-        for k, f in futs.items():
-            try:
-                results[k] = f.result(timeout=12.0)
-            except Exception:
-                results[k] = {}
-    return results
-
-
-def _ipq_probe_media(family, primary_cc):
-    """Probe major streaming, AI, local regional media, and platform region identifiers."""
-    media = {}
-    local_media = {}
-    platforms = {}
-
-    def _m_netflix():
-        st1, h1, u1, _ = _ipq_fetch('https://www.netflix.com/title/81280792', family, timeout=8.0, max_bytes=32000)
-        st2, h2, u2, _ = _ipq_fetch('https://www.netflix.com/title/80018499', family, timeout=8.0, max_bytes=32000)
-        orig_url = h1.get('x-originating-url') or h2.get('x-originating-url') or u1 or u2 or ''
-        m = re.search(r'netflix\.com/([a-z]{2})(?:-[a-z]{2})?/title/', orig_url, re.I)
-        cc = _ipq_cc(m.group(1)) if m else ('US' if (st1 == 200 or st2 == 200) else None)
-        if st1 == 200:
-            st_lbl = 'Yes'
-        elif st2 == 200:
-            st_lbl = 'OriginalsOnly'
-        elif st1 == -1 and st2 == -1:
-            return None
-        else:
-            st_lbl = 'No'
-        typ = ('Native' if cc and primary_cc and cc == primary_cc else ('DNS' if cc and primary_cc else None)) if st_lbl != 'No' else None
-        return {'Status': st_lbl, 'Region': cc, 'Type': typ}
-
-    def _m_tiktok():
-        st, _, _, body = _ipq_fetch('https://www.tiktok.com/explore', family, timeout=8.0, max_bytes=200000)
-        if st == -1:
-            return None
-        m = re.search(r'"region":"([A-Z]{2})"', body)
-        if st == 200 and m:
-            cc = _ipq_cc(m.group(1))
-            typ = 'Native' if (cc and primary_cc and cc == primary_cc) else ('DNS' if cc and primary_cc else None)
-            return {'Status': 'Yes', 'Region': cc, 'Type': typ}
-        return {'Status': 'No', 'Region': None, 'Type': None}
-
-    def _m_disney():
-        st, _, u, body = _ipq_fetch('https://www.disneyplus.com/', family, timeout=8.0, max_bytes=120000)
-        if st == -1:
-            return None
-        low = body.lower()
-        if st in (403, 451) or 'unavailable' in u.lower() or 'not available in your region' in low:
-            return {'Status': 'No', 'Region': None, 'Type': None}
-        m = re.search(r'disneyplus\.com/[a-z]{2}-([a-z]{2})', u, re.I) or re.search(r'"countryCode":"([A-Z]{2})"', body)
-        cc = _ipq_cc(m.group(1)) if m else primary_cc
-        if st == 200 and ('disney' in low or 'bamgrid' in low):
-            typ = 'Native' if (cc and primary_cc and cc == primary_cc) else None
-            return {'Status': 'Yes', 'Region': cc, 'Type': typ}
-        return {'Status': 'No', 'Region': None, 'Type': None}
-
-    def _m_youtube():
-        st, _, _, body = _ipq_fetch('https://www.youtube.com/premium', family, timeout=8.0, max_bytes=420000)
-        if st == -1:
-            return None, None
-        m = (
-            re.search(r'"countryCode":"([A-Z]{2})"', body)
-            or re.search(r'"GL":"([A-Z]{2})"', body)
-            or re.search(r'"gl":"([A-Z]{2})"', body)
-        )
-        cc = _ipq_cc(m.group(1)) if m else primary_cc
-        low = body.lower()
-        if st == 200 and 'not available in your country' not in low and 'youtube premium is not available' not in low:
-            typ = 'Native' if (cc and primary_cc and cc == primary_cc) else ('DNS' if cc and primary_cc else None)
-            return {'Status': 'Yes', 'Region': cc, 'Type': typ}, cc
-        return {'Status': 'No', 'Region': cc, 'Type': None}, cc
-
-    def _m_prime():
-        st, _, _, body = _ipq_fetch('https://www.primevideo.com/', family, timeout=8.0, max_bytes=420000)
-        if st == -1:
-            return None
-        m = re.search(r'"currentTerritory":"([A-Z]{2})"', body) or re.search(r'"territory":"([A-Z]{2})"', body)
-        cc = _ipq_cc(m.group(1)) if m else None
-        low = body.lower()
-        if st == 200 and 'vpn or proxy' not in low and 'service area restriction' not in low:
-            typ = 'Native' if (cc and primary_cc and cc == primary_cc) else None
-            return {'Status': 'Yes', 'Region': cc or primary_cc, 'Type': typ}
-        return {'Status': 'No', 'Region': cc, 'Type': None}
-
-    def _m_reddit():
-        st, _, _, body = _ipq_fetch('https://www.reddit.com/', family, timeout=8.0, max_bytes=64000)
-        if st == -1:
-            return None
-        low = body.lower()
-        if st == 200 and 'blocked by network security' not in low and 'whoa there, pardner' not in low:
-            return {'Status': 'Yes', 'Region': None, 'Type': None}
-        return {'Status': 'Block', 'Region': None, 'Type': None}
-
-    def _m_chatgpt():
-        st_t, _, _, trace = _ipq_fetch('https://chatgpt.com/cdn-cgi/trace', family, timeout=7.0, max_bytes=4096)
-        m_loc = re.search(r'loc=([A-Z]{2})', trace)
-        cc = _ipq_cc(m_loc.group(1)) if m_loc else None
-        st_a, _, _, body_a = _ipq_fetch('https://api.openai.com/compliance/cookie_requirements', family, timeout=7.0, max_bytes=16000)
-        if st_t == -1 and st_a == -1:
-            return None
-        low = body_a.lower()
-        if 'unsupported_country' in low or st_a in (403, 451) or (cc in _IPQ_CLAUDE_BLOCKED_CC):
-            return {'Status': 'No', 'Region': cc, 'Type': None}
-        if st_a == 200 or (st_t == 200 and cc):
-            typ = 'Native' if (cc and primary_cc and cc == primary_cc) else None
-            return {'Status': 'Yes', 'Region': cc, 'Type': typ}
-        return {'Status': 'No', 'Region': cc, 'Type': None}
-
-    def _m_claude():
-        st_t, _, _, trace = _ipq_fetch('https://claude.ai/cdn-cgi/trace', family, timeout=7.0, max_bytes=4096)
-        m_loc = re.search(r'loc=([A-Z]{2})', trace)
-        cc = _ipq_cc(m_loc.group(1)) if m_loc else None
-        if st_t == -1:
-            return None
-        if cc and cc in _IPQ_CLAUDE_BLOCKED_CC:
-            return {'Status': 'No', 'Region': cc, 'Type': None}
-        st_l, _, u_l, body_l = _ipq_fetch('https://claude.ai/login', family, timeout=7.0, max_bytes=32000)
-        if 'unavailable' in u_l.lower() or 'app unavailable' in body_l.lower() or st_l == 451:
-            return {'Status': 'No', 'Region': cc, 'Type': None}
-        return {'Status': 'Yes', 'Region': cc, 'Type': None}
-
-    def _m_gemini():
-        st, _, u, body = _ipq_fetch('https://gemini.google.com/', family, timeout=8.0, max_bytes=180000)
-        if st == -1:
-            return None
-        low = body.lower()
-        cc = primary_cc
-        m = re.search(r'"([A-Z]{2})","https://gemini\.google\.com', body)
-        if m:
-            cc = _ipq_cc(m.group(1))
-        if (cc in _IPQ_GEMINI_BLOCKED_CC) or 'gemini.google.com/faq' in u.lower() or 'not available in your country' in low:
-            return {'Status': 'No', 'Region': cc, 'Type': None}
-        if st == 200:
-            return {'Status': 'Yes', 'Region': cc, 'Type': None}
-        return {'Status': 'No', 'Region': cc, 'Type': None}
-
-    def _m_google_search():
-        st, _, u, body = _ipq_fetch('https://www.google.com/search?q=test', family, timeout=8.0, max_bytes=120000)
-        if st == -1:
-            return None
-        low = body.lower()
-        if st == 429 or '/sorry' in u.lower() or 'unusual traffic' in low or 'g-recaptcha' in low:
-            return {'Status': 'Captcha', 'Region': None, 'Type': None}
-        if st == 200:
-            return {'Status': 'NoCaptcha', 'Region': None, 'Type': None}
-        return {'Status': 'Captcha', 'Region': None, 'Type': None}
-
-    def _p_apple():
-        st, _, _, body = _ipq_fetch('https://gspe1-ssl.ls.apple.com/pep/gcc', family, timeout=6.0, max_bytes=64)
-        return _ipq_cc(body) if st == 200 else None
-
-    def _p_iqiyi():
-        st, _, _, body = _ipq_fetch('https://www.iq.com/', family, timeout=7.0, max_bytes=180000)
-        if st != 200:
-            return None
-        m = re.search(r'mod=([a-z]{2,3})', body)
-        if m:
-            return _IPQ_IQIYI_MOD_MAP.get(m.group(1).lower()) or _ipq_cc(m.group(1))
-        return None
-
-    def _p_bing():
-        st, _, _, body = _ipq_fetch('https://www.bing.com/', family, timeout=7.0, max_bytes=180000)
-        if st != 200:
-            return None
-        m = re.search(r'Region:"([A-Z]{2})"', body) or re.search(r'\bcc=([A-Z]{2})\b', body)
-        return _ipq_cc(m.group(1)) if m else None
-
-    def _p_gplay():
-        st, _, _, body = _ipq_fetch('https://play.google.com/store/apps', family, timeout=7.0, max_bytes=200000)
-        if st != 200:
-            return None
-        m = re.search(r'\bgl=([A-Z]{2})\b', body) or re.search(r'"countryCode":"([A-Z]{2})"', body)
-        return _ipq_cc(m.group(1)) if m else primary_cc
-
-    def _p_steam():
-        st, _, _, body = _ipq_fetch('https://store.steampowered.com/app/730/', family, timeout=8.0, max_bytes=200000)
-        if st != 200:
-            return None
-        m = re.search(r'priceCurrency["\']\s*content=["\']([A-Z]{3})', body) or re.search(r'"currency":"([A-Z]{3})"', body)
-        return m.group(1).upper() if m else None
-
-    def _p_netflix_cdn():
-        url = f'https://api.fast.com/netflix/speedtest/v2?https=true&token={_IPQ_FAST_TOKEN}&urlCount=1'
-        st, _, _, body = _ipq_fetch(url, family, timeout=7.0, max_bytes=32000)
-        if st != 200 or not body:
-            return None
-        try:
-            j = json.loads(body)
-            targets = j.get('targets') or []
-            if not targets:
-                return None
-            t0 = targets[0]
-            loc = t0.get('location') or {}
-            city = _ipq_clean_text(loc.get('city'), 24)
-            turl = str(t0.get('url') or '')
-            m_iata = re.search(r'\.([a-z]{3})\d{2,3}\.', turl) or re.search(r'-([a-z]{3})\d{1,3}-', turl)
-            iata = m_iata.group(1).upper() if m_iata else None
-            if iata and iata in _IPQ_IATA_ZH:
-                return f'{_IPQ_IATA_ZH[iata]} {iata}'
-            if city and iata:
-                return f'{city} {iata}'
-            return city or iata
-        except ValueError:
-            return None
-
-    local_defs = {
-        'US': (
-            ('Hulu', 'Hulu', 'https://www.hulu.com/', ('not available in your region', 'outside the united states')),
-            ('Max', 'Max', 'https://www.max.com/', ('not available in your region', 'not yet available')),
-            ('ParamountPlus', 'Paramount+', 'https://www.paramountplus.com/', ('not available in your region', 'geo')),
-            ('Peacock', 'Peacock', 'https://www.peacocktv.com/', ('unavailable in your region', 'not yet available')),
-        ),
-        'KR': (
-            ('CoupangPlay', 'Coupang Play', 'https://www.coupangplay.com/', ('not available', 'access denied')),
-            ('TVING', 'TVING', 'https://www.tving.com/', ('not available', 'overseas')),
-        ),
-        'JP': (
-            ('Abema', 'Abema', 'https://api.abema.io/v1/ip/check?device=android', ('"isoCountryCode":"JP"',)),
-            ('DMM', 'DMM', 'https://www.dmm.com/', ('not available in your region', 'foreign')),
-            ('TVer', 'TVer', 'https://tver.jp/', ('not available', 'overseas')),
-        ),
-        'HK': (
-            ('Viu', 'Viu', 'https://www.viu.com/', ('not available in your region', 'service not available')),
-            ('MyTVSuper', 'myTV SUPER', 'https://www.mytvsuper.com/', ('not available in your region',)),
-        ),
-        'TW': (
-            ('Bahamut', '巴哈姆特动画疯', 'https://ani.gamer.com.tw/', ('not available', 'forbidden')),
-            ('KKTV', 'KKTV', 'https://www.kktv.me/', ('not available',)),
-        ),
-        'SG': (
-            ('meWATCH', 'meWATCH', 'https://www.mewatch.sg/', ('not available in your region',)),
-        ),
-        'GB': (
-            ('BBCiPlayer', 'BBC iPlayer', 'https://www.bbc.co.uk/iplayer', ('only works in the uk', 'outside the uk')),
-            ('ITVX', 'ITVX', 'https://www.itv.com/', ('outside the uk', 'not available')),
-        ),
-    }
-
-    def _probe_local(key, display, url, markers):
-        st, _, _, body = _ipq_fetch(url, family, timeout=7.0, max_bytes=80000)
-        if st == -1:
-            return None
-        if key == 'Abema':
-            ok = '"isoCountryCode":"JP"' in body
-            return {'Name': display, 'Status': 'Yes' if ok else 'No', 'Region': 'JP' if ok else None}
-        low = body.lower()
-        blocked = st in (403, 451) or any(mk in low for mk in markers)
-        if st == 200 and not blocked:
-            return {'Name': display, 'Status': 'Yes', 'Region': primary_cc}
-        return {'Name': display, 'Status': 'No', 'Region': None}
-
-    jobs = {
-        'm:Netflix': _m_netflix,
-        'm:TikTok': _m_tiktok,
-        'm:DisneyPlus': _m_disney,
-        'm:YouTube': _m_youtube,
-        'm:AmazonPrimeVideo': _m_prime,
-        'm:Reddit': _m_reddit,
-        'm:ChatGPT': _m_chatgpt,
-        'm:Claude': _m_claude,
-        'm:Gemini': _m_gemini,
-        'm:GoogleSearch': _m_google_search,
-        'p:Apple': _p_apple,
-        'p:iQIYI': _p_iqiyi,
-        'p:Bing': _p_bing,
-        'p:GooglePlay': _p_gplay,
-        'p:Steam': _p_steam,
-        'p:NetflixCDN': _p_netflix_cdn,
-    }
-    for key, display, url, markers in local_defs.get(primary_cc or '', ()):
-        jobs[f'l:{key}'] = (lambda k=key, d=display, u=url, m=markers: _probe_local(k, d, u, m))
-
-    media_workers = 2 if _TINY_MEM_HOST else (3 if _LOW_MEM_HOST else 12)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=media_workers) as ex:
-        futs = {k: ex.submit(fn) for k, fn in jobs.items()}
-        for k, f in futs.items():
-            try:
-                res = f.result(timeout=12.0)
-            except Exception:
-                res = None
-            if res is None:
-                continue
-            if k == 'm:YouTube':
-                m_val, yt_cc = res
-                if m_val:
-                    media['YouTube'] = m_val
-                if yt_cc:
-                    platforms['YouTube'] = yt_cc
-            elif k.startswith('m:'):
-                media[k[2:]] = res
-            elif k.startswith('p:'):
-                if res:
-                    platforms[k[2:]] = res
-            elif k.startswith('l:'):
-                local_media[k[2:]] = res
-
-    return media, local_media, platforms
-
-
-def _ipq_system_dns_servers():
-    """Read nameservers from /etc/resolv.conf with public fallbacks."""
-    servers = []
-    try:
-        for line in Path('/etc/resolv.conf').read_text(encoding='utf-8', errors='ignore').splitlines():
-            parts = line.strip().split()
-            if len(parts) >= 2 and parts[0] == 'nameserver':
-                try:
-                    addr = ipaddress.ip_address(parts[1])
-                    if addr.version == 4:
-                        servers.append(str(addr))
-                except ValueError:
-                    pass
-    except OSError:
-        pass
-    for fb in ('1.1.1.1', '8.8.8.8'):
-        if fb not in servers:
-            servers.append(fb)
-    return servers[:3]
-
-
-def _ipq_parse_dns_a_answers(resp):
-    """Extract IPv4 A record octets from a raw DNS response packet."""
-    if len(resp) < 12:
-        return []
-    _, _, qdcount, ancount, _, _ = struct.unpack('!HHHHHH', resp[:12])
-    if ancount <= 0:
-        return []
-    off = 12
-
-    def _skip_name(pos):
-        steps = 0
-        while pos < len(resp) and steps < 64:
-            length = resp[pos]
-            if length == 0:
-                return pos + 1
-            if (length & 0xC0) == 0xC0:
-                return pos + 2
-            pos += 1 + length
-            steps += 1
-        return len(resp)
-
-    for _ in range(qdcount):
-        off = _skip_name(off) + 4
-        if off > len(resp):
-            return []
-    addrs = []
-    for _ in range(ancount):
-        off = _skip_name(off)
-        if off + 10 > len(resp):
-            break
-        rtype, rclass, _, rdlen = struct.unpack('!HHIH', resp[off:off + 10])
-        off += 10
-        if off + rdlen > len(resp):
-            break
-        if rtype == 1 and rclass == 1 and rdlen == 4:
-            addrs.append(tuple(resp[off:off + 4]))
-        off += rdlen
-    return addrs
-
-
-def _ipq_dns_query_a(qname, server, timeout=1.5):
-    """Send a pure-Python UDP DNS A query; returns 'clean', 'listed', or None."""
-    txid = random.randint(0, 65535)
-    labels = b''.join(bytes([len(p)]) + p.encode('ascii') for p in qname.strip('.').split('.')) + b'\x00'
-    pkt = struct.pack('!HHHHHH', txid, 0x0100, 1, 0, 0, 0) + labels + struct.pack('!HH', 1, 1)
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.settimeout(timeout)
-        sock.sendto(pkt, (server, 53))
-        resp, _ = sock.recvfrom(512)
-        if len(resp) < 12:
-            return None
-        r_txid, flags, _, ancount, _, _ = struct.unpack('!HHHHHH', resp[:12])
-        if r_txid != txid:
-            return None
-        rcode = flags & 0x0F
-        if rcode == 3:
-            return 'clean'
-        if rcode == 0:
-            if ancount == 0:
-                return 'clean'
-            answers = _ipq_parse_dns_a_answers(resp)
-            if not answers:
-                return None
-            # Reject DNSBL policy/rate-limit codes (e.g., Spamhaus 127.255.255.254).
-            if any(a == 127 and b == 255 for a, b, _, _ in answers):
-                return None
-            if any(a == 127 and b == 0 and 2 <= d <= 254 for a, b, _, d in answers):
-                return 'listed'
-            return None
-        return None
-    except OSError:
-        return None
-    finally:
-        try:
-            sock.close()
-        except OSError:
-            pass
-
-
-def _ipq_reverse_for_dnsbl(ip_str, family):
-    """Build reversed label prefix for IPv4 or IPv6 DNSBL lookup."""
-    addr = ipaddress.ip_address(ip_str)
-    if family == 'ipv4' and addr.version == 4:
-        return '.'.join(reversed(str(addr).split('.')))
-    if family == 'ipv6' and addr.version == 6:
-        return '.'.join(reversed(addr.exploded.replace(':', '')))
-    return None
-
-
 _IPQ_NAMED_DNSBL = (
     ('Spamhaus', 'zen.spamhaus.org'),
     ('Barracuda', 'b.barracudacentral.org'),
@@ -2098,325 +1446,500 @@ _IPQ_NAMED_DNSBL = (
     ('SpamRATS', 'all.spamrats.com'),
     ('PSBL', 'psbl.surriel.com'),
 )
+_IPQ_MAIL_SERVERS = {
+    'Gmail': 'gmail-smtp-in.l.google.com',
+    'Outlook': 'outlook-com.olc.protection.outlook.com',
+    'Apple': 'mx01.mail.icloud.com',
+}
+_IPQ_TYPE_WORDS = (
+    ('Hosting', ('hosting', 'datacenter', 'data center', 'server', 'dch', 'cdn', 'cloud')),
+    ('ISP', ('residential', 'isp', 'fixed line', 'consumer', 'broadband')),
+    ('Mobile', ('mobile', 'cellular', 'wireless')),
+    ('Business', ('business', 'com', 'corporate', 'enterprise')),
+    ('Education', ('edu', 'university')),
+    ('Government', ('gov', 'military')),
+)
 
 
-def _ipq_probe_mail(ip_str, family):
-    """Check outbound TCP port 25 connectivity and concurrent DNSBL status."""
-    mx_targets = (
-        ('Gmail', 'gmail-smtp-in.l.google.com'),
-        ('Outlook', 'outlook-com.olc.protection.outlook.com'),
-        ('Apple', 'mx01.mail.icloud.com'),
-    )
-    mail = {}
+def _dig(data, *path):
+    """The value under a path of keys in nested JSON objects, or None."""
+    for key in path:
+        data = data.get(key) if isinstance(data, dict) else None
+    return data
 
-    def _test_mx(host):
+
+def _found(text, *patterns):
+    """What the first of these patterns to match captured, or None."""
+    return next((match[1] for match in (re.search(pattern, text) for pattern in patterns) if match), None)
+
+
+def _country_code(value):
+    value = value.strip().upper() if isinstance(value, str) else ''
+    return value if re.fullmatch('[A-Z]{2}', value) else None
+
+
+def _ipq_fetch(url, family='ipv4', *, headers=None, max_bytes=360000):
+    """Like _fetch, looking like a browser."""
+    headers = {
+        'User-Agent': _IPQ_UA,
+        'Accept': 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+        **(headers or {}),
+    }
+    return _fetch(url, min(max_bytes, 131072) if _TINY_MEM_HOST else max_bytes, family=family, headers=headers, timeout=9.0)
+
+
+def _ipq_ask(url, **options):
+    """The JSON object a service answers with, empty without one."""
+    status, _, _, text = _ipq_fetch(url, **options)
+    try:
+        data = json.loads(text) if status == 200 else None
+    except ValueError:
+        data = None
+    return data if isinstance(data, dict) else {}
+
+
+def _ipq_clean_text(val, max_len=80):
+    """Clean a short label and ensure no raw IP address or URL leaks."""
+    if not isinstance(val, str):
+        return None
+    s = ' '.join(val.split())
+    if not s or len(s) > max_len or s.lower() in ('null', 'unknown', 'n/a', 'none'):
+        return None
+    if re.search(r'\d{1,3}(?:\.\d{1,3}){3}', s) or ':' in s:
+        return None
+    return s
+
+
+def _ipq_norm_type(val):
+    """One word for the usage or company type that each provider names differently."""
+    text = str(val).lower()
+    kind = next((kind for kind, words in _IPQ_TYPE_WORDS if any(word in text for word in words)), None)
+    return kind or _ipq_clean_text(val, 32)
+
+
+def _ipq_parse_scamalytics(html):
+    """Extract score, risk factors, and location from Scamalytics public IP HTML."""
+    score = _found(html, r'"score"\s*:\s*"?(\d{1,3})"?', r'(?i)Fraud Score:\s*(\d{1,3})')
+    factors = {}
+    listed = _found(html, r'(?i)"is_blacklisted_external"\s*:\s*(true|false)')
+    if listed:
+        factors['Abuser'] = listed.lower() == 'true'
+    for label, factor in (('Anonymizing VPN', 'VPN'), ('Tor Exit Node', 'Tor'), ('Server', 'Server'),
+                          ('Public Proxy', 'Proxy'), ('Web Proxy', 'Proxy'), ('Search Engine Robot', 'Robot')):
+        answer = _found(html, rf'(?is){label}.*?<div class="risk [^"]+">\s*([^<]+?)\s*<')
+        if answer and answer.lower() in ('yes', 'no'):
+            factors[factor] = factors.get(factor, False) or answer.lower() == 'yes'
+    return {
+        'score': int(score) if score and int(score) <= 100 else None,
+        'factors': factors,
+        'country': _country_code(_found(html, r'(?i)<th>Country Code</th>\s*<td>\s*([A-Z]{2})\s*</td>')),
+        'city': _ipq_clean_text(_found(html, r'(?i)<th>City</th>\s*<td>\s*([^<]{1,60})\s*</td>'), 60),
+    }
+
+
+def _ipq_registration(ip):
+    """The country and the registry that an address was given out by."""
+    def first_country(values):
+        # Blocks registered to 'EU' say nothing about a country.
+        return next((code for code in map(_country_code, values) if code and code != 'EU'), None)
+
+    whois = _dig(_ipq_ask(f'https://stat.ripe.net/data/whois/data.json?resource={ip}', max_bytes=524288), 'data') or {}
+    country = first_country(
+        record.get('value') for source in ('records', 'irr_records') for group in whois.get(source) or () for record in group
+        if str(record.get('key')).lower() == 'country')
+    if not country:
+        block = _ipq_ask(f'https://rdap.org/ip/{ip}')
+        address_parts = [part for entity in block.get('entities') or () for card in (entity.get('vcardArray') or ())[1:2]
+                         for item in card if len(item) > 3 and item[0] == 'adr' for part in item[3]]
+        country = first_country([block.get('country'), *reversed(address_parts)])
+    return {'country': country, 'rir': next(iter(whois.get('authorities') or ()), '').upper()[:16]}
+
+
+def _ipq_collect_intel(ip, api_keys):
+    """What each address database says about this address: {name: answer}."""
+    enc_ip = urllib.parse.quote(ip, safe='')
+    keys = {name: str(key).strip() for name, key in api_keys.items() if key}
+
+    def key_option(name):
+        return '&key=' + urllib.parse.quote(keys[name], safe='') if name in keys else ''
+
+    def ip_api():
+        answer = _ipq_ask(f'http://ip-api.com/json/{enc_ip}?fields=status,countryCode,regionName,city,timezone,isp,org,as,hosting,proxy,mobile')
+        return answer if answer.get('status') == 'success' else {}
+
+    def ipwhois():
+        answer = _ipq_ask(f'https://ipwho.is/{enc_ip}')
+        return answer if answer.get('success') else {}
+
+    jobs = {
+        'ipinfo': lambda: _dig(_ipq_ask(f'https://ipinfo.io/widget/demo/{enc_ip}',
+                                        headers={'Referer': 'https://ipinfo.io/', 'Origin': 'https://ipinfo.io'}), 'data'),
+        'scam': lambda: _ipq_parse_scamalytics(_ipq_fetch(f'https://scamalytics.com/ip/{enc_ip}', max_bytes=220000)[3]),
+        'dbip': lambda: _ipq_ask(f'https://api.db-ip.com/v2/free/{enc_ip}'),
+        'ip2loc': lambda: _ipq_ask(f'https://api.ip2location.io/?ip={enc_ip}' + key_option('ip2location')),
+        'ip_api': ip_api,
+        'ipwhois': ipwhois,
+        'ipapi_is': lambda: _ipq_ask(f'https://api.ipapi.is/?q={enc_ip}' + key_option('ipapi_is')),
+        'proxycheck': lambda: _dig(_ipq_ask(f'https://proxycheck.io/v2/{enc_ip}?vpn=1&asn=1&risk=1'), ip),
+        'registration': lambda: _ipq_registration(enc_ip),
+    }
+    if 'abuseipdb' in keys:
+        jobs['abuseipdb'] = lambda: _dig(_ipq_ask(
+            f'https://api.abuseipdb.com/api/v2/check?ipAddress={enc_ip}&maxAgeInDays=90',
+            headers={'Key': keys['abuseipdb'], 'Accept': 'application/json'}), 'data')
+    workers = 2 if _TINY_MEM_HOST else 3 if _LOW_MEM_HOST else len(jobs)
+    return {name: answer for name, answer in _run_all(jobs, workers, timeout=60) if isinstance(answer, dict)}
+
+
+def _ipq_probe_media(family, home):
+    """How streaming and AI services treat this machine, and the country that platforms place it in."""
+    def get(url, limit):
+        status, _, address, text = _ipq_fetch(url, family, max_bytes=limit)
+        if status == -1:
+            raise ConnectionError  # no answer is no verdict
+        return status, address.lower(), text
+
+    def verdict(ok, region, elsewhere=None):
+        """`elsewhere` is the type when the service sees another country than the address databases do."""
+        kind = 'Native' if region == home else elsewhere
+        return {'Status': 'Yes' if ok else 'No', 'Region': region, 'Type': kind if ok and region and home else None}
+
+    def netflix():
+        pages = [_ipq_fetch(f'https://www.netflix.com/title/{title}', family, max_bytes=32000) for title in (81280792, 80018499)]
+        everything, originals = (status == 200 for status, *_ in pages)
+        if pages[0][0] == pages[1][0] == -1:
+            return None
+        address = pages[0][1].get('x-originating-url') or pages[1][1].get('x-originating-url') or pages[0][2]
+        region = _country_code(_found(address, r'(?i)netflix\.com/([a-z]{2})(?:-[a-z]{2})?/title/'))
+        result = verdict(everything or originals, region or ('US' if everything or originals else None), 'DNS')
+        return {**result, 'Status': 'OriginalsOnly'} if originals and not everything else result
+
+    def tiktok():
+        status, _, text = get('https://www.tiktok.com/explore', 200000)
+        region = _found(text, r'"region":"([A-Z]{2})"') if status == 200 else None
+        return verdict(region, region, 'DNS')
+
+    def disney():
+        status, address, text = get('https://www.disneyplus.com/', 120000)
+        ok = (status == 200 and 'unavailable' not in address and not re.search('(?i)not available in your region', text)
+              and re.search('(?i)disney|bamgrid', text))
+        region = _found(address, r'disneyplus\.com/[a-z]{2}-([a-z]{2})') or _found(text, r'"countryCode":"([A-Z]{2})"') or home
+        return verdict(ok, _country_code(region) if ok else None)
+
+    def youtube():
+        status, _, text = get('https://www.youtube.com/premium', 420000)
+        ok = status == 200 and not re.search('(?i)not available in your country|youtube premium is not available', text)
+        return verdict(ok, _found(text, r'"countryCode":"([A-Z]{2})"', r'"GL":"([A-Z]{2})"', r'"gl":"([A-Z]{2})"') or home, 'DNS')
+
+    def prime():
+        status, _, text = get('https://www.primevideo.com/', 420000)
+        ok = status == 200 and not re.search('(?i)vpn or proxy|service area restriction', text)
+        result = verdict(ok, _found(text, r'"currentTerritory":"([A-Z]{2})"', r'"territory":"([A-Z]{2})"'))
+        return {**result, 'Region': home} if ok and not result['Region'] else result
+
+    def reddit():
+        status, _, text = get('https://www.reddit.com/', 64000)
+        ok = status == 200 and not re.search('(?i)blocked by network security|whoa there, pardner', text)
+        return {'Status': 'Yes' if ok else 'Block', 'Region': None, 'Type': None}
+
+    def chatgpt():
+        trace_status, _, _, trace = _ipq_fetch('https://chatgpt.com/cdn-cgi/trace', family, max_bytes=4096)
+        status, _, _, text = _ipq_fetch('https://api.openai.com/compliance/cookie_requirements', family, max_bytes=16000)
+        if trace_status == status == -1:
+            return None
+        region = _found(trace, 'loc=([A-Z]{2})')
+        refused = status in (403, 451) or region in _IPQ_AI_BLOCKED or 'unsupported_country' in text.lower()
+        return verdict(not refused and (status == 200 or trace_status == 200 and region), region)
+
+    def claude():
+        region = _found(get('https://claude.ai/cdn-cgi/trace', 4096)[2], 'loc=([A-Z]{2})')
+        ok = region not in _IPQ_AI_BLOCKED
+        if ok:
+            status, _, address, text = _ipq_fetch('https://claude.ai/login', family, max_bytes=32000)
+            ok = status != 451 and 'unavailable' not in address.lower() and 'app unavailable' not in text.lower()
+        return {**verdict(ok, region), 'Type': None}
+
+    def gemini():
+        status, address, text = get('https://gemini.google.com/', 180000)
+        region = _found(text, r'"([A-Z]{2})","https://gemini\.google\.com') or home
+        ok = (status == 200 and region not in _IPQ_AI_BLOCKED and 'gemini.google.com/faq' not in address
+              and 'not available in your country' not in text.lower())
+        return {**verdict(ok, region), 'Type': None}
+
+    def google_search():
+        status, address, text = get('https://www.google.com/search?q=test', 120000)
+        ok = status == 200 and '/sorry' not in address and not re.search('(?i)unusual traffic|g-recaptcha', text)
+        return {'Status': 'NoCaptcha' if ok else 'Captcha', 'Region': None, 'Type': None}
+
+    def local_site(key, name, url, refusals):
+        status, _, text = get(url, 80000)
+        if key == 'Abema':
+            ok = '"isoCountryCode":"JP"' in text
+        else:
+            ok = status == 200 and not any(refusal in text.lower() for refusal in refusals)
+        return {'Name': name, 'Status': 'Yes' if ok else 'No', 'Region': home if ok else None}
+
+    def platform_region(url, limit, *patterns):
+        status, _, text = get(url, limit)
+        return _found(text, *patterns) if status == 200 else None
+
+    def iqiyi():
+        site = platform_region('https://www.iq.com/', 180000, 'mod=([a-z]{2,3})')
+        return 'TW' if site == 'ntw' else _country_code(site)
+
+    def google_play():
+        status, _, text = get('https://play.google.com/store/apps', 200000)
+        return (_found(text, r'\bgl=([A-Z]{2})\b', r'"countryCode":"([A-Z]{2})"') or home) if status == 200 else None
+
+    def netflix_cdn():
+        url = f'https://api.fast.com/netflix/speedtest/v2?https=true&token={_IPQ_FAST_TOKEN}&urlCount=1'
+        server = _ipq_ask(url, family=family)['targets'][0]
+        airport = (_found(server['url'], r'\.([a-z]{3})\d{2,3}\.', r'-([a-z]{3})\d{1,3}-') or '').upper()
+        city = _IPQ_IATA_ZH.get(airport) or _ipq_clean_text(_dig(server, 'location', 'city'), 24)
+        return ' '.join(filter(None, (city, airport)))
+
+    jobs = {
+        ('Media', 'Netflix'): netflix,
+        ('Media', 'TikTok'): tiktok,
+        ('Media', 'DisneyPlus'): disney,
+        ('Media', 'YouTube'): youtube,
+        ('Media', 'AmazonPrimeVideo'): prime,
+        ('Media', 'Reddit'): reddit,
+        ('Media', 'ChatGPT'): chatgpt,
+        ('Media', 'Claude'): claude,
+        ('Media', 'Gemini'): gemini,
+        ('Media', 'GoogleSearch'): google_search,
+        ('Platform', 'Apple'): lambda: _country_code(platform_region('https://gspe1-ssl.ls.apple.com/pep/gcc', 64, '(.+)')),
+        ('Platform', 'iQIYI'): iqiyi,
+        ('Platform', 'Bing'): lambda: platform_region('https://www.bing.com/', 180000, r'Region:"([A-Z]{2})"', r'\bcc=([A-Z]{2})\b'),
+        ('Platform', 'GooglePlay'): google_play,
+        ('Platform', 'Steam'): lambda: platform_region('https://store.steampowered.com/app/730/', 200000,
+                                                       r'priceCurrency["\']\s*content=["\']([A-Z]{3})', r'"currency":"([A-Z]{3})"'),
+        ('Platform', 'NetflixCDN'): netflix_cdn,
+    }
+    for site in _IPQ_LOCAL_SITES.get(home, ()):
+        jobs['LocalMedia', site[0]] = functools.partial(local_site, *site)
+    results = dict(_run_all(jobs, 2 if _TINY_MEM_HOST else 3 if _LOW_MEM_HOST else 12, timeout=90))
+    sections = {'Media': {}, 'LocalMedia': {}, 'Platform': {}}
+    for section, name in jobs:
+        if results.get((section, name)):
+            sections[section][name] = results[section, name]
+    youtube_region = _dig(sections, 'Media', 'YouTube', 'Region')
+    if youtube_region:
+        sections['Platform']['YouTube'] = youtube_region
+    return sections
+
+
+def _ipq_parse_dns_a_answers(resp):
+    """The IPv4 addresses in a DNS answer, each as four numbers."""
+    def after_name(pos):
+        while resp[pos]:
+            if resp[pos] >= 0xC0:  # the rest of the name is written elsewhere
+                return pos + 2
+            pos += 1 + resp[pos]
+        return pos + 1
+
+    addresses = []
+    try:
+        questions, answers = struct.unpack('!HH', resp[4:8])
+        pos = 12
+        for _ in range(questions):
+            pos = after_name(pos) + 4
+        for _ in range(answers):
+            pos = after_name(pos)
+            kind, net, _, length = struct.unpack('!HHIH', resp[pos:pos + 10])
+            pos += 10
+            if (kind, net, length) == (1, 1, 4):
+                addresses.append(struct.unpack('4B', resp[pos:pos + 4]))
+            pos += length
+    except (IndexError, struct.error):
+        pass  # cut short
+    return addresses
+
+
+def _ipq_dns_query_a(name, server, timeout=1.5):
+    """Whether a blocklist has an entry: 'listed', 'clean', or None when it does not tell."""
+    query_id = random.randbytes(2)
+    labels = b''.join(bytes([len(label)]) + label.encode('ascii') for label in name.split('.'))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(timeout)
+        try:
+            sock.sendto(query_id + struct.pack('!HHHHH', 0x0100, 1, 0, 0, 0) + labels + struct.pack('!BHH', 0, 1, 1), (server, 53))
+            resp = sock.recv(512)
+        except OSError:
+            return None
+    if len(resp) < 12 or resp[:2] != query_id:
+        return None
+    code = resp[3] & 15
+    if code == 3 or code == 0 and resp[6:8] == b'\0\0':
+        return 'clean'
+    answers = _ipq_parse_dns_a_answers(resp) if code == 0 else []
+    # 127.255.x.x: the list refuses to answer, for example because too many ask through this name server.
+    if any(address[:2] == (127, 255) for address in answers):
+        return None
+    return 'listed' if any(address[:2] == (127, 0) and 2 <= address[3] <= 254 for address in answers) else None
+
+
+def _ipq_reverse_for_dnsbl(ip_str, family):
+    """Build reversed label prefix for IPv4 or IPv6 DNSBL lookup."""
+    if family == 'ipv6':
+        return '.'.join(reversed(_ip(ip_str).exploded.replace(':', '')))
+    return '.'.join(reversed(ip_str.split('.')))
+
+
+def _ipq_probe_mail(ip, family):
+    """Whether mail can be sent from here, and which blocklists have this address."""
+    def accepts(host):
         try:
             socket.create_connection((host, 25), 3.0, source_address=_ANY_ADDRESS[family]).close()
-            return True
         except OSError:
             return False
+        return True
 
-    rev = _ipq_reverse_for_dnsbl(ip_str, family)
     zones = _IPQ_DNSBL_V6 if family == 'ipv6' else _IPQ_DNSBL_V4
-    dns_servers = _ipq_system_dns_servers()
-    dns_srv = dns_servers[0] if dns_servers else '1.1.1.1'
-    zone_status = {}
-
-    mail_workers = 4 if _LOW_MEM_HOST else 24
-    with concurrent.futures.ThreadPoolExecutor(max_workers=mail_workers) as ex:
-        mx_futs = {name: ex.submit(_test_mx, host) for name, host in mx_targets}
-        bl_futs = {z: ex.submit(_ipq_dns_query_a, f'{rev}.{z}', dns_srv, 1.5) for z in zones} if rev else {}
-        for name, f in mx_futs.items():
-            try:
-                mail[name] = bool(f.result(timeout=4.0))
-            except Exception:
-                mail[name] = False
-        clean_n = listed_n = 0
-        for z, f in bl_futs.items():
-            try:
-                r = f.result(timeout=2.5)
-            except Exception:
-                r = None
-            zone_status[z] = r
-            if r == 'clean':
-                clean_n += 1
-            elif r == 'listed':
-                listed_n += 1
-
-    mail['Port25'] = any(mail.get(k) is True for k, _ in mx_targets)
-    if clean_n + listed_n > 0:
-        mail['DNSBlacklist'] = {
-            'Total': len(zones),
-            'Clean': clean_n,
-            'Marked': 0,
-            'Blacklisted': listed_n,
-        }
-    named_hits = []
-    for label_name, zone in _IPQ_NAMED_DNSBL:
-        st = zone_status.get(zone)
-        if st in ('clean', 'listed'):
-            named_hits.append({'name': label_name, 'listed': st == 'listed'})
-    return mail, named_hits
+    name = _ipq_reverse_for_dnsbl(ip, family)
+    server = _found(_read('/etc/resolv.conf'), r'(?m)^\s*nameserver\s+(\d+(?:\.\d+){3})\b') or '1.1.1.1'
+    jobs = {mailbox: functools.partial(accepts, host) for mailbox, host in _IPQ_MAIL_SERVERS.items()}
+    jobs.update({zone: functools.partial(_ipq_dns_query_a, f'{name}.{zone}', server) for zone in zones})
+    results = dict(_run_all(jobs, 4 if _LOW_MEM_HOST else 24, timeout=45))
+    mail = {mailbox: results.get(mailbox, False) for mailbox in _IPQ_MAIL_SERVERS}
+    mail['Port25'] = any(mail.values())
+    listed = {zone: results[zone] == 'listed' for zone in zones if results.get(zone)}
+    if listed:
+        blacklisted = sum(listed.values())
+        mail['DNSBlacklist'] = {'Total': len(zones), 'Clean': len(listed) - blacklisted, 'Marked': 0, 'Blacklisted': blacklisted}
+    return mail, [{'name': label, 'listed': listed[zone]} for label, zone in _IPQ_NAMED_DNSBL if zone in listed]
 
 
-def _collect_ip_quality(family, api_keys=None):
-    """Run full pure-Python IP quality inspection for one address family (ipv4/ipv6)."""
-    ip_str = _public_ip(family)
-    if not ip_str:
+def _collect_ip_quality(family, api_keys):
+    """Everything known about the address this machine uses for one address family, or None without one."""
+    ip = _public_ip(family)
+    if not ip:
         return None
-    intel = _ipq_collect_intel(ip_str, api_keys=api_keys)
+    intel = _ipq_collect_intel(ip, api_keys)
+    ipinfo, scam, dbip, ip2loc, abuse, ip_api, ipwhois, ipapi, pcheck, registration = (intel.get(name, {}) for name in (
+        'ipinfo', 'scam', 'dbip', 'ip2loc', 'abuseipdb', 'ip_api', 'ipwhois', 'ipapi_is', 'proxycheck', 'registration'))
 
-    ipinfo = intel.get('ipinfo') or {}
-    scam = intel.get('scam') or {}
-    dbip = intel.get('dbip') or {}
-    ip2loc = intel.get('ip2loc') or {}
-    abuse = intel.get('abuseipdb') or {}
-    ip_api = intel.get('ip_api') or {}
-    ipwhois = intel.get('ipwhois') or {}
-    ipapi_is = intel.get('ipapi_is') or {}
-    pcheck = intel.get('proxycheck') or {}
-    reg_meta = intel.get('reg_meta') or {}
-    reg_cc = reg_meta.get('country')
+    def first_text(*values, length=80):
+        return next(filter(None, (_ipq_clean_text(value, length) for value in values)), None)
+
+    def percent(value):
+        return round(value) if isinstance(value, (int, float)) and 0 <= value <= 100 else None
+
+    def present(values):
+        return {name: value for name, value in values.items() if value is not None}
 
     geo = {}
-    cc_votes = {}
-
-    def _add_geo(prov, cc_raw, city_raw):
-        cc = _ipq_cc(cc_raw)
-        city = _ipq_clean_text(city_raw, 60)
-        if cc or city:
-            geo[prov] = {'Country': cc, 'City': city}
-        if cc:
-            cc_votes[cc] = cc_votes.get(cc, 0) + 1
-
-    ipapi_loc = ipapi_is.get('location') if isinstance(ipapi_is.get('location'), dict) else {}
-    _add_geo('IPinfo', ipinfo.get('country'), ipinfo.get('city'))
-    _add_geo('SCAMALYTICS', scam.get('country'), scam.get('city'))
-    _add_geo('DBIP', dbip.get('countryCode'), dbip.get('city'))
-    _add_geo('IP2LOCATION', ip2loc.get('country_code'), ip2loc.get('city_name'))
-    _add_geo('AbuseIPDB', abuse.get('countryCode'), None)
-    _add_geo('ip-api', ip_api.get('countryCode'), ip_api.get('city'))
-    _add_geo('IPWHOIS', ipwhois.get('country_code'), ipwhois.get('city'))
-    _add_geo('ipapi', ipapi_loc.get('country_code') or ipapi_is.get('country_code') or ipapi_is.get('country'), ipapi_loc.get('city') or ipapi_is.get('city'))
-    _add_geo('ProxyCheck', pcheck.get('isocode'), pcheck.get('city'))
-
-    primary_cc = max(cc_votes, key=cc_votes.get) if cc_votes else None
-    primary_city = (
-        _ipq_clean_text(ipinfo.get('city'), 60)
-        or _ipq_clean_text(ip_api.get('city'), 60)
-        or _ipq_clean_text(dbip.get('city'), 60)
-        or _ipq_clean_text(ip2loc.get('city_name'), 60)
-    )
-
-    asn_str = None
-    for cand in (
-        (ipinfo.get('asn') or {}).get('asn') if isinstance(ipinfo.get('asn'), dict) else None,
-        ip2loc.get('asn'),
-        (ipapi_is.get('asn') or {}).get('asn') if isinstance(ipapi_is.get('asn'), dict) else None,
-        (ipwhois.get('connection') or {}).get('asn') if isinstance(ipwhois.get('connection'), dict) else None,
-        ip_api.get('as'),
-        pcheck.get('asn'),
+    for name, country, city in (
+        ('IPinfo', ipinfo.get('country'), ipinfo.get('city')),
+        ('SCAMALYTICS', scam.get('country'), scam.get('city')),
+        ('DBIP', dbip.get('countryCode'), dbip.get('city')),
+        ('IP2LOCATION', ip2loc.get('country_code'), ip2loc.get('city_name')),
+        ('AbuseIPDB', abuse.get('countryCode'), None),
+        ('ip-api', ip_api.get('countryCode'), ip_api.get('city')),
+        ('IPWHOIS', ipwhois.get('country_code'), ipwhois.get('city')),
+        ('ipapi', _dig(ipapi, 'location', 'country_code'), _dig(ipapi, 'location', 'city')),
+        ('ProxyCheck', pcheck.get('isocode'), pcheck.get('city')),
     ):
-        if cand is None:
-            continue
-        m_as = re.search(r'(\d{1,10})', str(cand))
-        if m_as:
-            asn_str = 'AS' + m_as.group(1)
-            break
+        place = {'Country': _country_code(country), 'City': _ipq_clean_text(city, 60)}
+        if any(place.values()):
+            geo[name] = place
+    countries = {name: place['Country'] for name, place in geo.items() if place['Country']}
+    votes = list(countries.values())
+    home = max(votes, key=votes.count, default=None)
+    city = first_text(ipinfo.get('city'), ip_api.get('city'), dbip.get('city'), ip2loc.get('city_name'), length=60)
 
-    org = (
-        _ipq_clean_text((ipinfo.get('asn') or {}).get('name') if isinstance(ipinfo.get('asn'), dict) else None)
-        or _ipq_clean_text(ip2loc.get('as'))
-        or _ipq_clean_text((ipapi_is.get('asn') or {}).get('org') if isinstance(ipapi_is.get('asn'), dict) else None)
-        or _ipq_clean_text(abuse.get('isp'))
-        or _ipq_clean_text(ip_api.get('org') or ip_api.get('isp'))
-        or _ipq_clean_text(pcheck.get('organisation') or pcheck.get('provider'))
-    )
+    asn = next(filter(None, (re.search(r'\d{1,10}', str(value)) for value in (
+        _dig(ipinfo, 'asn', 'asn'), ip2loc.get('asn'), _dig(ipapi, 'asn', 'asn'), _dig(ipwhois, 'connection', 'asn'),
+        ip_api.get('as'), pcheck.get('asn')))), None)
+    organization = first_text(
+        _dig(ipinfo, 'asn', 'name'), ip2loc.get('as'), _dig(ipapi, 'asn', 'org'), abuse.get('isp'),
+        ip_api.get('org'), ip_api.get('isp'), pcheck.get('organisation'), pcheck.get('provider'))
 
-    scores = {}
-    if isinstance(ip2loc.get('fraud_score'), (int, float)) and 0 <= ip2loc['fraud_score'] <= 100:
-        scores['IP2LOCATION'] = int(round(ip2loc['fraud_score']))
-    if isinstance(abuse.get('abuseConfidenceScore'), (int, float)) and 0 <= abuse['abuseConfidenceScore'] <= 100:
-        scores['AbuseIPDB'] = int(round(abuse['abuseConfidenceScore']))
-    if isinstance(scam.get('score'), int):
-        scores['SCAMALYTICS'] = scam['score']
-    if isinstance(ipapi_is.get('company'), dict):
-        ab_raw = str(ipapi_is['company'].get('abuser_score') or '').split()[0]
-        try:
-            ab_num = float(ab_raw)
-            if 0 <= ab_num <= 1:
-                scores['ipapi'] = f'{ab_num * 100:.2f}%'
-        except ValueError:
-            pass
-    if isinstance(pcheck.get('risk'), (int, float)) and 0 <= pcheck['risk'] <= 100:
-        scores['ProxyCheck'] = int(round(pcheck['risk']))
+    try:
+        abuser_share = float(str(_dig(ipapi, 'company', 'abuser_score')).split()[0])  # '0.0039 (Low)'
+    except (IndexError, ValueError):
+        abuser_share = -1
+    abuse_score = percent(abuse.get('abuseConfidenceScore'))
+    abused = None if abuse_score is None else abuse_score >= 25
+    scores = present({
+        'IP2LOCATION': percent(ip2loc.get('fraud_score')),
+        'AbuseIPDB': abuse_score,
+        'SCAMALYTICS': scam.get('score'),
+        'ipapi': f'{abuser_share * 100:.2f}%' if 0 <= abuser_share <= 1 else None,
+        'ProxyCheck': percent(pcheck.get('risk')),
+    })
 
-    factors = {k: {} for k in ('Proxy', 'Tor', 'VPN', 'Server', 'Abuser', 'Robot', 'CountryCode')}
-    for prov, g in geo.items():
-        if g.get('Country'):
-            factors['CountryCode'][prov] = g['Country']
+    risks = scam.get('factors', {})
+    proxy_type = str(pcheck.get('type') or '').lower()
+    factors = {
+        'Proxy': {'IPinfo': _dig(ipinfo, 'privacy', 'proxy'), 'SCAMALYTICS': risks.get('Proxy'), 'IP2LOCATION': ip2loc.get('is_proxy'),
+                  'ipapi': ipapi.get('is_proxy'), 'ip-api': ip_api.get('proxy'),
+                  'ProxyCheck': pcheck['proxy'] == 'yes' if pcheck.get('proxy') in ('yes', 'no') else None},
+        'Tor': {'IPinfo': _dig(ipinfo, 'privacy', 'tor'), 'SCAMALYTICS': risks.get('Tor'), 'IP2LOCATION': _dig(ip2loc, 'proxy', 'is_tor'),
+                'AbuseIPDB': abuse.get('isTor'), 'ipapi': ipapi.get('is_tor')},
+        'VPN': {'IPinfo': _dig(ipinfo, 'privacy', 'vpn'), 'SCAMALYTICS': risks.get('VPN'), 'IP2LOCATION': _dig(ip2loc, 'proxy', 'is_vpn'),
+                'ipapi': ipapi.get('is_vpn'), 'ProxyCheck': 'vpn' in proxy_type if proxy_type else None},
+        'Server': {'IPinfo': _dig(ipinfo, 'privacy', 'hosting'), 'SCAMALYTICS': risks.get('Server'),
+                   'IP2LOCATION': _dig(ip2loc, 'proxy', 'is_data_center'), 'ipapi': ipapi.get('is_datacenter'), 'ip-api': ip_api.get('hosting'),
+                   'ProxyCheck': any(word in proxy_type for word in ('hosting', 'business', 'datacenter')) if proxy_type else None},
+        'Abuser': {'SCAMALYTICS': risks.get('Abuser'), 'IP2LOCATION': _dig(ip2loc, 'proxy', 'is_spammer'), 'AbuseIPDB': abused,
+                   'ipapi': ipapi.get('is_abuser')},
+        'Robot': {'SCAMALYTICS': risks.get('Robot'), 'IP2LOCATION': _dig(ip2loc, 'proxy', 'is_scanner'), 'ipapi': ipapi.get('is_crawler')},
+    }
+    factors = {factor: {name: value for name, value in verdicts.items() if isinstance(value, bool)} for factor, verdicts in factors.items()}
 
-    priv = ipinfo.get('privacy') if isinstance(ipinfo.get('privacy'), dict) else {}
-    if priv:
-        for src_k, dst_k in (('proxy', 'Proxy'), ('tor', 'Tor'), ('vpn', 'VPN'), ('hosting', 'Server')):
-            if isinstance(priv.get(src_k), bool):
-                factors[dst_k]['IPinfo'] = priv[src_k]
-    for fkey, fval in (scam.get('factors') or {}).items():
-        if isinstance(fval, bool) and fkey in factors:
-            factors[fkey]['SCAMALYTICS'] = fval
-    if ip2loc:
-        if isinstance(ip2loc.get('is_proxy'), bool):
-            factors['Proxy']['IP2LOCATION'] = ip2loc['is_proxy']
-        px_obj = ip2loc.get('proxy') if isinstance(ip2loc.get('proxy'), dict) else {}
-        if px_obj:
-            for src_k, dst_k in (
-                ('is_tor', 'Tor'),
-                ('is_vpn', 'VPN'),
-                ('is_data_center', 'Server'),
-                ('is_spammer', 'Abuser'),
-                ('is_scanner', 'Robot'),
-            ):
-                if isinstance(px_obj.get(src_k), bool):
-                    factors[dst_k]['IP2LOCATION'] = px_obj[src_k]
-    if abuse:
-        if isinstance(abuse.get('isTor'), bool):
-            factors['Tor']['AbuseIPDB'] = abuse['isTor']
-        if isinstance(abuse.get('abuseConfidenceScore'), (int, float)):
-            factors['Abuser']['AbuseIPDB'] = abuse['abuseConfidenceScore'] >= 25
-    if ipapi_is:
-        for src_k, dst_k in (
-            ('is_proxy', 'Proxy'),
-            ('is_tor', 'Tor'),
-            ('is_vpn', 'VPN'),
-            ('is_datacenter', 'Server'),
-            ('is_abuser', 'Abuser'),
-            ('is_crawler', 'Robot'),
-        ):
-            if isinstance(ipapi_is.get(src_k), bool):
-                factors[dst_k]['ipapi'] = ipapi_is[src_k]
-    if ip_api:
-        if isinstance(ip_api.get('proxy'), bool):
-            factors['Proxy']['ip-api'] = ip_api['proxy']
-        if isinstance(ip_api.get('hosting'), bool):
-            factors['Server']['ip-api'] = ip_api['hosting']
-    if pcheck:
-        px = pcheck.get('proxy')
-        if px in ('yes', 'no'):
-            factors['Proxy']['ProxyCheck'] = (px == 'yes')
-        pt = str(pcheck.get('type') or '').lower()
-        if pt:
-            factors['VPN']['ProxyCheck'] = ('vpn' in pt)
-            factors['Server']['ProxyCheck'] = any(k in pt for k in ('hosting', 'business', 'datacenter'))
+    usage = present({
+        'IPinfo': _ipq_norm_type(_dig(ipinfo, 'asn', 'type')),
+        'IP2LOCATION': _ipq_norm_type(ip2loc.get('usage_type')),
+        'AbuseIPDB': _ipq_norm_type(abuse.get('usageType')),
+        'ipapi': _ipq_norm_type(_dig(ipapi, 'asn', 'type')),
+        'ProxyCheck': _ipq_norm_type(pcheck.get('type')),
+        'ip-api': 'Hosting' if ip_api.get('hosting') else 'Mobile' if ip_api.get('mobile') else 'ISP' if 'hosting' in ip_api else None,
+        'SCAMALYTICS': {True: 'Hosting', False: 'ISP'}.get(risks.get('Server')),
+    })
+    company = present({
+        'IPinfo': _ipq_norm_type(_dig(ipinfo, 'company', 'type')),
+        'IP2LOCATION': _ipq_norm_type(_dig(ip2loc, 'as_info', 'as_usage_type')),
+        'ipapi': _ipq_norm_type(_dig(ipapi, 'company', 'type')),
+    })
 
-    usage_types = {}
-    company_types = {}
-    if isinstance(ipinfo.get('asn'), dict):
-        u = _ipq_norm_type(ipinfo['asn'].get('type'))
-        if u:
-            usage_types['IPinfo'] = u
-    if isinstance(ipinfo.get('company'), dict):
-        c_t = _ipq_norm_type(ipinfo['company'].get('type'))
-        if c_t:
-            company_types['IPinfo'] = c_t
-    if ip2loc.get('usage_type'):
-        u = _ipq_norm_type(ip2loc.get('usage_type'))
-        if u:
-            usage_types['IP2LOCATION'] = u
-    if isinstance(ip2loc.get('as_info'), dict) and ip2loc['as_info'].get('as_usage_type'):
-        c_t = _ipq_norm_type(ip2loc['as_info'].get('as_usage_type'))
-        if c_t:
-            company_types['IP2LOCATION'] = c_t
-    if abuse.get('usageType'):
-        u = _ipq_norm_type(abuse.get('usageType'))
-        if u:
-            usage_types['AbuseIPDB'] = u
-    if isinstance(ipapi_is.get('asn'), dict) and ipapi_is['asn'].get('type'):
-        u = _ipq_norm_type(ipapi_is['asn'].get('type'))
-        if u:
-            usage_types['ipapi'] = u
-    if isinstance(ipapi_is.get('company'), dict) and ipapi_is['company'].get('type'):
-        c_t = _ipq_norm_type(ipapi_is['company'].get('type'))
-        if c_t:
-            company_types['ipapi'] = c_t
-    if pcheck.get('type'):
-        u = _ipq_norm_type(pcheck.get('type'))
-        if u:
-            usage_types['ProxyCheck'] = u
-    if ip_api:
-        if ip_api.get('hosting') is True:
-            usage_types['ip-api'] = 'Hosting'
-        elif ip_api.get('mobile') is True:
-            usage_types['ip-api'] = 'Mobile'
-        elif ip_api.get('hosting') is False:
-            usage_types['ip-api'] = 'ISP'
-    if isinstance(scam.get('factors'), dict) and isinstance(scam['factors'].get('Server'), bool):
-        usage_types['SCAMALYTICS'] = 'Hosting' if scam['factors']['Server'] else 'ISP'
-
-    ip_type = next(iter(usage_types.values()), None)
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-        fut_media = ex.submit(_ipq_probe_media, family, primary_cc)
-        fut_mail = ex.submit(_ipq_probe_mail, ip_str, family)
-        media, local_media, platforms = fut_media.result(timeout=25.0)
-        mail, named_hits = fut_mail.result(timeout=20.0)
-
-    if isinstance(abuse.get('abuseConfidenceScore'), (int, float)):
-        named_hits.append({'name': 'AbuseIPDB', 'listed': abuse['abuseConfidenceScore'] >= 25})
-
-    tz = (
-        _ipq_clean_text(ipinfo.get('timezone'), 60)
-        or _ipq_clean_text(ip_api.get('timezone'), 60)
-        or _ipq_clean_text((ipwhois.get('timezone') or {}).get('id') if isinstance(ipwhois.get('timezone'), dict) else None, 60)
-        or _ipq_clean_text(ipapi_loc.get('timezone'), 60)
-    )
-    as_domain = (
-        _ipq_clean_text((ipinfo.get('asn') or {}).get('domain') if isinstance(ipinfo.get('asn'), dict) else None, 80)
-        or _ipq_clean_text((ipapi_is.get('asn') or {}).get('domain') if isinstance(ipapi_is.get('asn'), dict) else None, 80)
-        or _ipq_clean_text(abuse.get('domain'), 80)
-        or _ipq_clean_text((ipwhois.get('connection') or {}).get('domain') if isinstance(ipwhois.get('connection'), dict) else None, 80)
-    )
-    extra = {}
-    if tz:
-        extra['timezone'] = tz
-    if as_domain:
-        extra['as_domain'] = as_domain
-    if reg_meta.get('rir'):
-        extra['rir'] = reg_meta['rir']
-    if isinstance(ipinfo.get('is_anycast'), bool):
-        extra['anycast'] = ipinfo['is_anycast']
-    elif isinstance(ipapi_is.get('is_anycast'), bool):
-        extra['anycast'] = ipapi_is['is_anycast']
-    if isinstance(abuse.get('totalReports'), int):
-        extra['total_reports'] = abuse['totalReports']
-    if named_hits:
-        extra['blacklist_hits'] = named_hits
-
-    now_utc = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    media = _ipq_probe_media(family, home)
+    mail, blocklists = _ipq_probe_mail(ip, family)
+    if abused is not None:
+        blocklists.append({'name': 'AbuseIPDB', 'listed': abused})
+    anycast = next((answer['is_anycast'] for answer in (ipinfo, ipapi) if isinstance(answer.get('is_anycast'), bool)), None)
+    extra = present({
+        'timezone': first_text(ipinfo.get('timezone'), ip_api.get('timezone'), _dig(ipwhois, 'timezone', 'id'),
+                               _dig(ipapi, 'location', 'timezone'), length=60),
+        'as_domain': first_text(_dig(ipinfo, 'asn', 'domain'), _dig(ipapi, 'asn', 'domain'), abuse.get('domain'),
+                                _dig(ipwhois, 'connection', 'domain')),
+        'rir': registration.get('rir') or None,
+        'anycast': anycast,
+        'total_reports': abuse.get('totalReports'),
+        'blacklist_hits': blocklists or None,
+    })
     return {
         'Head': {
             'Source': 'HopAgent',
-            'Time': now_utc,
+            'Time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
             'Version': f'HopAgent-{VERSION}',
         },
         'Info': {
-            'ASN': asn_str,
-            'Organization': org,
-            'Region': {'Code': primary_cc} if primary_cc else {},
-            'RegisteredRegion': {'Code': reg_cc} if reg_cc else {},
-            'City': {'Name': primary_city} if primary_city else {},
-            'Type': ip_type,
+            'ASN': f'AS{asn[0]}' if asn else None,
+            'Organization': organization,
+            'Region': {'Code': home} if home else {},
+            'RegisteredRegion': {'Code': registration['country']} if registration.get('country') else {},
+            'City': {'Name': city} if city else {},
+            'Type': next(iter(usage.values()), None),
         },
-        'Type': {
-            'Usage': usage_types,
-            'Company': company_types,
-        },
+        'Type': {'Usage': usage, 'Company': company},
         'Score': scores,
-        'Factor': factors,
+        'Factor': {**factors, 'CountryCode': countries},
         'Geo': geo,
         'Extra': extra,
-        'Media': media,
-        'LocalMedia': local_media,
-        'Platform': platforms,
+        **media,
         'Mail': mail,
     }
 
@@ -2424,7 +1947,7 @@ def _collect_ip_quality(family, api_keys=None):
 @_heavy()
 def run_ip_quality(send, cfg):
     for family in ('ipv4', 'ipv6') if detect_public_ipv6() else ('ipv4',):
-        report = _collect_ip_quality(family, api_keys=cfg['keys'])
+        report = _collect_ip_quality(family, cfg['keys'])
         if report:
             send('/api/agent/ipquality', {'family': family, 'report': report})
 
