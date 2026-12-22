@@ -40,12 +40,7 @@ INTERVAL = 1
 RETRY_MIN_DELAY = 2
 PROBE_INTERVAL = 300
 PROBE_WATCHDOG_SECONDS = 150.0
-PROBE_TIMEOUT = 5.0
-OBS_TIMEOUT = 2.5
 OBS_PROBES = 3
-OBS_PROBE_TIMEOUT = 1.2
-OBS_PROBE_GAP = 0.15
-OBS_RETRANSMIT_MS = 1000.0
 TRACE_INTERVAL = 86400
 GEO_INTERVAL = 21600
 BLOCK_PROBES = 4
@@ -711,21 +706,6 @@ class HostMetrics:
         }
 
 
-def probe_panel(url):
-    """One TCP connect per address family to the panel this agent is enrolled with."""
-    panel = urllib.parse.urlsplit(url)
-    port = panel.port or (443 if panel.scheme == 'https' else 80)
-    ips = _resolve(panel.hostname, port, usable=bool)
-    result = {}
-    for family in ('ipv4', 'ipv6'):
-        rtt = None
-        if ips and family in ips:
-            rtt = _tcp_rtt(ips[family], port, PROBE_TIMEOUT / len(ips))
-        status = 'ok' if rtt is not None else 'failed' if ips is None or family in ips else 'unavailable'
-        result[family] = {'status': status, 'rtt_ms': None if rtt is None else round(rtt, 3)}
-    return result
-
-
 def _ip(text):
     """The address written in `text`, or None."""
     try:
@@ -734,18 +714,26 @@ def _ip(text):
         return None
 
 
+def _safe_target_ip(text, allow_loopback=False):
+    """Whether this is an address on the public internet, never one inside the network the machine is in."""
+    ip = _ip(text)
+    if ip is None or ip.is_loopback:
+        return ip is not None and allow_loopback
+    return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.is_link_local or ip.is_unspecified)
+
+
 # Name server answers that mean "this name has no such address", as opposed to a failed lookup.
 _NO_ADDRESS = [getattr(socket, name) for name in ('EAI_NODATA', 'EAI_ADDRFAMILY') if hasattr(socket, name)]
 
 
-def _resolve(host, port, families=('ipv4', 'ipv6'), usable=lambda ip: _safe_target_ip(ip)):
+def _resolve(host, port, families=('ipv4', 'ipv6'), usable=_safe_target_ip):
     """{family: first usable address} for a host name or address; None when the lookup failed."""
     if _ip(host):
         found = [str(_ip(host))]
     else:
-        kinds = {('ipv4',): socket.AF_INET, ('ipv6',): socket.AF_INET6}
+        kind = {('ipv4',): socket.AF_INET, ('ipv6',): socket.AF_INET6}.get(families, socket.AF_UNSPEC)
         try:
-            records = socket.getaddrinfo(host, port, kinds.get(families, socket.AF_UNSPEC), socket.SOCK_STREAM, socket.IPPROTO_TCP)
+            records = socket.getaddrinfo(host, port, kind, socket.SOCK_STREAM, socket.IPPROTO_TCP)
         except (OSError, UnicodeError) as err:
             return {} if getattr(err, 'errno', None) in _NO_ADDRESS else None
         found = [record[4][0] for record in records]
@@ -757,8 +745,11 @@ def _resolve(host, port, families=('ipv4', 'ipv6'), usable=lambda ip: _safe_targ
     return ips
 
 
-def _tcp_rtt(ip, port, timeout):
-    """Milliseconds until a TCP connection was open, or None."""
+def _tcp_rtt(ip, port, timeout=1.0):
+    """Milliseconds until a TCP connection was open, or None.
+
+    The default time limit counts packet loss: a first packet that got lost is sent again after one second.
+    """
     try:
         with socket.socket(socket.AF_INET6 if ':' in ip else socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout)
@@ -769,99 +760,70 @@ def _tcp_rtt(ip, port, timeout):
         return None
 
 
-def _safe_target_ip(ip_text, allow_loopback=False):
-    try:
-        ip = ipaddress.ip_address(ip_text)
-    except ValueError:
-        return False
-    if allow_loopback and ip.is_loopback:
-        return True
-    return (ip.is_global and not ip.is_multicast and not ip.is_reserved
-            and not ip.is_link_local and not ip.is_loopback and not ip.is_unspecified)
+def _tcp_rtts(ip, port, count):
+    """The round trip times of those of `count` connections that succeeded."""
+    rtts = []
+    for index in range(count):
+        if index:
+            time.sleep(0.15)
+        rtts.append(_tcp_rtt(ip, port))
+    return [rtt for rtt in rtts if rtt is not None]
 
 
-def _probe_tcp_target(host, port, allow_loopback=False, try_ipv6=True, probes=1):
-    families = (('ipv4', socket.AF_INET), ('ipv6', socket.AF_INET6))
-    lit_ip = None
+def _median(values):
+    values = sorted(values)
+    return (values[(len(values) - 1) // 2] + values[len(values) // 2]) / 2
+
+
+def _ping(ip, count, timeout):
+    """(median round trip in ms, percent lost), or None without any answer or without a ping command."""
+    ping = shutil.which('ping')
+    if not ping or os.environ.get('HOP_TEST_FORCE_TCP_FALLBACK') == '1':
+        return None
+    cmd = [ping, '-6' if ':' in ip else '-4', '-n', '-c', str(count), '-i', '0.2', '-W', str(timeout), ip]
     try:
-        lit_ip = ipaddress.ip_address(host)
-    except ValueError:
-        lit_ip = None
-    if lit_ip is not None:
-        if lit_ip.version == 6 and not try_ipv6:
-            return {
-                'ipv4': {'status': 'unavailable', 'rtt_ms': None},
-                'ipv6': {'status': 'unavailable', 'rtt_ms': None},
-            }, {}
-        query_family = socket.AF_INET6 if lit_ip.version == 6 else socket.AF_INET
-    else:
-        query_family = socket.AF_UNSPEC if try_ipv6 else socket.AF_INET
-    try:
-        records = socket.getaddrinfo(host, port, query_family, socket.SOCK_STREAM, socket.IPPROTO_TCP)
-    except socket.gaierror as exc:
-        if exc.errno in (getattr(socket, 'EAI_NODATA', None), getattr(socket, 'EAI_ADDRFAMILY', None)) and exc.errno is not None:
-            records = []
-        else:
-            return {
-                'ipv4': {'status': 'unavailable' if (lit_ip and lit_ip.version == 6) else 'failed', 'rtt_ms': None},
-                'ipv6': {'status': 'unavailable' if ((lit_ip and lit_ip.version == 4) or not try_ipv6) else 'failed', 'rtt_ms': None},
-            }, {}
-    except (OSError, UnicodeError):
-        return {
-            'ipv4': {'status': 'unavailable' if (lit_ip and lit_ip.version == 6) else 'failed', 'rtt_ms': None},
-            'ipv6': {'status': 'unavailable' if ((lit_ip and lit_ip.version == 4) or not try_ipv6) else 'failed', 'rtt_ms': None},
-        }, {}
-    chosen = {}
-    for family, kind, proto, _, addr in records:
-        if family in (socket.AF_INET, socket.AF_INET6) and kind == socket.SOCK_STREAM and family not in chosen:
-            if _safe_target_ip(addr[0], allow_loopback=allow_loopback):
-                chosen[family] = (proto, addr)
+        output = subprocess.run(cmd, capture_output=True, text=True, timeout=count * timeout + 2).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    rtts = [float(ms) for ms in re.findall(r'time[=<]\s*(\d+(?:\.\d+)?)\s*ms', output, re.I)]
+    lost = re.search(r'(\d+(?:\.\d+)?)%\s*(?:packet\s+)?loss', output, re.I)
+    return (round(_median(rtts), 2), round(float(lost[1]), 1)) if rtts and lost else None
+
+
+def probe_panel(url):
+    """One TCP connect per address family to the panel this agent is enrolled with."""
+    panel = urllib.parse.urlsplit(url)
+    port = panel.port or (443 if panel.scheme == 'https' else 80)
+    ips = _resolve(panel.hostname, port, usable=bool)
     result = {}
-    ips = {}
-    for key, family in families:
-        if (key == 'ipv6' and not try_ipv6) or family not in chosen:
-            result[key] = {'status': 'unavailable', 'rtt_ms': None}
+    for family in ('ipv4', 'ipv6'):
+        rtt = _tcp_rtt(ips[family], port, 5 / len(ips)) if ips and family in ips else None
+        status = 'ok' if rtt is not None else 'failed' if ips is None or family in ips else 'unavailable'
+        result[family] = {'status': status, 'rtt_ms': None if rtt is None else round(rtt, 3)}
+    return result
+
+
+def _measure_latency(target, families, allow_loopback):
+    """{family: sample} of three pings or TCP connections to one latency target."""
+    icmp = target['protocol'] == 'icmp'
+    ips = _resolve(target['host'], target['port'], families, functools.partial(_safe_target_ip, allow_loopback=allow_loopback))
+    samples = {}
+    for family in ('ipv4', 'ipv6'):
+        if not ips or family not in ips:
+            failed = ips is None and family in families and not icmp
+            samples[family] = {'status': 'failed' if failed else 'unavailable', 'rtt_ms': None}
             continue
-        proto, addr = chosen[family]
-        ips[key] = addr[0]
-        if probes <= 1:
-            try:
-                with socket.socket(family, socket.SOCK_STREAM, proto) as conn:
-                    conn.settimeout(OBS_TIMEOUT)
-                    t0 = time.monotonic()
-                    conn.connect(addr)
-                    result[key] = {'status': 'ok', 'rtt_ms': round((time.monotonic() - t0) * 1000, 3)}
-            except OSError:
-                result[key] = {'status': 'failed', 'rtt_ms': None}
-            continue
-        # Komari-style multi-probe sample: several TCP handshakes per round. A connect
-        # slower than the 1 s initial SYN RTO only succeeded after a retransmission,
-        # so it counts as a lost packet instead of a multi-second latency spike.
-        rtts = []
-        lost = 0
-        for i in range(probes):
-            if i:
-                time.sleep(OBS_PROBE_GAP)
-            try:
-                with socket.socket(family, socket.SOCK_STREAM, proto) as conn:
-                    conn.settimeout(OBS_PROBE_TIMEOUT)
-                    t0 = time.monotonic()
-                    conn.connect(addr)
-                    ms = (time.monotonic() - t0) * 1000
-                if ms >= OBS_RETRANSMIT_MS:
-                    lost += 1
-                else:
-                    rtts.append(ms)
-            except OSError:
-                lost += 1
-        if rtts:
-            result[key] = {
-                'status': 'ok', 'rtt_ms': round(sum(rtts) / len(rtts), 3),
-                'sent': probes, 'lost': lost,
-            }
+        rtt, lost = None, OBS_PROBES
+        if icmp:
+            reply = _ping(ips[family], OBS_PROBES, timeout=1)
+            if reply:
+                rtt, lost = reply[0], round(OBS_PROBES * reply[1] / 100)
         else:
-            result[key] = {'status': 'failed', 'rtt_ms': None, 'sent': probes, 'lost': probes}
-    return result, ips
+            rtts = _tcp_rtts(ips[family], target['port'], OBS_PROBES)
+            if rtts:
+                rtt, lost = round(sum(rtts) / len(rtts), 3), OBS_PROBES - len(rtts)
+        samples[family] = {'status': 'failed' if rtt is None else 'ok', 'rtt_ms': rtt, 'sent': OBS_PROBES, 'lost': lost}
+    return samples
 
 
 def _infer_hop_asn(raw_asn, host_text):
@@ -3639,61 +3601,6 @@ def run_bgp(send, cfg):
             send('/api/agent/bgp', {'family': family, 'report': report})
 
 
-def _probe_icmp_target(host, allow_loopback=False, try_ipv6=True, probes=OBS_PROBES):
-    """Resolve host (IP literal or domain) and run bounded ICMP ping probes per address family."""
-    families = (('ipv4', socket.AF_INET), ('ipv6', socket.AF_INET6))
-    chosen = {}
-    lit_ip = None
-    try:
-        lit_ip = ipaddress.ip_address(host)
-    except ValueError:
-        lit_ip = None
-    if lit_ip is not None:
-        if _safe_target_ip(str(lit_ip), allow_loopback=allow_loopback):
-            fam = socket.AF_INET6 if lit_ip.version == 6 else socket.AF_INET
-            if fam == socket.AF_INET or try_ipv6:
-                chosen[fam] = str(lit_ip)
-    else:
-        query_family = socket.AF_UNSPEC if try_ipv6 else socket.AF_INET
-        try:
-            records = socket.getaddrinfo(host, None, query_family, socket.SOCK_STREAM)
-        except OSError:
-            records = []
-        for family, _, _, _, addr in records:
-            if family in (socket.AF_INET, socket.AF_INET6) and family not in chosen:
-                if _safe_target_ip(addr[0], allow_loopback=allow_loopback):
-                    chosen[family] = addr[0]
-    result = {}
-    ips = {}
-    cnt = max(1, min(6, int(probes)))
-    for key, family in families:
-        if (key == 'ipv6' and not try_ipv6) or family not in chosen:
-            result[key] = {'status': 'unavailable', 'rtt_ms': None}
-            continue
-        ip_str = chosen[family]
-        ips[key] = ip_str
-        res = _icmp_ping_ip(ip_str, key, count=cnt, timeout=OBS_PROBE_TIMEOUT)
-        if res and res.get('status') == 'ok' and res.get('rtt_ms') is not None:
-            loss_pct = float(res.get('loss_pct', 0.0) or 0.0)
-            lost = min(cnt - 1, max(0, int(round(cnt * loss_pct / 100.0))))
-            result[key] = {
-                'status': 'ok',
-                'rtt_ms': round(float(res['rtt_ms']), 3),
-                'sent': cnt,
-                'lost': lost,
-            }
-        else:
-            result[key] = {'status': 'failed', 'rtt_ms': None, 'sent': cnt, 'lost': cnt}
-    return result, ips
-
-
-def _measure_latency(target, try_ipv6, allow_loopback):
-    if target.get('protocol') == 'icmp':
-        return _probe_icmp_target(target['host'], allow_loopback=allow_loopback, try_ipv6=try_ipv6)[0]
-    return _probe_tcp_target(target['host'], target['port'], allow_loopback=allow_loopback,
-                             try_ipv6=try_ipv6, probes=OBS_PROBES)[0]
-
-
 class LatencyRunner:
     """Measures the latency targets, each at its own interval."""
 
@@ -3709,9 +3616,9 @@ class LatencyRunner:
         now = time.monotonic()
         due, batch = {}, []
         for target in targets[:MAX_OBS_TARGETS]:
-            if target.get('protocol') != 'icmp' and not 1 <= target['port'] <= 65535:
+            if target['protocol'] != 'icmp' and not 1 <= target['port'] <= 65535:
                 continue
-            step = target.get('interval_sec') or interval
+            step = target['interval_sec'] or interval
             at = self.due.get((target['id'], step), now)
             if at <= now + 0.75:
                 batch.append(target)
@@ -3724,8 +3631,8 @@ class LatencyRunner:
 
     def _measure(self, batch):
         measured_at = int(time.time())
-        try_ipv6 = self.allow_loopback or detect_public_ipv6()
-        jobs = {target['id']: functools.partial(_measure_latency, target, try_ipv6, self.allow_loopback) for target in batch}
+        families = ('ipv4', 'ipv6') if self.allow_loopback else _families()
+        jobs = {target['id']: functools.partial(_measure_latency, target, families, self.allow_loopback) for target in batch}
         rows = [{'target_id': target_id, 'family': family, **sample, 'measured_at': measured_at}
                 for target_id, samples in _run_all(jobs, workers=8 if _LOW_MEM_HOST else 32, timeout=50)
                 for family, sample in samples.items()]
@@ -3786,144 +3693,24 @@ def run_routes(geo, send, cfg):
         report()
 
 
-PEER_PROBE_DEFAULT_TCP_PORTS = (443, 80, 22)
-_PING_RTT_RE = re.compile(r'time[=<]\s*(\d+(?:\.\d+)?)\s*ms', re.I)
-_PING_LOSS_RE = re.compile(r'(\d+(?:\.\d+)?)%\s*(?:packet\s+)?loss', re.I)
-
-
-def _median_value(values):
-    """Return the statistical median of a non-empty numeric sequence."""
-    ordered = sorted(values)
-    mid = len(ordered) // 2
-    if len(ordered) % 2:
-        return float(ordered[mid])
-    return (ordered[mid - 1] + ordered[mid]) / 2.0
-
-
-def _icmp_ping_ip(ip_addr, family, count=4, timeout=2.0):
-    """Run bounded ICMP ping probes to a validated IP and return median RTT/loss or None."""
-    if os.environ.get('HOP_TEST_FORCE_TCP_FALLBACK') == '1':
-        return None
-    if sys.platform == 'win32':
-        cmd = ['ping', '-n', str(count), '-w', str(int(timeout * 1000)), '-6' if family == 'ipv6' else '-4', ip_addr]
-    else:
-        ping_bin = shutil.which('ping')
-        if family == 'ipv6' and not ping_bin:
-            ping_bin = shutil.which('ping6')
-        if not ping_bin:
-            return None
-        if os.path.basename(ping_bin) == 'ping6':
-            cmd = [ping_bin, '-n', '-c', str(count), '-i', '0.2', '-W', str(max(1, int(timeout))), ip_addr]
-        else:
-            flag = '-6' if family == 'ipv6' else '-4'
-            cmd = [ping_bin, flag, '-n', '-c', str(count), '-i', '0.2', '-W', str(max(1, int(timeout))), ip_addr]
-    try:
-        proc = subprocess.run(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=max(4.0, count * timeout + 2.0),
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    output = (proc.stdout or '') + '\n' + (proc.stderr or '')
-    rtts = []
-    for m in _PING_RTT_RE.finditer(output):
-        try:
-            val = float(m.group(1))
-        except ValueError:
-            continue
-        if 0.0 <= val < 10000.0:
-            rtts.append(val)
-    if not rtts:
-        return None
-    loss_m = _PING_LOSS_RE.search(output)
-    if loss_m:
-        try:
-            loss_pct = max(0.0, min(100.0, float(loss_m.group(1))))
-        except ValueError:
-            loss_pct = max(0.0, (count - len(rtts)) / count * 100.0)
-    else:
-        loss_pct = max(0.0, (count - len(rtts)) / count * 100.0)
-    return {
-        'status': 'ok',
-        'rtt_ms': round(_median_value(rtts), 2),
-        'loss_pct': round(loss_pct, 1),
-        'method': 'icmp',
-        'error': '',
-    }
-
-
-def _tcp_connect_once_ip(ip_addr, family, port, timeout=1.5):
-    """Perform a single TCP connect to a literal IP and return RTT in ms or None."""
-    af = socket.AF_INET6 if family == 'ipv6' else socket.AF_INET
-    addr = (ip_addr, port, 0, 0) if family == 'ipv6' else (ip_addr, port)
-    t0 = time.monotonic()
-    try:
-        with socket.socket(af, socket.SOCK_STREAM) as sock:
-            sock.settimeout(timeout)
-            sock.connect(addr)
-        rtt_ms = (time.monotonic() - t0) * 1000.0
-        if rtt_ms >= OBS_RETRANSMIT_MS:
-            return None
-        return rtt_ms
-    except OSError:
-        return None
-
-
-def _tcp_fallback_probe_ip(ip_addr, family, ports=PEER_PROBE_DEFAULT_TCP_PORTS, timeout=1.5):
-    """Fallback to TCP connect probes across common ports when ICMP ping is blocked."""
-    clean_ports = []
-    for p in (ports or PEER_PROBE_DEFAULT_TCP_PORTS):
-        if type(p) is int and 1 <= p <= 65535 and p not in clean_ports:
-            clean_ports.append(p)
-    if not clean_ports:
-        clean_ports = list(PEER_PROBE_DEFAULT_TCP_PORTS)
-    for port in clean_ports[:4]:
-        first = _tcp_connect_once_ip(ip_addr, family, port, timeout=timeout)
-        if first is None:
-            continue
-        rtts = [first]
-        sent = 1
-        for _ in range(2):
+def measure_peer_probe(ip, family, tcp_ports, allow_loopback=False):
+    """How far away another machine is: by ping, or by TCP connections when it does not answer pings."""
+    failed = {'status': 'failed', 'rtt_ms': None, 'loss_pct': 100.0, 'method': ''}
+    if not _safe_target_ip(ip, allow_loopback):
+        return {**failed, 'error': '目标地址无效'}
+    if (':' in ip) != (family == 'ipv6'):
+        return {**failed, 'error': '地址族不匹配'}
+    reply = _ping(ip, count=4, timeout=2)
+    if reply:
+        return {'status': 'ok', 'rtt_ms': reply[0], 'loss_pct': reply[1], 'method': 'icmp', 'error': ''}
+    for port in tcp_ports[:4]:
+        first = _tcp_rtt(ip, port)
+        if first is not None:
             time.sleep(0.15)
-            sent += 1
-            sample = _tcp_connect_once_ip(ip_addr, family, port, timeout=timeout)
-            if sample is not None:
-                rtts.append(sample)
-        loss_pct = round((sent - len(rtts)) / sent * 100.0, 1)
-        return {
-            'status': 'ok',
-            'rtt_ms': round(_median_value(rtts), 2),
-            'loss_pct': loss_pct,
-            'method': 'tcp',
-            'error': '',
-        }
-    return {
-        'status': 'failed',
-        'rtt_ms': None,
-        'loss_pct': 100.0,
-        'method': '',
-        'error': '目标禁 Ping 或常用端口不可达',
-    }
-
-
-def measure_peer_probe(ip_addr, family, tcp_ports=PEER_PROBE_DEFAULT_TCP_PORTS, allow_loopback=False):
-    """Measure peer-to-peer RTT: ICMP ping first, automatic TCP fallback if ICMP fails."""
-    if family not in ('ipv4', 'ipv6') or not isinstance(ip_addr, str) or not _safe_target_ip(ip_addr, allow_loopback=allow_loopback):
-        return {'status': 'failed', 'rtt_ms': None, 'loss_pct': 100.0, 'method': '', 'error': '目标地址无效'}
-    try:
-        ip_obj = ipaddress.ip_address(ip_addr)
-    except ValueError:
-        return {'status': 'failed', 'rtt_ms': None, 'loss_pct': 100.0, 'method': '', 'error': '目标地址无效'}
-    if (family == 'ipv4' and ip_obj.version != 4) or (family == 'ipv6' and ip_obj.version != 6):
-        return {'status': 'failed', 'rtt_ms': None, 'loss_pct': 100.0, 'method': '', 'error': '地址族不匹配'}
-    res = _icmp_ping_ip(str(ip_obj), family)
-    if res is not None:
-        return res
-    return _tcp_fallback_probe_ip(str(ip_obj), family, ports=tcp_ports)
+            rtts = [first, *_tcp_rtts(ip, port, 2)]
+            return {'status': 'ok', 'rtt_ms': round(_median(rtts), 2), 'loss_pct': round((3 - len(rtts)) / 3 * 100, 1),
+                    'method': 'tcp', 'error': ''}
+    return {**failed, 'error': '目标禁 Ping 或常用端口不可达'}
 
 
 class PeerProbeRunner:
@@ -3977,75 +3764,24 @@ def heartbeat(url, token, metrics=None, extra=None, *, config_rev=None, include_
     return result
 
 
-def _has_ping_tool(family):
-    """Return True if an ICMP ping binary is available for the given family (4 or 6)."""
-    if sys.platform == 'win32':
-        return True
-    if shutil.which('ping'):
-        return True
-    if family == 6 and shutil.which('ping6'):
-        return True
-    return False
-
-
 def _probe_block_point(name, host, port, family, allow_loopback=False):
-    """Measure one China carrier test point with 4 ICMP pings + 4 TCP handshakes."""
-    af = socket.AF_INET6 if family == 6 else socket.AF_INET
-    fam_str = 'ipv6' if family == 6 else 'ipv4'
-    ip_str = ''
-    try:
-        lit = ipaddress.ip_address(host)
-    except ValueError:
-        lit = None
-    if lit is not None:
-        if lit.version == family and _safe_target_ip(str(lit), allow_loopback=allow_loopback):
-            ip_str = str(lit)
-    else:
-        try:
-            records = socket.getaddrinfo(host, port, af, socket.SOCK_STREAM, socket.IPPROTO_TCP)
-        except OSError:
-            records = []
-        for rfam, _, _, _, addr in records:
-            if rfam == af and _safe_target_ip(addr[0], allow_loopback=allow_loopback):
-                ip_str = addr[0]
-                break
-    if not ip_str:
-        return {
-            'name': name,
-            'ip': host,
-            'port': port,
-            'icmp_loss': 100 if _has_ping_tool(family) else None,
-            'tcp_ok': 0,
-            'tcp_total': BLOCK_PROBES,
-        }
-    if _has_ping_tool(family):
-        ping_res = _icmp_ping_ip(ip_str, fam_str, count=BLOCK_PROBES, timeout=2.0)
-        if ping_res and ping_res.get('status') == 'ok':
-            icmp_loss = int(round(float(ping_res.get('loss_pct', 0.0))))
-        else:
-            icmp_loss = 100
-    else:
-        icmp_loss = None
-
-    tcp_ok = 0
-    for idx in range(BLOCK_PROBES):
-        if idx:
-            time.sleep(OBS_PROBE_GAP)
-        rtt = _tcp_connect_once_ip(ip_str, fam_str, port, timeout=1.5)
-        if rtt is not None:
-            tcp_ok += 1
+    """Try one test point in China with four pings and four TCP connections."""
+    usable = functools.partial(_safe_target_ip, allow_loopback=allow_loopback)
+    ip = (_resolve(host, port, (f'ipv{family}',), usable) or {}).get(f'ipv{family}')
+    reply = _ping(ip, BLOCK_PROBES, timeout=2) if ip else None
+    loss = round(reply[1]) if reply else 100
     return {
         'name': name,
-        'ip': ip_str,
+        'ip': ip or host,
         'port': port,
-        'icmp_loss': icmp_loss,
-        'tcp_ok': tcp_ok,
+        'icmp_loss': loss if shutil.which('ping') else None,
+        'tcp_ok': len(_tcp_rtts(ip, port, BLOCK_PROBES)) if ip else 0,
         'tcp_total': BLOCK_PROBES,
     }
 
 
 def run_block_check(allow_loopback, send, cfg):
-    """Check from here whether Chinese carriers can be reached."""
+    """See which test points of the Chinese carriers can be reached from here."""
     families = (4, 6) if allow_loopback or detect_public_ipv6() else (4,)
     jobs = {(family, index): functools.partial(_probe_block_point, point['name'], point['host'], point['port'], family, allow_loopback)
             for family in families for index, point in enumerate(cfg[f'targets_v{family}'])}

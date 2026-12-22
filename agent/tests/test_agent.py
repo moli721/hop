@@ -460,8 +460,8 @@ class ScheduleTests(unittest.TestCase):
 
     def test_latency_targets_keep_their_own_rhythm(self):
         runner = agent.LatencyRunner(Mock(), True)
-        targets = [{'id': 1, 'host': 'a', 'port': 80, 'interval_sec': 60}, {'id': 2, 'host': 'b', 'port': 80, 'interval_sec': 5},
-                   {'id': 3, 'host': 'c', 'port': 0}]
+        targets = [{'id': id, 'host': 'a', 'protocol': 'tcp', 'port': port, 'interval_sec': interval}
+                   for id, port, interval in ((1, 80, 60), (2, 80, 5), (3, 0, 5))]
 
         def poll(now, targets=targets):
             self.now = now
@@ -479,7 +479,7 @@ class ScheduleTests(unittest.TestCase):
 
     def test_latency_round_that_hangs(self):
         runner = agent.LatencyRunner(Mock(), True)
-        target = {'id': 1, 'host': 'a', 'port': 80, 'interval_sec': 60}
+        target = {'id': 1, 'host': 'a', 'protocol': 'tcp', 'port': 80, 'interval_sec': 60}
         for self.now, runs in ((1000, 1), (1149, 1), (1150, 2)):
             runner.poll([target], 60)
             self.assertEqual(len(self.started), runs)
