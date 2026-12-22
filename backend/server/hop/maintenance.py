@@ -72,18 +72,6 @@ class Maintenance:
             except Exception:
                 logging.warning('Background latency purge failed', exc_info=True)
 
-    def wait_for_latency_purge(self, timeout: float = 10.0) -> bool:
-        """Block until latency_purge_queue is completely drained (primarily for deterministic tests)."""
-        self.wake_latency_purge()
-        deadline = time.monotonic() + max(0.1, float(timeout))
-        while time.monotonic() < deadline:
-            with self.connection() as c:
-                if not c.execute('SELECT 1 FROM latency_purge_queue LIMIT 1').fetchone():
-                    return True
-            time.sleep(0.015)
-        with self.connection() as c:
-            return not bool(c.execute('SELECT 1 FROM latency_purge_queue LIMIT 1').fetchone())
-
     def start_maintenance(self, interval: float = 60.0, initial_delay: float = 5.0) -> None:
         """Start the background latency rollup / retention / cache keep-warm loop."""
         if self._maint_thread is not None:
