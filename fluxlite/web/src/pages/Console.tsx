@@ -116,7 +116,7 @@ export function Console({ initialNode }: { initialNode?: number | null }) {
   if (unlocked === null) {
     return (
       <>
-        <PageHeader title="终端" />
+        <PageHeader title="SSH 终端" />
         <p className="muted">读取中…</p>
       </>
     );
@@ -125,7 +125,7 @@ export function Console({ initialNode }: { initialNode?: number | null }) {
   if (!unlocked) {
     return (
       <>
-        <PageHeader title="终端" desc="在浏览器里直接连接机器的 SSH。" />
+        <PageHeader title="SSH 终端" desc="在浏览器里直接连接机器的 SSH。" />
         <UnlockGate onUnlocked={() => setUnlocked(true)} />
       </>
     );
@@ -158,7 +158,7 @@ export function Console({ initialNode }: { initialNode?: number | null }) {
 
   return (
     <div className="management-page console-management">
-      <PageHeader title="终端" desc="在浏览器里直接连接机器的 SSH。凭据全程留在服务端。" actions={tabs.length > 0 ? launcher : undefined} />
+      <PageHeader title="SSH 终端" desc="在浏览器里直接连接机器的 SSH。凭据全程留在服务端。" actions={tabs.length > 0 ? launcher : undefined} />
 
       {error && <Banner kind="err">{error}</Banner>}
 

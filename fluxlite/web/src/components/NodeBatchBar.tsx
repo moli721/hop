@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { api, notifyPulse, type NodeBatchAction, type SingBoxUser } from "../api";
+import { api, notifyPulse, type Node, type NodeBatchAction, type SingBoxUser } from "../api";
 import { toDateTimeLocal } from "../pages/SingBoxCreate";
 import { DateField } from "./DateField";
+import { DeletionImpact } from "./DeletionImpact";
 import { Banner, Modal } from "./Modal";
 
 const GB = 1024 ** 3;
@@ -19,7 +20,7 @@ const TITLES: Record<Kind, string> = {
 };
 
 const EXPIRY_MODES: Array<[Mode, string]> = [["extend", "顺延 / 增减天数"], ["date", "统一指定到期日"], ["permanent", "统一设为永久"]];
-const REDUCE_MODES: Array<[Mode, string]> = [["reduce", "减少本周期额度 (-GB)"], ["set_quota", "统一重设周期总额度"]];
+const REDUCE_MODES: Array<[Mode, string]> = [["reduce", "减少本周期额度 (-GB)"], ["set_quota", "统一重设每周期额度"]];
 const DAY_PRESETS: Array<[string, string]> = [["7", "+7 天"], ["30", "+30 天"], ["90", "+90 天"], ["180", "+180 天"], ["365", "+1 年"], ["-7", "-7 天"], ["-30", "-30 天"]];
 const GB_PRESETS: Array<[string, string]> = [["50", "50 GB"], ["100", "100 GB"], ["200", "200 GB"], ["500", "500 GB"], ["1024", "1 TB"]];
 
@@ -34,6 +35,7 @@ async function runBatch(ids: number[], action: NodeBatchAction, verb: string) {
 
 interface BarProps {
   selected: SingBoxUser[];
+  nodes: Node[];
   /** Nodes the current search and filter show. */
   visibleIds: number[];
   onSelect: (ids: number[]) => void;
@@ -41,7 +43,7 @@ interface BarProps {
   onDone: (action: NodeBatchAction["action"]) => Promise<void>;
 }
 
-export function NodeBatchBar({ selected, visibleIds, onSelect, onExit, onDone }: BarProps) {
+export function NodeBatchBar({ selected, nodes, visibleIds, onSelect, onExit, onDone }: BarProps) {
   const [dialog, setDialog] = useState<Kind | null>(null);
   const [busy, setBusy] = useState(false);
   const ids = selected.map((user) => user.id);
@@ -80,7 +82,7 @@ export function NodeBatchBar({ selected, visibleIds, onSelect, onExit, onDone }:
           <button className="btn sm hop-danger-btn" onClick={() => setDialog("delete")}>一键删除</button>
         </fieldset>
       </div>
-      {dialog && ids.length > 0 && <BatchDialog kind={dialog} selected={selected} onClose={() => setDialog(null)} onDone={onDone} />}
+      {dialog && ids.length > 0 && <BatchDialog kind={dialog} selected={selected} nodes={nodes} onClose={() => setDialog(null)} onDone={onDone} />}
     </>,
     document.body,
   );
@@ -89,11 +91,12 @@ export function NodeBatchBar({ selected, visibleIds, onSelect, onExit, onDone }:
 interface DialogProps {
   kind: Kind;
   selected: SingBoxUser[];
+  nodes: Node[];
   onClose: () => void;
   onDone: (action: NodeBatchAction["action"]) => Promise<void>;
 }
 
-function BatchDialog({ kind, selected, onClose, onDone }: DialogProps) {
+function BatchDialog({ kind, selected, nodes, onClose, onDone }: DialogProps) {
   const [mode, setMode] = useState<Mode>(kind === "reduce" ? "reduce" : "extend");
   const [days, setDays] = useState("30");
   const [includePermanent, setIncludePermanent] = useState(false);
@@ -183,8 +186,11 @@ function BatchDialog({ kind, selected, onClose, onDone }: DialogProps) {
     >
       <form className="dialog-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         {error && <Banner kind="err">{error}</Banner>}
-        {kind === "delete" && <p>将并发停止并删除所选节点在各机器上的独立 sing-box 服务、防火墙计费规则与面板记录，此操作不可撤销。</p>}
-        {kind === "reset" && <p>将清零所选节点本周期的已用流量（额度上限与到期时间保持不变；因流量耗尽停机的节点将自动恢复启动）。</p>}
+        {kind === "delete" && <>
+          <p>将停止并删除所选节点在各机器上的服务和配置，此操作不可撤销。</p>
+          <DeletionImpact users={selected} nodes={nodes} />
+        </>}
+        {kind === "reset" && <p>将清零所选节点本周期的已用流量（额度和到期时间不变；因流量用尽停下的节点会重新开启，手动关闭的保持关闭）。</p>}
         {kind === "expiry" && <>
           {modes(EXPIRY_MODES)}
           {mode === "extend" && <>
@@ -205,10 +211,10 @@ function BatchDialog({ kind, selected, onClose, onDone }: DialogProps) {
         {kind === "reduce" && <>
           {modes(REDUCE_MODES)}
           {mode === "set_quota"
-            ? amountField("统一周期总额度（填 0 为不限流量）", "GB", [["0", "不限流量"], ...GB_PRESETS], gb, setGB)
+            ? amountField("每周期额度（填 0 为不限流量）", "GB", [["0", "不限流量"], ...GB_PRESETS], gb, setGB)
             : amountField("每个节点减少额度", "GB", [["10", "10 GB"], ...GB_PRESETS], gb, setGB)}
           <p className="field-hint">{mode === "set_quota"
-            ? "直接改写所选节点的周期基础额度上限（不能低于该节点本周期已用流量）。"
+            ? "改写所选节点的每周期额度，本周期的临时加量不受影响；改后不能低于本周期已用流量。"
             : "扣减本周期可用额度（若扣减后低于已用流量或原为不限额度，将安全跳过并提示）。"}</p>
         </>}
         <div className="modal-actions">

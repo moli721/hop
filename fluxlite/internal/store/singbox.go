@@ -251,8 +251,11 @@ func (s *Store) ReduceSingBoxQuota(ctx context.Context, id, bytes int64) error {
 	return checkAffected(res, "sing-box user", id)
 }
 
+// ResetSingBoxUsage keeps raw_in and raw_out: the counters on the machine go
+// on from where they are, and without that baseline the next sample would add
+// everything counted so far back onto the usage.
 func (s *Store) ResetSingBoxUsage(ctx context.Context, id int64) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE singbox_users SET used_in=0,used_out=0,raw_in=0,raw_out=0,quota_paused_at=NULL,updated_at=? WHERE id=?`, time.Now().UTC(), id)
+	res, err := s.db.ExecContext(ctx, `UPDATE singbox_users SET used_in=0,used_out=0,quota_paused_at=NULL,updated_at=? WHERE id=?`, time.Now().UTC(), id)
 	if err != nil {
 		return err
 	}

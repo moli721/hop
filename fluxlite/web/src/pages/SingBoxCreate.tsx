@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus, Settings2 } from "lucide-react";
+import { ChevronDown, Plus, Settings2 } from "lucide-react";
 import type { Node, SingBoxCipher, SingBoxProtocol, SingBoxUserInput } from "../api";
 import { DateField } from "../components/DateField";
 import { Flag } from "../components/Flag";
@@ -10,26 +10,26 @@ import { regionOf } from "../lib/region";
 export interface ProtocolMeta {
   id: SingBoxProtocol;
   label: string;
-  /** 两三个字母的徽章，卡片和列表里用它认协议。 */
-  short: string;
   note: string;
-  tone: "lime" | "sky" | "lilac" | "peach" | "sun";
 }
 
 export const PROTOCOLS: ProtocolMeta[] = [
-  { id: "vless-reality", label: "VLESS + Reality", short: "VR", note: "借大站 TLS 握手，最常用", tone: "lilac" },
-  { id: "hysteria2", label: "Hysteria2", short: "HY2", note: "QUIC，弱网抗丢包", tone: "peach" },
-  { id: "ss2022", label: "SS2022", short: "SS", note: "轻量，无需证书", tone: "lime" },
-  { id: "anytls", label: "AnyTLS", short: "AT", note: "TLS 伪装，抗识别", tone: "sky" },
-  { id: "tuic", label: "TUIC", short: "TU", note: "QUIC，低延迟", tone: "sun" },
-  { id: "trojan", label: "Trojan", short: "TJ", note: "TLS，客户端兼容好", tone: "sky" },
-  { id: "vmess", label: "VMess", short: "VM", note: "老牌，客户端最全", tone: "lilac" },
-  { id: "vless-tls", label: "VLESS + TLS", short: "VT", note: "标准 TLS 加密", tone: "peach" },
+  { id: "vless-reality", label: "VLESS + Reality", note: "借大站 TLS 握手，最常用" },
+  { id: "hysteria2", label: "Hysteria2", note: "QUIC，弱网抗丢包" },
+  { id: "ss2022", label: "SS2022", note: "轻量，无需证书" },
+  { id: "anytls", label: "AnyTLS", note: "TLS 伪装，抗识别" },
+  { id: "tuic", label: "TUIC", note: "QUIC，低延迟" },
+  { id: "trojan", label: "Trojan", note: "TLS，客户端兼容好" },
+  { id: "vmess", label: "VMess", note: "老牌，客户端最全" },
+  { id: "vless-tls", label: "VLESS + TLS", note: "标准 TLS 加密" },
 ];
 
 export function protocolMeta(id: SingBoxProtocol): ProtocolMeta {
-  return PROTOCOLS.find((p) => p.id === id) ?? { id, label: id, short: id.slice(0, 2).toUpperCase(), note: "", tone: "lime" };
+  return PROTOCOLS.find((p) => p.id === id) ?? { id, label: id, note: "" };
 }
+
+/** The first few cover most needs; the rest wait behind a button. */
+const COMMON_PROTOCOLS = 3;
 
 const CIPHERS: Array<[SingBoxCipher, string]> = [
   ["2022-blake3-aes-128-gcm", "AES-128-GCM"],
@@ -61,6 +61,7 @@ interface Props {
 // one-tap presets with a field for anything else.
 export function CreateNodeDialog({ nodes, input, onChange, busy, error, onCreate, onClose }: Props) {
   const [expiryDays, setExpiryDays] = useState<number | null>(input.expires_at ? null : 0);
+  const [allProtocols, setAllProtocols] = useState(PROTOCOLS.findIndex((p) => p.id === input.protocol) >= COMMON_PROTOCOLS);
   const set = <K extends keyof SingBoxUserInput>(key: K, value: SingBoxUserInput[K]) => onChange({ ...input, [key]: value });
   const machine = nodes.find((node) => node.id === input.node_id);
   const quotaGB = input.quota_bytes / GB;
@@ -122,16 +123,15 @@ export function CreateNodeDialog({ nodes, input, onChange, busy, error, onCreate
         <div className="field">
           <span className="field-label">协议</span>
           <div className="choice-grid protocols" role="radiogroup" aria-label="协议">
-            {PROTOCOLS.map((p) => (
+            {PROTOCOLS.slice(0, allProtocols ? undefined : COMMON_PROTOCOLS).map((p) => (
               <button
                 key={p.id}
                 type="button"
                 role="radio"
                 aria-checked={input.protocol === p.id}
-                className={`tone-${p.tone}${input.protocol === p.id ? " active" : ""}`}
+                className={input.protocol === p.id ? "active" : ""}
                 onClick={() => set("protocol", p.id)}
               >
-                <span className="proto-badge">{p.short}</span>
                 <span>
                   <strong>{p.label}</strong>
                   <small>{p.note}</small>
@@ -139,6 +139,7 @@ export function CreateNodeDialog({ nodes, input, onChange, busy, error, onCreate
               </button>
             ))}
           </div>
+          {!allProtocols && <button type="button" className="btn sm ghost more-protocols" onClick={() => setAllProtocols(true)}><ChevronDown size={14} />其他 {PROTOCOLS.length - COMMON_PROTOCOLS} 种协议</button>}
           {input.protocol === "ss2022" && (
             <div className="inline-choice">
               <span>加密方法</span>

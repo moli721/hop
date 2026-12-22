@@ -1,6 +1,6 @@
-> 这份源码基于 [kukumi1/fluxlite](https://github.com/kukumi1/fluxlite) v0.32.1，随 [Hop](https://github.com/moli721/hop) 一起维护。Hop 修改了 `web/` 目录里的网页，其余没有改。
+> 这份源码基于 [kukumi1/fluxlite](https://github.com/kukumi1/fluxlite) v0.32.1，随 [Hop](https://github.com/moli721/hop) 一起维护。Hop 修改了 `web/` 目录里的网页，以及 `internal/` 里代理节点的额度和清零流量处理，其余没有改。
 >
-> This copy is based on kukumi1/fluxlite v0.32.1. Hop has modified the web pages in `web/`; the rest is unchanged.
+> This copy is based on kukumi1/fluxlite v0.32.1. Hop has modified the web pages in `web/` and, in `internal/`, how proxy node quotas and usage resets work; the rest is unchanged.
 
 <div align="center">
 

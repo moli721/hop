@@ -67,10 +67,15 @@ func (s *Service) UpdateSingBoxUser(ctx context.Context, id int64, in SingBoxUse
 	if !in.ExpiresAt.IsZero() && !in.ExpiresAt.After(time.Now().UTC()) {
 		return fmt.Errorf("connection expiry must be in the future")
 	}
-	if in.QuotaBytes > 0 && in.QuotaBytes < u.UsedBytes() {
+	// QuotaBytes is the per-period base. A top-up belongs to the current period
+	// and survives the edit; without a limit there is nothing to top up.
+	if u.BaseQuotaBytes == 0 || in.QuotaBytes == 0 {
+		u.TopUpBytes = 0
+	}
+	u.Name, u.BaseQuotaBytes, u.ExpiresAt = strings.TrimSpace(in.Name), in.QuotaBytes, in.ExpiresAt
+	if u.QuotaBytes() > 0 && u.QuotaBytes() < u.UsedBytes() {
 		return model.ErrSingBoxQuota
 	}
-	u.Name, u.BaseQuotaBytes, u.TopUpBytes, u.ExpiresAt = strings.TrimSpace(in.Name), in.QuotaBytes, 0, in.ExpiresAt
 	u.UploadLimitBps, u.DownloadLimitBps = rateBps(in.UploadLimitMbps), rateBps(in.DownloadLimitMbps)
 	if in.PeriodDays < 1 || in.PeriodDays > 3650 {
 		return model.ErrSingBoxPeriod
@@ -578,6 +583,10 @@ func (s *Service) ResetSingBoxUsage(ctx context.Context, id int64) error {
 	}
 	if err := s.store.ResetSingBoxUsage(ctx, id); err != nil {
 		return err
+	}
+	// Only a node the quota stopped comes back; one closed by hand or expired stays closed.
+	if u.QuotaPausedAt == nil || (!u.ExpiresAt.IsZero() && !time.Now().UTC().Before(u.ExpiresAt)) {
+		return nil
 	}
 	return s.SetSingBoxEnabled(ctx, id, true)
 }

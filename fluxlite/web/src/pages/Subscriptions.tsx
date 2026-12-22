@@ -24,16 +24,16 @@ function MemberRow({ name, machine, protocol, port, onRemove, removeTitle }: {
   name: string; machine: string; protocol: SubscriptionCandidate["protocol"]; port: number | null;
   onRemove?: () => void; removeTitle?: string;
 }) {
-  const meta = protocolMeta(protocol);
   const code = regionOf(machine);
   return (
     <div className="sub-member">
-      <span className={`proto-badge tone-${meta.tone}`} title={meta.label}>{meta.short}</span>
       <strong>{name}</strong>
       <span className="sub-member-where">
         {code && <Flag code={code} className="sb-where-flag" />}
         {machine}
         {port !== null && <code>:{port}</code>}
+        <span className="sb-where-sep">·</span>
+        {protocolMeta(protocol).label}
       </span>
       {removeTitle !== undefined && (
         <button type="button" className="btn sm ghost icon-action danger sub-member-remove" aria-label={`从订阅移除 ${name}`} title={removeTitle} disabled={!onRemove} onClick={onRemove}>
@@ -170,7 +170,7 @@ export function Subscriptions() {
   const freeCount = candidates.filter((node) => node.subscription_id === null).length;
 
   return <div className="management-page subscriptions-management">
-    <PageHeader title="订阅"
+    <PageHeader title="客户端订阅"
       actions={<>
         <button className="icon-btn" aria-label="刷新" title="刷新" disabled={loading || busy} onClick={() => { setError(""); void load(); }}><RefreshCw size={16} /></button>
         <button className="btn primary" disabled={loading || busy} onClick={() => setEditor("new")}><Plus size={15} />创建订阅</button>
@@ -368,12 +368,11 @@ function SubscriptionEditor({ subscription, candidates, onSave, onClose }: {
               </button>
             )}
           </div>
-          {!candidates.length && <p className="field-hint">暂无可用节点，请先去「节点」页创建。</p>}
+          {!candidates.length && <p className="field-hint">暂无可用节点，请先去「代理节点」创建。</p>}
           <div className="sub-pick" role="group" aria-label="选择节点">
             {candidates.map((node) => {
               const occupied = !pickable(node, ownID);
               const checked = availableSelection.includes(node.user_id);
-              const meta = protocolMeta(node.protocol);
               const code = regionOf(node.node_name);
               return (
                 <button
@@ -386,10 +385,9 @@ function SubscriptionEditor({ subscription, candidates, onSave, onClose }: {
                   title={occupied ? `已属于「${node.subscription_name}」` : undefined}
                   onClick={() => toggle(node.user_id)}
                 >
-                  <span className={`proto-badge tone-${meta.tone}`}>{meta.short}</span>
                   <span className="sub-pick-text">
                     <strong>{node.name}</strong>
-                    <small>{code && <Flag code={code} className="sb-where-flag" />}{node.node_name} · {meta.label}</small>
+                    <small>{code && <Flag code={code} className="sb-where-flag" />}{node.node_name} · {protocolMeta(node.protocol).label}</small>
                   </span>
                   {occupied ? <span className="sub-pick-owner">{node.subscription_name}</span> : <span className="sub-pick-check" aria-hidden>{checked && <Check size={13} />}</span>}
                 </button>

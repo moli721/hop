@@ -1585,6 +1585,9 @@ class Handler(tfo.StatefulMockForwarderHandler):
                 {"id": 20, "name": "JP-Relay", "host": "198.51.100.20", "arch": "amd64", "ipv6_address": "", "ipv6_entry": "", "status": "online"}])
         if path == "/api/online-ips":
             return self._reply(200, {"window_sec": 120, "routes": {}, "singbox": {}})
+        if path == "/api/subscriptions" and self.command == "GET":
+            return self._reply(200, {"subscriptions": [{"id": 1, "mode": "collection", "name": "自用", "enabled": True, "status": "running", "quota_bytes": 0,
+                "used_bytes": 0, "expires_at": None, "created_at": "2027-01-01T00:00:00Z", "members": [{"node_id": 10, "protocol": "vless-reality", "user_id": 1}], "info_nodes": False}]})
         if path == "/api/singbox/users" and self.command == "GET":
             return self._reply(200, list(self.server.sb_users.values()))
         if path == "/api/singbox/users" and self.command == "POST":
@@ -1655,7 +1658,7 @@ with server.PulseServer(("127.0.0.1", 0), sys.argv[2], None, "http://127.0.0.1",
   assert(await ev("fl.apply('香港直连').textContent==='重下发' && fl.doc.title==='Hop · 控制台' && document.querySelectorAll('[style]').length===0"),'A healthy route offers a quiet 重下发');
 
   // 2. Saving a route applies it in the background and the page follows without a reload.
-  await ev("fl.newRoute('东京专线','198.51.100.20:443')");
+  await ev("fl.newRoute('东京专线','198.51.100.10:31001')");
   await until(()=>ev("fl.apply('东京专线')?.dataset.applyState==='syncing' && fl.apply('东京专线').textContent==='同步中…' && fl.route('东京专线').dataset.sync==='applying' && fl.doc.querySelector('.banner.sync')?.textContent.includes('正在自动同步下发转发规则')"));
   const autoStart=Date.now();
   await until(()=>ev("!!fl.route('东京专线')?.querySelector('.route-dot.ok') && fl.apply('东京专线').dataset.applyState==='synced' && fl.doc.querySelector('.banner.ok')?.textContent.includes('已自动下发并生效')"));
@@ -1690,8 +1693,17 @@ with server.PulseServer(("127.0.0.1", 0), sys.argv[2], None, "http://127.0.0.1",
   await ev("fl.fill(fl.doc.querySelector('.hop-nat-grid input[type=number]'),'46088')");
   await ev("fl.doc.querySelector('.dialog-form').requestSubmit()");
   await until(()=>ev("fl.node('HK-v6-A')?.querySelector('.family-badge')?.textContent==='IPv6 · 外:46088'"));
-  await ev("fl.button('编辑',fl.node('HK-v6-A')).click()");
+  await ev("fl.button('HK-v6-A 的更多操作').click()");
+  await until(()=>ev("[...fl.doc.querySelectorAll('.more-menu button')].map(b=>b.textContent).join()==='编辑,清零本周期流量,客户端信息,删除节点'"));
+  await ev("fl.button('编辑',fl.doc.querySelector('.more-menu')).click()");
   await until(()=>ev("fl.doc.querySelector('.hop-nat-grid input[type=number]')?.value==='46088' && fl.doc.querySelector('.hop-fam-btn.active').textContent.startsWith('IPv6')"));
+  await ev("fl.button('取消').click()");
+  // Deleting says what goes down with the node.
+  const impact=["订阅「自用」里就没有节点了，用它的人会连不上。","转发链路「东京专线」指向它，删除后就不通了。"];
+  await ev("fl.button('Seed-v4 的更多操作').click()");
+  await until(()=>ev("fl.doc.querySelectorAll('.more-menu button').length===6"));
+  await ev("fl.button('删除节点',fl.doc.querySelector('.more-menu')).click()");
+  await until(async()=>JSON.stringify(await ev("[...fl.doc.querySelectorAll('.modal .impact li')].map(x=>x.textContent)"))===JSON.stringify(impact));
   await ev("fl.button('取消').click()");
   await ev("fl.button('批量选择').click()");
   await until(()=>ev("!!fl.button('全选当前 (2)')"));
@@ -1705,12 +1717,22 @@ with server.PulseServer(("127.0.0.1", 0), sys.argv[2], None, "http://127.0.0.1",
   await ev("fl.button('确认执行').click()");
   await until(()=>ev("!fl.button('确认执行') && document.querySelector('#notice').textContent.includes('批量顺延 30 天完成：成功 2 个')"));
   await ev("fl.button('一键删除').click()");
-  await until(()=>ev("!!fl.button('确认全部删除')"));
+  await until(()=>ev("!!fl.button('确认全部删除') && fl.doc.querySelectorAll('.modal .impact li').length===2"));
   await ev("fl.button('确认全部删除').click()");
   await until(()=>ev("fl.doc.querySelectorAll('.sb-card').length===0 && !fl.doc.querySelector('.hop-batch-bar') && document.querySelector('#notice').textContent.includes('批量删除节点完成：成功 2 个')"));
   await call('Page.navigate',{url:fluxUrls.pulse+'/fl/?tab=singbox'});
   await until(()=>ev("location.pathname==='/admin' && location.hash==='#fl-singbox' && document.querySelector('#app-shell')?.hidden===false && ui.view==='fl-singbox'"));
-  console.log('PASS forwarding pages: background apply, delete, node address, batch tools and the standalone redirect');
+  // 6. On a phone every page is one tap away from 菜单, without scrolling sideways.
+  await call('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:2,mobile:true});
+  assert(await ev("$('nav-toggle').offsetWidth>0 && !$('side-nav').offsetWidth"),'The phone bar starts closed');
+  await ev("$('nav-toggle').click()");
+  assert(await ev("(()=>{const b=[...document.querySelectorAll('.navigation [data-view]')];return b.length===12&&b.every(x=>{const r=x.getBoundingClientRect();return r.width>100&&r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})&&document.documentElement.scrollWidth<=innerWidth&&$('nav-toggle').getAttribute('aria-expanded')==='true'})()"),'Every page fits in the open menu');
+  await ev("document.querySelector('.sidebar').click()");
+  assert(await ev("!$('side-nav').offsetWidth"),'A tap outside closes the menu');
+  await ev("$('nav-toggle').click();document.querySelector('.navigation [data-view=audit]').click()");
+  await until(()=>ev("ui.view==='audit' && !$('side-nav').offsetWidth && $('nav-toggle').getAttribute('aria-expanded')==='false'"));
+  await call('Emulation.clearDeviceMetricsOverride');
+  console.log('PASS forwarding pages: background apply, delete, node address, deletion impact, batch tools, the standalone redirect and the phone menu');
   assert.equal(errors.length,0,errors.join('\n'));
   console.log('PASS Agent → admin publish → public home → history → route picker → unpublish');
  }finally{ws?.close();for(const p of [edge,server,fluxTestSrv])if(p?.exitCode===null){p.kill();await Promise.race([once(p,'exit'),wait(1500)]);}try{if(fs.realpathSync(dir)===dir)fs.rmSync(dir,{recursive:true,force:true});}catch{}}

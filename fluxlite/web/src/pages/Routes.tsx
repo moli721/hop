@@ -591,7 +591,7 @@ export function Routes() {
   return (
     <div className="management-page routes-management">
       <PageHeader
-        title="链路"
+        title="转发链路"
         titleAside={
           <div className="segmented labels" role="group" aria-label="协议族">
             {FAMILY_OPTIONS.map((option) => (
@@ -641,7 +641,6 @@ export function Routes() {
           <div className="tone-sky"><i><ArrowDown size={16} /></i><dt>累计入向</dt><dd>{counted.length === 0 ? "—" : formatBytes(totalIn)}</dd></div>
           <div className="lead"><i><ArrowUp size={16} /></i><dt>累计出向</dt><dd>{counted.length === 0 ? "—" : formatBytes(totalOut)}</dd></div>
           <div className="tone-lilac"><i><Waypoints size={16} /></i><dt>链路</dt><dd>{shown.length}<small>{shown.filter((r) => r.enabled).length} 条已启用</small></dd></div>
-          <div className="tone-peach"><i><Gauge size={16} /></i><dt>计数来源</dt><dd>{counted.length}<small>条有计数</small></dd></div>
         </dl>
       )}
 

@@ -156,5 +156,5 @@ claude mcp add --transport http hop "https://hop.example.com/api/admin/mcp" \
 ## 许可与致谢
 
 - Hop 基于 [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observatory) 修改，按 [Apache-2.0](LICENSE) 协议开源。改了哪些地方见上面的「和原项目的区别」和提交记录。
-- 转发引擎来自同一作者的 [FluxLite](https://github.com/kukumi1/fluxlite)（Apache-2.0），源码放在 [fluxlite/](fluxlite) 目录，基于 v0.32.1；网页部分（`fluxlite/web`）由 Hop 修改过，其余没有改。地图和旗帜素材来自 [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、[DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) 和 [Flagcdn](https://flagcdn.com/)。部分布局参考了 [Komari](https://github.com/komari-monitor/komari) 和 [PickMyVPS](https://www.pickmyvps.com/)，没有使用它们的代码。
+- 转发引擎来自同一作者的 [FluxLite](https://github.com/kukumi1/fluxlite)（Apache-2.0），源码放在 [fluxlite/](fluxlite) 目录，基于 v0.32.1；Hop 改过其中的网页（`fluxlite/web`）和代理节点的额度、清零流量处理（`fluxlite/internal`），其余没有改。地图和旗帜素材来自 [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、[DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) 和 [Flagcdn](https://flagcdn.com/)。部分布局参考了 [Komari](https://github.com/komari-monitor/komari) 和 [PickMyVPS](https://www.pickmyvps.com/)，没有使用它们的代码。
 - 仅供个人学习、服务器观测和合法的网络运维使用，请遵守当地法律法规。

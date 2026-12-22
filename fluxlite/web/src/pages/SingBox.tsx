@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { ChevronDown, CircleMinus, CirclePlus, Clock, Gauge, Info, Network, Pencil, Plus, QrCode, RefreshCw, RotateCcw, ScanSearch, SquareCheck, Trash2, TriangleAlert, type LucideIcon } from "lucide-react";
+import { ChevronDown, CircleMinus, CirclePlus, Info, Pencil, Plus, QrCode, RefreshCw, RotateCcw, ScanSearch, SquareCheck, Trash2 } from "lucide-react";
 import { api, isEmbedMode, type Node, type NodeAddress, type SingBoxDiscovery, type SingBoxPortMove, type SingBoxUser, type SingBoxUserInput } from "../api";
 import { CopyButton } from "../components/CopyButton";
 import { DateField } from "../components/DateField";
+import { DeletionImpact } from "../components/DeletionImpact";
 import { PulseNodesButton } from "../components/EmptyState";
 import { Flag } from "../components/Flag";
 import { AddressBadge, defaultFamily, NodeAddressFields } from "../components/NodeAddressFields";
 import { NodeBatchBar } from "../components/NodeBatchBar";
 import { ListToolbar } from "../components/ListToolbar";
+import { MoreMenu } from "../components/MoreMenu";
 import { PageHeader } from "../components/PageHeader";
 import { useLayoutView, ViewSwitch } from "../components/ViewSwitch";
 import { Banner, Modal } from "../components/Modal";
@@ -77,9 +79,15 @@ function ExpiryChip({ value }: { value: string | null }) {
   );
 }
 
-function ProtocolBadge({ protocol }: { protocol: SingBoxUser["protocol"] }) {
-  const meta = protocolMeta(protocol);
-  return <span className={`proto-badge tone-${meta.tone}`} title={meta.label}>{meta.short}</span>;
+function expiresSoon(user: SingBoxUser): boolean {
+  if (!hasExpiry(user.expires_at)) return false;
+  const left = new Date(user.expires_at).getTime() - Date.now();
+  return left > 0 && left <= EXPIRING_WITHIN;
+}
+
+/** This period's quota. Without a base there is no limit, whatever was topped up. */
+function quotaOf(user: SingBoxUser): number {
+  return user.base_quota_bytes ? user.base_quota_bytes + user.top_up_bytes : 0;
 }
 
 function WhereLine({ user }: { user: SingBoxUser }) {
@@ -99,7 +107,7 @@ function WhereLine({ user }: { user: SingBoxUser }) {
 /** What a node's cards and rows all show about its traffic. */
 function usageOf(user: SingBoxUser) {
   const used = user.used_in + user.used_out;
-  const total = user.base_quota_bytes + user.top_up_bytes;
+  const total = quotaOf(user);
   const pct = total > 0 ? Math.min(100, (used / total) * 100) : null;
   return {
     used,
@@ -109,16 +117,6 @@ function usageOf(user: SingBoxUser) {
     periodLeft: Math.max(0, Math.ceil((new Date(user.period_ends_at).getTime() - Date.now()) / DAY)),
     locked: user.status === "expired" || user.status === "exhausted",
   };
-}
-
-function SummaryFigure({ icon: Icon, tone, label, value, note }: { icon: LucideIcon; tone: string; label: string; value: number; note?: string }) {
-  return (
-    <div className={`tone-${tone}`}>
-      <i><Icon size={16} /></i>
-      <dt>{label}</dt>
-      <dd>{value}{note && <small>{note}</small>}</dd>
-    </div>
-  );
 }
 
 export function SingBox() {
@@ -267,8 +265,7 @@ export function SingBox() {
     setEditUser(user);
     setEditName(user.name);
     setEditPort(String(user.port));
-    const currentQuota = user.base_quota_bytes + user.top_up_bytes;
-    setEditQuotaGB(currentQuota ? String(currentQuota / 1024 ** 3) : "");
+    setEditQuotaGB(user.base_quota_bytes ? String(user.base_quota_bytes / 1024 ** 3) : "");
     setEditPeriodDays(String(user.period_days || 30));
     setExpiryAt(hasExpiry(user.expires_at) ? toDateTimeLocal(new Date(user.expires_at)) : "");
     setEditEnabled(user.enabled);
@@ -304,7 +301,7 @@ export function SingBox() {
       await api.updateSingBoxUser(editUser.id, update);
       setNotice(`端口已改为 ${moved.port}，客户端里的端口也要跟着改成 ${moved.port}`);
       const landing = moved.landing_routes ?? [];
-      if (landing.length) setWarning(`链路 ${landing.join("、")} 的落地地址还是旧端口 ${editUser.port}，请到链路页把落地地址改成新端口 ${moved.port}，否则这些链路会不通。`);
+      if (landing.length) setWarning(`链路 ${landing.join("、")} 的落地地址还是旧端口 ${editUser.port}，请到「转发链路」把落地地址改成新端口 ${moved.port}，否则这些链路会不通。`);
       setEditUser(null);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
@@ -324,12 +321,15 @@ export function SingBox() {
   }
 
   async function removeUser(user: SingBoxUser) {
-    if (!await confirm({ title: user.source === "external" ? "移除扫描记录？" : "删除节点？", body: user.source === "external" ? "只移除面板记录，不会修改机器上的配置或服务。" : `将停止并删除 ${user.name} 在机器上的独立服务和配置，此操作不可撤销。`, danger: true, confirmLabel: "确认删除" })) return;
+    if (!await confirm({ title: user.source === "external" ? "移除扫描记录？" : "删除节点？", body: user.source === "external" ? "只移除面板记录，不会修改机器上的配置或服务。" : <>
+      <p>将停止并删除 {user.name} 在机器上的独立服务和配置，此操作不可撤销。</p>
+      <DeletionImpact users={[user]} nodes={nodes} />
+    </>, danger: true, confirmLabel: "确认删除" })) return;
     await action(async () => { await api.deleteSingBoxUser(user.id); setDiscovered((items) => items.filter((item) => item.node_id !== user.node_id || item.port !== user.port)); }, "节点记录已删除");
   }
 
   async function resetUser(user: SingBoxUser) {
-    if (!await confirm({ title: "清零本周期流量？", body: `将清零 ${user.name} 的已用流量，额度、到期时间及周期结束时间保持不变。`, danger: true, confirmLabel: "确认清零" })) return;
+    if (!await confirm({ title: "清零本周期流量？", body: `将清零 ${user.name} 的已用流量，额度、到期时间及周期结束时间保持不变。${user.status === "exhausted" ? "它因额度用尽停着，清零后会重新开启。" : user.enabled ? "" : "节点仍保持关闭。"}`, danger: true, confirmLabel: "确认清零" })) return;
     await action(() => api.resetSingBoxUser(user.id), "流量已重置");
   }
 
@@ -371,28 +371,21 @@ export function SingBox() {
     };
   }
 
-  // Roomy cards spell out top-up and cut; the tighter layouts make them icons.
-  function nodeActions(user: SingBoxUser, roomy: boolean) {
-    const { total } = usageOf(user);
+  function nodeActions(user: SingBoxUser) {
+    const limited = quotaOf(user) > 0;
     return (
       <div className="sb-actions">
-        <div className="sb-actions-main">
-          <button className="btn sm export-btn" disabled={busy} onClick={() => void exportUser(user.id)}><QrCode size={14} />导出</button>
-          {roomy && <>
-            <button className="btn sm" disabled={busy} onClick={() => openQuotaDialog(user, false)}>加量</button>
-            <button className="btn sm" disabled={busy || total === 0} onClick={() => openQuotaDialog(user, false, true)}>减量</button>
-          </>}
-        </div>
-        <div className="sb-actions-side">
-          {!roomy && <>
-            <button className="btn sm ghost icon-action" aria-label="加量" title="加量" disabled={busy} onClick={() => openQuotaDialog(user, false)}><CirclePlus size={15} /></button>
-            <button className="btn sm ghost icon-action" aria-label="减量" title="减量" disabled={busy || total === 0} onClick={() => openQuotaDialog(user, false, true)}><CircleMinus size={15} /></button>
-          </>}
-          <button className="btn sm ghost icon-action" aria-label="客户端信息" title="客户端信息" disabled={busy} onClick={() => setInfoUser(user)}><Info size={15} /></button>
-          <button className="btn sm ghost icon-action" aria-label="清零本周期流量" title="清零本周期流量" disabled={busy} onClick={() => void resetUser(user)}><RotateCcw size={15} /></button>
-          <button className="btn sm ghost icon-action" aria-label="编辑" title="编辑" disabled={busy} onClick={() => openEditDialog(user)}><Pencil size={15} /></button>
-          <button className="btn sm ghost icon-action danger" aria-label="删除节点" title="删除节点" disabled={busy} onClick={() => void removeUser(user)}><Trash2 size={15} /></button>
-        </div>
+        <button className="btn sm export-btn" disabled={busy} onClick={() => void exportUser(user.id)}><QrCode size={14} />导出</button>
+        <MoreMenu label={`${user.name} 的更多操作`} disabled={busy} actions={[
+          { label: "编辑", icon: Pencil, onSelect: () => openEditDialog(user) },
+          ...(limited ? [
+            { label: "本周期加量", icon: CirclePlus, onSelect: () => openQuotaDialog(user, false) },
+            { label: "本周期减量", icon: CircleMinus, onSelect: () => openQuotaDialog(user, false, true) },
+          ] : []),
+          { label: "清零本周期流量", icon: RotateCcw, onSelect: () => void resetUser(user) },
+          { label: "客户端信息", icon: Info, onSelect: () => setInfoUser(user) },
+          { label: "删除节点", icon: Trash2, danger: true, onSelect: () => void removeUser(user) },
+        ]} />
       </div>
     );
   }
@@ -427,7 +420,6 @@ export function SingBox() {
     return (
       <article onClick={pick.onClick} className={`sb-card ${pick.className} tone-${toneOf(regionOf(user.node_name))}${user.enabled ? "" : " is-off"}`} key={user.id}>
         <header className="sb-card-head">
-          <ProtocolBadge protocol={user.protocol} />
           <div className="sb-card-title">
             <h3>{user.name}<AddressBadge family={user.address_family} port={user.port} publicPort={user.public_port} /></h3>
             <WhereLine user={user} />
@@ -448,7 +440,7 @@ export function SingBox() {
           </dl>
         )}
 
-        {nodeActions(user, !compact)}
+        {nodeActions(user)}
       </article>
     );
   }
@@ -459,7 +451,6 @@ export function SingBox() {
     return (
       <div role="listitem" key={user.id} onClick={pick.onClick} className={`lane-row sb-lane ${pick.className} tone-${toneOf(regionOf(user.node_name))}${user.enabled ? "" : " is-off"}`}>
         <div className="sb-lane-ident">
-          <ProtocolBadge protocol={user.protocol} />
           <div className="sb-card-title"><h3>{user.name}<AddressBadge family={user.address_family} port={user.port} publicPort={user.public_port} /></h3><WhereLine user={user} /></div>
         </div>
         <div className="sb-lane-status"><span className={`pill ${statusTone(user)}`}><i />{statusLabel(user)}</span>{onlineChipOf(user)}</div>
@@ -475,7 +466,7 @@ export function SingBox() {
         <div className="sb-lane-expiry"><ExpiryChip value={user.expires_at} /></div>
         <div className="sb-lane-rate">{rateLabel(user)}{user.rate_limit_error && <span className="tag err" title={user.rate_limit_error}>未生效</span>}</div>
         <div className="sb-lane-switch">{enabledSwitch(user)}</div>
-        <div className="sb-lane-actions">{nodeActions(user, false)}</div>
+        <div className="sb-lane-actions">{nodeActions(user)}</div>
       </div>
     );
   }
@@ -488,7 +479,7 @@ export function SingBox() {
   const searchMatches = (user: SingBoxUser) =>
     `${user.name} ${user.node_name ?? ""} ${user.protocol} ${user.port}`.toLowerCase().includes(search.trim().toLowerCase());
   const filterMatches = (user: SingBoxUser, value: string) =>
-    value === "all" || (value === "enabled" ? user.enabled : value === "disabled" ? !user.enabled : user.status === value && (value !== "running" || user.enabled));
+    value === "all" || (value === "expiring" ? expiresSoon(user) : value === "disabled" ? !user.enabled : user.status === value && (value !== "running" || user.enabled));
   const matches = (user: SingBoxUser) => searchMatches(user) && filterMatches(user, filter);
   const searchedManaged = managedUsers.filter(searchMatches);
   const countOf = (value: string) => searchedManaged.filter((user) => filterMatches(user, value)).length;
@@ -497,29 +488,22 @@ export function SingBox() {
     { value: "running", label: "在线", count: countOf("running"), tone: "ok" as const },
     { value: "stopped", label: "离线", count: countOf("stopped"), tone: "warn" as const },
     { value: "disabled", label: "已关闭", count: countOf("disabled"), tone: "off" as const },
+    { value: "expiring", label: "7 天内到期", count: countOf("expiring"), tone: "warn" as const },
     { value: "exhausted", label: "额度用尽", count: countOf("exhausted"), tone: "err" as const },
     { value: "expired", label: "已过期", count: countOf("expired"), tone: "err" as const },
   ].filter((option) => option.value === "all" || option.value === "running" || option.count > 0 || option.value === filter);
   const shownManaged = managedUsers.filter(matches);
   const needsMachine = isEmbedMode() && nodes.length === 0;
-  const expiringSoon = managedUsers.filter((user) => hasExpiry(user.expires_at) && new Date(user.expires_at).getTime() > Date.now() && new Date(user.expires_at).getTime() - Date.now() <= EXPIRING_WITHIN).length;
 
   return (
     <div className={`management-page singbox-management${selecting ? " selecting" : ""}`}>
-      <PageHeader title="节点" actions={<>
+      <PageHeader title="代理节点" actions={<>
         {managedUsers.length > 0 && <ViewSwitch view={view} onChange={chooseView} />}
         <button className="btn primary" disabled={needsMachine} onClick={() => { setError(""); setCreating(true); }}><Plus size={15} />创建节点</button>
       </>} />
       {error && !creating && !editUser && !quotaDialog && <Banner kind="err">{error}</Banner>}
       {notice && <Banner kind="ok">{notice}</Banner>}
       {warning && <Banner kind="warn">{warning}</Banner>}
-
-      <dl className="stat-strip">
-        <SummaryFigure icon={Network} tone="lime" label="在线" value={managedUsers.filter((user) => user.enabled && user.status === "running").length} note={`/ ${managedUsers.length} 个`} />
-        <SummaryFigure icon={Gauge} tone="peach" label="额度用尽" value={managedUsers.filter((user) => user.status === "exhausted").length} />
-        <SummaryFigure icon={Clock} tone="sun" label="7 天内到期" value={expiringSoon} />
-        <SummaryFigure icon={TriangleAlert} tone="lilac" label="已过期" value={managedUsers.filter((user) => user.status === "expired").length} />
-      </dl>
 
       <ListToolbar
         search={search}
@@ -537,7 +521,7 @@ export function SingBox() {
           <h2>面板创建<b>{managedUsers.length}</b></h2>
           <button className="icon-btn" aria-label="刷新" title="刷新" onClick={() => void load()}><RefreshCw size={15} /></button>
           {(shownManaged.length > 0 || selecting) && (
-            <button className={`btn primary hop-mode-toggle${selecting ? " active" : ""}`} onClick={() => selecting ? exitBatch() : setBatchMode(true)}>
+            <button className={`btn hop-mode-toggle${selecting ? " active" : ""}`} onClick={() => selecting ? exitBatch() : setBatchMode(true)}>
               <SquareCheck size={15} />{!selecting ? "批量选择" : selected.length > 0 ? `退出批量 (${selected.length})` : "退出批量"}
             </button>
           )}
@@ -575,7 +559,7 @@ export function SingBox() {
               <span>本次扫描发现</span>
               {discovered.map((d) => (
                 <span key={`${d.path}-${d.port}`} className="sb-discovered-item" title={d.path}>
-                  <ProtocolBadge protocol={d.protocol} />{d.tag}<code>:{d.port}</code><i className={d.running ? "ok" : ""} />
+                  {d.tag}<code>{protocolMeta(d.protocol).label} :{d.port}</code><i className={d.running ? "ok" : ""} />
                 </span>
               ))}
             </div>
@@ -584,7 +568,6 @@ export function SingBox() {
             <div className="sb-external">
               {externalUsers.filter(matches).map((user) => (
                 <div className="sb-external-row" key={user.id}>
-                  <ProtocolBadge protocol={user.protocol} />
                   <div className="sb-card-title"><h3>{user.name}</h3><WhereLine user={user} /></div>
                   {onlineChipOf(user)}
                   <button className="btn sm" disabled={busy} onClick={() => openQuotaDialog(user, true)}>接管</button>
@@ -602,6 +585,7 @@ export function SingBox() {
           visibleIds={shownManaged.map((user) => user.id)}
           onSelect={setSelectedIds}
           onExit={exitBatch}
+          nodes={nodes}
           onDone={(action) => {
             if (action === "delete") setBatchMode(false);
             return load();
@@ -683,7 +667,7 @@ export function SingBox() {
             <div><dt>机器</dt><dd>{infoUser.node_name ?? infoUser.node_id}</dd></div>
             <div><dt>协议</dt><dd>{protocolMeta(infoUser.protocol).label}</dd></div>
             <div><dt>端口</dt><dd>{infoUser.port}</dd></div>
-            <div><dt>流量</dt><dd>{usageLabel(infoUser, infoUser.used_in + infoUser.used_out, infoUser.base_quota_bytes + infoUser.top_up_bytes)}</dd></div>
+            <div><dt>流量</dt><dd>{usageLabel(infoUser, infoUser.used_in + infoUser.used_out, quotaOf(infoUser))}</dd></div>
             <div><dt>连接有效期</dt><dd>{hasExpiry(infoUser.expires_at) ? formatDateTime(infoUser.expires_at) : "永久"}</dd></div>
             <div><dt>周期结束</dt><dd>{formatDateTime(infoUser.period_ends_at)}</dd></div>
             <div><dt>限速</dt><dd>{rateLabel(infoUser)}</dd></div>
@@ -731,8 +715,9 @@ export function SingBox() {
             </div>
             {editPort !== String(editUser.port) && <p className="field-hint flush">改端口会重启这个节点的服务，正在连接的客户端会断开一次；客户端和以它为落地的链路都要改成新端口。</p>}
             <div className="advanced-grid two">
-              <label>基础额度（GB）<input type="number" min={0} placeholder="不限" value={editQuotaGB} onChange={(e) => setEditQuotaGB(e.target.value)} /></label>
+              <label>每周期额度（GB）<input type="number" min={0} placeholder="不限" value={editQuotaGB} onChange={(e) => setEditQuotaGB(e.target.value)} /></label>
               <label>流量周期（天）<input type="number" min={1} max={3650} value={editPeriodDays} onChange={(e) => setEditPeriodDays(e.target.value)} /></label>
+              {editUser.base_quota_bytes > 0 && editUser.top_up_bytes > 0 && <p className="field-hint flush in-edit-grid">本周期另有 {formatBytes(editUser.top_up_bytes)} 临时加量，下个周期自动取消。</p>}
               <label>上行限速（Mbps）<input type="number" min={0} max={100000} placeholder="不限" value={editUploadMbps === "0" ? "" : editUploadMbps} onChange={(e) => setEditUploadMbps(e.target.value || "0")} /></label>
               <label>下行限速（Mbps）<input type="number" min={0} max={100000} placeholder="不限" value={editDownloadMbps === "0" ? "" : editDownloadMbps} onChange={(e) => setEditDownloadMbps(e.target.value || "0")} /></label>
               <NodeAddressFields className="in-edit-grid" node={nodes.find((node) => node.id === editUser.node_id)} value={editAddress} onChange={(change) => setEditAddress((old) => ({ ...old, ...change }))} />

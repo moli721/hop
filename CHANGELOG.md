@@ -2,6 +2,21 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [1.6.0] - 2026-12-22
+
+### Fixed
+- Clearing a proxy node's traffic now lasts. The next count used to add all traffic since the node was set up back onto it.
+- Clearing traffic no longer turns on a node that was turned off by hand or has expired. A node stopped for using up its quota still comes back on.
+- Extra traffic added for the current period ends with that period. Editing the node used to make it part of the permanent quota.
+- Reducing the quota of several nodes at once works; it used to fail every time.
+
+### Changed
+- On phones, the admin's page list opens from a **Menu** button and shows every page at once instead of a strip to swipe through.
+- Deleting a proxy node first lists the subscriptions and forwarding routes that depend on it.
+- Proxy node cards show only Export and the on/off switch; everything else is under More. Nodes expiring within 7 days have their own filter, and the four counters at the top are gone.
+- Protocols are written out by name instead of two-letter badges. The create dialog shows three common protocols first.
+- Page titles match the sidebar: Forwarding routes, Proxy nodes, Client subscriptions and SSH terminal.
+
 ## [1.5.0] - 2026-12-22
 
 ### Changed

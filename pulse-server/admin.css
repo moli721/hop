@@ -284,7 +284,7 @@ a{color:inherit}h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,2.4vw,28px);font-wei
 .acc-sess-meta{font-size:11.5px;color:var(--ds-ink-2)}
 .acc-sess-exp{font-size:11.5px;color:var(--ds-ink-2);white-space:nowrap}
 @media (max-width:1060px){.layout{grid-template-columns:208px minmax(0,1fr)}.workspace{padding-inline:18px}.stats{gap:8px}.stats button{padding:12px}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}#view-nodes .filters>.search{grid-column:1/-1}.acc-grid{grid-template-columns:1fr}}
-@media (max-width:680px){.layout{display:block}.sidebar{position:relative;height:auto;padding:12px 13px 10px;border-right:0;border-bottom:1px solid var(--line);gap:10px;overflow:visible}.side-top{padding:0 0 8px}.brand-sub,.nav-label,.navigation .nav-badge{display:none}.navigation{display:flex;overflow-x:auto;gap:4px;padding:0 16px 2px 0;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 0,#000 90%,transparent);mask-image:linear-gradient(90deg,#000 0,#000 90%,transparent)}.navigation::-webkit-scrollbar{display:none}.navigation button{flex:none;flex-direction:row;justify-content:center;gap:5px;padding:7px 10px;font-size:12px;white-space:nowrap}.navigation .nav-ico{width:18px;height:18px}.side-footer{display:grid;grid-template-columns:1fr auto;gap:8px;padding-top:8px}.side-link{padding:6px 10px;font-size:12px}.side-account{padding:4px 6px}.side-user-meta small{display:none}.workspace{padding:16px 12px 28px}.page-head{margin-bottom:14px;padding-bottom:12px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.login-card{padding:24px 20px 20px;border-radius:16px}.edit-grid{grid-template-columns:1fr}.modal{max-height:90vh;border-radius:16px}.modal-head{padding:14px 16px 12px}.modal-body{padding:14px 16px 16px}.modal-foot{padding:11px 16px 13px}.price-combo{grid-template-columns:minmax(72px,1fr) 98px 82px}.expiry-combo{grid-template-columns:1fr 1fr}.expiry-quick{grid-column:1 / -1}.filters{gap:7px}.panel-head{align-items:flex-start}.history-table table{min-width:330px}}
+@media (max-width:680px){.layout{display:block}.sidebar{position:relative;height:auto;padding:12px 13px 10px;border-right:0;border-bottom:1px solid var(--line);gap:10px;overflow:visible}.side-top{padding:0 0 8px}.brand-sub{display:none}.side-footer{display:grid;grid-template-columns:1fr auto;gap:8px;padding-top:8px}.side-link{padding:6px 10px;font-size:12px}.side-account{padding:4px 6px}.side-user-meta small{display:none}.workspace{padding:16px 12px 28px}.page-head{margin-bottom:14px;padding-bottom:12px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.login-card{padding:24px 20px 20px;border-radius:16px}.edit-grid{grid-template-columns:1fr}.modal{max-height:90vh;border-radius:16px}.modal-head{padding:14px 16px 12px}.modal-body{padding:14px 16px 16px}.modal-foot{padding:11px 16px 13px}.price-combo{grid-template-columns:minmax(72px,1fr) 98px 82px}.expiry-combo{grid-template-columns:1fr 1fr}.expiry-quick{grid-column:1 / -1}.filters{gap:7px}.panel-head{align-items:flex-start}.history-table table{min-width:330px}}
 .field-hint{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.field input[aria-describedby="auto-specs"]{align-self:start}.enroll-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.enroll-warning{margin-top:14px;border:1px solid var(--ds-warn-fill);border-radius:10px;background:var(--ds-fill);color:var(--ds-warn);padding:10px 12px;font-size:12px}.legacy-service{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}.legacy-service summary{color:var(--accent-dark);font-weight:700;cursor:pointer}.legacy-service p{margin-top:8px}
 .speed-cfg-panel,.ipq-cfg-panel,.route-cfg-panel{margin-bottom:0}
 .speed-cfg-bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
@@ -394,7 +394,7 @@ a{color:inherit}h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,2.4vw,28px);font-wei
 .flux-form .btn{justify-self:end}
 .is-flux-workspace .page-head{display:none}
 @media(max-width:680px){
-  .flux-embed-view{height:calc(100dvh - 148px);min-height:520px}
+  .flux-embed-view{height:calc(100dvh - 61px);min-height:520px}
   .flux-fields{grid-template-columns:1fr}
   .flux-form{padding:12px}
   .flux-form .btn{justify-self:stretch}
@@ -1392,8 +1392,21 @@ a{color:inherit}h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,2.4vw,28px);font-wei
 .ov-tr-fill{fill:var(--ds-data)}
 
 /* Top bar: the same bar as the public pages (frontend-live/design-system.css), with 管理 as the current page. */
-/* Phones: the section links scroll in one row, with the account (avatar and sign-out) at its end. */
-@media (max-width:680px){.sidebar{top:auto;height:auto;flex-direction:row;align-items:center;gap:8px;padding:10px 12px 8px}.nav-group{flex:1;min-width:0}.side-footer{display:flex;flex:none;padding:0}.side-account{padding:3px;gap:2px}.side-user-btn{flex:none;padding:0}.side-user-meta{display:none}}
+/* Phones: 菜单 opens a panel with every page, grouped as on the desktop. The bar sits above the page while it is open, and its backdrop catches the tap that closes it. */
+.nav-toggle{display:none}
+@media (max-width:680px){.sidebar{top:auto;height:auto;flex-direction:row;align-items:center;gap:8px;padding:10px 12px 8px}
+.nav-toggle{display:inline-flex;align-items:center;gap:7px;height:40px;margin-left:auto;padding:0 16px 0 13px;border:0;border-radius:var(--ds-r-pill);background:var(--ds-card);color:var(--ds-ink);font:inherit;font-size:13.5px;font-weight:650;cursor:pointer}
+.nav-group{display:none}
+.sidebar.is-open{z-index:60;background:var(--page)}
+.sidebar.is-open::before{content:"";position:fixed;inset:0;z-index:-1;background:rgba(0,0,0,.32)}
+.sidebar.is-open::after{content:"";position:absolute;inset:0;z-index:-1;background:var(--page)}
+.sidebar.is-open .nav-group{display:block;position:absolute;top:100%;left:0;right:0;max-height:calc(100dvh - 60px);overflow-y:auto;padding:12px 12px 16px;border-radius:0 0 20px 20px;background:var(--page)}
+.navigation{grid-template-columns:1fr 1fr;gap:6px}
+.navigation .nav-label{grid-column:1/-1}
+.navigation button{min-height:46px;padding:8px 12px;background:var(--ds-card)}
+.sidebar .navigation button[aria-current="page"],:root[data-theme="dark"] .navigation button[aria-current="page"]{background:var(--ds-on);color:var(--ds-on-ink)}
+.sidebar .navigation button[aria-current="page"] .nav-ico,:root[data-theme="dark"] .navigation button[aria-current="page"] .nav-ico{color:inherit}
+.side-footer{display:flex;flex:none;padding:0}.side-account{padding:3px;gap:2px}.side-user-btn{flex:none;padding:0}.side-user-meta{display:none}}
 
 .panel,.modal,.login-card,.ov-kpi,.act-menu-pop,.more-pop,.psel-pop,.task-mode-card,.task-node-card,.ledger-daily-pane{--ds-ctl:var(--ds-fill)}
 /* 撤销 inside a notice */

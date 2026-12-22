@@ -1328,7 +1328,7 @@ def execute_singbox_batch(
                     continue
                 code, resp = orchestrator.loopback_json(
                     'POST',
-                    f'/api/singbox/users/{uid}/reduce-quota',
+                    f'/api/singbox/users/{uid}/reduce',
                     {'bytes': quota_bytes},
                     extra_headers=auth_headers,
                     timeout=30.0,

@@ -50,7 +50,7 @@ test("member dialog lists every node, removes one at a time, and uses shared dis
   // The last node cannot be taken out: a subscription holds at least one.
   assert.match(dialog, /onRemove=\{last \|\| busy \? undefined/);
   const row = source.slice(source.indexOf("function MemberRow("), source.indexOf("function SummaryFigure("));
-  for (const field of ["{name}", "{machine}", "meta.short", ":{port}"]) assert.ok(row.includes(field), field);
+  for (const field of ["{name}", "{machine}", "protocolMeta(protocol).label", ":{port}"]) assert.ok(row.includes(field), field);
   assert.doesNotMatch(dialog, /api\.|token|onSave|<input|<form/);
   assert.match(modal, /e.key === "Escape"/);
   assert.match(modal, /onClick=\{onClose\}/);

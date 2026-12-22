@@ -385,7 +385,7 @@ class MockSingBoxForwarderHandler(BaseHTTPRequestHandler):
                     u['status'] = 'running'
                     fwd.sync_sqlite_members()
                     return self._reply_json(200, {'ok': True})
-                if sub == 'reduce-quota' and self.command == 'POST':
+                if sub == 'reduce' and self.command == 'POST':
                     body = json.loads(raw_body.decode('utf-8'))
                     dec = int(body['bytes'])
                     total = u['base_quota_bytes'] + u['top_up_bytes']

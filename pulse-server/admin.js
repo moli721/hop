@@ -3026,8 +3026,20 @@ $('flux-reconnect').addEventListener('click', e => busy(e.currentTarget, async (
   if (ui.fluxOnline && fluxSSOError) await renewFluxSSO();
   else showFluxView();
 }));
+function setNavOpen(open) {
+  document.querySelector('.sidebar').classList.toggle('is-open', open);
+  $('nav-toggle').setAttribute('aria-expanded', String(open));
+}
+$('nav-toggle').addEventListener('click', () => setNavOpen($('nav-toggle').getAttribute('aria-expanded') !== 'true'));
+document.querySelector('.sidebar').addEventListener('click', e => { if (e.target === e.currentTarget) setNavOpen(false); });
+document.querySelector('.sidebar').addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || $('nav-toggle').getAttribute('aria-expanded') !== 'true') return;
+  setNavOpen(false);
+  $('nav-toggle').focus();
+});
 function setView(v, focus = false, push = false) {
   NodeActionMenu.close(false);
+  setNavOpen(false);
   ui.view = v;
   if (location.hash !== '#' + v) {
     try { window.history[push ? 'pushState' : 'replaceState'](null, '', '#' + v); } catch { /* ignore */ }

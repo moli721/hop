@@ -39,7 +39,7 @@ export function OnlineChip({ peers, state, bare = false, onOpen }: ChipProps) {
       onClick={onOpen}
     >
       <i aria-hidden />
-      {blind ? "看不到" : pending ? (bare ? "…" : "在线 …") : bare ? <><b>{count}</b> 个</> : <>在线 <b>{count}</b></>}
+      {blind ? "暂无在线数据" : pending ? (bare ? "…" : "在线 …") : bare ? <><b>{count}</b> 个</> : <>在线 <b>{count}</b></>}
     </button>
   );
 }
