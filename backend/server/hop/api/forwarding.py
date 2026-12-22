@@ -475,7 +475,7 @@ class ForwardingApi(Request):
         except ForwarderBridgeError as exc:
             if exc.status == 404 and exc.code == 'node_not_found':
                 return
-            if exc.status == 409 or exc.code in ('node_in_use', 'subscription_policy'):
+            if exc.status == 409:
                 raise Problem(409, f'该机器在转发服务中仍挂载着链路或订阅，请先解除后再删除：{exc.message}') from exc
             raise Problem(502, f'转发服务删除失败，已保留本地机器：{exc.message}') from exc
 

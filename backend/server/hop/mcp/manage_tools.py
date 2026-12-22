@@ -317,7 +317,7 @@ class ManageTools:
                                 raise ToolError('转发服务未确认删除，已保留本地机器', code='forwarder_delete_failed')
                         except ForwarderBridgeError as exc:
                             if not (exc.status == 404 and exc.code == 'node_not_found'):
-                                if exc.status == 409 or exc.code in ('node_in_use', 'subscription_policy'):
+                                if exc.status == 409:
                                     raise ToolError(
                                         f'该机器在转发服务中仍挂载着链路或订阅，请先解除后再删除：{exc.message}',
                                         code='node_in_use',
