@@ -34,8 +34,9 @@ function statusLabel(user: SingBoxUser) {
   if (user.status === "exhausted") return "额度用尽";
   if (user.status === "expired") return "已过期";
   if (!user.enabled) return "已关闭";
-  if (user.status === "running") return "在线";
-  if (user.status === "stopped") return "离线";
+  // The engine's "running" and "stopped" say whether a client is connected, not whether the service is up.
+  if (user.status === "running") return "使用中";
+  if (user.status === "stopped") return "空闲";
   return "未知";
 }
 
@@ -59,10 +60,9 @@ function rateLabel(user: SingBoxUser): string {
   return `↑ ${Math.round(user.upload_limit_bps / 1_000_000)} · ↓ ${Math.round(user.download_limit_bps / 1_000_000)} Mbps`;
 }
 
-function statusTone(user: SingBoxUser): "ok" | "err" | "warn" | "" {
+function statusTone(user: SingBoxUser): "ok" | "err" | "" {
   if (user.status === "exhausted" || user.status === "expired") return "err";
   if (user.enabled && user.status === "running") return "ok";
-  if (user.enabled && user.status === "stopped") return "warn";
   return "";
 }
 
@@ -485,8 +485,8 @@ export function SingBox() {
   const countOf = (value: string) => searchedManaged.filter((user) => filterMatches(user, value)).length;
   const filterOptions = [
     { value: "all", label: "全部", count: searchedManaged.length },
-    { value: "running", label: "在线", count: countOf("running"), tone: "ok" as const },
-    { value: "stopped", label: "离线", count: countOf("stopped"), tone: "warn" as const },
+    { value: "running", label: "使用中", count: countOf("running"), tone: "ok" as const },
+    { value: "stopped", label: "空闲", count: countOf("stopped"), tone: "off" as const },
     { value: "disabled", label: "已关闭", count: countOf("disabled"), tone: "off" as const },
     { value: "expiring", label: "7 天内到期", count: countOf("expiring"), tone: "warn" as const },
     { value: "exhausted", label: "额度用尽", count: countOf("exhausted"), tone: "err" as const },

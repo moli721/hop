@@ -14,6 +14,7 @@ All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率
 - On phones, the admin's page list opens from a **Menu** button and shows every page at once instead of a strip to swipe through.
 - Deleting a proxy node first lists the subscriptions and forwarding routes that depend on it.
 - Proxy node cards show only Export and the on/off switch; everything else is under More. Nodes expiring within 7 days have their own filter, and the four counters at the top are gone.
+- A proxy node that nobody is using is shown as Idle. It used to say Offline, although the node was working.
 - Protocols are written out by name instead of two-letter badges. The create dialog shows three common protocols first.
 - Page titles match the sidebar: Forwarding routes, Proxy nodes, Client subscriptions and SSH terminal.
 
