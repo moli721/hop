@@ -22,6 +22,7 @@ import urllib.error
 import urllib.request
 
 from hop.monitoring.alerts import (
+    DEFAULT_ALERT_CONFIG,
     evaluate_periodic_alerts,
     is_free_node_price,
     load_alert_config,
@@ -172,7 +173,7 @@ class OpsFeaturesTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_webhook_url('https://10.0.0.8/hook', allow_loopback=False)
         with self.assertRaises(ValueError):
-            validate_alert_config({'telegram': {'bot_token': 'bad-token'}}, {}, allow_loopback=True)
+            validate_alert_config({'telegram': {'bot_token': 'bad-token'}}, DEFAULT_ALERT_CONFIG, allow_loopback=True)
 
         self.assertEqual(mask_secret('100000001:AAExampleUnitTestTokenPlaceholder0099'), '1000...0099')
 
