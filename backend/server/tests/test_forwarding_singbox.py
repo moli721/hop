@@ -19,8 +19,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from hop import server
 from hop.forwarding.bridge import ForwarderBridgeClient
+from hop.forwarding.qr import generate_qr_svg_data_url
 from hop.forwarding.singbox import (
-    generate_qr_svg_data_url,
     normalize_public_host,
     rewrite_client_config_json,
     rewrite_share_uri,
@@ -483,7 +483,7 @@ class SingBoxProfileUnitTests(unittest.TestCase):
 
         vmess_obj = {'v': '2', 'ps': 'VM节点', 'add': '198.51.100.10', 'port': '30002', 'id': 'u-1', 'aid': '0'}
         vmess_raw = 'vmess://' + base64.b64encode(json.dumps(vmess_obj).encode()).decode().rstrip('=')
-        vmess_v6 = rewrite_share_uri(vmess_raw, '2001:db8::77', 40002, fragment_Override='VM节点 [IPv6]')
+        vmess_v6 = rewrite_share_uri(vmess_raw, '2001:db8::77', 40002, 'VM节点 [IPv6]')
         self.assertTrue(vmess_v6.startswith('vmess://'))
         b64_body = vmess_v6[8:] + '=' * ((4 - len(vmess_v6[8:]) % 4) % 4)
         decoded_vm = json.loads(base64.b64decode(b64_body).decode('utf-8'))

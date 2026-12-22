@@ -159,7 +159,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
         if self.command == 'DELETE' and not action:
             mock.deletes.append((nid, parse_qs(url.query)))
             if mock.nodes[nid].get('subscription'):
-                return self.reply(409, code='subscription_policy', error='active subscription')
+                return self.reply(409, code='node_in_use', error='active subscription')
             if mock.nodes[nid].get('unconfirmed'):
                 return self.reply(200, ok=False)
             if mock.nodes[nid].get('route_count'):

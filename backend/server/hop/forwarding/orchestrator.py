@@ -1,141 +1,85 @@
 """Per-node FIFO route orchestrator for instant async deletion and save-auto-apply."""
 from __future__ import annotations
 
-import datetime
-import hashlib
 import http.client
 import json
 import logging
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
-from urllib.parse import urlsplit
+
+from hop.accounts import digest
+from hop.errors import Problem
+from hop.forwarding.bridge import parse_time
 
 RESERVATION_WAIT_TIMEOUT = 45.0
 SESSION_CACHE_TTL = 5.0
 STALE_SAMPLE_SECONDS = 50.0
 
 
-def _upstream_host_port(base_url: str) -> tuple[str, int]:
-    """Extract loopback host and port from the configured forwarder bridge URL."""
-    parsed = urlsplit(base_url)
-    host = parsed.hostname or '127.0.0.1'
-    port = parsed.port or (443 if parsed.scheme == 'https' else 7800)
-    return host, port
-
-
-def extract_route_nodes(route: dict[str, Any] | None) -> frozenset[int]:
-    """Return the unique set of positive node IDs visited by a route object."""
-    if not isinstance(route, dict):
-        return frozenset()
-    hops = route.get('hops')
-    if not isinstance(hops, list):
-        return frozenset()
-    out: set[int] = set()
-    for hop in hops:
-        if isinstance(hop, dict):
-            nid = hop.get('node_id')
-            if type(nid) is int and nid > 0:
-                out.add(nid)
-    return frozenset(out)
-
-
-def extract_input_nodes(payload: dict[str, Any] | None) -> frozenset[int]:
-    """Return the unique set of positive node IDs requested in a RouteInput body."""
-    if not isinstance(payload, dict):
-        return frozenset()
-    raw = payload.get('node_ids')
+def _node_ids(raw: Any) -> frozenset[int]:
     if not isinstance(raw, list):
         return frozenset()
     return frozenset(nid for nid in raw if type(nid) is int and nid > 0)
 
 
-def extract_name_key(payload: dict[str, Any] | None) -> tuple[bool, str] | None:
+def _hops(route: Any) -> list[dict[str, Any]]:
+    hops = route.get('hops') if isinstance(route, dict) else None
+    return [hop for hop in hops if isinstance(hop, dict)] if isinstance(hops, list) else []
+
+
+def extract_route_nodes(route: dict[str, Any] | None) -> frozenset[int]:
+    """Return the unique set of positive node IDs visited by a route object."""
+    return _node_ids([hop.get('node_id') for hop in _hops(route)])
+
+
+def extract_input_nodes(payload: dict[str, Any]) -> frozenset[int]:
+    """Return the unique set of positive node IDs requested in a RouteInput body."""
+    return _node_ids(payload.get('node_ids'))
+
+
+def extract_name_key(payload: dict[str, Any]) -> tuple[bool, str] | None:
     """Build the (listen_ipv6, trimmed_name) uniqueness key used by SQLite routes."""
-    if not isinstance(payload, dict):
-        return None
     name = str(payload.get('name') or '').strip()
-    if not name:
-        return None
-    return (bool(payload.get('listen_ipv6', False)), name)
+    return (bool(payload.get('listen_ipv6', False)), name) if name else None
 
 
-def is_deployable_changed(old_route: dict[str, Any], new_route: dict[str, Any]) -> bool:
-    """Return True when forwarding topology, ports, protocol, or family changed."""
-    if str(old_route.get('target') or '') != str(new_route.get('target') or ''):
-        return True
-    if str(old_route.get('protocol') or '') != str(new_route.get('protocol') or ''):
-        return True
-    if bool(old_route.get('listen_ipv6', False)) != bool(new_route.get('listen_ipv6', False)):
-        return True
-    old_hops = [
-        (h.get('node_id'), h.get('relay_port'))
-        for h in (old_route.get('hops') or ())
-        if isinstance(h, dict)
+def _deployed_as(route: dict[str, Any]) -> tuple:
+    """The parts of a route that its machines have to know."""
+    return (
+        str(route.get('target') or ''),
+        str(route.get('protocol') or ''),
+        bool(route.get('listen_ipv6', False)),
+        [(hop.get('node_id'), hop.get('relay_port')) for hop in _hops(route)],
+    )
+
+
+def _runs_well(route: dict[str, Any]) -> bool:
+    """Whether every hop was seen running a moment ago."""
+    now = time.time()
+    seen = [
+        parse_time(hop.get('checked_at')) if hop.get('running') is True else None
+        for hop in _hops(route)
     ]
-    new_hops = [
-        (h.get('node_id'), h.get('relay_port'))
-        for h in (new_route.get('hops') or ())
-        if isinstance(h, dict)
-    ]
-    return old_hops != new_hops
+    return bool(seen) and all(at and now - at.timestamp() <= STALE_SAMPLE_SECONDS for at in seen)
 
 
-def _parse_iso_age_seconds(raw_ts: Any) -> float | None:
-    """Return elapsed seconds since an RFC3339/ISO8601 timestamp, or None if invalid."""
-    if not isinstance(raw_ts, str) or not raw_ts.strip():
-        return None
-    txt = raw_ts.strip()
-    if txt.endswith('Z'):
-        txt = txt[:-1] + '+00:00'
-    try:
-        dt = datetime.datetime.fromisoformat(txt)
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=datetime.timezone.utc)
-    return max(0.0, time.time() - dt.timestamp())
+def _has_hop_error(result: dict[str, Any]) -> bool:
+    return any(str(hop.get('error') or '').strip() for hop in _hops(result))
 
 
-def is_old_route_unhealthy(old_route: dict[str, Any]) -> bool:
-    """Check authoritative pre-update hops (from store.loadHops) for down/unknown/stale state."""
-    hops = old_route.get('hops')
-    if not isinstance(hops, list) or not hops:
-        return True
-    for hop in hops:
-        if not isinstance(hop, dict):
-            return True
-        if hop.get('running') is not True:
-            return True
-        age = _parse_iso_age_seconds(hop.get('checked_at'))
-        if age is None or age > STALE_SAMPLE_SECONDS:
-            return True
-    return False
-
-
-def summarize_apply_errors(result: dict[str, Any] | None, fallback: str = '') -> str:
+def summarize_apply_errors(result: dict[str, Any], fallback: str = '') -> str:
     """Format per-hop errors from an ApplyResult payload into a concise summary."""
-    if isinstance(result, dict):
-        hops = result.get('hops')
-        if isinstance(hops, list):
-            parts: list[str] = []
-            for hop in hops:
-                if not isinstance(hop, dict):
-                    continue
-                err = str(hop.get('error') or '').strip()
-                if not err or err == 'upstream hop failed':
-                    continue
-                node_name = str(hop.get('node_name') or f"跳#{hop.get('hop_order', '?')}").strip()
-                parts.append(f'{node_name}: {err}')
-            if parts:
-                return '；'.join(parts)
-        top_err = str(result.get('error') or '').strip()
-        if top_err:
-            return top_err
-    return fallback.strip() or '远端节点下发未成功'
+    parts: list[str] = []
+    for hop in _hops(result):
+        err = str(hop.get('error') or '').strip()
+        if err and err != 'upstream hop failed':
+            node_name = str(hop.get('node_name') or f"跳#{hop.get('hop_order', '?')}").strip()
+            parts.append(f'{node_name}: {err}')
+    return '；'.join(parts) or str(result.get('error') or '').strip() or fallback or '远端节点下发未成功'
 
 
 @dataclass(frozen=True)
@@ -146,7 +90,6 @@ class TombstoneEntry:
     route_name: str
     name_key: tuple[bool, str] | None
     node_ids: frozenset[int]
-    created_at: float
 
 
 @dataclass
@@ -166,7 +109,6 @@ class _PendingApply:
 
     route_id: int
     route_name: str
-    node_ids: frozenset[int]
     gen: int
     session_token: str
     ticket: _ReservationTicket
@@ -176,15 +118,17 @@ class _PendingApply:
 class _RunningApply:
     """State of an actively executing ApplyRoute call for deduplicating manual apply."""
 
-    route_id: int
     gen: int
     done: threading.Event = field(default_factory=threading.Event)
     status: int = 502
     payload: dict[str, Any] = field(default_factory=dict)
 
 
-class ReservationTimeoutError(TimeoutError):
+class ReservationTimeoutError(Problem):
     """Raised when waiting for conflicting node operations exceeds the safety budget."""
+
+    def __init__(self, message: str = '同节点前序转发任务仍在执行中，请稍后重试') -> None:
+        super().__init__(504, message)
 
 
 class ForwarderRouteOrchestrator:
@@ -240,33 +184,25 @@ class ForwarderRouteOrchestrator:
 
     def invalidate_session(self, token: str) -> None:
         """Immediately evict a revoked hop_forwarder_session token from the short auth cache."""
-        if not token:
-            return
-        digest = hashlib.sha256(token.encode('utf-8')).hexdigest()
         with self._session_lock:
-            self._valid_sessions.pop(digest, None)
+            self._valid_sessions.pop(digest(token), None)
 
     def verify_forwarder_session(self, token: str) -> bool:
         """Validate a hop_forwarder_session token against a 5s cache or loopback GET /api/me."""
-        if not token or len(token) > 256:
+        if not token:
             return False
-        digest = hashlib.sha256(token.encode('utf-8')).hexdigest()
-        now = time.monotonic()
+        key = digest(token)
         with self._session_lock:
-            exp = self._valid_sessions.get(digest)
-            if exp is not None:
-                if now < exp:
-                    return True
-                self._valid_sessions.pop(digest, None)
-
+            if time.monotonic() < self._valid_sessions.get(key, 0.0):
+                return True
         status, _ = self.loopback_json('GET', '/api/me', session_token=token, timeout=3.0)
-        if status == 200:
-            with self._session_lock:
-                if len(self._valid_sessions) > 256:
-                    self._valid_sessions.clear()
-                self._valid_sessions[digest] = time.monotonic() + SESSION_CACHE_TTL
-            return True
-        return False
+        if status != 200:
+            return False
+        with self._session_lock:
+            if len(self._valid_sessions) > 256:
+                self._valid_sessions.clear()
+            self._valid_sessions[key] = time.monotonic() + SESSION_CACHE_TTL
+        return True
 
     def loopback_json(
         self,
@@ -279,7 +215,7 @@ class ForwarderRouteOrchestrator:
         timeout: float = 10.0,
     ) -> tuple[int, Any]:
         """Perform one HTTP JSON call directly against the loopback forwarder."""
-        host, port = _upstream_host_port(self._bridge.base_url)
+        host, port = self._bridge.address
         raw_body = (
             None
             if payload is None
@@ -287,11 +223,8 @@ class ForwarderRouteOrchestrator:
         )
         conn = http.client.HTTPConnection(host, port, timeout=timeout)
         try:
-            conn.connect()
-            conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
-            conn.putheader('Host', f'{host}:{port}')
+            conn.putrequest(method, path, skip_accept_encoding=True)
             conn.putheader('X-Hop-Embed', '1')
-            conn.putheader('X-Forwarded-Prefix', '/fl')
             if session_token:
                 conn.putheader('Cookie', f'hop_forwarder_session={session_token}')
             for hk, hv in (extra_headers or {}).items():
@@ -303,22 +236,15 @@ class ForwarderRouteOrchestrator:
                 conn.putheader('Content-Length', '0')
             conn.endheaders(raw_body)
             resp = conn.getresponse()
-            data = resp.read()
-            status = resp.status
+            text = resp.read().decode('utf-8', errors='replace')
         except (OSError, http.client.HTTPException, ValueError) as exc:
             return 502, {'error': f'转发服务暂不可用：{exc}'}
         finally:
-            try:
-                conn.close()
-            except OSError:
-                pass
-
-        if not data:
-            return status, {}
+            conn.close()
         try:
-            return status, json.loads(data.decode('utf-8', errors='replace'))
+            return resp.status, json.loads(text) if text else {}
         except ValueError:
-            return status, {'error': data.decode('utf-8', errors='replace')[:240]}
+            return resp.status, {'error': text[:240]}
 
     def _call_with_sso_fallback(
         self,
@@ -332,7 +258,7 @@ class ForwarderRouteOrchestrator:
         status, data = self.loopback_json(
             method, path, session_token=session_token, timeout=timeout
         )
-        if status != 401 or not getattr(self._bridge, 'enabled', False):
+        if status != 401:
             return status, data
 
         temp_tok = ''
@@ -363,13 +289,8 @@ class ForwarderRouteOrchestrator:
         if ticket.name_key is not None:
             if any(tb.name_key == ticket.name_key for tb in self._deleting_routes.values()):
                 return False
-        if ticket.all_nodes:
-            return not self._busy_nodes and not prior_reserved
-        if ticket.node_ids & self._busy_nodes:
-            return False
-        if ticket.node_ids & prior_reserved:
-            return False
-        return True
+        taken = self._busy_nodes | prior_reserved
+        return not (taken if ticket.all_nodes else taken & ticket.node_ids)
 
     def _pump_queue_locked(self) -> None:
         """Grant reservations in strict per-node FIFO order and notify waiters."""
@@ -394,6 +315,10 @@ class ForwarderRouteOrchestrator:
                     prior_reserved |= ticket.node_ids
         self._wait_queue = remaining
         self._cond.notify_all()
+
+    def _enqueue_locked(self, ticket: _ReservationTicket) -> None:
+        self._wait_queue.append(ticket)
+        self._pump_queue_locked()
 
     def _release_ticket_locked(self, ticket: _ReservationTicket) -> None:
         """Release a previously granted ticket and advance the queue."""
@@ -437,19 +362,14 @@ class ForwarderRouteOrchestrator:
         timeout: float = RESERVATION_WAIT_TIMEOUT,
     ) -> Iterator[None]:
         """Acquire an all-or-nothing FIFO lease over node_ids (and optional route name_key)."""
-        ticket = _ReservationTicket(
-            node_ids=frozenset(node_ids),
-            all_nodes=all_nodes,
-            name_key=name_key,
-        )
+        ticket = _ReservationTicket(node_ids, all_nodes, name_key)
         with self._sched_lock:
             if self._stopping:
                 raise ReservationTimeoutError('服务正在关闭')
-            self._wait_queue.append(ticket)
-            self._pump_queue_locked()
+            self._enqueue_locked(ticket)
             ok = self._wait_ticket_locked(ticket, timeout)
         if not ok:
-            raise ReservationTimeoutError('同节点前序转发任务仍在执行中，请稍后重试')
+            raise ReservationTimeoutError()
         try:
             yield
         finally:
@@ -463,9 +383,7 @@ class ForwarderRouteOrchestrator:
         timeout: float = RESERVATION_WAIT_TIMEOUT,
     ) -> None:
         """Drain all queued and active route operations touching node_ids."""
-        if not node_ids:
-            return
-        with self.reserve(frozenset(node_ids), timeout=timeout):
+        with self.reserve(node_ids, timeout=timeout):
             return
 
     def is_deleting(self, route_id: int) -> bool:
@@ -476,7 +394,7 @@ class ForwarderRouteOrchestrator:
     def deleting_ids(self) -> set[int]:
         """Return a snapshot of route IDs currently being deleted asynchronously."""
         with self._sched_lock:
-            return set(self._deleting_routes.keys())
+            return set(self._deleting_routes)
 
     def has_active_filters(self) -> bool:
         """Return True when read endpoints need tombstone filtering or syncing status masking."""
@@ -486,32 +404,17 @@ class ForwarderRouteOrchestrator:
     def filter_snapshots(self) -> tuple[set[int], set[int]]:
         """Return atomic snapshots of (deleting_ids, syncing_ids) for response sanitization."""
         with self._sched_lock:
-            return set(self._deleting_routes.keys()), set(self._syncing_routes)
+            return set(self._deleting_routes), set(self._syncing_routes)
 
     def adjust_node_route_counts(self, forwarder_nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Subtract in-flight async-deleting route counts from admin node projections."""
         with self._sched_lock:
-            if not self._deleting_routes:
-                return forwarder_nodes
-            tombstones = list(self._deleting_routes.values())
-        deltas: dict[int, int] = {}
-        for tb in tombstones:
-            for nid in tb.node_ids:
-                deltas[nid] = deltas.get(nid, 0) + 1
-        if not deltas:
-            return forwarder_nodes
-        adjusted: list[dict[str, Any]] = []
-        for node in forwarder_nodes:
-            if not isinstance(node, dict):
-                adjusted.append(node)
-                continue
-            fid = node.get('id')
-            rc = node.get('route_count')
-            if type(fid) is int and fid in deltas and type(rc) is int:
-                adjusted.append({**node, 'route_count': max(0, rc - deltas[fid])})
-            else:
-                adjusted.append(node)
-        return adjusted
+            leaving = Counter(nid for tb in self._deleting_routes.values() for nid in tb.node_ids)
+        return [
+            {**node, 'route_count': max(0, node['route_count'] - leaving[node['id']])}
+            if node['id'] in leaving and type(node.get('route_count')) is int else node
+            for node in forwarder_nodes
+        ]
 
     def _emit_event_locked(
         self,
@@ -536,23 +439,16 @@ class ForwarderRouteOrchestrator:
     def get_state(self, *, since: int = 0) -> dict[str, Any]:
         """Return current orchestrator snapshot and events newer than since."""
         with self._sched_lock:
-            deleting = sorted(self._deleting_routes.keys())
-            deleting_set = set(deleting)
-            syncing = sorted(rid for rid in self._syncing_routes if rid not in deleting_set)
-            errors = {
-                str(rid): msg
-                for rid, msg in self._route_errors.items()
-                if rid not in deleting_set and msg
+            deleting = self._deleting_routes
+            return {
+                'seq': self._event_seq,
+                'syncing_ids': sorted(self._syncing_routes - deleting.keys()),
+                'deleting_ids': sorted(deleting),
+                'route_errors': {
+                    str(rid): msg for rid, msg in self._route_errors.items() if rid not in deleting
+                },
+                'events': [ev for ev in self._events if ev['seq'] > since],
             }
-            events = [ev for ev in self._events if ev['seq'] > since]
-            seq = self._event_seq
-        return {
-            'seq': seq,
-            'syncing_ids': syncing,
-            'deleting_ids': deleting,
-            'route_errors': errors,
-            'events': events,
-        }
 
     def _spawn_worker(self, target: Callable[[], None], name: str) -> None:
         """Start a tracked daemon worker thread."""
@@ -577,32 +473,22 @@ class ForwarderRouteOrchestrator:
         session_token: str,
     ) -> None:
         """Atomically register tombstone + node reservation ticket before returning HTTP 200."""
-        route_id = int(route['id'])
-        route_name = str(route.get('name') or f'#{route_id}').strip()
-        name_key = extract_name_key(route)
-        node_ids = extract_route_nodes(route)
-
+        route_id = route['id']
+        tombstone = TombstoneEntry(
+            route_id=route_id,
+            route_name=str(route.get('name') or f'#{route_id}').strip(),
+            name_key=extract_name_key(route),
+            node_ids=extract_route_nodes(route),
+        )
+        del_ticket = _ReservationTicket(tombstone.node_ids)
         with self._sched_lock:
             if route_id in self._deleting_routes:
                 return
-            tombstone = TombstoneEntry(
-                route_id=route_id,
-                route_name=route_name,
-                name_key=name_key,
-                node_ids=node_ids,
-                created_at=time.monotonic(),
-            )
             self._deleting_routes[route_id] = tombstone
             self._route_errors.pop(route_id, None)
-
-            pending = self._pending_applies.pop(route_id, None)
-            if pending is not None:
-                pending.ticket.cancelled = True
+            self._drop_pending_locked(route_id)
             self._syncing_routes.discard(route_id)
-
-            del_ticket = _ReservationTicket(node_ids=node_ids)
-            self._wait_queue.append(del_ticket)
-            self._pump_queue_locked()
+            self._enqueue_locked(del_ticket)
 
         self._spawn_worker(
             lambda: self._run_async_delete(tombstone, del_ticket, session_token),
@@ -638,66 +524,41 @@ class ForwarderRouteOrchestrator:
                     session_token=session_token,
                     timeout=delete_timeout,
                 )
-                if status in (200, 404):
-                    break
                 if status < 500 and status != 408:
                     break
                 if attempt < 2:
                     time.sleep(0.4 * (attempt + 1))
         finally:
-            leftovers = (
-                data.get('leftovers')
-                if status == 200 and isinstance(data, dict) and isinstance(data.get('leftovers'), list)
-                else []
-            )
+            answer = data if isinstance(data, dict) else {}
+            done = status in (200, 404)
             audit_detail = ''
+            if not done:
+                audit_detail = f"链路「{route_name}」后台删除异常：{answer.get('error') or f'HTTP {status}'}"
+            elif status == 200 and answer.get('leftovers') and isinstance(answer['leftovers'], list):
+                summary = '；'.join(
+                    f"{item.get('node_name') or item.get('node_id')}（{item.get('reason') or '未响应'}）"
+                    for item in answer['leftovers']
+                    if isinstance(item, dict)
+                ) or '部分离线节点未清理'
+                audit_detail = f'链路「{route_name}」已删除，但以下节点未当场清理远端转发：{summary}'
             with self._sched_lock:
                 self._deleting_routes.pop(route_id, None)
                 self._route_errors.pop(route_id, None)
-                if not self._stopping:
-                    if status in (200, 404):
-                        if leftovers:
-                            parts = [
-                                f"{item.get('node_name') or item.get('node_id')}（{item.get('reason') or '未响应'}）"
-                                for item in leftovers
-                                if isinstance(item, dict)
-                            ]
-                            summary = '；'.join(parts) or '部分离线节点未清理'
-                            msg = f'链路「{route_name}」已删除，但以下节点未当场清理远端转发：{summary}'
-                            self._emit_event_locked(
-                                'delete_leftovers', route_id, route_name, ok=True, message=msg,
-                            )
-                            audit_detail = msg
-                        else:
-                            self._emit_event_locked(
-                                'delete_done',
-                                route_id,
-                                route_name,
-                                ok=True,
-                                message=f'链路「{route_name}」远端转发规则已清理完毕',
-                            )
-                    else:
-                        err_txt = (
-                            str(data.get('error') or '')
-                            if isinstance(data, dict)
-                            else ''
-                        ) or f'HTTP {status}'
-                        msg = f'链路「{route_name}」后台删除异常：{err_txt}'
-                        self._emit_event_locked(
-                            'delete_leftovers', route_id, route_name, ok=False, message=msg,
-                        )
-                        audit_detail = msg
+                if self._stopping:
+                    audit_detail = ''
+                else:
+                    self._emit_event_locked(
+                        'delete_leftovers' if audit_detail else 'delete_done',
+                        route_id,
+                        route_name,
+                        ok=done,
+                        message=audit_detail or f'链路「{route_name}」远端转发规则已清理完毕',
+                    )
                 self._release_ticket_locked(ticket)
 
             if audit_detail and self._audit_cb is not None:
-                try:
-                    self._audit_cb('forwarder_route_delete_notice', route_name, audit_detail)
-                except Exception:
-                    pass
-            try:
-                self._bridge.invalidate_cache()
-            except Exception:
-                pass
+                self._audit_cb('forwarder_route_delete_notice', route_name, audit_detail)
+            self._bridge.invalidate_cache()
 
     def enqueue_auto_apply(
         self,
@@ -708,7 +569,6 @@ class ForwarderRouteOrchestrator:
         session_token: str,
     ) -> None:
         """Schedule or coalesce an asynchronous ApplyRoute task for route_id."""
-        spawn_entry: _PendingApply | None = None
         with self._sched_lock:
             if self._stopping or route_id in self._deleting_routes:
                 return
@@ -718,41 +578,58 @@ class ForwarderRouteOrchestrator:
 
             existing = self._pending_applies.get(route_id)
             if existing is not None:
-                if existing.node_ids == node_ids and not existing.ticket.cancelled:
+                if existing.ticket.node_ids == node_ids and not existing.ticket.cancelled:
                     existing.gen = gen
                     existing.route_name = route_name or existing.route_name
                     existing.session_token = session_token or existing.session_token
                     return
                 existing.ticket.cancelled = True
 
-            ticket = _ReservationTicket(node_ids=frozenset(node_ids))
             entry = _PendingApply(
                 route_id=route_id,
                 route_name=route_name or f'#{route_id}',
-                node_ids=frozenset(node_ids),
                 gen=gen,
                 session_token=session_token,
-                ticket=ticket,
+                ticket=_ReservationTicket(node_ids),
             )
             self._pending_applies[route_id] = entry
-            self._wait_queue.append(ticket)
-            self._pump_queue_locked()
-            spawn_entry = entry
+            self._enqueue_locked(entry.ticket)
 
-        if spawn_entry is not None:
-            self._spawn_worker(
-                lambda: self._run_auto_apply(spawn_entry),
-                name=f'hop-forwarder-apply-{route_id}',
-            )
+        self._spawn_worker(
+            lambda: self._run_auto_apply(entry),
+            name=f'hop-forwarder-apply-{route_id}',
+        )
+
+    def route_saved(
+        self,
+        route: dict[str, Any],
+        wanted: dict[str, Any],
+        *,
+        old: dict[str, Any] | None = None,
+        session_token: str = '',
+    ) -> bool:
+        """Deploy a route that was just saved, unless its machines already run it like this.
+
+        `wanted` is the body it was saved from and `old` what it was before; say whether a
+        deployment was queued. Call it inside the reservation the route was saved under.
+        """
+        if route.get('enabled') is not True:
+            self.cancel_pending_apply(route['id'], clear_error=True)
+            return False
+        if old is not None and _deployed_as(old) == _deployed_as(route) and _runs_well(old):
+            return False
+        nodes = extract_route_nodes(route) or extract_input_nodes(wanted) or extract_route_nodes(old)
+        name = str(route.get('name') or wanted.get('name') or '')
+        self.enqueue_auto_apply(route['id'], name, nodes, session_token=session_token)
+        return True
 
     def _run_auto_apply(self, entry: _PendingApply) -> None:
         """Wait for node reservation and execute upstream POST /api/routes/{id}/apply."""
         route_id = entry.route_id
         ticket = entry.ticket
-        apply_timeout = min(180.0, max(45.0, 25.0 * max(1, len(entry.node_ids))))
+        apply_timeout = min(180.0, max(45.0, 25.0 * max(1, len(ticket.node_ids))))
         wait_budget = max(60.0, apply_timeout + RESERVATION_WAIT_TIMEOUT)
 
-        running: _RunningApply | None = None
         with self._sched_lock:
             granted = self._wait_ticket_locked(ticket, wait_budget)
             if not granted:
@@ -765,10 +642,7 @@ class ForwarderRouteOrchestrator:
                 self._release_ticket_locked(ticket)
                 return
             self._pending_applies.pop(route_id, None)
-            run_gen = entry.gen
-            run_name = entry.route_name
-            run_tok = entry.session_token
-            running = _RunningApply(route_id=route_id, gen=run_gen)
+            running = _RunningApply(gen=entry.gen)
             self._running_applies[route_id] = running
 
         status = 502
@@ -777,7 +651,7 @@ class ForwarderRouteOrchestrator:
             status, data = self._call_with_sso_fallback(
                 'POST',
                 f'/api/routes/{route_id}/apply',
-                session_token=run_tok,
+                session_token=entry.session_token,
                 timeout=apply_timeout,
             )
         finally:
@@ -794,91 +668,77 @@ class ForwarderRouteOrchestrator:
                 if not superseded:
                     self._syncing_routes.discard(route_id)
                 if not tombstoned and not superseded and not self._stopping:
-                    hops = payload.get('hops') if isinstance(payload, dict) else None
-                    has_hop_err = isinstance(hops, list) and any(
-                        isinstance(h, dict) and bool(str(h.get('error') or '').strip())
-                        for h in hops
-                    )
-                    if status == 200 and not has_hop_err:
+                    if status == 404:
+                        self._route_errors.pop(route_id, None)
+                    elif status == 200 and not _has_hop_error(payload):
                         self._route_errors.pop(route_id, None)
                         self._emit_event_locked(
-                            'apply_done',
-                            route_id,
-                            run_name,
-                            ok=True,
-                            message=f'链路「{run_name}」已自动下发并生效',
+                            'apply_done', route_id, entry.route_name, ok=True,
+                            message=f'链路「{entry.route_name}」已自动下发并生效',
                         )
-                    elif status == 404:
-                        self._route_errors.pop(route_id, None)
                     else:
-                        err_summary = summarize_apply_errors(
-                            payload, fallback=f'下发返回 HTTP {status}'
-                        )
-                        self._route_errors[route_id] = err_summary
+                        error = summarize_apply_errors(payload, fallback=f'下发返回 HTTP {status}')
+                        self._route_errors[route_id] = error
                         self._emit_event_locked(
-                            'apply_error',
-                            route_id,
-                            run_name,
-                            ok=False,
-                            message=f'链路「{run_name}」自动下发未完全成功：{err_summary}',
+                            'apply_error', route_id, entry.route_name, ok=False,
+                            message=f'链路「{entry.route_name}」自动下发未完全成功：{error}',
                         )
                 self._release_ticket_locked(ticket)
 
-    def join_or_prepare_manual_apply(self, route_id: int) -> _RunningApply | None:
-        """Return an in-flight RunningApply of the latest generation to piggyback on, or cancel pending."""
-        with self._sched_lock:
-            running = self._running_applies.get(route_id)
-            desired = self._desired_gen.get(route_id, 0)
-            if running is not None and running.gen >= desired and route_id not in self._pending_applies:
-                return running
-            pending = self._pending_applies.pop(route_id, None)
-            if pending is not None:
-                pending.ticket.cancelled = True
-                if running is None:
-                    self._syncing_routes.discard(route_id)
-                self._pump_queue_locked()
-            return None
+    def _drop_pending_locked(self, route_id: int) -> None:
+        """Forget a deployment that has not started yet."""
+        pending = self._pending_applies.pop(route_id, None)
+        if pending is not None:
+            pending.ticket.cancelled = True
+            if route_id not in self._running_applies:
+                self._syncing_routes.discard(route_id)
+            self._pump_queue_locked()
 
     def cancel_pending_apply(self, route_id: int, *, clear_error: bool = False) -> None:
         """Cancel any unstarted PendingApply before stop/start/delete."""
         with self._sched_lock:
-            pending = self._pending_applies.pop(route_id, None)
-            if pending is not None:
-                pending.ticket.cancelled = True
-                if route_id not in self._running_applies:
-                    self._syncing_routes.discard(route_id)
-                self._pump_queue_locked()
+            self._drop_pending_locked(route_id)
             if clear_error:
                 self._route_errors.pop(route_id, None)
 
-    def record_manual_apply_outcome(
-        self,
-        route_id: int,
-        status: int,
-        payload: Any,
-    ) -> None:
-        """Synchronize stored route_errors after an explicit manual apply/start finishes."""
+    def prepare_action(self, route_id: int, action: str) -> _RunningApply | None:
+        """Make room for apply, verify, stop or start by hand.
+
+        When the deployment asked for is already running, wait for it and answer with its result.
+        """
+        if action == 'verify':
+            return None
+        if action != 'apply':
+            self.cancel_pending_apply(route_id, clear_error=action == 'stop')
+            return None
+        with self._sched_lock:
+            running = self._running_applies.get(route_id)
+            if (
+                running is None
+                or running.gen < self._desired_gen.get(route_id, 0)
+                or route_id in self._pending_applies
+            ):
+                self._drop_pending_locked(route_id)
+                return None
+        if not running.done.wait(timeout=RESERVATION_WAIT_TIMEOUT):
+            raise ReservationTimeoutError()
+        return running
+
+    def action_done(self, route_id: int, action: str, status: int, payload: Any) -> None:
+        """Keep the error shown for a route in step with what was just done by hand."""
+        if action == 'stop' and status == 200:
+            self.cancel_pending_apply(route_id, clear_error=True)
+        if action not in ('apply', 'start') or status not in (200, 207) or not isinstance(payload, dict):
+            return
+        result = payload['result'] if isinstance(payload.get('result'), dict) else payload
+        started = result is not payload and payload.get('started') is True
         with self._sched_lock:
             if route_id in self._deleting_routes:
                 return
-            if status == 200 and isinstance(payload, dict):
-                hops = payload.get('hops')
-                if isinstance(payload.get('result'), dict):
-                    hops = payload['result'].get('hops')
-                    started = payload.get('started')
-                    if started is True:
-                        self._route_errors.pop(route_id, None)
-                        return
-                has_err = isinstance(hops, list) and any(
-                    isinstance(h, dict) and bool(str(h.get('error') or '').strip())
-                    for h in hops
-                )
-                if not has_err:
-                    self._route_errors.pop(route_id, None)
-                    return
-            if status in (200, 207) and isinstance(payload, dict):
-                inner = payload.get('result') if isinstance(payload.get('result'), dict) else payload
-                self._route_errors[route_id] = summarize_apply_errors(inner)
+            if status == 200 and (started or not _has_hop_error(result)):
+                self._route_errors.pop(route_id, None)
+            else:
+                self._route_errors[route_id] = summarize_apply_errors(result)
 
 
 def sanitize_read_payload(
@@ -888,54 +748,27 @@ def sanitize_read_payload(
     syncing_ids: set[int],
 ) -> Any:
     """Filter tombstoned route IDs and mask transient false-down states during auto-apply."""
-    if target_path == '/api/routes' and isinstance(payload, list):
-        if not deleting_ids:
-            return payload
-        return [
+    gone = {str(rid) for rid in deleting_ids}
+    id_field = {'/api/routes': 'id', '/api/status': 'route_id', '/api/quotas': 'route_id'}.get(target_path)
+
+    if id_field and isinstance(payload, list):
+        kept = [
             item for item in payload
-            if not (isinstance(item, dict) and item.get('id') in deleting_ids)
+            if not (isinstance(item, dict) and item.get(id_field) in deleting_ids)
         ]
-
-    if target_path == '/api/status' and isinstance(payload, list):
-        out: list[Any] = []
-        for entry in payload:
-            if not isinstance(entry, dict):
-                out.append(entry)
-                continue
-            rid = entry.get('route_id')
-            if rid in deleting_ids:
-                continue
-            if rid in syncing_ids and isinstance(entry.get('hops'), list):
-                masked_hops = []
-                for hop in entry['hops']:
-                    if isinstance(hop, dict) and hop.get('running') is False:
-                        masked_hops.append({**hop, 'running': None})
-                    else:
-                        masked_hops.append(hop)
-                out.append({**entry, 'hops': masked_hops})
-            else:
-                out.append(entry)
-        return out
-
-    if target_path == '/api/quotas' and isinstance(payload, list):
-        if not deleting_ids:
-            return payload
+        if target_path != '/api/status':
+            return kept
         return [
-            item for item in payload
-            if not (isinstance(item, dict) and item.get('route_id') in deleting_ids)
+            {**item, 'hops': [
+                {**hop, 'running': None} if isinstance(hop, dict) and hop.get('running') is False else hop
+                for hop in item['hops']
+            ]}
+            if isinstance(item, dict) and item.get('route_id') in syncing_ids and isinstance(item.get('hops'), list)
+            else item
+            for item in kept
         ]
-
     if target_path == '/api/traffic' and isinstance(payload, dict):
-        if not deleting_ids:
-            return payload
-        del_keys = {str(rid) for rid in deleting_ids}
-        return {k: v for k, v in payload.items() if k not in del_keys}
-
-    if target_path == '/api/online-ips' and isinstance(payload, dict):
-        if not deleting_ids or not isinstance(payload.get('routes'), dict):
-            return payload
-        del_keys = {str(rid) for rid in deleting_ids}
-        filtered_routes = {k: v for k, v in payload['routes'].items() if k not in del_keys}
-        return {**payload, 'routes': filtered_routes}
-
+        return {rid: used for rid, used in payload.items() if rid not in gone}
+    if target_path == '/api/online-ips' and isinstance(payload, dict) and isinstance(payload.get('routes'), dict):
+        return {**payload, 'routes': {rid: ips for rid, ips in payload['routes'].items() if rid not in gone}}
     return payload

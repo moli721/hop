@@ -8,6 +8,7 @@ from hop.api.account import AccountApi
 from hop.api.agent import AgentApi
 from hop.api.checks import ChecksApi
 from hop.api.forwarding import ForwardingApi
+from hop.api.mcp import McpApi
 from hop.api.nodes import NodesApi
 from hop.api.public import PublicApi
 from hop.api.routes import RouteTable
@@ -16,25 +17,18 @@ from hop.api.targets import TargetsApi
 from hop.errors import Problem
 from hop.forwarding.bridge import ForwarderBridgeError
 from hop.forwarding.nodes import redact_forwarder_text
-from hop.forwarding.proxy import (
-    handle_forwarder_proxy, is_internal_bridge_path, resolve_forwarder_proxy_route,
-)
+from hop.forwarding.proxy import ForwarderRequest, refuse_public_host, resolve_forwarder_path
 
 
-class Handler(PublicApi, AgentApi, AccountApi, NodesApi, ChecksApi, TargetsApi, SettingsApi, ForwardingApi):
+class Handler(PublicApi, AgentApi, AccountApi, McpApi, NodesApi, ChecksApi, TargetsApi, SettingsApi, ForwardingApi):
     def dispatch(self):
         path=self.path.split('?',1)[0]
         method=self.command
-        if is_internal_bridge_path(path):
-            raise Problem(404,'页面或接口不存在')
         if self.app.forwarder_bridge.enabled:
-            forwarder_route = resolve_forwarder_proxy_route(
-                path,
-                has_public_asset=(path in self.server.public_bundle_assets),
-                headers=self.headers,
-            )
-            if forwarder_route is not None:
-                return handle_forwarder_proxy(self, forwarder_route)
+            forwarded = resolve_forwarder_path(
+                path, has_public_asset=path in self.server.public_bundle_assets)
+            if forwarded is not None:
+                return ForwarderRequest(self, *forwarded).dispatch()
         if method in ('GET','HEAD') and path in self.server.public_bundle_assets:
             blob, mime = self.server.public_bundle_assets[path]
             return self.send_blob(200, blob, f'{mime}; charset=utf-8', cache='public, max-age=31536000, immutable')
@@ -48,6 +42,8 @@ class Handler(PublicApi, AgentApi, AccountApi, NodesApi, ChecksApi, TargetsApi, 
                 cache='public, max-age=31536000, immutable'
             return self.send_blob(200,self.server.assets[path],kind+'; charset=utf-8',cache=cache,
                                   allow_same_origin_frame=path == '/admin')
+        if path.startswith(('/api/admin/mcp', '/api/mcp')):
+            refuse_public_host(self)
         found = ROUTES.find(method, path)
         if path.startswith('/api/admin/') and not (found and found.own_auth):
             self.admin_auth()

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 import re
 import secrets
 import sqlite3
@@ -11,6 +12,7 @@ from pathlib import Path
 
 from hop.audit import audit
 from hop.errors import Problem
+from hop.failure_limit import FailureLimit
 from hop.schema import ADMIN_SCHEMA, SCHEMA, ensure_audit_columns
 
 
@@ -20,13 +22,8 @@ PW_UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
 PW_LOWER = 'abcdefghijkmnopqrstuvwxyz'
 PW_DIGITS = '23456789'
 PW_ALL = PW_UPPER + PW_LOWER + PW_DIGITS
-LOGIN_RATE_WINDOW = 300
 LOGIN_RATE_MAX_ATTEMPTS = 10
-LOGIN_GLOBAL_WINDOW = 300
 LOGIN_GLOBAL_MAX_ATTEMPTS = 30
-LOGIN_ALERT_IP_ATTEMPTS = 5
-LOGIN_ALERT_GLOBAL_ATTEMPTS = 12
-LOGIN_ALERT_COOLDOWN = 900
 SCRYPT_N = 16384
 SCRYPT_R = 8
 SCRYPT_P = 1
@@ -91,6 +88,21 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 DUMMY_PASSWORD_HASH = hash_password('hop-dummy-password-timing-guard')
+
+
+class LoginLimit(FailureLimit):
+    ip_max = LOGIN_RATE_MAX_ATTEMPTS
+    total_max = LOGIN_GLOBAL_MAX_ATTEMPTS
+    alert_ip = 5
+    alert_total = 12
+    ip_refusal = '尝试次数过多，请 {} 秒后再试'
+    total_refusal = '系统登录保护已触发，请 {} 秒后再试'
+    action = 'login_failed'
+    failure = '失败'
+    event = 'admin_login_bruteforce'
+    title = '⚠️ 管理后台连续登录失败告警'
+    advice = '系统已自动启用限流防爆破保护。若非本人操作，请检查管理端口访问情况。'
+    whole_seconds = staticmethod(math.floor)
 
 
 def validate_admin_username(raw: object) -> str:

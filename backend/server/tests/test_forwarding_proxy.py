@@ -160,7 +160,6 @@ class DummyForwarderHandler(BaseHTTPRequestHandler):
                 'method': self.command,
                 'path': self.path,
                 'embed': self.headers.get('X-Hop-Embed', ''),
-                'prefix': self.headers.get('X-Forwarded-Prefix', ''),
                 'host': self.headers.get('Host', ''),
                 'body': body.decode('utf-8', errors='replace'),
             },
@@ -243,7 +242,6 @@ class SinglePortForwarderProxyTests(unittest.TestCase):
             self.assertEqual(data['method'], method)
             self.assertEqual(data['path'], '/api/subscriptions/7?x=1')
             self.assertEqual(data['embed'], '1')
-            self.assertEqual(data['prefix'], '/fl')
             self.assertEqual(len(cookies), 2)
 
         for compat in ('/sub/tok123', '/api/enroll/key?token=abc', '/api/agent/binary?arch=amd64', '/telegram/'):
@@ -428,19 +426,6 @@ class SinglePortForwarderProxyTests(unittest.TestCase):
         res2._test_conn.close()  # type: ignore[attr-defined]
         self.assertEqual(body2['targets']['8.8.8.8']['country_code'], 'SG')
         self.assertEqual(lookup_calls, ['8.8.8.8'])
-
-    def test_stripped_forwarded_prefix_routes_as_embed(self) -> None:
-        resp = self._raw_http(
-            'GET',
-            '/api/subscriptions/9?z=1',
-            headers={'X-Forwarded-Prefix': '/fl'},
-        )
-        data = json.loads(resp.read().decode())
-        resp._test_conn.close()  # type: ignore[attr-defined]
-        self.assertEqual(resp.status, 200)
-        self.assertEqual(data['path'], '/api/subscriptions/9?z=1')
-        self.assertEqual(data['embed'], '1')
-        self.assertEqual(data['prefix'], '/fl')
 
     def test_toplevel_browser_navigation_on_fl_redirects_to_hop_admin(self) -> None:
         # Single-domain mode: top-level Sec-Fetch-Dest: document bounces to /admin#fl-*

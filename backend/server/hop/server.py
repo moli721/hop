@@ -13,7 +13,7 @@ from http.server import ThreadingHTTPServer
 from threading import BoundedSemaphore, Event, Lock, RLock, Thread
 from urllib.parse import urlsplit
 
-from hop.accounts import digest, ensure_admin_account
+from hop.accounts import LoginLimit, digest, ensure_admin_account
 from hop.api.handler import Handler
 from hop.audit import audit
 from hop.catalogs.intl import builtin_intl_targets, sync_intl_targets
@@ -21,7 +21,7 @@ from hop.catalogs.zstatic import builtin_zstatic_targets, sync_zstatic_targets
 from hop.database import prepare_database
 from hop.forwarding.bridge import ForwarderBridgeClient
 from hop.forwarding.orchestrator import ForwarderRouteOrchestrator
-from hop.forwarding.proxy import ForwarderCompanionServer, ForwarderTunnelTracker
+from hop.forwarding.proxy import ForwarderTunnelTracker
 from hop.heartbeats import Heartbeats
 from hop.live import SseBroadcaster
 from hop.maintenance import Maintenance
@@ -68,17 +68,15 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
     def admin_url(self):
         return self._admin_url or self.public_url
 
-    def __init__(self, address, db, admin=None, public_url='http://127.0.0.1:8080', *, fast_lane: bool | None = None, auto_seed_cn=None, admin_url=None, admin_username='admin', admin_password=None, telegram_api_base=TELEGRAM_API_BASE, forwarder_bridge: ForwarderBridgeClient | None = None, geo_lookup_fn=None, forwarder_proxy_bind: str | None = None, forwarder_proxy_port: int | None = None):
+    def __init__(self, address, db, admin=None, public_url='http://127.0.0.1:8080', *, fast_lane: bool | None = None, auto_seed_cn=None, admin_url=None, admin_username='admin', admin_password=None, telegram_api_base=TELEGRAM_API_BASE, forwarder_bridge: ForwarderBridgeClient | None = None, geo_lookup_fn=None):
         self.db = str(db)
         self.forwarder_bridge = ForwarderBridgeClient() if forwarder_bridge is None else forwarder_bridge
-        self.forwarder_tunnels = ForwarderTunnelTracker(self)
+        self.forwarder_tunnels = ForwarderTunnelTracker()
         self.forwarder_orchestrator = ForwarderRouteOrchestrator(
             self.forwarder_bridge,
             audit_callback=self._record_forwarder_async_audit,
         )
         self.forwarder_bridge.on_session_revoked = self.forwarder_orchestrator.invalidate_session
-        self.forwarder_companion: ForwarderCompanionServer | None = None
-        self._forwarder_companion_thread: Thread | None = None
         self.forwarder_link_lock = Lock()
         self.geo_lookup_fn = default_geo_country_lookup if geo_lookup_fn is None else geo_lookup_fn
         self.target_geo_cache: dict[str, tuple[str, float]] = {}
@@ -114,9 +112,7 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
                 if fb_origin in known_origins and not fb_sp.path.rstrip('/'):
                     self.forwarder_bridge.public_url = f'{self.admin_url}/fl'
         self.initial_credentials: tuple[str, str] | None = None
-        self.login_failures: dict[str, list[float]] = {}
-        self.global_login_failures: list[float] = []
-        self.last_login_alert_at: float = 0.0
+        self.login_limit = LoginLimit(self)
         self.live_telemetry = {}
         self.speed_triggers = {}
         self.ipquality_triggers = {}
@@ -216,22 +212,6 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
                     if nr[0] is not None and nr[1] is not None:
                         self.last_task_runs[kind_key][int(nr[0])] = int(nr[1])
         super().__init__(address, Handler)
-        comp_bind = (
-            (os.environ.get('HOP_FORWARDER_PROXY_BIND', '127.0.0.1').strip() or '127.0.0.1')
-            if forwarder_proxy_bind is None
-            else forwarder_proxy_bind
-        )
-        if forwarder_proxy_port is None:
-            raw_comp_port = os.environ.get('HOP_FORWARDER_PROXY_PORT', '0').strip()
-            comp_port = int(raw_comp_port) if raw_comp_port.isdigit() else 0
-        else:
-            comp_port = int(forwarder_proxy_port)
-        if comp_port > 0 and self.forwarder_bridge.enabled:
-            try:
-                self.start_forwarder_companion(comp_bind, comp_port)
-            except Exception:
-                super().server_close()
-                raise
         self.alert_dispatcher.start()
         self.sse = SseBroadcaster(self)
         if self.fast_lane:
@@ -250,22 +230,6 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
                 audit(c, action, target_name=target_name[:100], detail=detail[:240])
         except sqlite3.Error:
             pass
-
-    def start_forwarder_companion(self, bind: str = '127.0.0.1', port: int = 0) -> int:
-        """Start the optional companion forwarder proxy listener and return its bound port."""
-        if self.forwarder_companion is not None:
-            return int(self.forwarder_companion.server_port)
-        companion = ForwarderCompanionServer((bind, port), self)
-        th = Thread(
-            target=companion.serve_forever,
-            args=(0.05,),
-            name='hop-forwarder-companion',
-            daemon=True,
-        )
-        self.forwarder_companion = companion
-        self._forwarder_companion_thread = th
-        th.start()
-        return int(companion.server_port)
 
     @contextmanager
     def node_mutation(self):
@@ -314,11 +278,6 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
         self.invalidate_event('nodes', nid)
 
     def shutdown(self):
-        if getattr(self, 'forwarder_companion', None) is not None:
-            try:
-                self.forwarder_companion.shutdown()
-            except Exception:
-                pass
         self.sse.stop()
         self.forwarder_tunnels.stop()
         if hasattr(self, 'forwarder_orchestrator'):
@@ -329,18 +288,6 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
         self._closing = True
         self._maint_stop.set()
         self._purge_wake.set()
-        if getattr(self, 'forwarder_companion', None) is not None:
-            try:
-                self.forwarder_companion.shutdown()
-            except Exception:
-                pass
-            if self._forwarder_companion_thread is not None and self._forwarder_companion_thread.is_alive():
-                self._forwarder_companion_thread.join(timeout=1.5)
-            try:
-                self.forwarder_companion.server_close()
-            except Exception:
-                pass
-            self.forwarder_companion = None
         if hasattr(self, 'sse'):
             self.sse.stop()
         if hasattr(self, 'forwarder_tunnels'):

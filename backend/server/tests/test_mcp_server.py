@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 from hop.mcp import server as mcp_server
 from hop.mcp.access import MCP_RATE_IP_MAX, MCP_TOKEN_RE
 from hop.mcp import ssh as mcp_ssh
+from hop.mcp.tool_list import TOOLS
 from hop import server
 from hop.accounts import digest
 from hop.forwarding.nodes import link_forwarder_node
@@ -612,10 +613,9 @@ class McpServerTestCase(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_tool_registry_json_schemas_strict_multi_client_compatibility(self) -> None:
-        tools = self.srv.mcp_runtime._tools
-        self.assertEqual(len(tools), 18)
+        self.assertEqual(len(TOOLS), 18)
         tiers = {'read': 0, 'write': 0, 'ssh': 0}
-        for tool in tools:
+        for tool in TOOLS:
             tiers[tool['tier']] += 1
             schema = tool['inputSchema']
             self.assertEqual(schema.get('type'), 'object', tool['name'])
@@ -928,6 +928,16 @@ class McpServerTestCase(unittest.TestCase):
         self.assertEqual(trow['call_count'], 1)
         self.assertEqual(trow['last_tool'], 'hop_cluster_overview')
         self.assertIsNotNone(trow['last_used_at'])
+
+    def test_null_arguments_count_as_left_out(self) -> None:
+        _, tok, _ = self._create_mcp_token()
+        for tool, names in (
+            ('hop_traffic_quota_report', ('days', 'node_id', 'expiring_within_days')),
+            ('hop_recommend_nodes', ('scenario', 'carrier', 'min_remaining_gb', 'top_k')),
+            ('hop_audit_alerts_query', ('include_audit', 'action_filter', 'node_id', 'limit')),
+        ):
+            self.assertEqual(
+                self._call_tool(tok, tool, dict.fromkeys(names)).keys(), self._call_tool(tok, tool, {}).keys(), tool)
 
     # ------------------------------------------------------------------
     # 5. End-to-End Verification of All 18 Golden Tools + Orchestrator & SSH
