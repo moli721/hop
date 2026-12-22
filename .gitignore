@@ -28,5 +28,6 @@ node_modules/
 /backend/forwarder/hop-forwarder
 docs/.vitepress/dist/
 docs/.vitepress/cache/
+docs/public/landing/landing.js
 
 .DS_Store

@@ -7,13 +7,13 @@ export default defineConfig({
   titleTemplate: ":title · Hop 文档",
   description: "Hop 的使用文档：安装面板、接入 VPS、看延迟和流量、做端口转发和代理节点。",
   lang: "zh-CN",
-  base: "/hop/",
   cleanUrls: true,
   lastUpdated: true,
   srcExclude: ["ROADMAP.md"],
-  head: [["link", { rel: "icon", type: "image/svg+xml", href: "/hop/favicon.svg" }]],
+  head: [["link", { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" }]],
   themeConfig: {
     logo: "/favicon.svg",
+    logoLink: { link: "/", target: "_self" }, // the home page is public/index.html, outside VitePress
     nav: [
       { text: "安装", link: "/guide/install" },
       { text: "常见问题", link: "/guide/faq" },
