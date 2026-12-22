@@ -320,6 +320,12 @@ class MetricsTests(unittest.TestCase):
             self.assertEqual(agent.load_average_1m(lavg), 0.42)
             lavg.write_text('-1.0 0.0 0.0\n')
             self.assertIsNone(agent.load_average_1m(lavg))
+            # In a container whose lxcfs has died, reading its files under /proc fails.
+            with patch.object(agent, '_read', return_value=''), patch.object(agent.sys, 'platform', 'linux'), \
+                    patch.object(agent.time, 'CLOCK_BOOTTIME', 7, create=True), \
+                    patch.object(agent.time, 'clock_gettime', return_value=86400.7), \
+                    patch.object(agent.os, 'getloadavg', return_value=(0.257, 0, 0)):
+                self.assertEqual((agent.uptime_seconds(), agent.load_average_1m()), (86400, 0.26))
         info = SimpleNamespace(f_frsize=4096, f_bsize=8192, f_blocks=5, f_bfree=5, f_bavail=4)
         with patch.object(agent.os, 'statvfs', return_value=info, create=True) as stat:
             self.assertEqual(agent.root_disk_usage(), (0, 20480))

@@ -437,6 +437,10 @@ def uptime_seconds():
     try:
         return int(float(_read('/proc/uptime', 128).split()[0]))
     except (IndexError, ValueError):
+        pass  # as in a container whose lxcfs has died
+    try:
+        return int(time.clock_gettime(time.CLOCK_BOOTTIME))
+    except AttributeError:  # not Linux
         return int(time.monotonic() - START)
 
 
@@ -651,8 +655,8 @@ def cpu_breakdown(before, after):
 
 def load_average_1m(path='/proc/loadavg'):
     try:
-        load = float(_read(path, 64).split()[0])
-    except (IndexError, ValueError):
+        load = float((_read(path, 64).split() or os.getloadavg())[0])
+    except (OSError, ValueError):
         return None
     return round(load, 2) if 0 <= load <= 65536 else None
 
@@ -955,8 +959,8 @@ def _run_mtr_trace(ip, port, protocol):
         except (LookupError, TypeError, ValueError):
             continue
         if hubs:
-            return [_hop_row(int(hub['count']), hub['host'], None, loss_pct=hub['Loss%'], last_ms=hub['Last'],
-                             avg_ms=hub['Avg'], best_ms=hub['Best'], wrst_ms=hub['Wrst']) for hub in hubs]
+            return [_hop_row(int(hub['count']), hub['host'], None, loss_pct=hub.get('Loss%'), last_ms=hub.get('Last'),
+                             avg_ms=hub.get('Avg'), best_ms=hub.get('Best'), wrst_ms=hub.get('Wrst')) for hub in hubs]
     return None
 
 
@@ -1171,10 +1175,10 @@ def _speed_md5(text):
 
 def _read_linux_tcp_info(sock):
     """(round trip in ms, packets sent again) of a connection as the Linux kernel counts them."""
-    if not hasattr(socket, 'TCP_INFO'):
+    if sys.platform != 'linux':
         return None, None
     try:
-        info = sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 256)
+        info = sock.getsockopt(socket.IPPROTO_TCP, getattr(socket, 'TCP_INFO', 11), 256)
     except OSError:
         return None, None
     rtt_us = struct.unpack_from('I', info, 68)[0] if len(info) >= 72 else 0
