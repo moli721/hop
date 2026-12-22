@@ -32,10 +32,6 @@ RUN set -eux; \
       -ldflags="-s -w -X main.version=${VERSION#v}" \
       -o /out/hop-forwarder ./cmd/forwarder
 
-FROM caddy:2-alpine AS gateway
-COPY deploy/Caddyfile /etc/caddy/Caddyfile
-COPY --from=site /src/public /srv/hop
-
 FROM python:3.13-slim AS app
 LABEL org.opencontainers.image.title="Hop" \
       org.opencontainers.image.description="Hop: self-hosted VPS monitoring, multi-carrier latency and forwarding console (based on kukumi1/pulse-observatory)" \
