@@ -891,12 +891,14 @@ class ForwarderOrchestratorTests(unittest.TestCase):
         self.assertEqual(len(leftover_events), 1)
         self.assertIn('HK-Edge', leftover_events[0]['message'])
 
-        with self.app.connection() as c:
-            row = c.execute(
-                "SELECT detail FROM audit_events WHERE action='forwarder_route_delete_notice'"
-            ).fetchone()
-        self.assertIsNotNone(row)
-        self.assertIn('HK-Edge', row[0])
+        def notice() -> Any:
+            with self.app.connection() as c:
+                return c.execute(
+                    "SELECT detail FROM audit_events WHERE action='forwarder_route_delete_notice'"
+                ).fetchone()
+
+        self._wait_until(notice)  # written just after the route stops counting as deleting
+        self.assertIn('HK-Edge', notice()[0])
 
     def test_companion_port_stripped_prefix_html_injection_and_isolation(self) -> None:
         comp_port = self.app.start_forwarder_companion('127.0.0.1', 0)
