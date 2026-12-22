@@ -1,5 +1,6 @@
 #!/bin/sh
-# Update the installed Hop collector without enrolling again.
+# Update the installed Hop collector without enrolling again. On the machine, as root:
+#   (umask 077; t=$(mktemp) || exit; trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsS https://hop.example.com/update-agent.sh -o "$t" && sh "$t" --system)
 # Supports systemd (--system / --user) and OpenRC (--system).
 set -eu
 umask 077
