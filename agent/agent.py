@@ -5,7 +5,7 @@ import argparse
 import ast
 import concurrent.futures
 import contextlib
-import datetime as dt
+import datetime
 import functools
 import gc
 import getpass
@@ -2134,159 +2134,86 @@ def run_benchmark(send, cfg):
         send('/api/agent/benchmarks', {'measured_at': measured_at, **results})
 
 
-def _ripe_get(endpoint, params, max_bytes=4 * 1024 * 1024):
-    qs = urllib.parse.urlencode(params)
-    url = f'https://stat.ripe.net/data/{endpoint}/data.json?{qs}'
-    req = urllib.request.Request(
-        url,
-        headers={'Accept': 'application/json', 'User-Agent': f'HopAgent/{VERSION}'},
-    )
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-    with opener.open(req, timeout=10.0) as resp:
-        if resp.status != 200:
-            return None
-        raw = resp.read(max_bytes + 1)
-    if len(raw) > max_bytes:
-        return None
-    obj = json.loads(raw.decode('utf-8', errors='replace'))
-    if not isinstance(obj, dict) or obj.get('status', 'ok') != 'ok' or not isinstance(obj.get('data'), dict):
-        return None
-    return obj['data']
+def _ripe_get(endpoint, limit=4 * 1024 * 1024, **query):
+    url = f'https://stat.ripe.net/data/{endpoint}/data.json?{urllib.parse.urlencode(query)}'
+    answer = _fetch_json(url, limit=limit, timeout=10.0)
+    return _dig(answer, 'data') if _dig(answer, 'status') in ('ok', None) else None
 
 
-def _parse_asn(val):
-    if type(val) is int and 0 < val < 4294967295:
-        return val
-    if isinstance(val, str) and re.fullmatch(r'(?:AS)?[0-9]{1,10}', val, re.I):
-        n = int(re.sub(r'^AS', '', val, flags=re.I))
-        return n if 0 < n < 4294967295 else None
-    return None
-
-
-def _parse_epoch(val):
-    if type(val) is int and 0 <= val <= 2**40:
-        return val
-    if isinstance(val, str) and 10 <= len(val) <= 40:
+def _ripe_time(data):
+    """Epoch seconds of the time in a RIPEstat answer, which is in UTC, or None."""
+    for key in ('latest_time', 'lastest_time', 'last_updated'):
         try:
-            d = dt.datetime.fromisoformat(val.replace('Z', '+00:00'))
-            if not d.tzinfo:
-                d = d.replace(tzinfo=dt.timezone.utc)
-            return int(d.timestamp())
-        except (ValueError, OverflowError, OSError):
-            return None
+            moment = datetime.datetime.fromisoformat(str(data.get(key)).replace('Z', '+00:00'))
+        except ValueError:
+            continue
+        return int((moment if moment.tzinfo else moment.replace(tzinfo=datetime.timezone.utc)).timestamp())
     return None
 
 
-def _collect_bgp(ip_str, family):
+def _collect_bgp(ip, family):
+    """The announced network around this address, who announces it, and the paths to it that RIPE's collectors see."""
+    network = _ripe_get('network-info', resource=ip) or {}
     try:
-        ip_obj = ipaddress.ip_address(ip_str)
+        prefix = ipaddress.ip_network(network.get('prefix'))
     except ValueError:
         return None
-    want_ver = 4 if family == 'ipv4' else 6
-    if ip_obj.version != want_ver or not ip_obj.is_global:
+    origins = sorted({asn for asn in (_infer_hop_asn(asn, '') for asn in network.get('asns') or ()) if asn})[:8]
+    if not origins or prefix.prefixlen == 0 or _ip(ip) not in prefix:
         return None
-    ni = _ripe_get('network-info', {'resource': str(ip_obj)})
-    if not ni:
-        return None
-    raw_prefix = ni.get('prefix')
-    try:
-        net = ipaddress.ip_network(str(raw_prefix), strict=True)
-    except ValueError:
-        return None
-    if net.version != want_ver or net.prefixlen == 0 or ip_obj not in net:
-        return None
-    raw_asns = ni.get('asns')
-    if not isinstance(raw_asns, list):
-        return None
-    origins = sorted({a for x in raw_asns[:64] if (a := _parse_asn(x)) is not None})[:8]
-    if not origins:
-        return None
-    host_route = net.prefixlen == net.max_prefixlen
-    out = {
+    warnings = []
+    is_single_address = prefix.prefixlen == prefix.max_prefixlen
+    if is_single_address:
+        warnings.append('host_prefix_redacted')
+
+    paths = {}
+    observed_at, truncated = None, False
+    limit = 262_144 if _TINY_MEM_HOST else 1024 * 1024 if _LOW_MEM_HOST else 4 * 1024 * 1024
+    glass = _ripe_get('looking-glass', limit, resource=prefix)
+    if glass:
+        observed_at = _ripe_time(glass)
+        collectors = glass.get('rrcs') or []
+        truncated = len(collectors) > 128
+        routes = ((str(rrc.get('rrc')).lower(), route) for rrc in collectors[:128] for route in rrc.get('peers') or ())
+        for scanned, (collector, route) in enumerate(routes):
+            if len(paths) == 256 or scanned == 4096:
+                truncated = True
+                break
+            as_path = tuple(_infer_hop_asn(asn, '') for asn in str(route.get('as_path')).split())
+            if (route.get('prefix') != str(prefix) or not re.fullmatch(r'rrc\d{2,3}', collector)
+                    or not 1 <= len(as_path) <= 64 or None in as_path or as_path[-1] not in origins):
+                continue
+            seen_at = _ripe_time(route)
+            observed_at = max(filter(None, (observed_at, seen_at)), default=None)
+            paths.setdefault((collector, as_path), {'as_path': as_path, 'collector': collector, 'observed_at': seen_at})
+        if not paths:
+            warnings.append('no_observed_paths')
+    elif _LOW_MEM_HOST:
+        truncated = True  # most likely the answer was over the limit
+    else:
+        warnings.append('looking_glass_unavailable')
+
+    rpki = {}
+    for asn in origins:
+        status = _dig(_ripe_get('rpki-validation', resource=asn, prefix=prefix), 'status')
+        rpki[str(asn)] = status if status in ('valid', 'invalid_asn', 'invalid_length', 'unknown') else 'unavailable'
+    if 'unavailable' in rpki.values():
+        warnings.append('rpki_partial')
+    return {
         'source': 'RIPEstat / RIS',
         'family': family,
-        'status': 'partial',
-        'prefix': None if host_route else str(net),
-        'prefix_length': net.prefixlen,
+        'status': 'ok' if paths else 'partial',
+        'prefix': None if is_single_address else str(prefix),
+        'prefix_length': prefix.prefixlen,
         'origins': origins,
-        'paths': [],
-        'rpki': {},
-        'observed_at': None,
-        'collectors': [],
-        'truncated': False,
-        'warnings': ['host_prefix_redacted'] if host_route else [],
+        'paths': list(paths.values()),
+        'rpki': rpki,
+        'observed_at': observed_at,
+        'collectors': sorted({collector for collector, _ in paths}),
+        'truncated': truncated,
+        'warnings': warnings,
         'fetched_at': int(time.time()),
     }
-    try:
-        lg_cap = 262_144 if _TINY_MEM_HOST else (1024 * 1024 if _LOW_MEM_HOST else 4 * 1024 * 1024)
-        lg = _ripe_get('looking-glass', {'resource': str(net)}, max_bytes=lg_cap)
-        if lg is None and _LOW_MEM_HOST:
-            out['truncated'] = True
-            out['warnings'].append('looking_glass_capped_low_mem')
-        elif lg and isinstance(lg.get('rrcs'), list):
-            origin_set = set(origins)
-            paths, seen, collectors = [], set(), set()
-            latest = _parse_epoch(lg.get('latest_time')) or _parse_epoch(lg.get('lastest_time'))
-            scanned = 0
-            truncated = len(lg['rrcs']) > 128
-            for rrc in lg['rrcs'][:128]:
-                if not isinstance(rrc, dict):
-                    continue
-                col = rrc.get('rrc')
-                if not isinstance(col, str) or not re.fullmatch(r'rrc[0-9]{2,3}', col, re.I):
-                    continue
-                col = col.lower()
-                peers = rrc.get('peers')
-                if not isinstance(peers, list):
-                    continue
-                for peer in peers:
-                    if len(paths) >= 256 or scanned >= 4096:
-                        truncated = True
-                        break
-                    scanned += 1
-                    if not isinstance(peer, dict) or str(peer.get('prefix') or '') != str(net):
-                        continue
-                    raw_p = peer.get('as_path')
-                    if isinstance(raw_p, str) and len(raw_p) <= 1024:
-                        raw_p = raw_p.split()
-                    if not isinstance(raw_p, list) or not 1 <= len(raw_p) <= 64:
-                        continue
-                    p = [_parse_asn(a) for a in raw_p]
-                    if not all(p) or p[-1] not in origin_set:
-                        continue
-                    at = (_parse_epoch(peer.get('latest_time'))
-                          or _parse_epoch(peer.get('lastest_time'))
-                          or _parse_epoch(peer.get('last_updated')))
-                    if at is not None and (latest is None or at > latest):
-                        latest = at
-                    key = (col, tuple(p))
-                    if key not in seen:
-                        seen.add(key)
-                        collectors.add(col)
-                        paths.append({'as_path': p, 'collector': col, 'observed_at': at})
-                if truncated and len(paths) >= 256:
-                    break
-            out['paths'] = paths
-            out['collectors'] = sorted(collectors)
-            out['observed_at'] = latest
-            out['truncated'] = truncated
-            if paths:
-                out['status'] = 'ok'
-            else:
-                out['warnings'].append('no_observed_paths')
-    except Exception:
-        out['warnings'].append('looking_glass_unavailable')
-
-    for asn in origins:
-        try:
-            rv = _ripe_get('rpki-validation', {'resource': str(asn), 'prefix': str(net)})
-            st = rv.get('status') if isinstance(rv, dict) else None
-            out['rpki'][str(asn)] = st if st in ('valid', 'invalid_asn', 'invalid_length', 'unknown') else 'unavailable'
-        except Exception:
-            out['rpki'][str(asn)] = 'unavailable'
-    if 'unavailable' in out['rpki'].values():
-        out['warnings'].append('rpki_partial')
-    return out
 
 
 @_heavy()
