@@ -122,7 +122,7 @@ if [ ${#units[@]} -gt 0 ] || [ -d /etc/fluxlite ]; then
         new="HOP_FWD_${chain#FLUXLITE_}"
         "$ipt" -t "$table" -E "$chain" "$new"
         n=0
-        "$ipt-save" -c -t "$table" | grep -F -- "] -A $new " | while read -r counted _ _ rule; do
+        "$ipt-save" -c -t "$table" | { grep -F -- "] -A $new " || true; } | while read -r counted _ _ rule; do
           n=$((n + 1))
           case "$rule" in *'"fluxlite'*) ;; *) continue ;; esac
           counted=${counted#[}; counted=${counted%]}
