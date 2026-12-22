@@ -151,15 +151,15 @@ class SettingsApi(Request):
         qs=parse_qs(urlsplit(self.path).query)
         compress=qs.get('format',['gzip'])[0]!='raw'
         try:
-            snap_file, dl_name, _ = create_temp_snapshot(Path(self.server.db), compress=compress)
+            snap_file = create_temp_snapshot(Path(self.server.db), compress=compress)
         except OSError as exc:
             raise Problem(507, str(exc)) from None
         try:
             with self.server.connection() as c:
                 c.execute('BEGIN IMMEDIATE')
-                audit(c,'backup_export_db',detail=dl_name)
+                audit(c,'backup_export_db',detail=snap_file.name)
             ctype='application/gzip' if compress else 'application/x-sqlite3'
-            return self.send_file_download(snap_file, dl_name, ctype)
+            return self.send_file_download(snap_file, snap_file.name, ctype)
         finally:
             shutil.rmtree(snap_file.parent, ignore_errors=True)
 
