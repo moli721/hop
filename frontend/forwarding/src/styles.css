@@ -232,41 +232,25 @@ a {
 /* ===== 布局 ===== */
 
 .app {
-  display: flex;
   min-height: 100vh;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
   flex: 1;
   min-width: 0;
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
 }
 
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
   flex-shrink: 0;
-  border-radius: 8px;
-  background: var(--ink);
-  color: var(--signal);
 }
 
 .main {
   flex: 1;
   min-width: 0;
-  padding: 28px 32px 56px;
-  animation: page-enter 200ms var(--ease-out) both;
-}
-
-.main-inner {
-  max-width: 1320px;
 }
 
 @keyframes page-enter {
@@ -284,7 +268,6 @@ a {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  margin-bottom: 22px;
 }
 
 h1 {
@@ -730,12 +713,6 @@ tbody tr:last-child td {
   font-size: 11px;
 }
 
-.chain .lat.total {
-  padding: 2px 8px;
-  border: 1px dashed var(--border);
-  border-radius: 7px;
-}
-
 .chain .lat.stale {
   color: var(--warn);
 }
@@ -1023,24 +1000,6 @@ tbody tr:last-child td {
   background: var(--err);
 }
 
-/* ===== 其它 ===== */
-
-.facts {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 8px 18px;
-  margin: 0;
-  font-size: 13px;
-}
-
-.facts dt {
-  color: var(--muted-foreground);
-}
-
-.facts dd {
-  margin: 0;
-}
-
 .cmd {
   margin: 0 0 12px;
   padding: 12px;
@@ -1239,13 +1198,6 @@ tbody tr:last-child td {
 }
 
 @media (max-width: 860px) {
-  .app {
-    flex-direction: column;
-  }
-
-  .main {
-    padding: 20px 16px 40px;
-  }
 
   .grid2 {
     grid-template-columns: 1fr;
@@ -1493,8 +1445,6 @@ tbody tr:last-child td {
   box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
   transition: transform 160ms ease;
 }
-
-.toggle-switch.on { background: #1687e8; }
 .toggle-switch.on span { transform: translateX(18px); }
 .toggle-switch:disabled { cursor: not-allowed; opacity: .5; }
 

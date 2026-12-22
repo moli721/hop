@@ -47,9 +47,7 @@ export interface CatSceneOptions {
   /** Pixels between the cat and the target at which it turns its head fully. */
   reach: number;
   /** Overrides the pointer as the thing to look at while it returns a point. */
-  focus?: () => GazePoint | null;
-  /** Sit the cat on a cushion beside a ball of yarn (the sign-in page). */
-  scenery?: boolean;
+  focus: () => GazePoint | null;
   /** Called once, after the first frame has been drawn. */
   onReady?: () => void;
 }
@@ -167,10 +165,8 @@ export class CatScene {
   private nextTwitch = 4;
   private twitchStart = -1;
   private shakeStart = -1;
-  private hopStart = -1;
   private nextTap = 6;
   private tapStart = -1;
-  private seat = 0;
   private frame = 0;
   private lastTime = 0;
   private visible = true;
@@ -197,22 +193,15 @@ export class CatScene {
     environment.dispose();
     pmrem.dispose();
 
-    if (options.scenery) {
-      this.camera.position.set(0, 2.5, 12);
-      this.camera.lookAt(0, 1.9, 0);
-    } else {
-      this.camera.position.set(0, 2.1, 10.5);
-      this.camera.lookAt(0, 1.72, 0);
-    }
+    this.camera.position.set(0, 2.5, 12);
+    this.camera.lookAt(0, 1.9, 0);
 
     this.addLights();
     this.buildCat();
+    this.root.position.y = CUSHION_SEAT;
     this.scene.add(this.root);
-    if (options.scenery) {
-      this.seat = CUSHION_SEAT;
-      this.buildScenery();
-      this.scene.add(this.scenery);
-    }
+    this.buildScenery();
+    this.scene.add(this.scenery);
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(host);
@@ -236,10 +225,6 @@ export class CatScene {
 
   shake() {
     this.shakeStart = this.elapsed;
-  }
-
-  hop() {
-    this.hopStart = this.elapsed;
   }
 
   dispose() {
@@ -333,7 +318,7 @@ export class CatScene {
     const contactGeometry = new PlaneGeometry(3.6, 2.6);
     const contact = new Mesh(contactGeometry, contactMaterial);
     contact.rotation.x = -Math.PI / 2;
-    contact.position.set(0.15, this.options.scenery ? CUSHION_SEAT + 0.08 : 0.005, 0.1);
+    contact.position.set(0.15, CUSHION_SEAT + 0.08, 0.1);
     this.disposables.push(contactTexture, contactMaterial, contactGeometry);
     this.scene.add(contact);
   }
@@ -572,7 +557,7 @@ export class CatScene {
     if (this.mood === "shy") return { yaw: 0, pitch: 0.28 };
     // Eyes on the yarn from the moment it reaches out until the ball comes back.
     if (this.tapStart >= 0) return { yaw: -0.5, pitch: 0.38 };
-    const target = this.options.focus?.() ?? this.pointer;
+    const target = this.options.focus() ?? this.pointer;
     if (!target) return { yaw: 0, pitch: 0 };
     const box = this.host.getBoundingClientRect();
     const dx = target.x - (box.left + box.width / 2);
@@ -586,7 +571,7 @@ export class CatScene {
 
   /** Now and then, while idle, swat the yarn: it rolls off and drifts back. */
   private playWithYarn(t: number) {
-    if (!this.options.scenery || this.reducedMotion) return;
+    if (this.reducedMotion) return;
     if (this.tapStart < 0) {
       if (this.mood === "idle" && t >= this.nextTap) this.tapStart = t;
       else return;
@@ -648,14 +633,6 @@ export class CatScene {
       arm.rotation.z = (index === 0 ? -1 : 1) * 0.06 * lift;
     });
     this.playWithYarn(t);
-
-    let hop = 0;
-    if (this.hopStart >= 0) {
-      const progress = (t - this.hopStart) / 0.5;
-      if (progress >= 1) this.hopStart = -1;
-      else hop = Math.sin(progress * Math.PI) * 0.4;
-    }
-    this.root.position.y = this.seat + hop;
 
     if (this.reducedMotion) return;
 

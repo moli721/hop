@@ -73,9 +73,8 @@ export function LoginCat({ alert = "" }: { alert?: string }) {
         mood={mood}
         reach={260}
         focus={caretPoint}
-        scenery
         alert={alert}
-        fallback={<FlatCat key={alert} className={`pet-cat login-cat-figure${alert ? " shaking" : ""}`} reach={220} focus={caretPoint} coverPaws />}
+        fallback={<FlatCat key={alert} className={`pet-cat login-cat-figure${alert ? " shaking" : ""}`} reach={220} focus={caretPoint} />}
       />
     </div>
   );

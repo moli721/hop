@@ -1,12 +1,10 @@
 /* Scoped management workspace styles. */
 
 @media(max-width:680px) {
-  .machines-management .node-grid,
-  .machines-management .node-grid.dense { grid-template-columns:minmax(0,1fr); }
   .machines-management .node-grid > .card { min-width:0; }
   .machines-management .node-grid .mono { overflow-wrap:anywhere; }
 }
-.machines-management .machine-list-identity { display:flex; align-items:flex-start; gap:10px; min-width:0; }
+.machines-management .machine-list-identity { display:flex; min-width:0; }
 .machines-management .machine-list-identity > div { min-width:0; }
 .machines-management .machine-list-identity strong { display:block; font-size:14px; overflow-wrap:anywhere; }
 .machines-management .machine-list-system { margin-top:5px; font-size:11px; line-height:1.6; overflow-wrap:anywhere; }
@@ -14,7 +12,6 @@
 .machines-management .machine-list-resource .metric-head { display:block; margin-bottom:7px; }
 .machines-management .machine-list-resource .metric-label { display:none; }
 .machines-management .machine-list-resource .metric-detail { font-size:11px; line-height:1.6; overflow-wrap:anywhere; }
-.machines-management .machine-list-resource .progress { height:4px; }
 .machines-management .machine-addresses { display:flex; flex-wrap:wrap; gap:8px 24px; padding-top:10px; border-top:1px dashed var(--border); }
 .machines-management .machine-address { display:flex; align-items:center; gap:8px; min-width:0; max-width:100%; font-size:11px; }
 .machines-management .machine-address code { min-width:0; overflow-wrap:anywhere; white-space:normal; }
@@ -23,13 +20,13 @@
 .machines-management .machine-address-meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px 20px; margin-top:8px; color:var(--muted-foreground); font-size:10px; }
 .machines-management .machine-address-meta > span { display:inline-flex; align-items:center; gap:6px; min-width:0; }
 .machines-management .machine-address-meta strong { font-weight:500; overflow-wrap:anywhere; }
-.routes-management .management-hop-address { display:flex; align-items:center; gap:7px; width:100%; min-width:0; font-size:11px; }
+.routes-management .management-hop-address { display:flex; align-items:center; gap:7px; width:100%; min-width:0; }
 .routes-management .management-hop-address > code,
-.routes-management .management-hop-address > strong { flex:1; min-width:0; white-space:normal; overflow-wrap:anywhere; }
+.routes-management .management-hop-address > strong { min-width:0; white-space:normal; }
 .routes-management .management-hop-address > button { flex-shrink:0; }
 
 /* Disclosure state is keyed by machine, independent of filtering and metrics. */
-.machines-management .machine-list-name { display:flex; align-items:center; gap:6px; min-width:0; }
+.machines-management .machine-list-name { min-width:0; }
 .machines-management .machine-list-name > strong { min-width:0; }
 .machines-management .machine-detail-toggle { display:inline-grid; place-items:center; flex:0 0 26px; width:26px; height:26px; padding:0; border:1px solid var(--border); border-radius:6px; background:transparent; color:var(--muted-foreground); cursor:pointer; }
 .machines-management .machine-detail-toggle:hover,
@@ -538,7 +535,6 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 0;
   margin: 0;
   padding: 0 8px 0 14px;
   border-radius: 999px;

@@ -1,14 +1,12 @@
-import { forwardRef, useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import type { GazePoint } from "../lib/cat3d";
-
-export type { GazePoint };
 
 /**
  * Points the cat's head and eyes at the pointer, or at `focus()` whenever it
  * returns a point. Tracking writes `--look-x`/`--look-y` (-1…1) straight onto
  * the svg, so following the pointer never re-renders React.
  */
-export function useCatGaze(ref: RefObject<SVGSVGElement | null>, fullLookDistance: number, focus?: () => GazePoint | null) {
+function useCatGaze(ref: RefObject<SVGSVGElement | null>, fullLookDistance: number, focus: () => GazePoint | null) {
   useEffect(() => {
     let frame = 0;
     let pointer: GazePoint | null = null;
@@ -17,7 +15,7 @@ export function useCatGaze(ref: RefObject<SVGSVGElement | null>, fullLookDistanc
       frame = 0;
       const svg = ref.current;
       if (!svg) return;
-      const target = focus?.() ?? pointer;
+      const target = focus() ?? pointer;
       if (!target) {
         svg.style.setProperty("--look-x", "0");
         svg.style.setProperty("--look-y", "0");
@@ -49,30 +47,21 @@ export function useCatGaze(ref: RefObject<SVGSVGElement | null>, fullLookDistanc
     window.addEventListener("pointermove", onMove, { passive: true });
     document.documentElement.addEventListener("pointerleave", onLeave);
     // A focus target moves without the pointer moving: typing shifts the caret.
-    const watchFocus = Boolean(focus);
-    if (watchFocus) {
-      document.addEventListener("selectionchange", schedule);
-      document.addEventListener("focusin", schedule);
-      document.addEventListener("focusout", schedule);
-      document.addEventListener("input", schedule);
-    }
+    const events = ["selectionchange", "focusin", "focusout", "input"];
+    for (const name of events) document.addEventListener(name, schedule);
     return () => {
       window.removeEventListener("pointermove", onMove);
       document.documentElement.removeEventListener("pointerleave", onLeave);
-      if (watchFocus) {
-        document.removeEventListener("selectionchange", schedule);
-        document.removeEventListener("focusin", schedule);
-        document.removeEventListener("focusout", schedule);
-        document.removeEventListener("input", schedule);
-      }
+      for (const name of events) document.removeEventListener(name, schedule);
       if (frame) cancelAnimationFrame(frame);
     };
   }, [ref, fullLookDistance, focus]);
 }
 
-// The orange cat shared by the sidebar and the sign-in page. `coverPaws` adds
-// the two front paws the sign-in cat raises over its eyes.
-export const CatFigure = forwardRef<SVGSVGElement, { className: string; coverPaws?: boolean }>(function CatFigure({ className, coverPaws = false }, ref) {
+/** The flat cat with its gaze wired up: the fallback when the 3D cat cannot run. */
+export function FlatCat({ className, reach, focus }: { className: string; reach: number; focus: () => GazePoint | null }) {
+  const ref = useRef<SVGSVGElement>(null);
+  useCatGaze(ref, reach, focus);
   return (
     <svg ref={ref} className={className} viewBox="0 0 160 170" aria-hidden>
       <ellipse className="pet-shadow" cx="80" cy="162" rx="50" ry="6" />
@@ -110,26 +99,15 @@ export const CatFigure = forwardRef<SVGSVGElement, { className: string; coverPaw
         <ellipse className="pet-blush" cx="52" cy="64" rx="6" ry="3.5" />
         <ellipse className="pet-blush" cx="108" cy="64" rx="6" ry="3.5" />
 
-        {coverPaws && (
-          <>
-            <g className="pet-cover pet-cover-left">
-              <ellipse className="pet-fur" cx="62" cy="50" rx="16" ry="14" />
-              <path className="pet-line pet-toes" d="M54 42 v6 M62 40 v7 M70 42 v6" />
-            </g>
-            <g className="pet-cover pet-cover-right">
-              <ellipse className="pet-fur" cx="98" cy="50" rx="16" ry="14" />
-              <path className="pet-line pet-toes" d="M90 42 v6 M98 40 v7 M106 42 v6" />
-            </g>
-          </>
-        )}
+        <g className="pet-cover pet-cover-left">
+          <ellipse className="pet-fur" cx="62" cy="50" rx="16" ry="14" />
+          <path className="pet-line pet-toes" d="M54 42 v6 M62 40 v7 M70 42 v6" />
+        </g>
+        <g className="pet-cover pet-cover-right">
+          <ellipse className="pet-fur" cx="98" cy="50" rx="16" ry="14" />
+          <path className="pet-line pet-toes" d="M90 42 v6 M98 40 v7 M106 42 v6" />
+        </g>
       </g>
     </svg>
   );
-});
-
-/** The flat cat with its gaze wired up: the fallback when the 3D cat cannot run. */
-export function FlatCat({ className, reach, focus, coverPaws }: { className: string; reach: number; focus?: () => GazePoint | null; coverPaws?: boolean }) {
-  const ref = useRef<SVGSVGElement>(null);
-  useCatGaze(ref, reach, focus);
-  return <CatFigure ref={ref} className={className} coverPaws={coverPaws} />;
 }
