@@ -22,6 +22,7 @@ import urllib.error
 import urllib.request
 
 from hop.monitoring.alerts import (
+    DEFAULT_ALERT_CONFIG,
     evaluate_periodic_alerts,
     is_free_node_price,
     load_alert_config,
@@ -93,6 +94,18 @@ def _req(
             return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
     except urllib.error.HTTPError as err:
         return err.code, {k.lower(): v for k, v in err.headers.items()}, err.read()
+
+
+def wait_for_latency_purge(srv) -> bool:
+    """Whether the background clean-up finished the queued deletions in time."""
+    srv.wake_latency_purge()
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        with srv.connection() as c:
+            if not c.execute('SELECT 1 FROM latency_purge_queue LIMIT 1').fetchone():
+                return True
+        time.sleep(0.015)
+    return False
 
 
 class OpsFeaturesTest(unittest.TestCase):
@@ -172,7 +185,7 @@ class OpsFeaturesTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_webhook_url('https://10.0.0.8/hook', allow_loopback=False)
         with self.assertRaises(ValueError):
-            validate_alert_config({'telegram': {'bot_token': 'bad-token'}}, {}, allow_loopback=True)
+            validate_alert_config({'telegram': {'bot_token': 'bad-token'}}, DEFAULT_ALERT_CONFIG, allow_loopback=True)
 
         self.assertEqual(mask_secret('100000001:AAExampleUnitTestTokenPlaceholder0099'), '1000...0099')
 
@@ -687,7 +700,7 @@ class OpsFeaturesTest(unittest.TestCase):
         # Public and admin views drop the deleted node immediately before or during background reaping.
         _, _, pub_raw = _req(self.base_url, '/api/nodes')
         self.assertEqual([n['id'] for n in json.loads(pub_raw)['nodes']], [keep_id])
-        self.assertTrue(self.srv.wait_for_latency_purge(timeout=8.0))
+        self.assertTrue(wait_for_latency_purge(self.srv))
         with self.srv.connection() as c:
             self.assertEqual(c.execute('SELECT count(*) FROM latency_samples WHERE node_id=?', (del_id,)).fetchone()[0], 0)
             self.assertEqual(c.execute('SELECT count(*) FROM latency_rollup_5m WHERE node_id=?', (del_id,)).fetchone()[0], 0)
@@ -712,7 +725,7 @@ class OpsFeaturesTest(unittest.TestCase):
         self.assertEqual(code_t2, 201)
         tid2 = json.loads(raw_t2)['id']
         self.assertGreater(tid2, tid1)
-        self.assertTrue(self.srv.wait_for_latency_purge(timeout=8.0))
+        self.assertTrue(wait_for_latency_purge(self.srv))
         with self.srv.connection() as c:
             self.assertEqual(c.execute('SELECT count(*) FROM latency_samples WHERE target_id=?', (tid1,)).fetchone()[0], 0)
 
@@ -742,7 +755,7 @@ class OpsFeaturesTest(unittest.TestCase):
         )
         self.srv_thread = Thread(target=self.srv.serve_forever, daemon=True)
         self.srv_thread.start()
-        self.assertTrue(self.srv.wait_for_latency_purge(timeout=8.0))
+        self.assertTrue(wait_for_latency_purge(self.srv))
         with self.srv.connection() as c:
             self.assertEqual(c.execute('SELECT count(*) FROM latency_samples WHERE node_id=?', (ghost_nid,)).fetchone()[0], 0)
             self.assertEqual(c.execute('SELECT count(*) FROM latency_purge_queue').fetchone()[0], 0)

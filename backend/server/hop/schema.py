@@ -1,6 +1,7 @@
 """Database tables and the counters that hand out ids."""
 from __future__ import annotations
 
+import json
 import sqlite3
 
 
@@ -80,13 +81,58 @@ CREATE INDEX IF NOT EXISTS alert_logs_at_idx ON alert_logs(at DESC);
 '''
 
 
+def stored_dict(raw: str | dict | None) -> dict:
+    """A JSON object from a text column; empty when there is none or it cannot be read."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def read_setting(c: sqlite3.Connection, key: str) -> dict:
+    """A JSON object from app_settings; empty when it was never saved or cannot be read."""
+    row = c.execute('SELECT value FROM app_settings WHERE key=?', (key,)).fetchone()
+    return stored_dict(row[0]) if row else {}
+
+
+def write_setting(c: sqlite3.Connection, key: str, value: dict | str) -> None:
+    if not isinstance(value, str):
+        value = json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+    c.execute(
+        'INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+        (key, value),
+    )
+
+
+def add_columns(c: sqlite3.Connection, table: str, columns: dict[str, str]) -> set[str]:
+    """Give an older table the columns it lacks; return the ones that were added."""
+    present = {r[1] for r in c.execute(f'PRAGMA table_info({table})')}
+    missing = {name: kind for name, kind in columns.items() if name not in present}
+    for name, kind in missing.items():
+        c.execute(f'ALTER TABLE {table} ADD COLUMN {name} {kind}')
+    return set(missing)
+
+
 def ensure_audit_columns(c: sqlite3.Connection) -> None:
     """Idempotently add target_name and detail columns to audit_events on existing DBs."""
-    cols = {r[1] for r in c.execute('PRAGMA table_info(audit_events)').fetchall()}
-    if 'target_name' not in cols:
-        c.execute("ALTER TABLE audit_events ADD COLUMN target_name TEXT NOT NULL DEFAULT ''")
-    if 'detail' not in cols:
-        c.execute("ALTER TABLE audit_events ADD COLUMN detail TEXT NOT NULL DEFAULT ''")
+    add_columns(c, 'audit_events', {'target_name': "TEXT NOT NULL DEFAULT ''", 'detail': "TEXT NOT NULL DEFAULT ''"})
+
+
+def first_time(c: sqlite3.Connection, key: str) -> bool:
+    """Whether a one-time conversion still has to run; it counts as done from here on."""
+    if c.execute('SELECT 1 FROM app_settings WHERE key=?', (key,)).fetchone():
+        return False
+    write_setting(c, key, '1')
+    return True
+
+
+def stored_node_ids(c: sqlite3.Connection, value: object) -> list[int]:
+    """The machines of a saved list that still exist, each one once."""
+    existing = {r[0] for r in c.execute('SELECT id FROM nodes')}
+    ids = value if isinstance(value, list) else ()
+    return list(dict.fromkeys(nid for nid in ids if type(nid) is int and nid in existing))
 
 
 def next_node_id(c):

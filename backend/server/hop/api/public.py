@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 import datetime
-import gzip
 import json
 import re
 import time
 from statistics import median
 from urllib.parse import parse_qs, urlsplit
 
-from hop.api.request import Request, weak_etag
+from hop.api.request import Request, encode_json
 from hop.api.routes import route
 from hop.catalogs.speed import build_node_speedtests, load_speed_config
 from hop.checks.benchmark import query_node_benchmarks
@@ -27,8 +26,33 @@ from hop.monitoring.peer_probes import (
 from hop.monitoring.traffic_ledger import CN_PROVINCES
 from hop.nodes.agents import ONLINE_SECONDS
 from hop.nodes.fields import telemetry_data
+from hop.nodes.renewal import BEIJING_TZ
 from hop.nodes.view import node_json, node_set_key, public_traffic_quota, summarize_reports
 from hop.settings import load_site_branding
+
+
+def _choice(args: dict[str, list[str]], key: str, default: str, allowed, error: str) -> str:
+    """The value of a query argument that may be given once and only takes certain values."""
+    values = args.get(key, [default])
+    if len(values) != 1 or values[0] not in allowed:
+        raise Problem(400, error)
+    return values[0]
+
+
+def _require_published(c, node_id: int) -> None:
+    if not c.execute('SELECT 1 FROM nodes WHERE id=? AND published=1', (node_id,)).fetchone():
+        raise Problem(404, '节点未发布或不存在')
+
+
+def _published_ids(c) -> list[int]:
+    return [r['id'] for r in c.execute('SELECT id FROM nodes WHERE published=1 ORDER BY id')]
+
+
+def _remember(cache: dict, key, value, limit: int) -> None:
+    """Store a cache entry, dropping the oldest one when the cache is full (caller holds live_lock)."""
+    if key not in cache and len(cache) >= limit:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
 
 
 class PublicApi(Request):
@@ -49,85 +73,73 @@ class PublicApi(Request):
 
     @route(('GET', 'HEAD'), '/api/nodes')
     def public_nodes(self):
+        now=int(time.time())
+        is_prod=self.server.public_url.startswith('https://')
+        with self.server.live_lock:
+            cached=self.server.public_nodes_cache
+        if is_prod and cached and now<cached[0]:
+            return self.reply_encoded(cached[1])
         with self.server.connection() as c:
-            now_epoch=int(time.time())
-            is_prod=self.server.public_url.startswith('https://')
-            if is_prod:
-                with self.server.live_lock:
-                    pnc=self.server.public_nodes_cache
-                if pnc and now_epoch<pnc[0]:
-                    return self.send_blob(200,pnc[1],'application/json; charset=utf-8',precompressed_gzip=pnc[2],etag=pnc[3])
-            rows, sort_cfg, traffic_summaries, quotas_raw, _ = self.server._node_snapshot(c, ordered=True)
+            rows, sort_cfg, traffic, quotas, _ = self.server._node_snapshot(c, ordered=True)
             pub_ids=[r['id'] for r in rows]
-            t_key=node_set_key(pub_ids)
-            if not rows:
-                summaries={}
-            else:
-                rep_sig=tuple(c.execute('SELECT count(*), coalesce(max(collected_at),0) FROM node_reports').fetchone())
-                with self.server.live_lock:
-                    rc=self.server.report_summary_cache
-                if rc and rc[0]==(t_key,rep_sig):
-                    summaries=rc[1]
-                else:
-                    summaries=summarize_reports(c.execute('SELECT r.node_id,r.kind,r.family,r.collected_at,r.payload FROM node_reports r JOIN nodes n ON n.id=r.node_id WHERE n.published=1').fetchall())
-                    with self.server.live_lock:
-                        self.server.report_summary_cache=((t_key,rep_sig),summaries)
-            net_summaries=self.server.get_network_summaries(c,pub_ids) if rows else {}
-            block_summaries=query_block_summaries(c,pub_ids,public=True) if rows else {}
-            site_cfg=load_site_branding(c)
+            reports=self._report_summaries(c,pub_ids)
+            network=self.server.get_network_summaries(c,pub_ids)
+            blocks=query_block_summaries(c,pub_ids,public=True)
+            site=load_site_branding(c)
             cn_cfg=load_cn_latency_display(c)
-            intl_cfg=load_intl_latency_config(c)
-        cn_disp=cn_cfg['items']
-        cn_node_set=set(cn_cfg['node_ids'])
-        cn_iv_val=int(cn_cfg['interval_sec'])
-        intl_set=set(intl_cfg['node_ids'])
-        today_bj=datetime.datetime.fromtimestamp(now_epoch, datetime.timezone(datetime.timedelta(hours=8))).date()
-        payload={
+            intl_nodes=set(load_intl_latency_config(c)['node_ids'])
+        today=datetime.datetime.fromtimestamp(now, BEIJING_TZ).date()
+        answer=encode_json({
             'nodes':[
                 node_json(
                     r,
-                    report_summary=summaries.get(r['id']),
-                    network_summary=net_summaries.get(r['id']),
-                    traffic_summary=traffic_summaries.get(r['id']),
-                    block_summary=block_summaries.get(r['id']),
-                    traffic_quota=public_traffic_quota(quotas_raw.get(r['id']),today_bj),
-                    cn_enabled=bool(cn_disp) and (r['id'] in cn_node_set),
-                    cn_probe_interval=cn_iv_val,
-                    intl_enabled=r['id'] in intl_set,
+                    report_summary=reports.get(r['id']),
+                    network_summary=network.get(r['id']),
+                    traffic_summary=traffic.get(r['id']),
+                    block_summary=blocks.get(r['id']),
+                    traffic_quota=public_traffic_quota(quotas.get(r['id']),today),
+                    cn_enabled=bool(cn_cfg['items']) and r['id'] in cn_cfg['node_ids'],
+                    cn_probe_interval=cn_cfg['interval_sec'],
+                    intl_enabled=r['id'] in intl_nodes,
                 )
                 for r in rows
             ],
             'node_sort':sort_cfg,
-            'site':site_cfg,
-            'cn_display':cn_disp,
-            'intl_enabled':any(r['id'] in intl_set for r in rows),
-        }
-        raw_bytes=json.dumps(payload,ensure_ascii=False,separators=(',',':')).encode('utf-8')
-        gz_bytes=gzip.compress(raw_bytes,compresslevel=5) if len(raw_bytes)>1400 else None
-        etag=weak_etag(raw_bytes)
+            'site':site,
+            'cn_display':cn_cfg['items'],
+            'intl_enabled':not intl_nodes.isdisjoint(pub_ids),
+        })
         if is_prod:
-            next_off=min((int(r['last_seen'])+ONLINE_SECONDS for r in rows if r['agent_hash'] and r['last_seen'] and now_epoch-r['last_seen']<ONLINE_SECONDS),default=now_epoch+60)
+            goes_offline=[r['last_seen']+ONLINE_SECONDS for r in rows if r['agent_hash'] and r['last_seen']]
+            expires=min((at for at in goes_offline if at>now),default=now+60)
             with self.server.live_lock:
-                self.server.public_nodes_cache=(min(next_off,now_epoch+1),raw_bytes,gz_bytes,etag)
-        return self.send_blob(200,raw_bytes,'application/json; charset=utf-8',precompressed_gzip=gz_bytes,etag=etag)
+                self.server.public_nodes_cache=(min(expires,now+1),answer)
+        return self.reply_encoded(answer)
+
+    def _report_summaries(self, c, pub_ids):
+        key=(node_set_key(pub_ids),*c.execute('SELECT count(*), max(collected_at) FROM node_reports').fetchone())
+        with self.server.live_lock:
+            cached=self.server.report_summary_cache
+        if cached and cached[0]==key:
+            return cached[1]
+        summaries=summarize_reports(c.execute('SELECT r.node_id,r.kind,r.family,r.collected_at,r.payload FROM node_reports r JOIN nodes n ON n.id=r.node_id WHERE n.published=1').fetchall())
+        with self.server.live_lock:
+            self.server.report_summary_cache=(key,summaries)
+        return summaries
 
     @route('GET', '/api/nodes/live')
     def public_live(self):
-        now_epoch=int(time.time())
+        now=int(time.time())
         is_prod=self.server.public_url.startswith('https://')
+        with self.server.live_lock:
+            cached=self.server.public_live_cache
+        if is_prod and cached and now<cached[0]:
+            return self.reply_encoded(cached[1])
+        answer=encode_json(self.server.live_payload('public'))
         if is_prod:
             with self.server.live_lock:
-                plc=self.server.public_live_cache
-            if plc and now_epoch<plc[0]:
-                return self.send_blob(200,plc[1],'application/json; charset=utf-8',precompressed_gzip=plc[2],etag=plc[3])
-        payload = self.server.live_payload('public')
-        raw_bytes=json.dumps(payload,ensure_ascii=False,separators=(',',':')).encode('utf-8')
-        gz_bytes=gzip.compress(raw_bytes,compresslevel=5) if len(raw_bytes)>1400 else None
-        etag=weak_etag(raw_bytes)
-        if is_prod:
-            with self.server.live_lock:
-                self.server.public_live_cache=(now_epoch+1,raw_bytes,gz_bytes,etag)
-        return self.send_blob(200,raw_bytes,'application/json; charset=utf-8',precompressed_gzip=gz_bytes,etag=etag)
+                self.server.public_live_cache=(now+1,answer)
+        return self.reply_encoded(answer)
 
     @route('GET', '/api/nodes/pulses')
     def public_pulses(self):
@@ -138,110 +150,80 @@ class PublicApi(Request):
             raise Problem(400,'不支持的观测省份')
         if family not in ('ipv4','ipv6'):
             raise Problem(400,'地址族仅支持 ipv4 或 ipv6')
-        now_mono=time.monotonic()
-        is_prod=self.server.public_url.startswith('https://')
+        now=time.monotonic()
         with self.server.connection() as c:
-            pub_ids=[r['id'] for r in c.execute('SELECT id FROM nodes WHERE published=1 ORDER BY id').fetchall()]
-            t_key=node_set_key(pub_ids)
+            pub_ids=_published_ids(c)
+            key=(node_set_key(pub_ids),region,family)
             with self.server.live_lock:
-                cur_ver=self.server.obs_version
-                ckey=(t_key,region,family)
-                p_cached=self.server.pulses_cache.get(ckey)
-            if p_cached and ((not is_prod and p_cached[0]==cur_ver) or (is_prod and now_mono<p_cached[1])):
-                return self.send_blob(200,p_cached[2],'application/json; charset=utf-8',precompressed_gzip=p_cached[3],etag=p_cached[4])
+                version=self.server.obs_version
+                cached=self.server.pulses_cache.get(key)
+            if cached and (now<cached[1] if self.server.public_url.startswith('https://') else cached[0]==version):
+                return self.reply_encoded(cached[2])
             pulses=build_region_pulses(c,pub_ids,region,family)
-        raw_bytes=json.dumps({'region':region,'family':family,'pulses':pulses},ensure_ascii=False,separators=(',',':')).encode('utf-8')
-        gz_bytes=gzip.compress(raw_bytes,compresslevel=5) if len(raw_bytes)>1400 else None
-        etag=weak_etag(raw_bytes)
+        answer=encode_json({'region':region,'family':family,'pulses':pulses})
         with self.server.live_lock:
-            if len(self.server.pulses_cache)>128:
-                self.server.pulses_cache.clear()
-            self.server.pulses_cache[(t_key,region,family)]=(cur_ver,now_mono+5.0,raw_bytes,gz_bytes,etag)
-        return self.send_blob(200,raw_bytes,'application/json; charset=utf-8',precompressed_gzip=gz_bytes,etag=etag)
+            _remember(self.server.pulses_cache,key,(version,now+5.0,answer),128)
+        return self.reply_encoded(answer)
 
     @route('GET', '/api/network/matrix')
     def network_matrix(self):
         with self.server.connection() as c:
-            pub_ids=[r['id'] for r in c.execute('SELECT id FROM nodes WHERE published=1 ORDER BY id').fetchall()]
-            matrix=self.server.get_network_matrix(c,pub_ids)
-        raw_bytes=json.dumps(matrix,ensure_ascii=False,separators=(',',':')).encode('utf-8')
-        gz_bytes=gzip.compress(raw_bytes,compresslevel=5) if len(raw_bytes)>1400 else None
-        return self.send_blob(200,raw_bytes,'application/json; charset=utf-8',precompressed_gzip=gz_bytes,etag=weak_etag(raw_bytes))
+            matrix=self.server.get_network_matrix(c,_published_ids(c))
+        return self.reply_encoded(encode_json(matrix))
 
     @route(('GET', 'POST'), '/api/network/probe')
     def network_probe(self):
-        method = self.command
-        if method=='POST':
-            pairs, force = parse_probe_pairs_post(self.body(8192))
-            with self.server.connection() as c:
-                res = self.server.request_peer_probes(c, pairs, force=force, enqueue=True)
-            return self.reply(200, {'results': res, 'cache_seconds': PEER_PROBE_CACHE_SECONDS})
-        pairs = parse_probe_pairs_query(self.path.partition('?')[2])
+        start=self.command=='POST'
+        pairs, force = parse_probe_pairs_post(self.body(8192)) if start else (parse_probe_pairs_query(self.path.partition('?')[2]), False)
         with self.server.connection() as c:
-            res = self.server.request_peer_probes(c, pairs, force=False, enqueue=False)
+            res = self.server.request_peer_probes(c, pairs, force=force, enqueue=start)
         return self.reply(200, {'results': res, 'cache_seconds': PEER_PROBE_CACHE_SECONDS})
 
     @route('GET', '/api/nodes/{id}/latency')
     def node_latency(self, node_id):
-        try: args=parse_qs(self.path.partition('?')[2],keep_blank_values=True,max_num_fields=8)
-        except ValueError: raise Problem(400,'观测参数过多')
-        req_range=args.get('range',['24h'])
-        req_family=args.get('family',['ipv4'])
-        req_scope=args.get('scope',['all'])
-        req_fmt=args.get('fmt',['v1'])
-        req_points=args.get('points',['1'])
-        if req_points not in (['0'],['1']): raise Problem(400,'points 仅支持 0 或 1')
-        if req_range not in (['1h'],['live'],['4h'],['6h'],['24h'],['7d'],['30d']) or req_family not in (['ipv4'],['ipv6']) or req_scope not in (['all'],['cn'],['intl'],['custom']) or req_fmt not in (['v1'],['v2']): raise Problem(400,'观测范围或地址族无效')
+        args=self.query_args()
+        points=_choice(args,'points','1',('0','1'),'points 仅支持 0 或 1')
+        window,family,scope,fmt=(_choice(args,key,default,allowed,'观测范围或地址族无效') for key,default,allowed in (
+            ('range','24h',RANGE_WINDOWS),('family','ipv4',('ipv4','ipv6')),
+            ('scope','all',('all','cn','intl','custom')),('fmt','v1',('v1','v2')),
+        ))
         i=int(node_id)
-        ckey=(i,req_range[0],req_family[0],req_scope[0],req_fmt[0],req_points[0])
+        key=(i,window,family,scope,fmt,points)
         with self.server.live_lock:
-            hit=self.server.latency_cache.get(ckey)
+            hit=self.server.latency_cache.get(key)
         if hit and time.monotonic()-hit[0]<20:
-            return self.reply(200,hit[1])
+            return self.reply_encoded(hit[1])
         with self.server.connection() as c:
-            if not c.execute('SELECT 1 FROM nodes WHERE id=? AND published=1',(i,)).fetchone(): raise Problem(404,'节点未发布或不存在')
-            detail=build_node_latency_detail(c,i,req_range[0],req_family[0],scope=req_scope[0],
-                                             compact=req_fmt[0]=='v2',include_points=req_points[0]!='0')
+            _require_published(c,i)
+            detail=build_node_latency_detail(c,i,window,family,scope=scope,compact=fmt=='v2',include_points=points=='1')
+        answer=encode_json(detail)._replace(etag=None)
         with self.server.live_lock:
-            if len(self.server.latency_cache)>64: self.server.latency_cache.clear()
-            self.server.latency_cache[ckey]=(time.monotonic(),detail)
-        return self.reply(200,detail)
+            _remember(self.server.latency_cache,key,(time.monotonic(),answer),64)
+        return self.reply_encoded(answer)
 
     @route('GET', '/api/nodes/{id}/routes')
     def node_routes(self, node_id):
         i=int(node_id)
         with self.server.connection() as c:
-            if not c.execute('SELECT 1 FROM nodes WHERE id=? AND published=1',(i,)).fetchone(): raise Problem(404,'节点未发布或不存在')
-            rt_sig=tuple(c.execute('SELECT count(*), coalesce(max(measured_at),0) FROM route_traces WHERE node_id=?',(i,)).fetchone())
+            _require_published(c,i)
+            traces=tuple(c.execute('SELECT count(*), max(measured_at) FROM route_traces WHERE node_id=?',(i,)).fetchone())
             with self.server.live_lock:
-                cache_sig=(self.server.obs_version,rt_sig)
+                version=(self.server.obs_version,traces)
                 hit=self.server.route_detail_cache.get(i)
-            if hit and hit[0]==cache_sig:
-                return self.send_blob(200,hit[1],'application/json; charset=utf-8',precompressed_gzip=hit[2],etag=hit[3])
-            routes=build_node_routes(c,i)
-            changes=build_node_route_changes(c,i)
-        raw_bytes=json.dumps({'routes':routes,'changes':changes},ensure_ascii=False,separators=(',',':')).encode('utf-8')
-        gz_bytes=gzip.compress(raw_bytes,compresslevel=5) if len(raw_bytes)>1400 else None
-        etag=weak_etag(raw_bytes)
+            if hit and hit[0]==version:
+                return self.reply_encoded(hit[1])
+            answer=encode_json({'routes':build_node_routes(c,i),'changes':build_node_route_changes(c,i)})
         with self.server.live_lock:
-            if len(self.server.route_detail_cache)>=16:
-                oldest_key=next(iter(self.server.route_detail_cache),None)
-                if oldest_key is not None:
-                    self.server.route_detail_cache.pop(oldest_key,None)
-            self.server.route_detail_cache[i]=(cache_sig,raw_bytes,gz_bytes,etag)
-        return self.send_blob(200,raw_bytes,'application/json; charset=utf-8',precompressed_gzip=gz_bytes,etag=etag)
+            _remember(self.server.route_detail_cache,i,(version,answer),16)
+        return self.reply_encoded(answer)
 
     @route('GET', '/api/nodes/{id}/speedtests')
     def node_speedtests(self, node_id):
-        try: args=parse_qs(self.path.partition('?')[2],keep_blank_values=True,max_num_fields=8)
-        except ValueError: raise Problem(400,'观测参数过多')
-        req_family=args.get('family',['ipv4'])
-        if req_family not in (['ipv4'],['ipv6']): raise Problem(400,'测速地址族无效')
+        family=_choice(self.query_args(),'family','ipv4',('ipv4','ipv6'),'测速地址族无效')
+        i=int(node_id)
         with self.server.connection() as c:
-            i=int(node_id)
-            if not c.execute('SELECT 1 FROM nodes WHERE id=? AND published=1',(i,)).fetchone(): raise Problem(404,'节点未发布或不存在')
-            scfg=load_speed_config(c)
-            detail=build_node_speedtests(c,i,req_family[0],configured_targets=scfg['targets'])
+            _require_published(c,i)
+            detail=build_node_speedtests(c,i,family,configured_targets=load_speed_config(c)['targets'])
         return self.reply(200,detail)
 
     @route('GET', '/api/nodes/{id}/reports')
@@ -250,25 +232,22 @@ class PublicApi(Request):
 
     @route('GET', '/api/nodes/{id}/benchmarks')
     def node_benchmarks(self, node_id):
+        i=int(node_id)
         with self.server.connection() as c:
-            i=int(node_id)
-            if not c.execute('SELECT 1 FROM nodes WHERE id=? AND published=1',(i,)).fetchone(): raise Problem(404,'节点未发布或不存在')
+            _require_published(c,i)
             detail=query_node_benchmarks(c,i,days=30)
         return self.reply(200,detail)
 
     @route('GET', '/api/nodes/{id}/metrics')
     def node_metrics(self, node_id):
-        try: args=parse_qs(self.path.partition('?')[2],keep_blank_values=True,max_num_fields=8)
-        except ValueError: raise Problem(400,'观测参数过多')
-        requested=args.get('range',['24h'])
-        if requested not in (['live'],['1h'],['4h'],['24h'],['7d'],['30d']): raise Problem(400,'观测范围无效')
-        req_name=requested[0]
+        windows={'live':3600,'1h':3600,'4h':14400,'24h':86400,'7d':7*86400,'30d':30*86400}
+        req_name=_choice(self.query_args(),'range','24h',windows,'观测范围无效')
         now=int(time.time())
-        window={'live':3600,'1h':3600,'4h':14400,'24h':86400,'7d':7*86400,'30d':30*86400}[req_name]
+        window=windows[req_name]
+        i=int(node_id)
         with self.server.connection() as c:
             c.execute('BEGIN')
-            i=int(node_id); published=c.execute('SELECT 1 FROM nodes WHERE id=? AND published=1',(i,)).fetchone()
-            if not published: raise Problem(404,'节点未发布或不存在')
+            _require_published(c,i)
             samples=[dict(seen_at=r['metrics_at'] or r['management_probe_at'],metrics_at=r['metrics_at'],management_probe_at=r['management_probe_at'],**telemetry_data(r)) for r in c.execute('SELECT metrics_json,management_probe_json,metrics_at,management_probe_at FROM telemetry_history WHERE node_id=? AND bucket>=? ORDER BY bucket LIMIT 8641',(i,now-window))]
         if req_name=='live':
             cutoff=now-window
@@ -285,10 +264,7 @@ class PublicApi(Request):
 
     @route('GET', '/api/compare/latency')
     def compare_latency(self):
-        try:
-            args = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=8)
-        except ValueError:
-            raise Problem(400, '观测参数过多')
+        args = self.query_args()
         if any(len(values) != 1 for values in args.values()):
             raise Problem(400, '观测参数重复')
         region = args.get('region', [''])[0]
@@ -320,19 +296,13 @@ class PublicApi(Request):
                 version = self.server.obs_version
                 hit = cache.get(key)
             if hit and time.monotonic() < hit[0]:
-                return self.send_blob(200, hit[1], 'application/json; charset=utf-8',
-                                      precompressed_gzip=hit[2], etag=hit[3])
-            detail = build_compare_latency(c, node_ids, region, req_range, family)
-        raw = json.dumps(detail, ensure_ascii=False, separators=(',', ':')).encode()
-        gz = gzip.compress(raw, compresslevel=5) if len(raw) > 1400 else None
-        etag = weak_etag(raw)
+                return self.reply_encoded(hit[1])
+            answer = encode_json(build_compare_latency(c, node_ids, region, req_range, family))
         with self.server.live_lock:
             # A sample may have arrived while the query was running.
             if version == self.server.obs_version:
-                if len(cache) >= 128 and key not in cache:
-                    cache.pop(next(iter(cache)))
-                cache[key] = (time.monotonic() + 5, raw, gz, etag)
-        return self.send_blob(200, raw, 'application/json; charset=utf-8', precompressed_gzip=gz, etag=etag)
+                _remember(cache, key, (time.monotonic() + 5, answer), 128)
+        return self.reply_encoded(answer)
 
     def node_reports(self,i,public):
         with self.server.connection() as c:

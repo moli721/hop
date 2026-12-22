@@ -9,6 +9,7 @@ import time
 from hop.errors import Problem
 from hop.nodes.agents import ONLINE_SECONDS
 from hop.nodes.renewal import infer_price_months
+from hop.schema import read_setting, write_setting
 
 
 DEFAULT_NODE_SORT_CONFIG: dict[str, str] = {
@@ -37,32 +38,17 @@ _PRICE_PARSE_RE = re.compile(
 
 def load_node_sort_config(c: sqlite3.Connection) -> dict[str, str]:
     """Load persisted node list sort settings with safe defaults."""
-    cfg = dict(DEFAULT_NODE_SORT_CONFIG)
-    row = c.execute("SELECT value FROM app_settings WHERE key='node_sort_config'").fetchone()
-    if not row:
-        return cfg
-    try:
-        raw = json.loads(row['value'])
-    except ValueError:
-        return cfg
-    if not isinstance(raw, dict):
-        return cfg
-    if raw.get('mode') in ALLOWED_NODE_SORT_MODES:
-        cfg['mode'] = str(raw['mode'])
-    if raw.get('by') in ALLOWED_NODE_SORT_FIELDS:
-        cfg['by'] = str(raw['by'])
-    if raw.get('dir') in ALLOWED_NODE_SORT_DIRS:
-        cfg['dir'] = str(raw['dir'])
-    return cfg
+    raw = read_setting(c, 'node_sort_config')
+    return {
+        key: raw[key] if raw.get(key) in allowed else DEFAULT_NODE_SORT_CONFIG[key]
+        for key, allowed in (
+            ('mode', ALLOWED_NODE_SORT_MODES), ('by', ALLOWED_NODE_SORT_FIELDS), ('dir', ALLOWED_NODE_SORT_DIRS),
+        )
+    }
 
 
 def save_node_sort_config(c: sqlite3.Connection, cfg: dict[str, str]) -> None:
-    """Persist validated node sort configuration to app_settings."""
-    c.execute(
-        "INSERT INTO app_settings(key,value) VALUES('node_sort_config',?) "
-        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        (json.dumps(cfg, ensure_ascii=False, separators=(',', ':')),),
-    )
+    write_setting(c, 'node_sort_config', cfg)
 
 
 def validate_node_sort_payload(
@@ -79,20 +65,13 @@ def validate_node_sort_payload(
     direction = body.get('dir', current['dir'])
     if not isinstance(direction, str) or direction not in ALLOWED_NODE_SORT_DIRS:
         raise Problem(400, '排序方向仅支持 asc 或 desc')
-    order: list[int] | None = None
-    if 'order' in body and body['order'] is not None:
-        raw_order = body['order']
-        if not isinstance(raw_order, list) or len(raw_order) > 5000:
+    order = body.get('order')
+    if order is not None:
+        if not isinstance(order, list) or len(order) > 5000:
             raise Problem(400, 'order 必须为节点 ID 数组')
-        seen: set[int] = set()
-        cleaned: list[int] = []
-        for item in raw_order:
-            if type(item) is not int or item <= 0:
-                raise Problem(400, 'order 中包含无效节点 ID')
-            if item not in seen:
-                seen.add(item)
-                cleaned.append(item)
-        order = cleaned
+        if any(type(item) is not int or item <= 0 for item in order):
+            raise Problem(400, 'order 中包含无效节点 ID')
+        order = list(dict.fromkeys(order))
     return {'mode': mode, 'by': by, 'dir': direction}, order
 
 
@@ -119,11 +98,8 @@ def parse_price_monthly_cny(raw: str) -> float | None:
     if not m:
         return None
     cur_raw, num_raw, rest = m.group(1) or '¥', m.group(2), (m.group(3) or '').strip()
-    try:
-        amount = float(num_raw)
-    except ValueError:
-        return None
-    rate = PRICE_CNY_RATES.get(cur_raw.upper(), PRICE_CNY_RATES.get(cur_raw, 1.0))
+    amount = float(num_raw)
+    rate = PRICE_CNY_RATES[cur_raw.upper()]
     months = infer_price_months(rest) if rest else None
     if months is None and re.search(r'(?:一次性|永久|买断|once|lifetime)', rest, re.IGNORECASE):
         months = 12
@@ -140,20 +116,11 @@ def _node_row_status_rank(row: sqlite3.Row, now_ts: float) -> int:
 
 def _node_row_region_label(row: sqlite3.Row) -> str:
     """Return group/region label for group_region auto sorting."""
-    grp = (row['group_name'] or '').strip()
-    if grp:
-        return grp
-    loc = (row['location'] or '').strip()
-    if loc:
-        return loc
-    if row['geo_json']:
-        try:
-            geo = json.loads(row['geo_json'])
-            if isinstance(geo, dict):
-                return str(geo.get('country') or geo.get('country_code') or '').strip()
-        except ValueError:
-            pass
-    return ''
+    label = row['group_name'].strip() or row['location'].strip()
+    if not label and row['geo_json']:
+        geo = json.loads(row['geo_json'])
+        label = (geo.get('country') or geo.get('country_code') or '').strip()
+    return label
 
 
 def sort_node_rows(
@@ -161,62 +128,24 @@ def sort_node_rows(
     cfg: dict[str, str],
     now_ts: float | None = None,
 ) -> list[sqlite3.Row]:
-    """Sort node rows deterministically according to persisted auto/manual sort settings."""
-    if len(rows) <= 1:
-        return list(rows)
-    mode = cfg.get('mode', 'auto')
-    if mode == 'manual':
-        return sorted(
-            rows,
-            key=lambda r: (
-                int(r['sort_order']) if ('sort_order' in r.keys() and int(r['sort_order'] or 0) > 0) else 10**9,
-                int(r['id']),
-            ),
-        )
-    by = cfg.get('by', 'group_region')
-    desc = cfg.get('dir', 'asc') == 'desc'
+    """Sort node rows according to the saved settings; machines without the sorted value come last."""
+    if cfg['mode'] == 'manual':
+        return sorted(rows, key=lambda r: (r['sort_order'] or 10**9, r['id']))
     now_val = time.time() if now_ts is None else now_ts
-    # Base deterministic tie-breaker: natural name ascending, then node id ascending
-    base = sorted(rows, key=lambda r: (natural_sort_key(r['name'] or ''), int(r['id'])))
-    if by == 'name':
-        return sorted(base, key=lambda r: natural_sort_key(r['name'] or ''), reverse=desc)
-    if by == 'created':
-        return sorted(base, key=lambda r: int(r['id']), reverse=desc)
-    if by == 'status':
-        return sorted(base, key=lambda r: _node_row_status_rank(r, now_val), reverse=desc)
-    if by == 'group_region':
-        valid: list[tuple[tuple[tuple[int, int | str], ...], sqlite3.Row]] = []
-        missing: list[sqlite3.Row] = []
-        for r in base:
-            lbl = _node_row_region_label(r)
-            if lbl:
-                valid.append((natural_sort_key(lbl), r))
-            else:
-                missing.append(r)
-        valid.sort(key=lambda pair: pair[0], reverse=desc)
-        return [r for _, r in valid] + missing
-    if by == 'price':
-        valid_p: list[tuple[float, sqlite3.Row]] = []
-        missing_p: list[sqlite3.Row] = []
-        for r in base:
-            val = parse_price_monthly_cny(r['price'] or '')
-            if val is not None:
-                valid_p.append((val, r))
-            else:
-                missing_p.append(r)
-        valid_p.sort(key=lambda pair: pair[0], reverse=desc)
-        return [r for _, r in valid_p] + missing_p
-    if by == 'expires_at':
-        valid_e: list[tuple[tuple[int, str], sqlite3.Row]] = []
-        missing_e: list[sqlite3.Row] = []
-        for r in base:
-            exp = (r['expires_at'] or '').strip()
-            if not exp:
-                missing_e.append(r)
-            elif exp == 'permanent':
-                valid_e.append(((1, '9999-12-31'), r))
-            else:
-                valid_e.append(((0, exp), r))
-        valid_e.sort(key=lambda pair: pair[0], reverse=desc)
-        return [r for _, r in valid_e] + missing_e
-    return base
+
+    def expiry(r):
+        date = r['expires_at'].strip()
+        return (date == 'permanent', date) if date else None
+
+    key = {
+        'name': lambda r: natural_sort_key(r['name']),
+        'created': lambda r: r['id'],
+        'status': lambda r: _node_row_status_rank(r, now_val),
+        'group_region': lambda r: natural_sort_key(_node_row_region_label(r)) or None,
+        'price': lambda r: parse_price_monthly_cny(r['price']),
+        'expires_at': expiry,
+    }[cfg['by']]
+    # Equal values stay in natural name order, whichever direction is chosen.
+    keyed = [(key(r), r) for r in sorted(rows, key=lambda r: (natural_sort_key(r['name']), r['id']))]
+    known = sorted((pair for pair in keyed if pair[0] is not None), key=lambda pair: pair[0], reverse=cfg['dir'] == 'desc')
+    return [r for _, r in known] + [r for value, r in keyed if value is None]

@@ -1,8 +1,7 @@
 """Built-in public international latency target catalog (AWS 36 dual-stack regions, Websites, CDN, Telegram)."""
 from __future__ import annotations
 
-import time
-
+from hop.catalogs.targets import sync_targets
 from hop.monitoring.observations import MAX_TARGETS, validate_target
 
 CONTINENT_ORDER: tuple[str, ...] = (
@@ -89,112 +88,41 @@ OTHER_INTL_SPECS: tuple[tuple[str, str, str, str, str, int], ...] = (
     ('Telegram', '官方数据中心', 'SG', 'DC5 新加坡', 'flora.web.telegram.org', 443),
 )
 
-_META_BY_HOST: dict[str, dict[str, str]] = {}
-for _cont, _cc, _city, _code, _host in AWS_REGION_SPECS:
-    _META_BY_HOST[_host] = {
-        'continent': _cont,
-        'country': _cc,
-        'region_code': _code,
-    }
-for _grp, _sub, _cc, _name, _host, _port in OTHER_INTL_SPECS:
-    _META_BY_HOST[_host] = {
-        'continent': _sub,
-        'country': _cc,
-        'region_code': '',
-    }
+_META_BY_HOST = {
+    **{host: (continent, cc, code) for continent, cc, _, code, host in AWS_REGION_SPECS},
+    **{host: (label, cc, '') for _, label, cc, _, host, _ in OTHER_INTL_SPECS},
+}
 
 
 def intl_target_meta(host: str, region: str = '') -> dict[str, str]:
     """Return display metadata (continent, country ISO-2, AWS region code) for an international target."""
-    rec = _META_BY_HOST.get((host or '').strip().lower())
-    if rec:
-        return dict(rec)
-    return {'continent': region or '', 'country': '', 'region_code': ''}
+    continent, country, code = _META_BY_HOST.get(host.lower(), (region, '', ''))
+    return {'continent': continent, 'country': country, 'region_code': code}
 
 
 def builtin_intl_targets(groups: tuple[str, ...] | None = None) -> list[dict]:
     """Return validated built-in public international targets (AWS + Websites + CDN + Telegram)."""
-    allowed = set(groups) if groups else {'AWS', '网站', 'CDN', 'Telegram'}
-    out: list[dict] = []
-    if 'AWS' in allowed:
-        for continent, _cc, city, _code, host in AWS_REGION_SPECS:
-            out.append(validate_target({
-                'name': city,
-                'category': 'intl',
-                'region': continent,
-                'carrier': 'AWS',
-                'host': host,
-                'port': 443,
-                'enabled': True,
-            }))
-    for group, sub_label, _cc, name, host, port in OTHER_INTL_SPECS:
-        if group not in allowed:
-            continue
-        out.append(validate_target({
-            'name': name,
-            'category': 'intl',
-            'region': sub_label,
-            'carrier': group,
-            'host': host,
-            'port': port,
-            'enabled': True,
-        }))
-    return out
+    specs = [
+        *(('AWS', continent, city, host, 443) for continent, _, city, _, host in AWS_REGION_SPECS),
+        *((group, label, name, host, port) for group, label, _, name, host, port in OTHER_INTL_SPECS),
+    ]
+    return [
+        validate_target({
+            'name': name, 'category': 'intl', 'region': region, 'carrier': group, 'host': host, 'port': port,
+        })
+        for group, region, name, host, port in specs if not groups or group in groups
+    ]
 
 
 def sync_intl_targets(conn, targets: list[dict], *, now: int | None = None) -> dict[str, int]:
     """Idempotently upsert built-in international targets without overwriting unrelated user entries."""
-    now = int(time.time()) if now is None else now
-    existing_rows = conn.execute(
-        "SELECT id,name,region,carrier,host,port,enabled FROM observation_targets WHERE category='intl' ORDER BY id"
-    ).fetchall()
-    by_key: dict[tuple[str, str], dict] = {}
+    by_name: dict[tuple[str, str], dict] = {}
     by_host: dict[str, dict] = {}
-    for row in existing_rows:
-        rec = dict(row)
-        by_key.setdefault((rec['carrier'], rec['name']), rec)
-        by_host.setdefault(rec['host'].lower(), rec)
-
-    total_other = conn.execute("SELECT count(*) FROM observation_targets WHERE category!='intl'").fetchone()[0]
-    existing_intl = len(existing_rows)
-    to_create = sum(
-        1 for t in targets
-        if (t['carrier'], t['name']) not in by_key and t['host'].lower() not in by_host
+    for row in conn.execute("SELECT * FROM observation_targets WHERE category='intl' ORDER BY id"):
+        by_name.setdefault((row['carrier'], row['name']), row)
+        by_host.setdefault(row['host'].lower(), row)
+    return sync_targets(
+        conn, targets,
+        lambda t: by_name.get((t['carrier'], t['name'])) or by_host.get(t['host'].lower()),
+        f'观测端点总数将超出上限 {MAX_TARGETS}，请先清理无用端点', now,
     )
-    if total_other + existing_intl + to_create > MAX_TARGETS:
-        raise ValueError(f'观测端点总数将超出上限 {MAX_TARGETS}，请先清理无用端点')
-
-    created = updated = unchanged = 0
-    for t in targets:
-        match = by_key.get((t['carrier'], t['name'])) or by_host.get(t['host'].lower())
-        if match is None:
-            conn.execute(
-                'INSERT INTO observation_targets(name,category,region,carrier,host,port,peer_node_id,trace_enabled,enabled,created_at) '
-                'VALUES(?,?,?,?,?,?,?,?,?,?)',
-                (
-                    t['name'], 'intl', t['region'], t['carrier'],
-                    t['host'], t['port'], None, 0, t['enabled'], now,
-                ),
-            )
-            created += 1
-        elif (
-            match['name'] != t['name']
-            or match['region'] != t['region']
-            or match['carrier'] != t['carrier']
-            or match['host'] != t['host']
-            or match['port'] != t['port']
-        ):
-            conn.execute(
-                'UPDATE observation_targets SET name=?,region=?,carrier=?,host=?,port=? WHERE id=?',
-                (t['name'], t['region'], t['carrier'], t['host'], t['port'], match['id']),
-            )
-            updated += 1
-        else:
-            unchanged += 1
-
-    return {
-        'total': len(targets),
-        'created': created,
-        'updated': updated,
-        'unchanged': unchanged,
-    }

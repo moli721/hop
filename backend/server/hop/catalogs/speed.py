@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 import math
 import time
-from collections import defaultdict
+
+from hop.schema import read_setting, write_setting
 
 # All 31 mainland provinces with capital cities for CAICT (globalspeed) server matching
 # ordered neutrally by standard administrative geographic regions (no default region bias).
@@ -49,10 +50,6 @@ ALL_SPEED_TARGETS: tuple[dict[str, str], ...] = tuple(
     for prov, city in SPEED_PROVINCES
     for car in SPEED_CARRIERS
 )
-
-DEFAULT_SPEED_PROVINCES: tuple[str, ...] = ()
-
-SPEED_TARGETS: tuple[dict[str, str], ...] = ()
 
 SPEED_TARGET_MAP: dict[str, dict[str, str]] = {t['name']: t for t in ALL_SPEED_TARGETS}
 SPEED_TARGET_ORDER: dict[str, int] = {t['name']: idx for idx, t in enumerate(ALL_SPEED_TARGETS)}
@@ -166,101 +163,50 @@ MAX_SELECTED_SPEED_TARGETS = 18
 SPEED_CONFIG_SETTING_KEY = 'speed.config'
 
 
-def _with_fallback(target: dict[str, str]) -> dict:
-    item = dict(target)
-    eps = SPEED_FALLBACK_ENDPOINTS.get(target['name'])
-    if eps:
-        item['endpoints'] = [[ip, port] for ip, port in eps]
-    return item
-
-
-def speed_targets_payload(names: list[str] | tuple[str, ...] | None = None) -> list[dict]:
+def speed_targets_payload(names: list[str] | tuple[str, ...]) -> list[dict]:
     """Return speedtest target definitions (with fallback endpoints) for the selected targets."""
-    if not names:
-        return []
-    out: list[dict] = []
-    seen: set[str] = set()
-    for name in names:
-        if name in SPEED_TARGET_MAP and name not in seen:
-            seen.add(name)
-            out.append(_with_fallback(SPEED_TARGET_MAP[name]))
-    return out
+    return [
+        {**SPEED_TARGET_MAP[name], 'endpoints': [list(endpoint) for endpoint in SPEED_FALLBACK_ENDPOINTS[name]]}
+        for name in dict.fromkeys(names) if name in SPEED_TARGET_MAP
+    ]
+
+
+def _valid_interval(value: object) -> bool:
+    return type(value) is int and (value == 0 or 1800 <= value <= 604800)
 
 
 def load_speed_config(conn) -> dict:
     """Load persisted single-thread speedtest configuration from app_settings (default unselected)."""
-    default_cfg = {
-        'enabled': True,
-        'interval': SPEED_INTERVAL,
-        'targets': [],
-    }
-    try:
-        row = conn.execute(
-            'SELECT value FROM app_settings WHERE key=?',
-            (SPEED_CONFIG_SETTING_KEY,),
-        ).fetchone()
-    except Exception:
-        return default_cfg
-    if not row:
-        return default_cfg
-    try:
-        raw = json.loads(row['value'])
-    except ValueError:
-        return default_cfg
-    if not isinstance(raw, dict):
-        return default_cfg
-    seen: set[str] = set()
-    names: list[str] = []
-    for n in (raw.get('targets') or []):
-        if isinstance(n, str) and n in SPEED_TARGET_MAP and n not in seen:
-            seen.add(n)
-            names.append(n)
-    names.sort(key=lambda n: SPEED_TARGET_ORDER.get(n, 999))
-    interval = raw.get('interval', SPEED_INTERVAL)
-    if type(interval) is not int or not (interval == 0 or 1800 <= interval <= 604800):
-        interval = SPEED_INTERVAL
-    enabled = bool(raw.get('enabled', True))
+    raw = read_setting(conn, SPEED_CONFIG_SETTING_KEY)
+    chosen = raw['targets'] if isinstance(raw.get('targets'), list) else ()
+    interval = raw.get('interval')
     return {
-        'enabled': enabled,
-        'interval': interval,
-        'targets': names[:MAX_SELECTED_SPEED_TARGETS],
+        'enabled': bool(raw.get('enabled', True)),
+        'interval': interval if _valid_interval(interval) else SPEED_INTERVAL,
+        'targets': [name for name in SPEED_TARGET_ORDER if name in chosen][:MAX_SELECTED_SPEED_TARGETS],
     }
 
 
 def validate_speed_config(body: dict) -> dict:
     """Validate admin-submitted speedtest target & schedule configuration (0..MAX_SELECTED_SPEED_TARGETS)."""
-    if not isinstance(body, dict):
-        raise ValueError('测速配置格式无效')
-    raw_targets = body.get('targets')
-    if not isinstance(raw_targets, list) or not 0 <= len(raw_targets) <= MAX_SELECTED_SPEED_TARGETS:
+    chosen = body.get('targets')
+    if not isinstance(chosen, list) or len(chosen) > MAX_SELECTED_SPEED_TARGETS:
         raise ValueError(f'测速点最多可选择 {MAX_SELECTED_SPEED_TARGETS} 个')
-    cleaned: list[str] = []
-    seen: set[str] = set()
-    for name in raw_targets:
+    for name in chosen:
         if not isinstance(name, str) or name not in SPEED_TARGET_MAP:
             raise ValueError(f'不支持的测速点：{name}')
-        if name not in seen:
-            seen.add(name)
-            cleaned.append(name)
-    cleaned.sort(key=lambda n: SPEED_TARGET_ORDER.get(n, 999))
     interval = body.get('interval', SPEED_INTERVAL)
-    if type(interval) is not int or not (interval == 0 or 1800 <= interval <= 604800):
+    if not _valid_interval(interval):
         raise ValueError('定时测速周期无效（仅支持 0 手动或 1800–604800 秒）')
-    enabled = bool(body.get('enabled', True))
     return {
-        'enabled': enabled,
+        'enabled': bool(body.get('enabled', True)),
         'interval': interval,
-        'targets': cleaned,
+        'targets': [name for name in SPEED_TARGET_ORDER if name in chosen],
     }
 
 
 def save_speed_config(conn, cfg: dict) -> None:
-    """Persist validated speedtest configuration into app_settings."""
-    conn.execute(
-        'INSERT INTO app_settings(key, value) VALUES(?, ?) '
-        'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-        (SPEED_CONFIG_SETTING_KEY, json.dumps(cfg, ensure_ascii=False)),
-    )
+    write_setting(conn, SPEED_CONFIG_SETTING_KEY, cfg)
 
 
 def _clean_float(value: object, upper: float) -> float | None:
@@ -319,12 +265,7 @@ def validate_speed_batch(body: dict, now: int | None = None) -> tuple[int, str, 
         raw_series = item.get('per_sec') or []
         if not isinstance(raw_series, list) or len(raw_series) > 20:
             raise ValueError('每秒速率序列格式无效')
-        per_sec: list[float] = []
-        for v in raw_series:
-            parsed = _clean_float(v, 100000.0)
-            if parsed is not None:
-                per_sec.append(parsed)
-
+        per_sec = [v for v in (_clean_float(raw, 100000.0) for raw in raw_series) if v is not None]
         avg_mbps = _clean_float(item.get('avg_mbps'), 100000.0)
         max_mbps = _clean_float(item.get('max_mbps'), 100000.0)
         tcp_rtt_ms = _clean_float(item.get('tcp_rtt_ms'), 60000.0)
@@ -333,17 +274,12 @@ def validate_speed_batch(body: dict, now: int | None = None) -> tuple[int, str, 
         if status == 'ok':
             if not per_sec and avg_mbps is None:
                 raise ValueError('成功的测速记录缺少速率数据')
-            if avg_mbps is None and per_sec:
+            if avg_mbps is None:
                 avg_mbps = round(sum(per_sec) / len(per_sec), 2)
-            if max_mbps is None and per_sec:
-                max_mbps = round(max(per_sec), 2)
-            elif max_mbps is None:
-                max_mbps = avg_mbps
+            if max_mbps is None:
+                max_mbps = max(per_sec, default=avg_mbps)
         else:
-            per_sec = []
-            avg_mbps = None
-            max_mbps = None
-            retrans_pkt = None
+            per_sec, avg_mbps, max_mbps, retrans_pkt = [], None, None, None
 
         measured = item.get('measured_at', now)
         if type(measured) is not int or abs(measured - now) > 3600:
@@ -392,66 +328,32 @@ def prune_speed_rounds(conn, node_id: int, family: str, now: int | None = None) 
 
 
 def build_node_speedtests(conn, node_id: int, family: str = 'ipv4', configured_targets: list[str] | None = None) -> dict:
-    """Aggregate stored speedtest rounds for public display (Sichuan first, then configured order)."""
-    rows = conn.execute(
+    """Stored speedtest rounds for display, oldest round first, targets in catalog order."""
+    rounds: dict[int, dict] = {}
+    for r in conn.execute(
         'SELECT round_at, target_name, region, carrier, direction, status, '
         'avg_mbps, max_mbps, tcp_rtt_ms, retrans_pkt, per_sec_json, measured_at '
         'FROM speed_samples WHERE node_id=? AND family=? ORDER BY round_at ASC, id ASC',
         (node_id, family),
-    ).fetchall()
-
-    by_round: dict[int, dict[str, dict[str, dict]]] = defaultdict(lambda: {'return': {}, 'outbound': {}})
-    round_measured: dict[int, int] = {}
-    latest_measured: int | None = None
-    observed_names: set[str] = set()
-
-    for r in rows:
-        ra = int(r['round_at'])
-        ma = int(r['measured_at'])
-        if ra not in round_measured or ma > round_measured[ra]:
-            round_measured[ra] = ma
-        if latest_measured is None or ma > latest_measured:
-            latest_measured = ma
-        try:
-            per_sec = json.loads(r['per_sec_json'])
-            if not isinstance(per_sec, list):
-                per_sec = []
-        except ValueError:
-            per_sec = []
-        observed_names.add(r['target_name'])
-        by_round[ra][r['direction']][r['target_name']] = {
-            'target': r['target_name'],
-            'region': r['region'],
-            'carrier': r['carrier'],
-            'status': r['status'],
-            'avg_mbps': r['avg_mbps'],
-            'max_mbps': r['max_mbps'],
-            'tcp_rtt_ms': r['tcp_rtt_ms'],
-            'retrans_pkt': r['retrans_pkt'],
-            'per_sec': per_sec,
-            'measured_at': ma,
-        }
-
-    cfg_names = list(configured_targets) if configured_targets else [t['name'] for t in SPEED_TARGETS]
-    all_names_set = set(cfg_names) | observed_names
-    ordered_names = sorted(all_names_set, key=lambda n: SPEED_TARGET_ORDER.get(n, 999))
-
-    ordered_rounds = sorted(by_round.keys())[-SPEED_MAX_ROUNDS:]
-    rounds_out: list[dict] = []
-    for ra in ordered_rounds:
-        bucket = by_round[ra]
-        ret_list = [bucket['return'][n] for n in ordered_names if n in bucket['return']]
-        out_list = [bucket['outbound'][n] for n in ordered_names if n in bucket['outbound']]
-        rounds_out.append({
-            'round_at': ra,
-            'measured_at': round_measured.get(ra, ra),
-            'return': ret_list,
-            'outbound': out_list,
+    ):
+        batch = rounds.setdefault(r['round_at'], {
+            'round_at': r['round_at'], 'measured_at': r['measured_at'], 'return': {}, 'outbound': {},
         })
-
+        batch['measured_at'] = max(batch['measured_at'], r['measured_at'])
+        batch[r['direction']][r['target_name']] = {
+            'target': r['target_name'],
+            **{key: r[key] for key in (
+                'region', 'carrier', 'status', 'avg_mbps', 'max_mbps', 'tcp_rtt_ms', 'retrans_pkt', 'measured_at',
+            )},
+            'per_sec': json.loads(r['per_sec_json']),
+        }
+    updated_at = max((batch['measured_at'] for batch in rounds.values()), default=None)
+    for batch in rounds.values():
+        for direction in ('return', 'outbound'):
+            batch[direction] = sorted(batch[direction].values(), key=lambda item: SPEED_TARGET_ORDER.get(item['target'], 999))
     return {
         'family': family,
-        'updated_at': latest_measured,
-        'targets': cfg_names,
-        'rounds': rounds_out,
+        'updated_at': updated_at,
+        'targets': list(configured_targets or []),
+        'rounds': list(rounds.values())[-SPEED_MAX_ROUNDS:],
     }

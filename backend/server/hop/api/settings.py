@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from hop.api.request import Request
+from hop.api.request import JSON_TYPE, Request, valid_or_400
 from hop.api.routes import route
 from hop.audit import audit
 from hop.backups import (
@@ -21,6 +21,8 @@ from hop.monitoring.alerts import (
     load_alert_config, query_alert_logs, redact_alert_config, save_alert_config, validate_alert_config,
 )
 from hop.nodes.agents import ONLINE_SECONDS
+from hop.nodes.renewal import BEIJING_TZ
+from hop.schema import write_setting
 from hop.settings import (
     REPORT_INTERVAL_CHOICES, load_report_interval, load_site_branding, save_report_interval,
     save_site_branding, validate_site_branding,
@@ -28,6 +30,13 @@ from hop.settings import (
 
 
 class SettingsApi(Request):
+    def _alert_config(self, c, body):
+        """The saved alert settings with the changes in `body`."""
+        return valid_or_400(
+            validate_alert_config, body, load_alert_config(c),
+            allow_loopback=self.server.public_url.startswith('http://'),
+        )
+
     @route('GET', '/api/admin/alerts')
     def alert_settings(self):
         with self.server.connection() as c:
@@ -38,11 +47,8 @@ class SettingsApi(Request):
     @route('POST', '/api/admin/alerts')
     def save_alert_settings(self):
         body=self.body(32768)
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
-            cur_cfg=load_alert_config(c)
-            try: next_cfg=validate_alert_config(body, cur_cfg, allow_loopback=self.server.public_url.startswith('http://'))
-            except ValueError as e: raise Problem(400,str(e)) from None
+        with self.transaction() as c:
+            next_cfg=self._alert_config(c,body)
             save_alert_config(c, next_cfg)
             audit(c,'alert_config_save')
         return self.reply(200,{'ok':True,'config':redact_alert_config(next_cfg)})
@@ -51,10 +57,7 @@ class SettingsApi(Request):
     def test_alert(self):
         body=self.body(32768)
         with self.server.connection() as c:
-            cur_cfg=load_alert_config(c)
-            try:
-                test_cfg=validate_alert_config(body, cur_cfg, allow_loopback=self.server.public_url.startswith('http://')) if body else cur_cfg
-            except ValueError as e: raise Problem(400,str(e)) from None
+            test_cfg=self._alert_config(c,body) if body else load_alert_config(c)
             rows=c.execute('SELECT last_seen,agent_hash FROM nodes').fetchall()
             now_ts=int(time.time())
             online_cnt=sum(1 for r in rows if r['agent_hash'] and r['last_seen'] is not None and (now_ts-int(r['last_seen']))<ONLINE_SECONDS)
@@ -74,8 +77,7 @@ class SettingsApi(Request):
     def change_report_interval(self):
         seconds=self.body(1024).get('interval')
         if type(seconds) is not int or seconds not in REPORT_INTERVAL_CHOICES: raise Problem(400,'上报间隔无效')
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
+        with self.transaction() as c:
             save_report_interval(c, seconds)
             audit(c,'report_interval_save',detail=f'{seconds} 秒')
         self.server.settings_changed()
@@ -90,11 +92,8 @@ class SettingsApi(Request):
     @route('POST', '/api/admin/branding')
     def save_branding(self):
         body=self.body(8192)
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
-            cur_site=load_site_branding(c)
-            try: next_site=validate_site_branding(body, cur_site)
-            except ValueError as e: raise Problem(400,str(e)) from None
+        with self.transaction() as c:
+            next_site=valid_or_400(validate_site_branding, body, load_site_branding(c))
             save_site_branding(c, next_site)
             audit(c,'branding_save',detail=str(next_site['site_name']))
         with self.server.live_lock:
@@ -111,11 +110,8 @@ class SettingsApi(Request):
     @route('POST', '/api/admin/backups/config')
     def save_backup_settings(self):
         body=self.body(8192)
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
-            cur_b=load_backup_config(c)
-            try: next_b=validate_backup_config(body, cur_b)
-            except ValueError as e: raise Problem(400,str(e)) from None
+        with self.transaction() as c:
+            next_b=valid_or_400(validate_backup_config, body, load_backup_config(c))
             save_backup_config(c, next_b)
             audit(c,'backup_config_save')
         return self.reply(200,{'ok':True,'config':next_b})
@@ -129,14 +125,12 @@ class SettingsApi(Request):
         try:
             created=create_local_backup(
                 Path(self.server.db), bdir,
-                compress=bool(bcfg.get('compress', True)),
-                retention_count=int(bcfg.get('retention_count', 7)),
+                compress=bcfg['compress'], retention_count=bcfg['retention_count'],
             )
         except OSError as exc:
             raise Problem(507, str(exc)) from None
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
-            c.execute("INSERT INTO app_settings(key,value) VALUES('last_auto_backup_at',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(str(int(time.time())),))
+        with self.transaction() as c:
+            write_setting(c,'last_auto_backup_at',str(int(time.time())))
             audit(c,'backup_create',detail=str(created.get('name') or ''))
         return self.reply(200,{'ok':True,'created':created,'backups':list_local_backups(bdir)})
 
@@ -148,8 +142,7 @@ class SettingsApi(Request):
         target_file=resolve_backup_file(bdir, bname)
         if target_file is None: raise Problem(404,'备份文件不存在或名称无效')
         target_file.unlink(missing_ok=True)
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
+        with self.transaction() as c:
             audit(c,'backup_delete',detail=str(bname or ''))
         return self.reply(200,{'ok':True,'backups':list_local_backups(bdir)})
 
@@ -158,31 +151,30 @@ class SettingsApi(Request):
         qs=parse_qs(urlsplit(self.path).query)
         compress=qs.get('format',['gzip'])[0]!='raw'
         try:
-            snap_file, dl_name, _ = create_temp_snapshot(Path(self.server.db), compress=compress)
+            snap_file = create_temp_snapshot(Path(self.server.db), compress=compress)
         except OSError as exc:
             raise Problem(507, str(exc)) from None
         try:
             with self.server.connection() as c:
                 c.execute('BEGIN IMMEDIATE')
-                audit(c,'backup_export_db',detail=dl_name)
+                audit(c,'backup_export_db',detail=snap_file.name)
             ctype='application/gzip' if compress else 'application/x-sqlite3'
-            return self.send_file_download(snap_file, dl_name, ctype)
+            return self.send_file_download(snap_file, snap_file.name, ctype)
         finally:
             shutil.rmtree(snap_file.parent, ignore_errors=True)
 
     @route('GET', '/api/admin/backups/export-config')
     def export_settings(self):
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
+        with self.transaction() as c:
             bundle=export_config_bundle(c, app_version=self.server.latest_agent_version)
             audit(c,'backup_export_config')
-        stamp=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime('%Y%m%d-%H%M%S')
+        stamp=datetime.datetime.now(BEIJING_TZ).strftime('%Y%m%d-%H%M%S')
         tmp_dir=Path(backups_dir_for(Path(self.server.db))).parent / f'.cfg-{secrets.token_hex(4)}'
         tmp_dir.mkdir(parents=True, exist_ok=True)
         try:
             out_file=tmp_dir / f'hop-config-{stamp}.json'
             out_file.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding='utf-8')
-            return self.send_file_download(out_file, out_file.name, 'application/json; charset=utf-8')
+            return self.send_file_download(out_file, out_file.name, JSON_TYPE)
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 

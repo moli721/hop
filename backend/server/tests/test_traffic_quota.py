@@ -80,9 +80,10 @@ class TrafficDeltaTests(unittest.TestCase):
         """)
         midnight = int(dt.datetime(2026, 12, 1, tzinfo=traffic_ledger.BEIJING_TZ).timestamp())
         now = midnight + 2
-        row = {'id': 1, 'traffic_config_json': json.dumps({
-            'limit_bytes': 100, 'mode': 'max', 'reset_mode': 'day', 'reset_day': 1,
-        })}
+        row = {
+            'id': 1, 'expires_at': '', 'net_rx_cursor': None, 'net_tx_cursor': None, 'net_cursor_at': None,
+            'traffic_config_json': json.dumps({'limit_bytes': 100, 'mode': 'max', 'reset_mode': 'day', 'reset_day': 1}),
+        }
         seed = {'rx_total_bytes': 1000, 'tx_total_bytes': 2000, 'rx_bytes_per_second': 100}
         self.assertEqual(traffic_ledger.record_heartbeat_traffic(c, row, seed, midnight - 2), (500, 0))
         c.commit()

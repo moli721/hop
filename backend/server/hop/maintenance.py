@@ -11,9 +11,7 @@ from hop.backups import maybe_run_scheduled_backup
 from hop.forwarding.bridge import ForwarderBridgeError
 from hop.monitoring.alerts import evaluate_periodic_alerts
 from hop.monitoring.latency_rollup import drain_latency_purge_queue, run_latency_maintenance
-from hop.monitoring.observations import build_network_matrix, build_network_summaries
 from hop.nodes.agents import ONLINE_SECONDS
-from hop.nodes.view import node_set_key
 
 
 class Maintenance:
@@ -74,18 +72,6 @@ class Maintenance:
             except Exception:
                 logging.warning('Background latency purge failed', exc_info=True)
 
-    def wait_for_latency_purge(self, timeout: float = 10.0) -> bool:
-        """Block until latency_purge_queue is completely drained (primarily for deterministic tests)."""
-        self.wake_latency_purge()
-        deadline = time.monotonic() + max(0.1, float(timeout))
-        while time.monotonic() < deadline:
-            with self.connection() as c:
-                if not c.execute('SELECT 1 FROM latency_purge_queue LIMIT 1').fetchone():
-                    return True
-            time.sleep(0.015)
-        with self.connection() as c:
-            return not bool(c.execute('SELECT 1 FROM latency_purge_queue LIMIT 1').fetchone())
-
     def start_maintenance(self, interval: float = 60.0, initial_delay: float = 5.0) -> None:
         """Start the background latency rollup / retention / cache keep-warm loop."""
         if self._maint_thread is not None:
@@ -145,52 +131,21 @@ class Maintenance:
         th.start()
 
     def _keep_caches_warm(self) -> None:
-        """Rebuild public summary / matrix caches before they go stale so readers never block."""
+        """Rebuild the public network data before it goes stale, so readers never wait for it."""
         with self.connection() as c:
-            pub_ids = [r['id'] for r in c.execute('SELECT id FROM nodes WHERE published=1 ORDER BY id').fetchall()]
+            pub_ids = [r['id'] for r in c.execute('SELECT id FROM nodes WHERE published=1 ORDER BY id')]
         if not pub_ids or self._closing:
             return
         with self.live_lock:
-            refresh_sum = not self._net_summary_refreshing
-            refresh_mat = not self._net_matrix_refreshing
-            if refresh_sum:
-                self._net_summary_refreshing = True
-            if refresh_mat:
-                self._net_matrix_refreshing = True
-        if refresh_sum:
-            self._refresh_summary_async(pub_ids)
-        if refresh_mat:
-            self._refresh_matrix_async(pub_ids)
+            if self._net_summary_refreshing:
+                return
+            self._net_summary_refreshing = True
+        self._refresh_network_data(pub_ids)
 
     def _warmup_caches(self) -> None:
-        """Pre-populate public summary & matrix caches right after server boot."""
-        if self._closing:
-            return
+        """Prepare the public network data right after the server starts."""
         try:
-            with self.connection() as c:
-                pub_ids = [r['id'] for r in c.execute('SELECT id FROM nodes WHERE published=1 ORDER BY id').fetchall()]
-            if not pub_ids or self._closing:
-                return
-            t_key = node_set_key(pub_ids)
-            with self._summary_build_lock:
-                with self.live_lock:
-                    need_sum = self.network_summary_cache is None
-                    ver = self.obs_version
-                if need_sum and not self._closing:
-                    with self.connection() as c:
-                        summaries = build_network_summaries(c, pub_ids)
-                    with self.live_lock:
-                        if self.network_summary_cache is None:
-                            self.network_summary_cache = (t_key, ver, time.monotonic(), summaries)
-            with self._matrix_build_lock:
-                with self.live_lock:
-                    need_mat = self.network_matrix_cache is None
-                    ver = self.obs_version
-                if need_mat and not self._closing:
-                    with self.connection() as c:
-                        matrix = build_network_matrix(c, pub_ids)
-                    with self.live_lock:
-                        if self.network_matrix_cache is None:
-                            self.network_matrix_cache = (t_key, ver, time.monotonic(), matrix)
+            if self.network_summary_cache is None:
+                self._keep_caches_warm()
         except Exception:
             logging.debug('Background cache warmup skipped', exc_info=True)

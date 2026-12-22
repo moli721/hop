@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import socket
+import sqlite3
 import tempfile
 import threading
 import time
@@ -21,7 +22,8 @@ from hop.paths import AGENT_DIR
 sys.path.insert(0, str(AGENT_DIR))
 import agent
 from hop.monitoring import observations
-from hop.monitoring.latency_rollup import WM_1H_KEY, WM_5M_KEY
+from hop.monitoring.latency_rollup import PEAK_HOURS, WM_1H_KEY, WM_5M_KEY, tiered_samples
+from hop.schema import ADMIN_SCHEMA, SCHEMA
 from hop.server import HopServer
 
 
@@ -43,16 +45,13 @@ class ObservationUnitTests(unittest.TestCase):
         self.assertEqual(observations._chart_tier(6 * 3600 + 1), '5m')
         self.assertEqual(observations._chart_tier(7 * 86400), '5m')
         self.assertEqual(observations._chart_tier(7 * 86400 + 1), '1h')
-        points = [
-            {'at': i * 300, 'status': 'ok', 'rtt_ms': 12.5, 'sent': 3, 'lost': 1}
-            for i in range(768)
-        ]
-        self.assertEqual(len(observations._compact_chart_points(points[:750], 30 * 86400)), 750)
-        self.assertEqual(len(observations._compact_chart_points(points, 7 * 86400)), 128)
-        hourly = observations._compact_chart_points(points, 30 * 86400)
+        rows = [(1, 1, 'ipv4', i * 300, 3, 1, 12.5, 1) for i in range(768)]
+        self.assertEqual(len(observations._chart_points(rows[:750], 30 * 86400, packed=False)), 750)
+        self.assertEqual(len(observations._chart_points(rows, 7 * 86400, packed=False)), 128)
+        hourly = observations._chart_points(rows, 30 * 86400, packed=False)
         self.assertEqual(len(hourly), 64)
-        self.assertEqual(sum(p['sent'] for p in hourly), 3 * len(points))
-        self.assertEqual(sum(p['lost'] for p in hourly), len(points))
+        self.assertEqual(sum(p['sent'] for p in hourly), 3 * len(rows))
+        self.assertEqual(sum(p['lost'] for p in hourly), len(rows))
 
     def test_host_and_target_validation_blocks_private_addresses(self):
         for bad in ('127.0.0.1', '10.0.0.1', '192.168.1.1', '169.254.169.254', '::1', 'fe80::1', 'localhost', 'box.local', 'intranet'):
@@ -80,7 +79,7 @@ class ObservationUnitTests(unittest.TestCase):
                 {'hop': 1, 'asn': 'AS23764', 'org': 'CTGNet 59.43.1.1', 'location': 'HKG 203.0.113.9', 'loss_pct': 0, 'last_ms': 2.1, 'avg_ms': 2.2, 'best_ms': 1.9, 'wrst_ms': 2.5},
                 {'hop': 2, 'asn': 4809, 'org': 'CN2', 'location': '上海', 'loss_pct': 0, 'last_ms': 28.4, 'avg_ms': 29.0, 'best_ms': 27.9, 'wrst_ms': 30.2},
             ],
-        }, carrier='电信')
+        })
         self.assertEqual(norm['route_label'], 'CTGGIA')
         self.assertNotIn('59.43.1.1', json.dumps(norm))
         self.assertNotIn('203.0.113.9', json.dumps(norm))
@@ -94,32 +93,32 @@ class ObservationUnitTests(unittest.TestCase):
         self.assertNotIn('1.2.3.4', json.dumps(mtr_norm))
 
     def test_stats_and_peak_window_cst(self):
-        # 2026-01-15 21:00:00 UTC+8 == 2026-01-15 13:00:00 UTC
-        peak_ts = 1768482000
-        offpeak_ts = 1768460400  # 15:00 UTC+8
-        self.assertTrue(observations.is_peak_cst(peak_ts))
-        self.assertFalse(observations.is_peak_cst(offpeak_ts))
+        with sqlite3.connect(':memory:') as c:
+            # 2026-01-15 21:00 and 15:00, 20:00, 19:59:59, 00:59:59 and 01:00 the next day, all UTC+8.
+            for at, peak in ((1768482000, 1), (1768460400, 0), (1768478400, 1), (1768478399, 0),
+                             (1768496399, 1), (1768496400, 0)):
+                self.assertEqual(c.execute(f'SELECT {PEAK_HOURS} FROM (SELECT ? AS measured_at)', (at,)).fetchone()[0], peak)
 
-        st = observations.compute_stats([
-            {'status': 'ok', 'rtt_ms': 20.0, 'measured_at': 100},
-            {'status': 'ok', 'rtt_ms': 30.0, 'measured_at': 200},
-            {'status': 'ok', 'rtt_ms': 40.0, 'measured_at': 300},
-            {'status': 'failed', 'rtt_ms': None, 'measured_at': 400},
-            {'status': 'unavailable', 'rtt_ms': None, 'measured_at': 500},
-        ])
+        def stats(*samples):
+            """Statistics of raw samples (status, rtt_ms, sent, lost) as the pages read them."""
+            with sqlite3.connect(':memory:') as c:
+                c.executescript(SCHEMA)
+                c.executescript(ADMIN_SCHEMA)
+                c.executemany('INSERT INTO latency_samples VALUES(1,1,?,?,?,?,?,?,?)', [
+                    ('ipv4', at, at, *sample) for at, sample in zip(range(60, 6000, 60), samples)
+                ])
+                return observations.compute_stats(tiered_samples(c, 'raw', 0, [1], [1])[1, 1, 'ipv4'])
+
+        st = stats(('ok', 20.0, 1, 0), ('ok', 30.0, 1, 0), ('ok', 40.0, 1, 0), ('failed', None, 1, 1), ('unavailable', None, 0, 0))
         self.assertEqual(st['median_ms'], 30.0)
         self.assertEqual(st['avg_ms'], 30.0)
         self.assertEqual(st['fail_rate'], 25.0)
         self.assertEqual(st['sample_count'], 4)
+        self.assertEqual(st['last_at'], 240)
 
         # Komari-style packet loss: multi-probe samples weight by sent/lost and
         # SYN-retransmitted connects (>= 1 s) count as loss, not latency spikes.
-        st2 = observations.compute_stats([
-            {'status': 'ok', 'rtt_ms': 100.0, 'measured_at': 100, 'sent': 3, 'lost': 0},
-            {'status': 'ok', 'rtt_ms': 200.0, 'measured_at': 200, 'sent': 3, 'lost': 2},
-            {'status': 'failed', 'rtt_ms': None, 'measured_at': 300, 'sent': 3, 'lost': 3},
-            {'status': 'ok', 'rtt_ms': 7071.0, 'measured_at': 400},
-        ])
+        st2 = stats(('ok', 100.0, 3, 0), ('ok', 200.0, 3, 2), ('failed', None, 3, 3), ('ok', 7071.0, 1, 0))
         self.assertEqual(st2['sent'], 10)
         self.assertEqual(st2['lost'], 6)
         self.assertEqual(st2['fail_rate'], 60.0)
@@ -675,14 +674,15 @@ class ObservationUnitTests(unittest.TestCase):
         self.assertEqual(v_no_tool['kind'], block.BLOCK_NO_TOOL)
 
         # 2. Verify config validation constraints
+        current = {'enabled': True, 'interval': 21600, 'targets': []}
         too_many = [
             {'name': f'T{i}', 'host': f'198.51.100.{i + 1}', 'port': 443, 'enabled': True, 'enabled_v6': False}
             for i in range(13)
         ]
         with self.assertRaises(ValueError):
-            block.validate_block_config({'interval': 21600, 'targets': too_many})
+            block.validate_block_config({'interval': 21600, 'targets': too_many}, existing=current)
         with self.assertRaises(ValueError):
-            block.validate_block_config({'interval': 12345})
+            block.validate_block_config({'interval': 12345}, existing=current)
 
         # 3. Full server + Agent API + privacy & scheduled-task integration
         with tempfile.TemporaryDirectory() as td:
@@ -1200,8 +1200,7 @@ class CompareLatencyTests(unittest.TestCase):
                             base = int(nid) * 100 + tid * 10 + offset
                             points = [[at, base + value, 3, value % 2] for at, value in series]
                             stats = observations.compute_stats([
-                                dict(measured_at=at, rtt_ms=rtt, status='ok', sent=sent, lost=lost)
-                                for at, rtt, sent, lost in points
+                                (int(nid), tid, family, at, sent, lost, rtt, 1) for at, rtt, sent, lost in points
                             ])
                             expected.append(dict(target_id=tid, name='四川' + carrier, region='四川',
                                                  carrier=carrier, stats=stats, points=points))
