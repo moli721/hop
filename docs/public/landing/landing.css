@@ -84,9 +84,10 @@ h1{position:absolute;left:var(--m);top:13svh;margin-left:-.05em;font-size:clamp(
 .end p{font-size:16px;line-height:1.6}
 html.js [data-intro]{visibility:hidden}
 @media(max-aspect-ratio:3/2) and (min-width:761px){h1{font-size:9.4vw}}
+@media(max-aspect-ratio:1/1) and (min-width:761px){h1{font-size:12vw}}
 @media(max-width:760px){
  body{font-size:16px}.nav{padding:18px 20px}.nav .t{display:none}
- h1,.names{top:84px;font-size:20vw}.lead{width:auto;right:20px;bottom:80px}.lead p{max-width:21em}.say{font-size:16.5vw;bottom:110px}
+ h1,.names{top:84px;font-size:18.4vw}.lead{width:auto;right:20px;bottom:80px}.lead p{max-width:21em}.say{font-size:16.5vw;bottom:110px}
  .odo{font-size:52vw;right:10px;bottom:120px}.from{bottom:84px}
  h2{font-size:13.2vw}.lat .top{top:84px}.lat h2{font-size:11vw}.ctl select,.ctl button{padding:0 17px;height:48px}.ctl select{padding-right:40px}
  .tag{width:62px;margin-left:-31px;font-size:13px}.tag b{font-size:21px}

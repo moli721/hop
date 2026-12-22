@@ -88,9 +88,9 @@ function drawBars(dt,oy=0){
   });
 }
 /* ---------- the forwarding line: labels sit on the footage ---------- */
-const AT=tall?[[.075,.508],[.487,.461],[.742,.412]]:[[.0625,.594],[.4455,.492],[.7455,.353]],lines=$('.line');
+const AT=tall?[[.108,.508],[.487,.461],[.742,.412]]:[[.0625,.594],[.4455,.492],[.7455,.353]],lines=$('.line');
 const lb=[['你家',''],['香港 HKT','入口'],['洛杉矶','落地']].map(([a,c])=>{const e=document.createElement('p');e.innerHTML=a+(c?`<small>${c}</small>`:'');lines.append(e);return e});
-function placeLine(){const[x,y,w,h]=box(tall?810:1920,tall?1440:1080,1.022,tall?.5:.475);lb.forEach((e,i)=>{e.style.transform=`translate3d(${(x+w*AT[i][0]-mouse.x*vw*.018).toFixed(1)}px,${(y+h*AT[i][1]-mouse.y*vh*.018).toFixed(1)}px,0) translateY(-100%)`})}
+function placeLine(){const[x,y,w,h]=box(tall?810:1920,tall?1440:1080,1.022,tall?.465:.475),dy=tall?vh*.07:0;lb.forEach((e,i)=>{e.style.transform=`translate3d(${(x+w*AT[i][0]-mouse.x*vw*.018).toFixed(1)}px,${(y+dy+h*AT[i][1]-mouse.y*vh*.018).toFixed(1)}px,0) translateY(-100%)`})}
 
 /* ---------- layers of the opening: the object, three cities, the gauges ---------- */
 const shade=(top,bot)=>{let q=g.createLinearGradient(0,0,0,vh);q.addColorStop(0,`rgba(4,6,4,${top})`);q.addColorStop(.42,'rgba(4,6,4,0)');q.addColorStop(.6,'rgba(4,6,4,0)');q.addColorStop(1,`rgba(4,6,4,${bot})`);g.fillStyle=q;g.fillRect(0,0,vw,vh)};
@@ -113,7 +113,7 @@ function frame(now){
   play(hero,mode==='open'&&S.ph<1&&S.fly<.08);play(line,mode==='line');if(mode==='none')return;
   g.setTransform(dpr,0,0,dpr,0,0);
   if(mode==='open')open(dt);else if(mode==='lat')layer(4,1,0,dt);
-  else if(mode==='line'){g.fillStyle='#030503';g.fillRect(0,0,vw,vh);paint(frameOf(line),1,1,tall?.5:.475);placeLine()}
+  else if(mode==='line'){g.fillStyle='#000';g.fillRect(0,0,vw,vh);paint(frameOf(line),1,1,tall?.465:.475,.5,tall?vh*.07:0);placeLine()}
   else{g.fillStyle='#030503';g.fillRect(0,0,vw,vh);seq(end,E.p,1);shade(.35,.72*E.p);veil(clamp(0,1,(getH.getBoundingClientRect().bottom/vh+.08)/.22))}
   noise();
 }
