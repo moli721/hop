@@ -23,12 +23,12 @@ document.addEventListener('click', e => {
     }
   }
 });
-$('node-sort-by')?.addEventListener('change', e => {
+$('node-sort-by').addEventListener('change', e => {
   const by = e.target.value;
   if (!NODE_SORT_FIELDS.has(by)) return;
   persistNodeSort({ ...ui.nodeSort, mode: 'auto', by });
 });
-$('node-sort-dir')?.addEventListener('click', () => {
+$('node-sort-dir').addEventListener('click', () => {
   const nextDir = ui.nodeSort.dir === 'asc' ? 'desc' : 'asc';
   persistNodeSort({ ...ui.nodeSort, mode: 'auto', dir: nextDir });
 });
@@ -37,7 +37,7 @@ function clearAdminDragClasses() {
     tr.classList.remove('is-drop-before', 'is-drop-after');
   });
 }
-$('node-rows')?.addEventListener('dragstart', e => {
+$('node-rows').addEventListener('dragstart', e => {
   const grip = e.target.closest('[data-node-drag-id]');
   if (!grip || ui.nodeSort.mode !== 'manual') return;
   const id = Number(grip.dataset.nodeDragId);
@@ -47,7 +47,7 @@ $('node-rows')?.addEventListener('dragstart', e => {
   e.dataTransfer.effectAllowed = 'move';
   grip.closest('tr')?.classList.add('is-dragging');
 });
-$('node-rows')?.addEventListener('dragover', e => {
+$('node-rows').addEventListener('dragover', e => {
   if (ui.nodeDragId === null || ui.nodeSort.mode !== 'manual') return;
   const tr = e.target.closest('tr[data-node-id]');
   if (!tr) return;
@@ -57,7 +57,7 @@ $('node-rows')?.addEventListener('dragover', e => {
   const rect = tr.getBoundingClientRect();
   tr.classList.add(e.clientY > rect.top + rect.height / 2 ? 'is-drop-after' : 'is-drop-before');
 });
-$('node-rows')?.addEventListener('drop', e => {
+$('node-rows').addEventListener('drop', e => {
   if (ui.nodeDragId === null || ui.nodeSort.mode !== 'manual') return;
   const tr = e.target.closest('tr[data-node-id]');
   if (!tr) return;
@@ -72,12 +72,12 @@ $('node-rows')?.addEventListener('drop', e => {
     reorderVisibleAdminNodes(srcId, dstId, e.clientY > rect.top + rect.height / 2);
   }
 });
-$('node-rows')?.addEventListener('dragend', () => {
+$('node-rows').addEventListener('dragend', () => {
   ui.nodeDragId = null;
   clearAdminDragClasses();
   document.querySelectorAll('#node-rows tr.is-dragging').forEach(el => el.classList.remove('is-dragging'));
 });
-$('node-rows')?.addEventListener('keydown', e => {
+$('node-rows').addEventListener('keydown', e => {
   const grip = e.target.closest('[data-node-drag-id]');
   if (!grip || ui.nodeSort.mode !== 'manual' || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
   e.preventDefault();

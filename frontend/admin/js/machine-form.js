@@ -61,8 +61,6 @@ const safeOrigin = value => {
     return u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(u.hostname)) ? u.origin : '';
   } catch { return ''; }
 };
-const close = id => { if ($(id).open) $(id).close(); };
-const open = id => { if (!$(id).open) $(id).showModal(); };
 let enrollmentExpiry = 0, enrollmentWatch = 0, enrollPresetTimer = 0, enrollTab = 'new';
 let pendingRefreshTimer = 0, pendingRefreshCount = 0;
 const enrollState = {
@@ -361,14 +359,6 @@ const MB_BYTES = 1024 ** 2;
 const GB_BYTES = 1024 ** 3;
 const TB_BYTES = 1024 ** 4;
 
-function fmtQuotaBytes(v) {
-  if (!Number.isFinite(v) || v <= 0) return '0 B';
-  const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-  let i = 0, n = v;
-  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  if (i === 0) return `${Math.round(n)} B`;
-  return `${n.toFixed(2).replace(/\.0+$|(\.\d*[1-9])0+$/, '$1')} ${u[i]}`;
-}
 function parseTrafficLimitBytes(prefix) {
   const raw = text($(prefix + '-traffic-limit')?.value || '');
   if (!raw) return 0;
@@ -409,7 +399,7 @@ function syncTrafficComboState(prefix) {
     dayEl.hidden = !isDay;
     dayEl.disabled = !(active && isDay);
   }
-  window.HopSelect?.refresh();
+  HopSelect.refresh();
 }
 function readTrafficCombo(prefix) {
   const raw = text($(prefix + '-traffic-limit')?.value || '');
@@ -437,7 +427,7 @@ function readTrafficCombo(prefix) {
         throw new ApiError('本周期已用流量请输入有效的非负数字（留空代表保持当前累计值）。');
       }
       out.set_used_bytes = usedBytes;
-    } else if (prefix === 'edit' && $('edit-traffic-reset-now')?.checked) {
+    } else if (prefix === 'edit' && $('edit-traffic-reset-now').checked) {
       out.reset_cycle_now = true;
     }
   }
@@ -564,12 +554,12 @@ for (const pfx of ['preset', 'edit']) {
   $(pfx + '-traffic-unit')?.addEventListener('change', () => syncTrafficComboState(pfx));
   $(pfx + '-traffic-reset')?.addEventListener('change', () => syncTrafficComboState(pfx));
 }
-$('edit-traffic-used')?.addEventListener('input', () => {
-  if (text($('edit-traffic-used')?.value || '') && $('edit-traffic-reset-now')) {
+$('edit-traffic-used').addEventListener('input', () => {
+  if (text($('edit-traffic-used').value || '') && $('edit-traffic-reset-now')) {
     $('edit-traffic-reset-now').checked = false;
   }
 });
-$('edit-traffic-reset-now')?.addEventListener('change', e => {
+$('edit-traffic-reset-now').addEventListener('change', e => {
   if (e.target.checked && $('edit-traffic-used')) {
     $('edit-traffic-used').value = '';
   }

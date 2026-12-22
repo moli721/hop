@@ -76,7 +76,7 @@ function runNodeAction(action, n, triggerBtn) {
     case 'route': openTaskRunDialog('route', { preselectNodeId: n.id, mode: 'now' }); break;
     case 'schedule_task': openTaskRunDialog('speedtest', { preselectNodeId: n.id, mode: 'schedule' }); break;
     case 'edit': editNode(n); break;
-    case 'upgrade': openUpgradeDialog([n.id]); break;
+    case 'upgrade': openUpgradeDialog([n]); break;
     case 'revoke': case 'delete': confirmNodeAction(n, action); break;
     case 'enrollment': busy(triggerBtn, () => enrollment(n)); break;
     case 'publish': busy(triggerBtn, async () => {
@@ -276,7 +276,7 @@ document.addEventListener('click', e => {
   }
   if (t.dataset.nodeUpgrade) {
     const uid = Number(t.dataset.nodeUpgrade);
-    if (integer(uid)) openUpgradeDialog([uid]);
+    if (integer(uid)) openUpgradeDialog([nodeById(uid)]);
     return;
   }
   const n = nodeById(Number(t.dataset.nodeId)); if (!n) return;

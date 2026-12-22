@@ -132,24 +132,7 @@ function syncNodeSortControls() {
   if (hint) hint.hidden = !isManual;
   const colTh = $('col-node-sort');
   if (colTh) colTh.hidden = !isManual;
-  $('nodes-table')?.classList.toggle('is-manual-sort', isManual);
-}
-function parseSemverTuple(raw) {
-  const m = String(raw || '').trim().match(/^v?(\d+)\.(\d+)(?:\.(\d+))?/i);
-  if (!m) return [0, 0, 0];
-  return [Number(m[1]), Number(m[2]), Number(m[3] || 0)];
-}
-function isNodeOutdated(n) {
-  if (!n || !n.connected) return false;
-  if (typeof n.agent_outdated === 'boolean') return n.agent_outdated;
-  const latest = text(ui.latestAgentVersion);
-  const cur = text(n.agent_version);
-  if (!latest || !cur) return false;
-  const a = parseSemverTuple(cur), b = parseSemverTuple(latest);
-  for (let i = 0; i < 3; i++) {
-    if (a[i] !== b[i]) return a[i] < b[i];
-  }
-  return false;
+  $('nodes-table').classList.toggle('is-manual-sort', isManual);
 }
 function renderUpgradeBanner() {
   const banner = $('agent-upgrade-banner');
@@ -190,11 +173,11 @@ function syncBatchBar(visibleItems = null) {
   if (!bar) return;
   const count = ui.selectedNodes.size;
   bar.hidden = count === 0;
-  if ($('node-batch-count')) $('node-batch-count').textContent = String(count);
+  $('node-batch-count').textContent = String(count);
   const pickedNodes = ui.nodes.filter(n => ui.selectedNodes.has(n.id));
-  if ($('batch-publish-btn')) $('batch-publish-btn').disabled = !pickedNodes.some(n => !n.published && n.connected && n.last_seen);
-  if ($('batch-unpublish-btn')) $('batch-unpublish-btn').disabled = !pickedNodes.some(n => n.published);
-  if ($('batch-upgrade-btn')) $('batch-upgrade-btn').disabled = !pickedNodes.some(n => n.connected);
+  $('batch-publish-btn').disabled = !pickedNodes.some(n => !n.published && n.connected && n.last_seen);
+  $('batch-unpublish-btn').disabled = !pickedNodes.some(n => n.published);
+  $('batch-upgrade-btn').disabled = !pickedNodes.some(n => n.connected);
 }
 function filteredNodeItems() {
   const q = $('node-search').value.trim().toLocaleLowerCase(), g = $('group-filter').value, s = ui.nodeStatus, p = $('publication-filter').value;
@@ -524,7 +507,7 @@ async function loadNodes() {
   if (ui.view === 'latency') { renderCnDisplayGrid(); renderIntlLatencyPanel(); }
   if (ui.view === 'targets') renderRouteCfgPanel();
   syncOpenForwarderAttachDialog();
-  if ($('agent-upgrade-dialog')?.open && ui.upgradeNodeIds.length) renderUpgradeDialog();
+  if ($('agent-upgrade-dialog').open && ui.upgradeNodeIds.length) renderUpgradeDialog();
   if (ui.view === 'block') renderBlockPage();
   schedulePendingRefresh();
 }

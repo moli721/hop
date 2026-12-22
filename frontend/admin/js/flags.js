@@ -69,9 +69,10 @@ function resolveCountryCode(n) {
   if (/^[A-Za-z]{2}$/.test(grp)) return grp.toUpperCase();
   return '';
 }
-function svgEl(tag, attrs = {}) {
+function svgEl(tag, attrs = {}, ...children) {
   const e = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  e.append(...children);
   return e;
 }
 function hStripes(svg, colors) {

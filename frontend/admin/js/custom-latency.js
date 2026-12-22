@@ -59,12 +59,12 @@ function nodeLacksPublicIpv6(n){
   return false;
 }
 function detectCustomTaskDialogFamily(){
-  const raw=text($('ct-target')?.value);
+  const raw=text($('ct-target').value);
   if(!raw)return 'ipv4';
   if(raw.startsWith('[')||(raw.match(/:/g)||[]).length>=2)return 'ipv6';
   const host=raw.replace(/:\d+$/,'');
   if(/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)||/(?:^|[-_.])(?:ipv4|v4)(?:$|[-_.])/i.test(host))return 'ipv4';
-  if(customTaskV6Marker.test(host)||customTaskV6Marker.test(text($('ct-name')?.value)))return 'ipv6';
+  if(customTaskV6Marker.test(host)||customTaskV6Marker.test(text($('ct-name').value)))return 'ipv6';
   if(ui.editingCustomTask){
     const orig=ui.targets.find(x=>x.id===ui.editingCustomTask);
     if(orig&&host.toLowerCase()===String(orig.host||'').toLowerCase()&&inferCustomTaskFamily(orig)==='ipv6')return 'ipv6';
@@ -380,7 +380,7 @@ function renderCustomTaskNodeChips(){
   if(cnt)cnt.textContent=`（已选 ${ui.customTaskSelectedNodes.size} / ${nodes.length}${hidden}）`;
 }
 function syncCustomTaskProtocolHint(){
-  const proto=$('ct-protocol')?.value||'tcp';
+  const proto=$('ct-protocol').value||'tcp';
   const hint=$('ct-target-hint'), inp=$('ct-target');
   if(proto==='icmp'){
     if(hint)hint.textContent='直接填写公网 IPv4、IPv6 或域名，无需填写端口（如 2404:3881:100:1::1 或 1.1.1.1），测机器间延迟推荐 ICMP。';
@@ -513,14 +513,14 @@ function openTargetDialog(t=null){
   }
   open('target-dialog');
 }
-$('target-category')?.addEventListener('change',syncTargetFormFields);
-$('cn-display-interval')?.addEventListener('change',e=>{
+$('target-category').addEventListener('change',syncTargetFormFields);
+$('cn-display-interval').addEventListener('change',e=>{
   const nextIv=Number(e.target.value||60);
   const maxFast=ui.cnDisplayMaxFastProvs||8;
   const selProvCount=countSelectedCnProvinces();
   if(nextIv<60&&selProvCount>maxFast){
     e.target.value=String(ui.cnDisplayInterval||60);
-    window.HopSelect?.refresh();
+    HopSelect.refresh();
     tell(`秒级高频模式（5–30 秒）最多同时勾选 ${maxFast} 个重点省份（当前已勾选 ${selProvCount} 省）；请先精简至 ${maxFast} 个省以内再切换高频。`,true);
     return;
   }
@@ -549,7 +549,7 @@ for(const btn of document.querySelectorAll('[data-cn-node-pick]')){
     }
   });
 }
-$('cn-display-all')?.addEventListener('click',()=>{
+$('cn-display-all').addEventListener('click',()=>{
   const provs=ui.cnDisplayProvinces.length?ui.cnDisplayProvinces:TGT_CN_PROVINCES;
   const cars=ui.cnDisplayCarriers.length?ui.cnDisplayCarriers:TGT_CN_CARRIERS;
   ui.cnDisplaySelected=new Set(provs.flatMap(p=>cars.map(c=>p+c)));
@@ -569,7 +569,7 @@ $('cn-display-all')?.addEventListener('click',()=>{
     true
   );
 });
-$('cn-display-clear')?.addEventListener('click',()=>{
+$('cn-display-clear').addEventListener('click',()=>{
   if(!ui.cnDisplaySelected.size)return;
   const before=new Set(ui.cnDisplaySelected);
   ui.cnDisplaySelected=new Set();
@@ -601,7 +601,7 @@ for(const btn of document.querySelectorAll('[data-intl-node-pick]')){
     }
   });
 }
-$('new-custom-task')?.addEventListener('click',()=>openCustomTaskDialog());
+$('new-custom-task').addEventListener('click',()=>openCustomTaskDialog());
 const ctRows=$('custom-task-rows');
 const ctGroupBtn=$('ct-auto-group-btn');
 function applyCustomTaskOrder(ranks){
@@ -715,7 +715,7 @@ ctRows.addEventListener('drop',e=>{
   if(row)moveCustomTask(id,dropAfter(row,e),Number(row.dataset.ctId));
 });
 ctRows.addEventListener('dragend',finishCustomDrag);
-$('ct-node-search')?.addEventListener('input',e=>{ui.ctNodeQuery=e.target.value;renderCustomTasks();});
+$('ct-node-search').addEventListener('input',e=>{ui.ctNodeQuery=e.target.value;renderCustomTasks();});
 for(const btn of document.querySelectorAll('[data-ct-nfilter]'))btn.addEventListener('click',()=>{ui.ctNodeFilter=btn.dataset.ctNfilter;renderCustomTasks();});
 for(const btn of document.querySelectorAll('[data-ct-view]')){
   btn.addEventListener('click',()=>{
@@ -728,8 +728,8 @@ for(const btn of document.querySelectorAll('[data-ct-view]')){
     renderCustomTasks();
   });
 }
-$('ct-protocol')?.addEventListener('change',syncCustomTaskProtocolHint);
-$('ct-set-overview')?.addEventListener('change',e=>{
+$('ct-protocol').addEventListener('change',syncCustomTaskProtocolHint);
+$('ct-set-overview').addEventListener('change',e=>{
   e.target.indeterminate=false;
   ui.ctOverviewTouched=true;
   const note=$('ct-set-overview-note');
@@ -754,10 +754,10 @@ function onCustomQuickNodeChange(e){
   renderCustomTaskNodeChips();
   $('ct-target').focus();
 }
-$('ct-target')?.addEventListener('input',renderCustomTaskNodeChips);
-$('ct-name')?.addEventListener('input',renderCustomTaskNodeChips);
-$('ct-node-quick-v4')?.addEventListener('change',onCustomQuickNodeChange);
-$('ct-node-quick-v6')?.addEventListener('change',onCustomQuickNodeChange);
+$('ct-target').addEventListener('input',renderCustomTaskNodeChips);
+$('ct-name').addEventListener('input',renderCustomTaskNodeChips);
+$('ct-node-quick-v4').addEventListener('change',onCustomQuickNodeChange);
+$('ct-node-quick-v6').addEventListener('change',onCustomQuickNodeChange);
 for(const btn of document.querySelectorAll('[data-ct-pick]')){
   btn.addEventListener('click',()=>{
     const mode=btn.dataset.ctPick;
@@ -769,7 +769,7 @@ for(const btn of document.querySelectorAll('[data-ct-pick]')){
     renderCustomTaskNodeChips();
   });
 }
-$('custom-task-form')?.addEventListener('submit',e=>{
+$('custom-task-form').addEventListener('submit',e=>{
   e.preventDefault();
   const btn=$('save-custom-task'); if(btn.disabled)return;
   btn.disabled=true; empty($('custom-task-error'),'');

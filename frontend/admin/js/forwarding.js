@@ -14,7 +14,6 @@ function setForwarderEnabled(enabled) {
   ui.forwarderAlertRun++;
   ui.forwarderAuditRun++;
   ui.forwarderAlertSettings = null;
-  ui.forwarderTelegramBound = false;
   ui.forwarderAuditEntries = [];
   $('forwarder-audit-rows').replaceChildren();
   $('forwarder-alert-excluded').replaceChildren();
@@ -39,7 +38,7 @@ function showForwarderView() {
   const tab = ui.view.slice(3);
   const nodeId = tab === 'console' ? pendingConsoleForwarderNodeId : null;
   if (!frame.hasAttribute('src')) {
-    frame.src = '/fl/?embed=1&brand=' + encodeURIComponent('Hop · CONTROL PANEL') + '&theme=' + encodeURIComponent(HopTheme.getTheme()) + '&tab=' + encodeURIComponent(tab) + (nodeId ? '&node=' + nodeId : '');
+    frame.src = '/fl/?embed=1&brand=' + encodeURIComponent('Hop · CONTROL PANEL') + '&theme=' + encodeURIComponent(document.documentElement.dataset.theme) + '&tab=' + encodeURIComponent(tab) + (nodeId ? '&node=' + nodeId : '');
   } else {
     postForwarder({ type: 'hop:navigate', tab, nodeId: nodeId || undefined });
   }
@@ -52,7 +51,7 @@ function openForwarderConsole(id) {
 $('forwarder-frame').addEventListener('load', () => {
   if (!$('forwarder-frame').hasAttribute('src')) return;
   // Navigation or a theme change can arrive before the child installs its listeners.
-  postForwarder({ type: 'hop:theme', theme: HopTheme.getTheme() });
+  postForwarder({ type: 'hop:theme', theme: document.documentElement.dataset.theme });
   showForwarderView();
 });
 async function renewForwarderSSO() {

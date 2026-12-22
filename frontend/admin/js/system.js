@@ -115,7 +115,7 @@ function renderSystemBackups(data) {
       tr.append(
         make('td', b.name, 'sys-file-code'),
         make('td', time(b.created_at)),
-        make('td', formatFileSize(b.size_bytes)),
+        make('td', fmtFileSize(b.size_bytes)),
         ops,
       );
       frag.append(tr);
@@ -468,7 +468,7 @@ $('backup-policy-save')?.addEventListener('click', e => busy(e.currentTarget, as
 $('backup-create-now')?.addEventListener('click', e => busy(e.currentTarget, async () => {
   const res = await api('/api/admin/backups/create', { body: {} });
   renderSystemBackups({ config: ui.backupData?.config || {}, backups: res.backups || [] });
-  tell(`快照已创建：${res.created?.name || ''}（${formatFileSize(res.created?.size_bytes)}）。`);
+  tell(`快照已创建：${res.created?.name || ''}（${fmtFileSize(res.created?.size_bytes)}）。`);
 }));
 $('backup-export-gz')?.addEventListener('click', e => busy(e.currentTarget, async () => {
   await downloadAdminFile('/api/admin/backups/export-db?format=gzip', 'hop-backup.sqlite3.gz');

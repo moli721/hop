@@ -28,7 +28,7 @@ function scheduleBlockPostPoll() {
       if (!ui.authenticated) return;
       try {
         await loadNodes();
-        if (ui.view === 'block' || $('block-detail-dialog')?.open) await loadBlockOverview();
+        if (ui.view === 'block' || $('block-detail-dialog').open) await loadBlockOverview();
       } catch { /* 静默等待下一次刷新 */ }
     }, delay));
   }
@@ -58,11 +58,11 @@ function renderBlockPage() {
     else otherCnt++;
     for (const s of st) if (Number(s.checked_at) > latestAt) latestAt = Number(s.checked_at);
   }
-  if ($('blk-stat-total')) $('blk-stat-total').textContent = ui.loaded ? String(connectedNodes.length) : '—';
-  if ($('blk-stat-tested')) $('blk-stat-tested').textContent = ui.loaded ? `已测 ${testedCnt} / ${connectedNodes.length} 台` : '检测覆盖统计';
-  if ($('blk-stat-ok')) $('blk-stat-ok').textContent = ui.loaded ? String(okCnt) : '—';
-  if ($('blk-stat-blocked')) $('blk-stat-blocked').textContent = ui.loaded ? String(blockedCnt) : '—';
-  if ($('blk-stat-other')) $('blk-stat-other').textContent = ui.loaded ? String(otherCnt) : '—';
+  $('blk-stat-total').textContent = ui.loaded ? String(connectedNodes.length) : '—';
+  $('blk-stat-tested').textContent = ui.loaded ? `已测 ${testedCnt} / ${connectedNodes.length} 台` : '检测覆盖统计';
+  $('blk-stat-ok').textContent = ui.loaded ? String(okCnt) : '—';
+  $('blk-stat-blocked').textContent = ui.loaded ? String(blockedCnt) : '—';
+  $('blk-stat-other').textContent = ui.loaded ? String(otherCnt) : '—';
   document.querySelectorAll('#block-stats [data-block-filter]').forEach(btn => {
     btn.classList.toggle('is-active', btn.dataset.blockFilter === ui.blockFilter);
   });
@@ -168,7 +168,7 @@ function renderBlockPage() {
   tbody.append(frag);
   updateSidebarStats();
 
-  if ($('block-detail-dialog')?.open && ui.blockDetailNodeId) {
+  if ($('block-detail-dialog').open && ui.blockDetailNodeId) {
     const curNode = nodeById(ui.blockDetailNodeId);
     if (curNode) renderBlockDetailBody(curNode, nodeBlockStates(curNode));
   }
@@ -262,8 +262,8 @@ function updateBlockTargetsCounter() {
     cntEl.textContent = `已启用 IPv4 ${en4} / 12 · IPv6 ${en6} / 12${over ? '（超出上限 12）' : ''}`;
     cntEl.classList.toggle('blk-count-over', over);
   }
-  if ($('block-targets-save')) $('block-targets-save').disabled = over;
-  if ($('block-targets-save-run')) $('block-targets-save-run').disabled = over;
+  $('block-targets-save').disabled = over;
+  $('block-targets-save-run').disabled = over;
 }
 function renderBlockTargetsDraft() {
   const listEl = $('block-targets-list');
@@ -373,7 +373,7 @@ async function saveBlockTargets(triggerAll, btn) {
       enabled_v6: !!t.enabled_v6 && !!text(t.host_v6),
       preset: !!t.preset
     }));
-    const interval = Number($('block-cfg-interval')?.value ?? 21600);
+    const interval = Number($('block-cfg-interval').value ?? 21600);
     const res = await api('/api/admin/block/config', {
       body: { enabled: interval > 0, interval, targets: cleaned, trigger_all: triggerAll }
     });
@@ -388,7 +388,7 @@ async function saveBlockTargets(triggerAll, btn) {
     }
   } catch (err) {
     if (!err.silent) {
-      if ($('block-targets-dialog')?.open) empty($('block-targets-error'), err.message);
+      if ($('block-targets-dialog').open) empty($('block-targets-error'), err.message);
       else report(err);
     }
   } finally {
@@ -411,8 +411,8 @@ document.querySelectorAll('#block-stats [data-block-filter]').forEach(btn => btn
   ui.blockFilter = btn.dataset.blockFilter || 'all';
   renderBlockPage();
 }));
-$('block-cfg-interval')?.addEventListener('change', async () => {
-  const interval = Number($('block-cfg-interval')?.value ?? 21600);
+$('block-cfg-interval').addEventListener('change', async () => {
+  const interval = Number($('block-cfg-interval').value ?? 21600);
   try {
     const res = await api('/api/admin/block/config', { body: { enabled: interval > 0, interval } });
     if (ui.blockOverview) ui.blockOverview.config = res.config;
@@ -420,13 +420,13 @@ $('block-cfg-interval')?.addEventListener('change', async () => {
     tell(interval > 0 ? `已更新 IP 封锁自动检测周期为 ${BLOCK_INTERVAL_LABELS.get(interval) || (interval + ' 秒')}。` : '已切换为仅手动触发 IP 封锁检测。');
   } catch (err) { report(err); }
 });
-$('block-open-targets')?.addEventListener('click', () => openBlockTargetsDialog());
-$('block-run-all')?.addEventListener('click', e => busy(e.currentTarget, () => triggerBlockNodes(null, e.currentTarget)));
-$('block-detail-retest')?.addEventListener('click', e => {
+$('block-open-targets').addEventListener('click', () => openBlockTargetsDialog());
+$('block-run-all').addEventListener('click', e => busy(e.currentTarget, () => triggerBlockNodes(null, e.currentTarget)));
+$('block-detail-retest').addEventListener('click', e => {
   const n = nodeById(ui.blockDetailNodeId);
   if (n) busy(e.currentTarget, () => triggerBlockNodes([n.id], e.currentTarget, `「${n.name}」`));
 });
-$('block-add-target')?.addEventListener('click', () => {
+$('block-add-target').addEventListener('click', () => {
   ui.blockDraftTargets.push({ name: '', host: '', host_v6: '', port: 443, enabled: false, enabled_v6: false, preset: false });
   renderBlockTargetsDraft();
   const listEl = $('block-targets-list');
@@ -451,6 +451,6 @@ document.querySelectorAll('[data-block-preset]').forEach(btn => btn.addEventList
   }
   renderBlockTargetsDraft();
 }));
-$('block-targets-save')?.addEventListener('click', e => saveBlockTargets(false, e.currentTarget));
-$('block-targets-save-run')?.addEventListener('click', e => saveBlockTargets(true, e.currentTarget));
-$('block-detail-dialog')?.addEventListener('close', () => { if (!$('block-detail-dialog').open) ui.blockDetailNodeId = null; });
+$('block-targets-save').addEventListener('click', e => saveBlockTargets(false, e.currentTarget));
+$('block-targets-save-run').addEventListener('click', e => saveBlockTargets(true, e.currentTarget));
+$('block-detail-dialog').addEventListener('close', () => { if (!$('block-detail-dialog').open) ui.blockDetailNodeId = null; });

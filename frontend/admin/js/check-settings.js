@@ -48,7 +48,7 @@ function applyIpqConfigData(cfg){
 }
 async function saveIpqConfig(triggerAll, btn){
   await busy(btn,async()=>{
-    const interval=Number($('ipq-cfg-interval')?.value??604800);
+    const interval=Number($('ipq-cfg-interval').value??604800);
     const keys={};
     for(const k of IPQ_KEYS){
       const v=($('ipq-key-'+k)?.value||'').trim();
@@ -60,8 +60,8 @@ async function saveIpqConfig(triggerAll, btn){
     tell(triggerAll?`IP 质量配置已保存，并向 ${res.triggered||0} 台节点下发立即检测。`:'IP 质量检测配置已保存。');
   });
 }
-$('ipq-cfg-save')?.addEventListener('click',()=>saveIpqConfig(false,$('ipq-cfg-save')));
-$('ipq-cfg-save-run')?.addEventListener('click',()=>saveIpqConfig(true,$('ipq-cfg-save-run')));
+$('ipq-cfg-save').addEventListener('click',()=>saveIpqConfig(false,$('ipq-cfg-save')));
+$('ipq-cfg-save-run').addEventListener('click',()=>saveIpqConfig(true,$('ipq-cfg-save-run')));
 // 清除 only marks the key; it is removed on the next save and can be taken back until then.
 document.querySelectorAll('[data-clear-ipq-key]').forEach(btn=>btn.addEventListener('click',()=>{
   const k=btn.dataset.clearIpqKey;
@@ -138,7 +138,7 @@ document.querySelectorAll('[data-speed-preset]').forEach(btn=>btn.addEventListen
 async function saveSpeedConfig(triggerAll, btn){
   if(triggerAll&&!speedCfgState.selected.size){tell('请先勾选至少 1 个要立即测速的省份运营商。',true);return;}
   await busy(btn,async()=>{
-    const interval=Number($('speed-cfg-interval')?.value??604800);
+    const interval=Number($('speed-cfg-interval').value??604800);
     const res=await api('/api/admin/speed/config',{body:{targets:[...speedCfgState.selected],interval,enabled:true,trigger_all:triggerAll}});
     if(res.config)speedCfgState.selected=new Set(res.config.targets);
     renderSpeedCfgGrid();
@@ -149,8 +149,8 @@ async function saveSpeedConfig(triggerAll, btn){
     }
   });
 }
-$('speed-cfg-save')?.addEventListener('click',()=>saveSpeedConfig(false,$('speed-cfg-save')));
-$('speed-cfg-save-run')?.addEventListener('click',()=>saveSpeedConfig(true,$('speed-cfg-save-run')));
+$('speed-cfg-save').addEventListener('click',()=>saveSpeedConfig(false,$('speed-cfg-save')));
+$('speed-cfg-save-run').addEventListener('click',()=>saveSpeedConfig(true,$('speed-cfg-save-run')));
 
 const CN_PROVINCE_ORDER = ['北京','天津','河北','山西','内蒙古','辽宁','吉林','黑龙江','上海','江苏','浙江','安徽','福建','江西','山东','河南','湖北','湖南','广东','广西','海南','重庆','四川','贵州','云南','西藏','陕西','甘肃','青海','宁夏','新疆'];
 const ROUTE_CARRIER_ORDER = ['电信','联通','移动'];
@@ -171,9 +171,9 @@ function updateRouteSummaryText() {
   if (!sum) return;
   const en = $('route-cfg-enabled') ? !!$('route-cfg-enabled').checked : true;
   const ob = $('route-cfg-outbound') ? !!$('route-cfg-outbound').checked : true;
-  const delayVal = Number($('route-cfg-delay')?.value ?? 600);
-  const ivVal = Number($('route-cfg-interval')?.value ?? 86400);
-  const pVal = $('route-cfg-proto')?.value || 'both';
+  const delayVal = Number($('route-cfg-delay').value ?? 600);
+  const ivVal = Number($('route-cfg-interval').value ?? 86400);
+  const pVal = $('route-cfg-proto').value || 'both';
   const dTxt = delayVal === 0 ? '上线立即首跑' : `上线 ${Math.round(delayVal / 60)} 分钟首跑`;
   const iTxt = ivVal === 0 ? '仅手动周期' : `每 ${Math.round(ivVal / 3600)} 小时更新`;
   const pTxt = pVal === 'both' ? 'TCP+ICMP' : pVal.toUpperCase();
@@ -335,7 +335,7 @@ function applyRouteConfigData(raw){
     routeCfgState.selectedNodes = new Set(cfg.node_ids.filter(integer));
   }
   routeCfgState.loaded = true;
-  window.HopSelect?.refresh();
+  HopSelect.refresh();
   renderRouteCfgPanel();
 }
 async function saveRouteConfig(triggerAll, btn){
@@ -348,9 +348,9 @@ async function saveRouteConfig(triggerAll, btn){
     return;
   }
   await busy(btn,async()=>{
-    const interval=Number($('route-cfg-interval')?.value??86400);
-    const initial_delay=Number($('route-cfg-delay')?.value??600);
-    const pVal=$('route-cfg-proto')?.value||'both';
+    const interval=Number($('route-cfg-interval').value??86400);
+    const initial_delay=Number($('route-cfg-delay').value??600);
+    const pVal=$('route-cfg-proto').value||'both';
     const protocols=pVal==='both'?['tcp','icmp']:[pVal];
     const enabled=$('route-cfg-enabled')?!!$('route-cfg-enabled').checked:true;
     const include_outbound=$('route-cfg-outbound')?!!$('route-cfg-outbound').checked:true;
@@ -365,5 +365,5 @@ async function saveRouteConfig(triggerAll, btn){
     }
   });
 }
-$('route-cfg-save')?.addEventListener('click',()=>saveRouteConfig(false,$('route-cfg-save')));
-$('route-cfg-save-run')?.addEventListener('click',()=>saveRouteConfig(true,$('route-cfg-save-run')));
+$('route-cfg-save').addEventListener('click',()=>saveRouteConfig(false,$('route-cfg-save')));
+$('route-cfg-save-run').addEventListener('click',()=>saveRouteConfig(true,$('route-cfg-save-run')));

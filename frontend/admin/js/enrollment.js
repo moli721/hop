@@ -175,11 +175,11 @@ function updateForwarderAttachAutoBanner(state, titleTxt = '', descTxt = '') {
   box.hidden = false;
   box.classList.toggle('is-running', state === 'running');
   box.classList.toggle('is-failed', state === 'failed');
-  if ($('forwarder-attach-auto-title')) $('forwarder-attach-auto-title').textContent = titleTxt;
-  if ($('forwarder-attach-auto-desc')) $('forwarder-attach-auto-desc').textContent = descTxt;
+  $('forwarder-attach-auto-title').textContent = titleTxt;
+  $('forwarder-attach-auto-desc').textContent = descTxt;
 }
 function syncOpenForwarderAttachDialog() {
-  if (!$('forwarder-attach-dialog')?.open) return;
+  if (!$('forwarder-attach-dialog').open) return;
   const id = Number(forwarderAttachForm?.dataset.nodeId);
   if (!id) return;
   const node = nodeById(id);
@@ -361,15 +361,15 @@ function applyEnrollDetected(added) {
     enrollState.onlineReady = true;
     const grp = text(added.group_name) ? ` · 分组「${added.group_name}」` : '';
     $('enroll-feedback').textContent = `节点「${added.name}」已上线${grp}${added.published ? ' · 已自动发布至前台监控' : ''}！`;
-    $('enroll-live-dot')?.classList.remove('is-idle');
-    $('enroll-live-dot')?.classList.add('is-done');
-    if ($('refresh-enrollment')) $('refresh-enrollment').textContent = '完成，查看节点清单 →';
+    $('enroll-live-dot').classList.remove('is-idle');
+    $('enroll-live-dot').classList.add('is-done');
+    $('refresh-enrollment').textContent = '完成，查看节点清单 →';
     return true;
   }
   enrollState.onlineReady = false;
   $('enroll-feedback').textContent = `已检测到节点「${added.name}」完成注册，正在等待首次心跳并自动归组上线（约 5～15 秒）…`;
-  $('enroll-live-dot')?.classList.remove('is-done', 'is-idle');
-  if ($('refresh-enrollment')) $('refresh-enrollment').textContent = '等待心跳中 · 刷新列表';
+  $('enroll-live-dot').classList.remove('is-done', 'is-idle');
+  $('refresh-enrollment').textContent = '等待心跳中 · 刷新列表';
   return false;
 }
 function watchEnrollment(existing, expires) {
@@ -513,13 +513,13 @@ function readEnrollPreset() {
   const hasCustomTests = ALL_TEST_KEYS.some(k => tsCfg[k] === false);
   return {
     ...(ui.forwarderEnabled ? { forwarder_config: readForwarderFields(enrollForwarderForm) } : {}),
-    name: text($('preset-name')?.value || ''),
-    provider: text($('preset-provider')?.value || ''),
+    name: text($('preset-name').value || ''),
+    provider: text($('preset-provider').value || ''),
     price: readPriceCombo('preset'),
     expires_at: readExpiryCombo('preset'),
     auto_renew: renew.auto_renew,
     renew_cycle: renew.renew_cycle,
-    group_name: text($('preset-group')?.value || ''),
+    group_name: text($('preset-group').value || ''),
     auto_publish: $('preset-auto-publish') ? !!$('preset-auto-publish').checked : true,
     traffic_config: trCfg,
     tests_config: hasCustomTests ? tsCfg : null
@@ -581,7 +581,7 @@ async function enrollment(n = null) {
       return;
     }
     $('copy-command').disabled = true;
-    $('enroll-live-dot')?.classList.add('is-idle');
+    $('enroll-live-dot').classList.add('is-idle');
     $('enroll-feedback').textContent = '命令已过期，请点「重新生成」获取新命令。';
     $('enroll-warning').textContent = '';
   }, Math.min(Math.max(0, at - Date.now()), 900000));
@@ -612,15 +612,6 @@ async function openHeartbeatHistory(n) {
     root.append(frag); $('history-status').textContent = samples.length ? `${samples.length} 条` : '这台机器还没有上报心跳，Agent 接入后几秒内出现。';
   } catch (e) { if (run === ui.historyRun && !e.silent && $('history-dialog').open) $('history-status').textContent = e.message; }
 }
-async function copyElement(e, value, result) {
-  try { await navigator.clipboard.writeText(value); tell(result); }
-  catch {
-    if (e instanceof HTMLInputElement) { e.focus(); e.select(); }
-    else { const sel = getSelection(), range = document.createRange(); range.selectNodeContents(e); sel.removeAllRanges(); sel.addRange(range); }
-    tell('内容已选中，可按 Ctrl+C 或 ⌘C 复制。');
-  }
-}
-
 $('login-form').addEventListener('submit', e => {
   e.preventDefault();
   const b = e.submitter || $('login-form').querySelector('button[type="submit"]');
@@ -628,26 +619,26 @@ $('login-form').addEventListener('submit', e => {
     const errEl = $('login-error');
     const setErr = msg => { if (!errEl) return; errEl.textContent = msg; errEl.hidden = !msg; };
     setErr('');
-    const username = ($('login-username')?.value || '').trim();
-    const password = $('login-password')?.value || '';
-    if (!username) { setErr('请输入管理员账号。'); $('login-username')?.focus(); return; }
-    if (!password) { setErr('请输入登录密码。'); $('login-password')?.focus(); return; }
+    const username = ($('login-username').value || '').trim();
+    const password = $('login-password').value || '';
+    if (!username) { setErr('请输入管理员账号。'); $('login-username').focus(); return; }
+    if (!password) { setErr('请输入登录密码。'); $('login-password').focus(); return; }
     try {
       const res = await api('/api/admin/session', {body:{username, password}, login:true});
-      if ($('login-password')) $('login-password').value = '';
+      $('login-password').value = '';
       if (res?.account) ui.account = res.account;
       setForwarderEnabled(!!res.forwarder_enabled);
       showApp();
       await Promise.all([loadNodes(), loadOverview(true), loadLatencyTargets().catch(() => {})]);
     } catch (err) {
-      if ($('login-password')) { $('login-password').value = ''; $('login-password').focus(); }
+      $('login-password').value = ''; $('login-password').focus();
       if (!err?.silent) setErr(err?.message || '登录未完成，请重试。');
     }
   });
 });
-$('open-forgot-dialog')?.addEventListener('click', () => open('forgot-dialog'));
-$('copy-forgot-cmd')?.addEventListener('click', () => copyElement($('forgot-cmd-text'), $('forgot-cmd-text').textContent, '重置密码命令已复制。'));
-$('side-user-card')?.addEventListener('click', () => setView('account', true));
+$('open-forgot-dialog').addEventListener('click', () => open('forgot-dialog'));
+$('copy-forgot-cmd').addEventListener('click', () => copyElement($('forgot-cmd-text'), $('forgot-cmd-text').textContent, '重置密码命令已复制。'));
+$('side-user-card').addEventListener('click', () => setView('account', true));
 $('logout').addEventListener('click', e => busy(e.currentTarget, async () => { await api('/api/admin/session/logout', {body:{}}); window.location.assign('/'); }));
 $('refresh').addEventListener('click', e => busy(e.currentTarget, async () => {
   if (ui.view === 'audit') await loadAuditView();
@@ -660,8 +651,8 @@ $('refresh').addEventListener('click', e => busy(e.currentTarget, async () => {
   else await loadNodes();
   tell('已刷新。');
 }));
-$('ov-traffic-expand')?.addEventListener('click', () => openTrafficLedger('all'));
-$('ledger-node-search')?.addEventListener('input', e => {
+$('ov-traffic-expand').addEventListener('click', () => openTrafficLedger('all'));
+$('ledger-node-search').addEventListener('input', e => {
   ui.ledgerQuery = e.target.value || '';
   renderTrafficLedger();
 });
@@ -671,8 +662,8 @@ function resetEnrollForms() {
   fillExpiryCombo('preset', '', false, '');
   fillTrafficCombo('preset', null);
   fillTestsCombo('preset', null);
-  if ($('preset-auto-publish')) $('preset-auto-publish').checked = true;
-  if ($('enroll-preset-box')) $('enroll-preset-box').open = false;
+  $('preset-auto-publish').checked = true;
+  $('enroll-preset-box').open = false;
   eraseRegistration();
   fillForwarderFields(enrollForwarderForm);
   fillForwarderFields(enrollSSHForm);
@@ -713,9 +704,9 @@ $('enroll-nat-preset').addEventListener('click', () => {
 $('apply-preset').addEventListener('click', e => busy(e.currentTarget, async () => {
   await syncEnrollPreset(true);
 }));
-$('enroll-preset-box')?.addEventListener('input', scheduleEnrollPresetSync);
-$('enroll-preset-box')?.addEventListener('change', scheduleEnrollPresetSync);
-$('enroll-preset-box')?.addEventListener('click', e => {
+$('enroll-preset-box').addEventListener('input', scheduleEnrollPresetSync);
+$('enroll-preset-box').addEventListener('change', scheduleEnrollPresetSync);
+$('enroll-preset-box').addEventListener('click', e => {
   if (e.target.closest('[data-expiry-bump]')) queueMicrotask(scheduleEnrollPresetSync);
 });
 $('refresh-enrollment').addEventListener('click', e => busy(e.currentTarget, async () => {
@@ -777,7 +768,7 @@ $('confirm-action').addEventListener('click', e => {
   const node = nodeById(id), name = node?.name;
   const delBody = { confirm: true };
   if (action === 'delete' && node?.forwarder?.linked) {
-    const wantRemoteSsh = !!(node.status === 'online' && $('confirm-forwarder-ssh') && !$('confirm-forwarder-ssh-wrap')?.hidden && $('confirm-forwarder-ssh').checked);
+    const wantRemoteSsh = !!(node.status === 'online' && $('confirm-forwarder-ssh') && !$('confirm-forwarder-ssh-wrap').hidden && $('confirm-forwarder-ssh').checked);
     delBody.force_forwarder = !wantRemoteSsh;
   }
   api(`/api/admin/nodes/${id}/${action}`,{body:action==='delete'?delBody:{}}).then(async () => { close('confirm-dialog'); eraseRegistration(); if(action==='delete'){try{showUninstall(id,name);}catch(err){report(err);}} await loadNodes(); if(action!=='delete')tell('节点凭据已撤销。'); }).catch(err => { if (!err.silent) { if ($('confirm-dialog').open) empty($('confirm-error'),err.message); else report(err); } }).finally(() => { b.disabled = false; });
@@ -790,12 +781,6 @@ $('enroll-dialog').addEventListener('close', () => {
   }
 });
 $('history-dialog').addEventListener('close',() => { if (!$('history-dialog').open) ui.historyRun++; });
-function flashCopied(btn, idleText = '复制命令') {
-  if (!btn) return;
-  btn.textContent = '✓ 已复制';
-  btn.classList.add('copied');
-  setTimeout(() => { btn.textContent = idleText; btn.classList.remove('copied'); }, 1800);
-}
 $('copy-token').addEventListener('click', () => copyElement($('enroll-token'), $('enroll-token').value, '令牌已复制。'));
 $('copy-command').addEventListener('click', async () => {
   const btn = $('copy-command');

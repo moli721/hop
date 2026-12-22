@@ -40,13 +40,13 @@ function formatLocalTimeInput(d) {
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 function setTaskScheduleDateObj(d) {
-  if ($('task-run-date')) $('task-run-date').value = formatLocalDateInput(d);
-  if ($('task-run-time')) $('task-run-time').value = formatLocalTimeInput(d);
+  $('task-run-date').value = formatLocalDateInput(d);
+  $('task-run-time').value = formatLocalTimeInput(d);
   updateTaskSchedulePreview();
 }
 function parseScheduledEpoch() {
-  const ds = $('task-run-date')?.value || '';
-  const ts = $('task-run-time')?.value || '';
+  const ds = $('task-run-date').value || '';
+  const ts = $('task-run-time').value || '';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ds) || !/^\d{2}:\d{2}/.test(ts)) return null;
   const [y, mo, da] = ds.split('-').map(Number);
   const [hh, mm] = ts.split(':').map(Number);
@@ -192,7 +192,7 @@ function updateTaskSchedulePreview() {
       submit.textContent = selCount ? `立即执行${meta.short}（${selCount} 台）` : `立即执行${meta.short}`;
       submit.disabled = selCount === 0;
     }
-    if ($('task-foot-hint')) $('task-foot-hint').textContent = '仅向已选机器下发指令，不影响全局定时周期。';
+    $('task-foot-hint').textContent = '仅向已选机器下发指令，不影响全局定时周期。';
     return;
   }
   const ep = parseScheduledEpoch();
@@ -221,7 +221,7 @@ function updateTaskSchedulePreview() {
     submit.textContent = selCount ? `创建预约（${selCount} 台）` : '创建定时预约';
     submit.disabled = selCount === 0 || !valid;
   }
-  if ($('task-foot-hint')) $('task-foot-hint').textContent = '预约持久化保存于管理站数据库，服务重启不丢失，随时可取消。';
+  $('task-foot-hint').textContent = '预约持久化保存于管理站数据库，服务重启不丢失，随时可取消。';
 }
 function renderTaskNodeGrid() {
   const grid = $('task-node-grid');
@@ -277,8 +277,8 @@ function renderTaskNodeGrid() {
 }
 function applyTaskDialogView() {
   const meta = TASK_KIND_META[taskDialogState.kind] || TASK_KIND_META.speedtest;
-  if ($('task-run-title')) $('task-run-title').textContent = `${meta.label} · 选机执行与定时预约`;
-  if ($('task-run-subtitle')) $('task-run-subtitle').textContent = meta.subtitle;
+  $('task-run-title').textContent = `${meta.label} · 选机执行与定时预约`;
+  $('task-run-subtitle').textContent = meta.subtitle;
   document.querySelectorAll('[data-task-kind]').forEach(btn => {
     const on = btn.dataset.taskKind === taskDialogState.kind;
     btn.classList.toggle('on', on);
@@ -289,7 +289,7 @@ function applyTaskDialogView() {
     btn.classList.toggle('on', on);
     btn.setAttribute('aria-checked', String(on));
   });
-  if ($('task-schedule-box')) $('task-schedule-box').hidden = taskDialogState.mode !== 'schedule';
+  $('task-schedule-box').hidden = taskDialogState.mode !== 'schedule';
   renderTaskDialogQueue();
   updateTaskSchedulePreview();
 }
@@ -307,7 +307,7 @@ async function openTaskRunDialog(kind = 'speedtest', opts = {}) {
   taskDialogState.kind = TASK_KIND_META[kind] ? kind : 'speedtest';
   taskDialogState.mode = mode === 'schedule' ? 'schedule' : 'now';
   taskDialogState.search = '';
-  if ($('task-node-search')) $('task-node-search').value = '';
+  $('task-node-search').value = '';
   taskDialogState.selected = new Set();
   const connected = ui.nodes.filter(n => n.connected);
   if (integer(preselectNodeId) && connected.some(n => n.id === preselectNodeId)) {
@@ -328,8 +328,8 @@ async function openTaskRunDialog(kind = 'speedtest', opts = {}) {
 document.querySelectorAll('[data-open-task-run]').forEach(btn => btn.addEventListener('click', () => {
   openTaskRunDialog(btn.dataset.openTaskRun || 'speedtest', { mode: 'now' });
 }));
-$('sched-queue-add')?.addEventListener('click', () => openTaskRunDialog('speedtest', { mode: 'schedule' }));
-$('sched-queue-refresh')?.addEventListener('click', e => busy(e.currentTarget, async () => {
+$('sched-queue-add').addEventListener('click', () => openTaskRunDialog('speedtest', { mode: 'schedule' }));
+$('sched-queue-refresh').addEventListener('click', e => busy(e.currentTarget, async () => {
   await loadScheduledTasks();
   tell('定时预约状态已刷新。');
 }));
@@ -359,14 +359,14 @@ document.querySelectorAll('[data-task-pick]').forEach(btn => btn.addEventListene
   }
   renderTaskNodeGrid();
 }));
-$('task-node-search')?.addEventListener('input', e => {
+$('task-node-search').addEventListener('input', e => {
   taskDialogState.search = e.target.value || '';
   renderTaskNodeGrid();
 });
-$('task-run-date')?.addEventListener('change', updateTaskSchedulePreview);
-$('task-run-time')?.addEventListener('change', updateTaskSchedulePreview);
-$('task-run-date')?.addEventListener('input', updateTaskSchedulePreview);
-$('task-run-time')?.addEventListener('input', updateTaskSchedulePreview);
+$('task-run-date').addEventListener('change', updateTaskSchedulePreview);
+$('task-run-time').addEventListener('change', updateTaskSchedulePreview);
+$('task-run-date').addEventListener('input', updateTaskSchedulePreview);
+$('task-run-time').addEventListener('input', updateTaskSchedulePreview);
 document.querySelectorAll('[data-task-preset]').forEach(btn => btn.addEventListener('click', () => {
   const spec = btn.dataset.taskPreset || '';
   const now = new Date();
@@ -386,7 +386,7 @@ document.querySelectorAll('[data-task-preset]').forEach(btn => btn.addEventListe
     }
   }
 }));
-$('task-run-submit')?.addEventListener('click', e => {
+$('task-run-submit').addEventListener('click', e => {
   const btn = e.currentTarget;
   busy(btn, async () => {
     empty($('task-run-error'), '');
