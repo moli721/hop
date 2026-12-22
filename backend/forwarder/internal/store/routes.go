@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // CreateRoute persists a route and its hops atomically. Hops must already

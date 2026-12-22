@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
 const (
@@ -94,7 +94,7 @@ func slugBase(displayName string) string {
 
 	// A mostly non-ASCII name leaves too little to identify anything: "香港中转"
 	// reduces to nothing and "日本→台湾 线路A" to a bare "a". A unit called
-	// fluxlite-relay@a tells an operator nothing when they are on the box
+	// hop-forwarder-relay@a tells an operator nothing when they are on the box
 	// trying to work out which route is broken. Fall back to a digest of the
 	// full name, which is stable across renames of other routes and unique
 	// enough to be recognisable.

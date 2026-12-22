@@ -3,9 +3,9 @@ package api
 import (
 	"errors"
 	"github.com/go-chi/chi/v5"
-	"github.com/kukumi1/fluxlite/internal/service"
-	"github.com/kukumi1/fluxlite/internal/store"
-	"github.com/kukumi1/fluxlite/internal/subscription"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/subscription"
 	"mime"
 	"net/http"
 	"strconv"

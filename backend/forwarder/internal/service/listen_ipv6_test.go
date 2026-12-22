@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 func boolPtr(b bool) *bool { return &b }

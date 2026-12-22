@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/agenthub"
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/agenthub"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 func TestAgentReadingsOutrankSSHSamples(t *testing.T) {

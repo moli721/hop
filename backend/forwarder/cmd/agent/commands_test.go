@@ -11,9 +11,9 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"github.com/kukumi1/fluxlite/internal/agentaudit"
-	"github.com/kukumi1/fluxlite/internal/agentmetrics"
-	"github.com/kukumi1/fluxlite/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/agentaudit"
+	"github.com/moli721/hop/backend/forwarder/internal/agentmetrics"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
 )
 
 // 慢命令在读循环之外跑：探测卡着时，面板的心跳照样有回应，审计照样能答；同时在跑

@@ -9,17 +9,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
 )
 
-// acctChain holds fluxlite's byte counters.
+// acctChain holds hop-forwarder's byte counters.
 //
 // Every rule in it is target-less: it increments a counter and falls through.
-// That is what makes putting fluxlite into INPUT and OUTPUT safe on a machine
+// That is what makes putting hop-forwarder into INPUT and OUTPUT safe on a machine
 // that already runs another forwarding tool — the rules cannot accept, drop or
 // rewrite anything, so no ordering against someone else's rules can matter.
-const acctChain = "FLUXLITE_ACCT"
+const acctChain = "HOP_FWD_ACCT"
 
 // AcctState is what ensureAccounting found or did on a node.
 type AcctState string
@@ -121,7 +121,7 @@ func acctPreludeTolerant(bin string) string {
 func ensureAcctCommand(slug string, listen int, bin string) string {
 	return fmt.Sprintf(`%s
 CHAIN=%s
-TAG="fluxlite:%s:"
+TAG="hop-forwarder:%s:"
 L=%d
 
 # 每个 iptables 调用都必须闭嘴：有的构建在 -C 命中时会把匹配到的规则打到 stdout，
@@ -174,7 +174,7 @@ echo ok-rebuilt`, acctPrelude(bin), acctChain, slug, listen)
 func removeAccounting(ctx context.Context, client *ssh.Client, slug string) error {
 	for _, bin := range []string{acctBin4, acctBin6} {
 		cmd := fmt.Sprintf(`%s
-$IPT -S %s 2>/dev/null | grep "fluxlite:%s:" | sed 's/^-A /-D /' | while read -r rule; do
+$IPT -S %s 2>/dev/null | grep "hop-forwarder:%s:" | sed 's/^-A /-D /' | while read -r rule; do
     eval "$IPT $rule" >/dev/null 2>&1 || true
 done
 exit 0`, acctPreludeTolerant(bin), acctChain, slug)
@@ -196,7 +196,7 @@ type HopCounters struct {
 // Position is unreliable: a target-less rule leaves the target column empty, so
 // the fields after it shift left by one. Only the first two columns (packets,
 // bytes) and the comment are anchored, and those are all that is needed.
-var acctLine = regexp.MustCompile(`^\s*\d+\s+(\d+)\s+.*/\* fluxlite:([a-z0-9][a-z0-9-]*):(in|out) \*/`)
+var acctLine = regexp.MustCompile(`^\s*\d+\s+(\d+)\s+.*/\* hop-forwarder:([a-z0-9][a-z0-9-]*):(in|out) \*/`)
 
 // readCountersCommand lists both families' counting chains in one command.
 // Each family runs in a subshell, because the prelude exits when its binary

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/kukumi1/fluxlite/internal/audit"
+	"github.com/moli721/hop/backend/forwarder/internal/audit"
 )
 
 // trafficAuditPageSize is fixed: the list holds at most audit.Capacity rows,

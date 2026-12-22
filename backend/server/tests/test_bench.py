@@ -6,9 +6,9 @@ import time
 import unittest
 import urllib.request
 
-from bench_source import normalize_benchmark_payload
-from ipquality_source import normalize_ipquality
-from server import PulseServer
+from hop.checks.benchmark import normalize_benchmark_payload
+from hop.checks.ipquality import normalize_ipquality
+from hop.server import HopServer
 
 
 class BenchmarkAndIpqConfigTests(unittest.TestCase):
@@ -34,7 +34,7 @@ class BenchmarkAndIpqConfigTests(unittest.TestCase):
 
     def test_ipquality_extra_blacklist_hits(self):
         raw = {
-            'Head': {'Source': 'PulseAgent', 'Time': '2026-12-08T12:00:00Z', 'Version': 'PulseAgent-1.9.0'},
+            'Head': {'Source': 'HopAgent', 'Time': '2026-12-08T12:00:00Z', 'Version': 'HopAgent-1.9.0'},
             'Info': {'ASN': 'AS402629', 'Organization': 'Test', 'Region': {'Code': 'US'}},
             'Extra': {
                 'timezone': 'America/Los_Angeles',
@@ -57,9 +57,9 @@ class BenchmarkAndIpqConfigTests(unittest.TestCase):
 
     def test_end_to_end_benchmark_and_ipq_keys(self):
         with tempfile.TemporaryDirectory() as td:
-            db = Path(td) / 'pulse.sqlite3'
+            db = Path(td) / 'hop.sqlite3'
             admin_key = 'B' * 43
-            srv = PulseServer(('127.0.0.1', 0), db, admin_key, 'http://127.0.0.1', auto_seed_cn=False)
+            srv = HopServer(('127.0.0.1', 0), db, admin_key, 'http://127.0.0.1', auto_seed_cn=False)
             base = f'http://127.0.0.1:{srv.server_port}'
             srv.public_url = base
             t = threading.Thread(target=srv.serve_forever, daemon=True)

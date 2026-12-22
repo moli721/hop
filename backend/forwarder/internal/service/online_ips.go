@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/agenthub"
-	"github.com/kukumi1/fluxlite/internal/agentproto"
-	"github.com/kukumi1/fluxlite/internal/ipgeo"
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/agenthub"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/ipgeo"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 const (

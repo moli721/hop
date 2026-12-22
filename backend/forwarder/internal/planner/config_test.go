@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // Anything that reaches a node's config changes its hash, and a changed hash

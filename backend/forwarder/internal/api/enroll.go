@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
 )
 
 // handleEnrollScript serves the installer. It carries no secret of its own:

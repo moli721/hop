@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 func TestWithPortMovesInboundAndLinkForEveryProtocol(t *testing.T) {
@@ -13,7 +13,7 @@ func TestWithPortMovesInboundAndLinkForEveryProtocol(t *testing.T) {
 		model.SingBoxTUIC, model.SingBoxTrojan, model.SingBoxVMess, model.SingBoxVLESSTLS,
 	} {
 		t.Run(string(protocol), func(t *testing.T) {
-			b, err := Generate(protocol, "测试节点", 20001, "/etc/fluxlite/singbox/1", "")
+			b, err := Generate(protocol, "测试节点", 20001, "/etc/hop-forwarder/singbox/1", "")
 			if err != nil {
 				t.Fatal(err)
 			}

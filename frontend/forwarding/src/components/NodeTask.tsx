@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { notifyPulse } from "../api";
+import { notifyAdmin } from "../api";
 
 export interface NodeTask {
   kind: "create" | "delete";
@@ -29,16 +29,16 @@ export function useNodeTask(onClose: () => void) {
     try {
       const problem = await work();
       if (problem) {
-        notifyPulse("warn", problem);
+        notifyAdmin("warn", problem);
         if (watching.current) onClose();
       } else if (watching.current) setTask({ ...next, done: true });
-      else notifyPulse("info", `${next.finished}。`);
+      else notifyAdmin("info", `${next.finished}。`);
     } catch (cause) {
       if (watching.current) {
         setTask(null);
         throw cause;
       }
-      notifyPulse("error", cause instanceof Error ? cause.message : String(cause));
+      notifyAdmin("error", cause instanceof Error ? cause.message : String(cause));
     }
   }
 

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // runSubscriptionMembers gives every queued member a share of the deadline.

@@ -43,7 +43,7 @@ func TestSubscriptionMemberBudgetsAttemptEveryMember(t *testing.T) {
 }
 func TestParseSingBoxCountersRejectsUnknownMeasurements(t *testing.T) {
 	line := func(bytes, protocol, direction string) string {
-		return fmt.Sprintf("    0 %s %s -- * * 0.0.0.0/0 0.0.0.0/0 /* fluxlite-sb:7:%s */\n", bytes, protocol, direction)
+		return fmt.Sprintf("    0 %s %s -- * * 0.0.0.0/0 0.0.0.0/0 /* hop-forwarder-sb:7:%s */\n", bytes, protocol, direction)
 	}
 	valid := line("0", "tcp", "in") + line("0", "udp", "in") + line("0", "tcp", "out") + line("0", "udp", "out")
 	got, e := parseSingBoxCounters(valid, 7)

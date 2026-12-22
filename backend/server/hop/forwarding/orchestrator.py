@@ -187,17 +187,17 @@ class ReservationTimeoutError(TimeoutError):
     """Raised when waiting for conflicting node operations exceeds the safety budget."""
 
 
-class FluxRouteOrchestrator:
+class ForwarderRouteOrchestrator:
     """Coordinate non-blocking route deletion, save-auto-apply, and per-node serialization."""
 
     def __init__(
         self,
-        flux_bridge: Any,
+        forwarder_bridge: Any,
         *,
         audit_callback: Callable[[str, str, str], None] | None = None,
     ) -> None:
-        """Bind orchestrator state to a FluxBridgeClient instance."""
-        self._bridge = flux_bridge
+        """Bind orchestrator state to a ForwarderBridgeClient instance."""
+        self._bridge = forwarder_bridge
         self._audit_cb = audit_callback
         self._sched_lock = threading.Lock()
         self._cond = threading.Condition(self._sched_lock)
@@ -239,15 +239,15 @@ class FluxRouteOrchestrator:
             worker.join(timeout=1.5)
 
     def invalidate_session(self, token: str) -> None:
-        """Immediately evict a revoked fluxlite_session token from the short auth cache."""
+        """Immediately evict a revoked hop_forwarder_session token from the short auth cache."""
         if not token:
             return
         digest = hashlib.sha256(token.encode('utf-8')).hexdigest()
         with self._session_lock:
             self._valid_sessions.pop(digest, None)
 
-    def verify_flux_session(self, token: str) -> bool:
-        """Validate a fluxlite_session token against a 5s cache or loopback GET /api/me."""
+    def verify_forwarder_session(self, token: str) -> bool:
+        """Validate a hop_forwarder_session token against a 5s cache or loopback GET /api/me."""
         if not token or len(token) > 256:
             return False
         digest = hashlib.sha256(token.encode('utf-8')).hexdigest()
@@ -290,10 +290,10 @@ class FluxRouteOrchestrator:
             conn.connect()
             conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
             conn.putheader('Host', f'{host}:{port}')
-            conn.putheader('X-Pulse-Embed', '1')
+            conn.putheader('X-Hop-Embed', '1')
             conn.putheader('X-Forwarded-Prefix', '/fl')
             if session_token:
-                conn.putheader('Cookie', f'fluxlite_session={session_token}')
+                conn.putheader('Cookie', f'hop_forwarder_session={session_token}')
             for hk, hv in (extra_headers or {}).items():
                 conn.putheader(hk, hv)
             if raw_body is not None:
@@ -488,20 +488,20 @@ class FluxRouteOrchestrator:
         with self._sched_lock:
             return set(self._deleting_routes.keys()), set(self._syncing_routes)
 
-    def adjust_node_route_counts(self, flux_nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def adjust_node_route_counts(self, forwarder_nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Subtract in-flight async-deleting route counts from admin node projections."""
         with self._sched_lock:
             if not self._deleting_routes:
-                return flux_nodes
+                return forwarder_nodes
             tombstones = list(self._deleting_routes.values())
         deltas: dict[int, int] = {}
         for tb in tombstones:
             for nid in tb.node_ids:
                 deltas[nid] = deltas.get(nid, 0) + 1
         if not deltas:
-            return flux_nodes
+            return forwarder_nodes
         adjusted: list[dict[str, Any]] = []
-        for node in flux_nodes:
+        for node in forwarder_nodes:
             if not isinstance(node, dict):
                 adjusted.append(node)
                 continue
@@ -560,7 +560,7 @@ class FluxRouteOrchestrator:
             try:
                 target()
             except Exception:
-                logging.warning('Flux orchestrator worker %s failed', name, exc_info=True)
+                logging.warning('Forwarder orchestrator worker %s failed', name, exc_info=True)
             finally:
                 with self._workers_lock:
                     self._workers.discard(th)
@@ -606,7 +606,7 @@ class FluxRouteOrchestrator:
 
         self._spawn_worker(
             lambda: self._run_async_delete(tombstone, del_ticket, session_token),
-            name=f'pulse-flux-del-{route_id}',
+            name=f'hop-forwarder-del-{route_id}',
         )
 
     def _run_async_delete(
@@ -691,7 +691,7 @@ class FluxRouteOrchestrator:
 
             if audit_detail and self._audit_cb is not None:
                 try:
-                    self._audit_cb('flux_route_delete_notice', route_name, audit_detail)
+                    self._audit_cb('forwarder_route_delete_notice', route_name, audit_detail)
                 except Exception:
                     pass
             try:
@@ -742,7 +742,7 @@ class FluxRouteOrchestrator:
         if spawn_entry is not None:
             self._spawn_worker(
                 lambda: self._run_auto_apply(spawn_entry),
-                name=f'pulse-flux-apply-{route_id}',
+                name=f'hop-forwarder-apply-{route_id}',
             )
 
     def _run_auto_apply(self, entry: _PendingApply) -> None:

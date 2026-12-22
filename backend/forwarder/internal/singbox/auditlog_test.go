@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 func TestWithAuditLogReplacesWarnAndKeepsTheRest(t *testing.T) {
-	b, err := Generate(model.SingBoxVLESSReality, "DMIT", 10002, "/etc/fluxlite/singbox/27", "")
+	b, err := Generate(model.SingBoxVLESSReality, "DMIT", 10002, "/etc/hop-forwarder/singbox/27", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func TestWithAuditLogReplacesWarnAndKeepsTheRest(t *testing.T) {
 	if err := json.Unmarshal(out, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Log["level"] != "info" || doc.Log["output"] != "/var/lib/fluxlite-singbox/27/access.log" || doc.Log["timestamp"] != true {
+	if doc.Log["level"] != "info" || doc.Log["output"] != "/var/lib/hop-forwarder-singbox/27/access.log" || doc.Log["timestamp"] != true {
 		t.Errorf("log 段不对: %v", doc.Log)
 	}
 	if len(doc.Inbounds) != 1 || doc.Inbounds[0]["listen_port"] != float64(10002) {

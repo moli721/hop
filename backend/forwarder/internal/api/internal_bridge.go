@@ -15,11 +15,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/kukumi1/fluxlite/internal/auth"
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/service"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/auth"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
 const bridgeActorKey contextKey = "bridge"
@@ -50,7 +50,7 @@ func (s *Server) requireLoopbackBridge(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "bridge requires a loopback connection")
 			return
 		}
-		ts := r.Header.Get("X-Pulse-Bridge-Ts")
+		ts := r.Header.Get("X-Hop-Bridge-Ts")
 		seconds, err := strconv.ParseInt(ts, 10, 64)
 		now := time.Now().Unix()
 		if err != nil || seconds < now-30 || seconds > now+30 {
@@ -75,7 +75,7 @@ func (s *Server) requireLoopbackBridge(next http.Handler) http.Handler {
 		mac := hmac.New(sha256.New, []byte(s.bridgeSecret))
 		mac.Write([]byte(canonical))
 		expected := hex.EncodeToString(mac.Sum(nil))
-		if !hmac.Equal([]byte(expected), []byte(r.Header.Get("X-Pulse-Bridge-Sig"))) {
+		if !hmac.Equal([]byte(expected), []byte(r.Header.Get("X-Hop-Bridge-Sig"))) {
 			writeError(w, http.StatusUnauthorized, "invalid bridge signature")
 			return
 		}
@@ -202,9 +202,9 @@ func bridgeNode(n *model.Node) map[string]any {
 func (s *Server) handleBridgeCreateNode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		service.NodeInput
-		InstallAgent bool   `json:"install_agent"`
-		PulseCommand string `json:"pulse_command"`
-		BaseURL      string `json:"base_url"`
+		InstallAgent   bool   `json:"install_agent"`
+		MonitorCommand string `json:"monitor_command"`
+		BaseURL        string `json:"base_url"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -245,8 +245,8 @@ func (s *Server) handleBridgeCreateNode(w http.ResponseWriter, r *http.Request) 
 		writeError(w, statusForError(err), err.Error())
 		return
 	}
-	var agentConnected, pulseInstalled bool
-	var agentWarning, pulseError string
+	var agentConnected, monitorInstalled bool
+	var agentWarning, monitorError string
 	if req.InstallAgent {
 		agentCtx, cancelAgent := context.WithTimeout(ctx, 90*time.Second)
 		result, err := s.svc.InstallAgent(agentCtx, s.bridgeBaseURL(r, req.BaseURL), node.ID)
@@ -257,19 +257,19 @@ func (s *Server) handleBridgeCreateNode(w http.ResponseWriter, r *http.Request) 
 			agentConnected = result.Connected
 		}
 	}
-	if strings.TrimSpace(req.PulseCommand) != "" {
+	if strings.TrimSpace(req.MonitorCommand) != "" {
 		cmdCtx, cancelCommand := context.WithTimeout(ctx, 90*time.Second)
-		_, err := s.svc.RunNodeCommand(cmdCtx, node.ID, req.PulseCommand)
+		_, err := s.svc.RunNodeCommand(cmdCtx, node.ID, req.MonitorCommand)
 		cancelCommand()
-		pulseInstalled = err == nil
+		monitorInstalled = err == nil
 		if err != nil {
-			pulseError = err.Error()
+			monitorError = err.Error()
 		}
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"node": bridgeNode(node), "probe": probe,
 		"agent_connected": agentConnected, "agent_warning": agentWarning,
-		"pulse_installed": pulseInstalled, "pulse_error": pulseError,
+		"monitor_installed": monitorInstalled, "monitor_error": monitorError,
 	})
 }
 

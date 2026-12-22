@@ -9,13 +9,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
 )
 
 // panelKeyPrefix starts the comment of every key the panel issues.
-const panelKeyPrefix = "fluxlite-"
+const panelKeyPrefix = "hop-forwarder-"
 
 // pruneStaleKeysScript drops authorized_keys lines that carry the same comment
 // as the key the panel just logged in with but a different key.
@@ -25,11 +25,11 @@ const panelKeyPrefix = "fluxlite-"
 // key behind. Their private halves survive in old database copies, which makes
 // every one of them a root login nobody manages.
 //
-// Matching on the exact comment, never on the fluxlite- prefix alone, keeps
+// Matching on the exact comment, never on the hop-forwarder- prefix alone, keeps
 // this from touching a key another node record uses on the same account. The
 // rewrite only lands if the key in use survives it, so a bad match cannot lock
 // the panel out. cat into the original keeps its owner, mode and SELinux label.
-const pruneStaleKeysScript = `f="$HOME/.ssh/authorized_keys"; t="$f.fluxlite-prune"
+const pruneStaleKeysScript = `f="$HOME/.ssh/authorized_keys"; t="$f.hop-forwarder-prune"
 [ -f "$f" ] || { echo 0; exit 0; }
 awk '{ c = ""; for (i = 3; i <= NF; i++) c = c (i > 3 ? " " : "") $i }
      !(c == ENVIRON["FL_NOTE"] && $2 != ENVIRON["FL_BLOB"])' "$f" > "$t" || { rm -f "$t"; exit 1; }

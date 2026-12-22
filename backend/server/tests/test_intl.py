@@ -7,15 +7,15 @@ import tempfile
 import time
 import unittest
 
-from intl_catalog import (
+from hop.catalogs.intl import (
     AWS_REGION_SPECS,
     CONTINENT_ORDER,
     builtin_intl_targets,
     intl_target_meta,
     sync_intl_targets,
 )
-from observations import build_node_latency_detail
-from server import PulseServer
+from hop.monitoring.observations import build_node_latency_detail
+from hop.server import HopServer
 
 
 class IntlCatalogTests(unittest.TestCase):
@@ -41,8 +41,8 @@ class IntlCatalogTests(unittest.TestCase):
 
     def test_sync_idempotency_and_auto_seed_on_https(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            db_path = os.path.join(td, 'pulse.sqlite3')
-            srv = PulseServer(('127.0.0.1', 0), db_path, 'A' * 43, 'https://demo.example')
+            db_path = os.path.join(td, 'hop.sqlite3')
+            srv = HopServer(('127.0.0.1', 0), db_path, 'A' * 43, 'https://demo.example')
             srv.server_close()
             conn = sqlite3.connect(db_path)
             conn.row_factory = sqlite3.Row

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency local stdio <-> Streamable HTTP MCP bridge for Pulse Observatory."""
+"""Zero-dependency local stdio <-> Streamable HTTP MCP bridge for Hop."""
 from __future__ import annotations
 
 import argparse
@@ -103,7 +103,7 @@ def _build_jsonrpc_error(req_id: Any, code: int, message: str) -> dict[str, Any]
 
 
 class StdioMcpBridge:
-    """Line-delimited UTF-8 stdio transport forwarding to Pulse Streamable HTTP MCP."""
+    """Line-delimited UTF-8 stdio transport forwarding to Hop Streamable HTTP MCP."""
 
     def __init__(
         self,
@@ -123,7 +123,7 @@ class StdioMcpBridge:
 
         clean_tok = _normalize_token(token)
         if not clean_tok:
-            raise ValueError('未配置 MCP 密钥（请传入 --token 或设置环境变量 PULSE_MCP_TOKEN）')
+            raise ValueError('未配置 MCP 密钥（请传入 --token 或设置环境变量 HOP_MCP_TOKEN）')
 
         self.url = clean_url
         self.token = clean_tok
@@ -142,7 +142,7 @@ class StdioMcpBridge:
     def _log_err(self, message: str) -> None:
         safe = _redact_token(message, self.token)
         try:
-            self._stderr.write(f'[pulse-mcp-stdio] {safe}\n')
+            self._stderr.write(f'[hop-mcp-stdio] {safe}\n')
             self._stderr.flush()
         except OSError:
             pass
@@ -231,7 +231,7 @@ class StdioMcpBridge:
             'Content-Type': 'application/json; charset=utf-8',
             'Accept': 'application/json, text/event-stream',
             'Authorization': f'Bearer {self.token}',
-            'User-Agent': f'pulse-mcp-stdio/{BRIDGE_VERSION}',
+            'User-Agent': f'hop-mcp-stdio/{BRIDGE_VERSION}',
         }
         if self.session_id:
             headers['Mcp-Session-Id'] = self.session_id
@@ -296,7 +296,7 @@ class StdioMcpBridge:
         headers = {
             'Authorization': f'Bearer {self.token}',
             'Mcp-Session-Id': self.session_id,
-            'User-Agent': f'pulse-mcp-stdio/{BRIDGE_VERSION}',
+            'User-Agent': f'hop-mcp-stdio/{BRIDGE_VERSION}',
         }
         req = urllib.request.Request(self.url, headers=headers, method='DELETE')
         try:
@@ -330,43 +330,43 @@ class StdioMcpBridge:
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    """Create the CLI argument parser supporting both flags and PULSE_MCP_* env vars."""
+    """Create the CLI argument parser supporting both flags and HOP_MCP_* env vars."""
     parser = argparse.ArgumentParser(
-        prog='pulse_mcp_stdio.py',
-        description='Pulse Observatory (心率跳动) zero-dependency local stdio MCP bridge.',
+        prog='hop_mcp_stdio.py',
+        description='Hop zero-dependency local stdio MCP bridge.',
     )
     parser.add_argument(
         '--url',
-        default=os.environ.get('PULSE_MCP_URL', ''),
-        help='Remote Pulse MCP HTTP endpoint (or env PULSE_MCP_URL), e.g. https://admin.example.com/api/admin/mcp',
+        default=os.environ.get('HOP_MCP_URL', ''),
+        help='Remote Hop MCP HTTP endpoint (or env HOP_MCP_URL), e.g. https://admin.example.com/api/admin/mcp',
     )
     parser.add_argument(
         '--token',
-        default=os.environ.get('PULSE_MCP_TOKEN', ''),
-        help='Pulse MCP Bearer token pmcp_... (or env PULSE_MCP_TOKEN)',
+        default=os.environ.get('HOP_MCP_TOKEN', ''),
+        help='Hop MCP Bearer token pmcp_... (or env HOP_MCP_TOKEN)',
     )
     parser.add_argument(
         '--timeout',
         type=float,
-        default=float(os.environ.get('PULSE_MCP_TIMEOUT', str(DEFAULT_TIMEOUT_SEC)) or DEFAULT_TIMEOUT_SEC),
-        help='Per-request HTTP timeout in seconds (default: 120, or env PULSE_MCP_TIMEOUT)',
+        default=float(os.environ.get('HOP_MCP_TIMEOUT', str(DEFAULT_TIMEOUT_SEC)) or DEFAULT_TIMEOUT_SEC),
+        help='Per-request HTTP timeout in seconds (default: 120, or env HOP_MCP_TIMEOUT)',
     )
     parser.add_argument(
         '--no-proxy',
         action='store_true',
-        default=_truthy(os.environ.get('PULSE_MCP_NO_PROXY')),
-        help='Bypass system HTTP(S)_PROXY environment variables (or env PULSE_MCP_NO_PROXY=1)',
+        default=_truthy(os.environ.get('HOP_MCP_NO_PROXY')),
+        help='Bypass system HTTP(S)_PROXY environment variables (or env HOP_MCP_NO_PROXY=1)',
     )
     parser.add_argument(
         '--insecure',
         action='store_true',
-        default=_truthy(os.environ.get('PULSE_MCP_INSECURE')),
+        default=_truthy(os.environ.get('HOP_MCP_INSECURE')),
         help='Skip TLS certificate verification for self-signed local testing only',
     )
     parser.add_argument(
         '--version',
         action='version',
-        version=f'pulse-mcp-stdio {BRIDGE_VERSION}',
+        version=f'hop-mcp-stdio {BRIDGE_VERSION}',
     )
     return parser
 
@@ -385,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     except ValueError as exc:
         safe = _redact_token(str(exc), _normalize_token(args.token))
-        sys.stderr.write(f'[pulse-mcp-stdio] 配置错误：{safe}\n')
+        sys.stderr.write(f'[hop-mcp-stdio] 配置错误：{safe}\n')
         sys.stderr.flush()
         return 2
     return bridge.serve_stdio()

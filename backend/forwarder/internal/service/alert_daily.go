@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 const dailySentKey = "alerts.daily_sent"

@@ -55,7 +55,7 @@ def _fetch(endpoint, params):
         raise BGPSourceError('Unknown RIPEstat endpoint')
     url = BASE + endpoint + '/data.json?' + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={'Accept': 'application/json',
-                                               'User-Agent': 'Pulse-Observatory/RIPEstat'})
+                                               'User-Agent': 'Hop/RIPEstat'})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     end = time.monotonic() + TIMEOUT
     try:

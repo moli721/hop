@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // PutNodeAgent records an agent installed on a node, replacing any earlier

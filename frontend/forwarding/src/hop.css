@@ -1,9 +1,9 @@
-/* Hop's own look for the forwarding pages, loaded after FluxLite's styles so upstream files stay close to upstream. */
+/* Hop's own look for the forwarding pages, loaded after the forwarder's styles so upstream files stay close to upstream. */
 
-/* Hop colours for the embedded engine. The engine ships its own html[data-pulse-embed="1"] theme;
- * these selectors outrank it. Values are the roles in frontend-live/design-system.css: change both together.
+/* Hop colours for the embedded engine. The engine ships its own html[data-hop-embed="1"] theme;
+ * these selectors outrank it. Values are the roles in frontend/site/css/design-system.css: change both together.
  * Neutral surfaces, black for the current choice, the one green for what is alive, amber and red only for problems. */
-:root[data-pulse-embed="1"] {
+:root[data-hop-embed="1"] {
   --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --background: #f1f1ef;
   --foreground: #131311;
@@ -42,7 +42,7 @@
   --tone-sun-soft: #efefed;
   --tone-sun-ink: #5b5e5a;
 }
-:root[data-pulse-embed="1"].dark {
+:root[data-hop-embed="1"].dark {
   --background: #0f100f;
   --foreground: #f1f1ee;
   --card: #1a1b19;
@@ -73,75 +73,75 @@
   --tone-sun-ink: #a7aaa5;
 }
 /* Chosen items are black (white in dark mode) across Hop; the engine paints some of them green. */
-:root[data-pulse-embed="1"] .filter-chips button.active b {
+:root[data-hop-embed="1"] .filter-chips button.active b {
   background: color-mix(in srgb, var(--ink-text) 20%, transparent);
   color: var(--ink-text);
 }
-:root[data-pulse-embed="1"] .dialog-steps li.current b,
-:root[data-pulse-embed="1"].dark .choice-group button.active,
-:root[data-pulse-embed="1"].dark .sub-pick-item.active .sub-pick-check,
-:root[data-pulse-embed="1"].dark .mute-chip.muted,
-:root[data-pulse-embed="1"].dark .date-pop-day.is-selected,
-:root[data-pulse-embed="1"].dark .date-pop-months button.is-selected,
-:root[data-pulse-embed="1"].dark .date-pop-time-quick button.active {
+:root[data-hop-embed="1"] .dialog-steps li.current b,
+:root[data-hop-embed="1"].dark .choice-group button.active,
+:root[data-hop-embed="1"].dark .sub-pick-item.active .sub-pick-check,
+:root[data-hop-embed="1"].dark .mute-chip.muted,
+:root[data-hop-embed="1"].dark .date-pop-day.is-selected,
+:root[data-hop-embed="1"].dark .date-pop-months button.is-selected,
+:root[data-hop-embed="1"].dark .date-pop-time-quick button.active {
   background: var(--primary);
   color: var(--primary-foreground) !important;
 }
 /* Node dialogs: every choice is a grey tile that turns black (white in dark mode) when chosen,
  * with its small print and badge flipped to match. Protocol badges are labels, so they stay neutral:
  * green is kept for machines that are online. */
-:root[data-pulse-embed="1"] .choice-grid button,
-:root[data-pulse-embed="1"] .hop-fam-btn {
+:root[data-hop-embed="1"] .choice-grid button,
+:root[data-hop-embed="1"] .hop-fam-btn {
   border-color: transparent;
   border-radius: 16px;
   background: var(--muted);
   box-shadow: none;
   transform: none;
 }
-:root[data-pulse-embed="1"] .hop-fam-btn {
+:root[data-hop-embed="1"] .hop-fam-btn {
   padding: 10px 14px;
 }
-:root[data-pulse-embed="1"] .choice-grid button:hover:not(.active),
-:root[data-pulse-embed="1"] .hop-fam-btn:hover:not(.active) {
+:root[data-hop-embed="1"] .choice-grid button:hover:not(.active),
+:root[data-hop-embed="1"] .hop-fam-btn:hover:not(.active) {
   border-color: transparent;
   background: var(--accent);
 }
-:root[data-pulse-embed="1"] .choice-grid button.active,
-:root[data-pulse-embed="1"] .hop-fam-btn.active,
-:root[data-pulse-embed="1"] .preset-row > button.active,
-:root[data-pulse-embed="1"] .segmented button.active {
+:root[data-hop-embed="1"] .choice-grid button.active,
+:root[data-hop-embed="1"] .hop-fam-btn.active,
+:root[data-hop-embed="1"] .preset-row > button.active,
+:root[data-hop-embed="1"] .segmented button.active {
   border-color: transparent;
   background: var(--primary);
   color: var(--primary-foreground);
   box-shadow: none;
 }
-:root[data-pulse-embed="1"] .choice-grid button.active small,
-:root[data-pulse-embed="1"] .hop-fam-btn.active .hop-fam-sub {
+:root[data-hop-embed="1"] .choice-grid button.active small,
+:root[data-hop-embed="1"] .hop-fam-btn.active .hop-fam-sub {
   color: color-mix(in srgb, var(--primary-foreground) 62%, transparent);
 }
-:root[data-pulse-embed="1"] .choice-flag:empty,
-:root[data-pulse-embed="1"] .segmented.labels button.active::before {
+:root[data-hop-embed="1"] .choice-flag:empty,
+:root[data-hop-embed="1"] .segmented.labels button.active::before {
   display: none;
 }
-:root[data-pulse-embed="1"] .hop-nat-details {
+:root[data-hop-embed="1"] .hop-nat-details {
   border: 0;
   border-radius: 16px;
   padding: 12px 16px;
   background: var(--muted);
 }
-:root[data-pulse-embed="1"] .hop-nat-details input {
+:root[data-hop-embed="1"] .hop-nat-details input {
   background: var(--card);
 }
-:root[data-pulse-embed="1"] .hop-nat-grid label {
+:root[data-hop-embed="1"] .hop-nat-grid label {
   margin-bottom: 0;
 }
-:root[data-pulse-embed="1"] .hop-family-box.in-edit-grid {
+:root[data-hop-embed="1"] .hop-family-box.in-edit-grid {
   margin-bottom: 16px;
 }
-:root[data-pulse-embed="1"] input:focus,
-:root[data-pulse-embed="1"] select:focus,
-:root[data-pulse-embed="1"] textarea:focus,
-:root[data-pulse-embed="1"] .dialog-form .preset-custom:focus-within {
+:root[data-hop-embed="1"] input:focus,
+:root[data-hop-embed="1"] select:focus,
+:root[data-hop-embed="1"] textarea:focus,
+:root[data-hop-embed="1"] .dialog-form .preset-custom:focus-within {
   border-color: var(--ring);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 9%, transparent);
 }

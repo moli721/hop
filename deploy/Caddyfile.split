@@ -1,4 +1,4 @@
-{$PULSE_DOMAIN} {
+{$HOP_DOMAIN} {
     header Strict-Transport-Security "max-age=31536000"
     encode zstd gzip
     @oldLive path /live /live/
@@ -15,7 +15,7 @@
             Referrer-Policy "same-origin"
             Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         }
-        root * /srv/pulse
+        root * /srv/hop
         file_server
     }
     @frontend path /
@@ -26,7 +26,7 @@
             Referrer-Policy "same-origin"
             Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         }
-        root * /srv/pulse
+        root * /srv/hop
         file_server
     }
     @sse path /api/nodes/stream
@@ -40,15 +40,15 @@
     }
 }
 
-{$PULSE_ADMIN_SITE} {
+{$HOP_ADMIN_SITE} {
     header Strict-Transport-Security "max-age=31536000"
     encode zstd gzip
-    @fluxInternal path /api/internal /api/internal/* /fl/api/internal /fl/api/internal/*
-    handle @fluxInternal {
+    @forwarderInternal path /api/internal /api/internal/* /fl/api/internal /fl/api/internal/*
+    handle @forwarderInternal {
         respond 404
     }
-    @fluxBare path /fl
-    redir @fluxBare /fl/ 308
+    @forwarderBare path /fl
+    redir @forwarderBare /fl/ 308
     @adminRoot path /
     rewrite @adminRoot /admin
     @adminSse path /api/admin/stream /fl/api/events

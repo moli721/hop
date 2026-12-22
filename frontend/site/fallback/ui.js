@@ -17,7 +17,7 @@ function clearRegistration(){el('registration').hidden=true;el('enroll-token').v
 function showRegistration(n,r){
  el('token-info').textContent=`${n.name} · 令牌到期：${new Date(r.expires_at*1000).toLocaleString()}`;
  const quote=s=>"'"+s.replaceAll("'","'\"'\"'")+"'";
- el('install').textContent=['umask 077','mkdir -p "$HOME/.pulse"',`(cd "$HOME/.pulse" && curl -fS ${quote(r.public_url+'/agent.py')} -o agent.py && python3 agent.py enroll --url ${quote(r.public_url)} --state agent.json && python3 agent.py run --state agent.json --once)`].join('\n');
+ el('install').textContent=['umask 077','mkdir -p "$HOME/.hop"',`(cd "$HOME/.hop" && curl -fS ${quote(r.public_url+'/agent.py')} -o agent.py && python3 agent.py enroll --url ${quote(r.public_url)} --state agent.json && python3 agent.py run --state agent.json --once)`].join('\n');
  el('enroll-token').value=r.token;el('registration').hidden=false;el('registration').scrollIntoView({block:'nearest'});
 }
 function showEdit(n){editing=n.id;for(const k of fieldNames)form.elements.namedItem(k).value=n[k];el('form-title').textContent='编辑机器 #'+n.id;el('cancel-edit').hidden=false;form.scrollIntoView({block:'nearest'});form.elements.namedItem('name').focus({preventScroll:true});}

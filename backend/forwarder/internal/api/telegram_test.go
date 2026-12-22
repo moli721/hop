@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
 )
 
 func signedTelegramData(token string, id int64, stamp int64) string {

@@ -1,11 +1,11 @@
-"""IP block / GFW reachability detection (fluxlite-parity ICMP + TCP verdict engine)."""
+"""IP block / GFW reachability detection (hop-forwarder-parity ICMP + TCP verdict engine)."""
 from __future__ import annotations
 
 import json
 import sqlite3
 from collections import defaultdict
 
-from observations import validate_host
+from hop.monitoring.observations import validate_host
 
 BLOCK_NONE = 'ok'
 BLOCK_PARTIAL = 'partial'
@@ -26,7 +26,7 @@ BLOCK_PROBES = 4
 
 
 def block_presets() -> list[dict]:
-    """Return built-in China carrier test points matching fluxlite LatencyPresets."""
+    """Return built-in China carrier test points matching hop-forwarder LatencyPresets."""
     carriers = (('电信', 'ct'), ('联通', 'cu'), ('移动', 'cm'))
     out: list[dict] = [
         # Chengdu over IPv4 and Sichuan over IPv6 are enabled by default and shown first.
@@ -247,7 +247,7 @@ def block_targets_for_agent(cfg: dict) -> tuple[list[dict], list[dict]]:
 
 
 def judge_block_family(family: int, targets: list[dict]) -> dict:
-    """Classify one address family's China reachability into fluxlite's 6 verdicts."""
+    """Classify one address family's China reachability into hop-forwarder's 6 verdicts."""
     dead: list[str] = []
     tested = 0
     ping_known = False

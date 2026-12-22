@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/singbox"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/singbox"
 )
 
 func seedExportBundle(t *testing.T, svc *Service, nodeID int64, bundle *singbox.Bundle, name string) *model.SingBoxUser {
@@ -33,7 +33,7 @@ func seedExportBundle(t *testing.T, svc *Service, nodeID int64, bundle *singbox.
 	now := time.Now().UTC()
 	u := &model.SingBoxUser{NodeID: nodeID, Name: name, Protocol: bundle.Protocol, Port: bundle.Port,
 		Source: model.SingBoxManaged, Enabled: true, Status: model.SingBoxStatusStopped,
-		ServiceName: "fluxlite-singbox-test", ConfigPath: "/etc/fluxlite/singbox/test/config.json", ConfigBlob: blob,
+		ServiceName: "hop-forwarder-singbox-test", ConfigPath: "/etc/hop-forwarder/singbox/test/config.json", ConfigBlob: blob,
 		PeriodDays: 30, PeriodStartedAt: now, PeriodEndsAt: now.Add(30 * 24 * time.Hour)}
 	if err := svc.store.CreateSingBoxUser(context.Background(), u); err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ func TestExportGeneratedSingBoxClients(t *testing.T) {
 		t.Run(string(protocol), func(t *testing.T) {
 			st, svc := newTestLookup(t)
 			node := seedNode(t, st, "generated")
-			bundle, err := singbox.Generate(protocol, "Alice", 23001, "/etc/fluxlite/singbox/test", "2022-blake3-aes-256-gcm")
+			bundle, err := singbox.Generate(protocol, "Alice", 23001, "/etc/hop-forwarder/singbox/test", "2022-blake3-aes-256-gcm")
 			if err != nil {
 				t.Fatal(err)
 			}

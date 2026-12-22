@@ -14,12 +14,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/agentbin"
-	"github.com/kukumi1/fluxlite/internal/agenthub"
-	"github.com/kukumi1/fluxlite/internal/agentproto"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/sshx"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/agentbin"
+	"github.com/moli721/hop/backend/forwarder/internal/agenthub"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
 // agentFreshness is how recent an agent's last report must be for the SSH

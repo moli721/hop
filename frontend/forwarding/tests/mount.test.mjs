@@ -16,7 +16,7 @@ function browser(t, href) {
 test("only /fl and its descendants use the mounted API and console", (t) => {
   assert.equal(apiPrefix(), "/api");
   browser(t, "https://panel.example:8443/");
-  for (const path of ["/", "/fluxlite", "/fluent/", "/telegram/"]) {
+  for (const path of ["/", "/hop-forwarder", "/fluent/", "/telegram/"]) {
     window.location.pathname = path;
     assert.equal(isSubpathMount(), false);
     assert.equal(apiPrefix(), "/api");
@@ -74,18 +74,18 @@ test("the Mini App keeps its own machine tab even with the embed query flag", as
   assert.equal(isEmbedMode(), false);
 });
 
-test("Pulse owns machine management in embedded navigation and empty states", async (t) => {
+test("Hop owns machine management in embedded navigation and empty states", async (t) => {
   browser(t, "https://panel.example:8443/fl/?embed=1&tab=nodes");
   window.parent = { postMessage: t.mock.fn() };
-  const { openPulseNodes } = await import("../src/api.ts?open-nodes");
-  openPulseNodes();
+  const { openMachines } = await import("../src/api.ts?open-nodes");
+  openMachines();
   assert.deepEqual(window.parent.postMessage.mock.calls[0].arguments, [
-    { type: "pulse:open-nodes" }, "https://panel.example:8443",
+    { type: "hop:open-nodes" }, "https://panel.example:8443",
   ]);
 
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   assert.match(app, /if \(isEmbedMode\(\)\) return isTab\(wanted\) && EMBED_TABS\.has\(wanted\) \? wanted : "routes"/);
-  assert.match(app, /if \(next === "nodes"\) return openPulseNodes\(\)/);
+  assert.match(app, /if \(next === "nodes"\) return openMachines\(\)/);
   assert.match(app, /if \(!EMBED_TABS\.has\(next\)\) return/);
   assert.match(app, /!isEmbedMode\(\) && tab === "nodes" && <Nodes/);
   const allowed = app.match(/const EMBED_TABS = new Set<Tab>\((\[.*\])\)/);
@@ -93,15 +93,15 @@ test("Pulse owns machine management in embedded navigation and empty states", as
   for (const page of ["Routes", "SingBox"]) {
     const source = readFileSync(new URL(`../src/pages/${page}.tsx`, import.meta.url), "utf8");
     assert.match(source, /isEmbedMode\(\) && nodes\.length === 0/);
-    assert.match(source, /<PulseNodesButton \/>/);
+    assert.match(source, /<MachinesButton \/>/);
   }
 });
 
-test("the first theme paint applies the Pulse palette only on embedded pages", () => {
+test("the first theme paint applies the Hop palette only on embedded pages", () => {
   const theme = readFileSync(new URL("../src/theme.ts", import.meta.url), "utf8");
   const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
-  assert.match(theme, /if \(isEmbedMode\(\)\) root\.dataset\.pulseEmbed = "1"/);
-  assert.match(theme, /else delete root\.dataset\.pulseEmbed/);
-  assert.match(css, /html\[data-pulse-embed="1"\] \{[^}]*--background: #f6f7f6;/);
-  assert.match(css, /html\[data-pulse-embed="1"\]\.dark \{[^}]*--background: #0c100f;/);
+  assert.match(theme, /if \(isEmbedMode\(\)\) root\.dataset\.hopEmbed = "1"/);
+  assert.match(theme, /else delete root\.dataset\.hopEmbed/);
+  assert.match(css, /html\[data-hop-embed="1"\] \{[^}]*--background: #f6f7f6;/);
+  assert.match(css, /html\[data-hop-embed="1"\]\.dark \{[^}]*--background: #0c100f;/);
 });

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/kukumi1/fluxlite/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
 )
 
 // handleAlertSettings returns the notification choices, and whether there is
@@ -41,7 +41,7 @@ func (s *Server) handleTestAlert(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "还没有启用 Telegram 机器人或绑定账号，请先到个人中心设置")
 		return
 	}
-	if err := s.NotifyTelegram(r.Context(), "🔔 测试消息：fluxlite 的提醒会发到这里"); err != nil {
+	if err := s.NotifyTelegram(r.Context(), "🔔 测试消息：hop-forwarder 的提醒会发到这里"); err != nil {
 		writeError(w, http.StatusBadGateway, "发送失败："+err.Error())
 		return
 	}

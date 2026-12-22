@@ -15,7 +15,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import mock_open, patch
 
-import server
+from hop import server
 
 
 HEARTBEAT = '/api/agent/heartbeat'
@@ -50,14 +50,14 @@ class SQLiteSettingsTests(unittest.TestCase):
         for high, env, mmap_mb, cache_kb in (
             (False, {}, 0, 8000),
             (True, {}, 2048, 131072),
-            (False, {'PULSE_SQLITE_MMAP_MB': '32', 'PULSE_SQLITE_CACHE_KB': '4096'}, 32, 4096),
+            (False, {'HOP_SQLITE_MMAP_MB': '32', 'HOP_SQLITE_CACHE_KB': '4096'}, 32, 4096),
         ):
             with self.subTest(high=high, env=env), tempfile.TemporaryDirectory() as tmp:
                 with patch.dict(os.environ), patch.object(server, '_high_memory_host', return_value=high):
-                    for key in ('PULSE_SQLITE_MMAP_MB', 'PULSE_SQLITE_CACHE_KB'):
+                    for key in ('HOP_SQLITE_MMAP_MB', 'HOP_SQLITE_CACHE_KB'):
                         os.environ.pop(key, None)
                     os.environ.update(env)
-                    with server.PulseServer(('127.0.0.1', 0), Path(tmp) / 'test.db', auto_seed_cn=False) as srv:
+                    with server.HopServer(('127.0.0.1', 0), Path(tmp) / 'test.db', auto_seed_cn=False) as srv:
                         self.assertEqual(srv._mmap_size, mmap_mb * 1024**2)
                         with srv.connection() as c:
                             for pragma, expected in (
@@ -74,16 +74,16 @@ class RealtimeTests(unittest.TestCase):
     def start(self, *, fast_lane=True, https=False):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.db = Path(tmp.name) / 'pulse.sqlite3'
+        self.db = Path(tmp.name) / 'hop.sqlite3'
         self.admin = secrets.token_urlsafe(32)
         self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         # Stay away from the next five-minute bucket and the Beijing day boundary.
         self.now = int(time.time()) // 300 * 300 + 60
-        clock = patch('server.time.time', lambda: self.now)
+        clock = patch('hop.server.time.time', lambda: self.now)
         clock.start()
         self.addCleanup(clock.stop)
-        origin = 'https://pulse.example.invalid' if https else 'http://127.0.0.1'
-        self.srv = server.PulseServer(
+        origin = 'https://hop.example.invalid' if https else 'http://127.0.0.1'
+        self.srv = server.HopServer(
             ('127.0.0.1', 0), self.db, self.admin, origin, auto_seed_cn=False, fast_lane=fast_lane,
         )
         self.url = f'http://127.0.0.1:{self.srv.server_port}'

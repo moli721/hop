@@ -4,21 +4,21 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/planner"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/planner"
 )
 
 // systemdTemplateUnit is installed once per node. Routes are started as
 // instances of it, so adding a route never rewrites a shared unit file.
 const systemdTemplateUnit = `[Unit]
-Description=fluxlite relay (%i)
-Documentation=https://github.com/kukumi1/fluxlite
+Description=hop-forwarder relay (%i)
+Documentation=https://github.com/moli721/hop
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/realm -c /etc/fluxlite/realm/%i.toml
+ExecStart=/usr/local/bin/realm -c /etc/hop-forwarder/realm/%i.toml
 Restart=always
 RestartSec=3
 LimitNOFILE=1048576
@@ -27,7 +27,7 @@ LimitNOFILE=1048576
 WantedBy=multi-user.target
 `
 
-const systemdUnitPath = "/etc/systemd/system/fluxlite-relay@.service"
+const systemdUnitPath = "/etc/systemd/system/hop-forwarder-relay@.service"
 
 // openrcScript is written per route. supervise-daemon is mandatory: without a
 // supervisor an OOM-killed relay stays dead until someone notices, which is
@@ -35,15 +35,15 @@ const systemdUnitPath = "/etc/systemd/system/fluxlite-relay@.service"
 func openrcScript(slug string) string {
 	cfg := planner.ConfigPath(slug)
 	return fmt.Sprintf(`#!/sbin/openrc-run
-# Managed by fluxlite. Manual edits are overwritten on apply.
+# Managed by hop-forwarder. Manual edits are overwritten on apply.
 
-name="fluxlite-%s"
-description="fluxlite relay for route %s"
+name="hop-forwarder-%s"
+description="hop-forwarder relay for route %s"
 
 supervisor=supervise-daemon
 command="/usr/local/bin/realm"
 command_args="-c %s"
-pidfile="/run/fluxlite-%s.pid"
+pidfile="/run/hop-forwarder-%s.pid"
 respawn_delay=3
 respawn_max=0
 
@@ -55,16 +55,16 @@ depend() {
 }
 
 func openrcScriptPath(slug string) string {
-	return "/etc/init.d/fluxlite-" + slug
+	return "/etc/init.d/hop-forwarder-" + slug
 }
 
 // serviceName is the identifier used with the node's service manager.
 func serviceName(init model.InitSystem, slug string) string {
 	switch init {
 	case model.InitSystemd:
-		return "fluxlite-relay@" + slug
+		return "hop-forwarder-relay@" + slug
 	case model.InitOpenRC:
-		return "fluxlite-" + slug
+		return "hop-forwarder-" + slug
 	default:
 		return ""
 	}

@@ -13,8 +13,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
 )
 
 // Facts is what a probe learned about a node.
@@ -246,9 +246,9 @@ while(defined(recv(S,my $d,2048,0))){$d=~s/\s+\z//;print F "$d\n";}' >/dev/null 
 // processes is the shell sshd spawned to run this very command — whose command
 // line contains the pattern being searched for. Written plainly, the pattern
 // matches the command carrying it and the shell kills itself. As a character
-// class the pattern still matches "fluxlite-udp-probe" in the listener while
+// class the pattern still matches "hop-forwarder-udp-probe" in the listener while
 // its own text does not.
-const killListenerCmd = `pkill -f 'fluxlite[-]udp-probe' 2>/dev/null`
+const killListenerCmd = `pkill -f 'hop-forwarder[-]udp-probe' 2>/dev/null`
 
 // killNCListenerCmd stops an nc listener on the probe port, which
 // killListenerCmd cannot see. The same bracket keeps the shell running it
@@ -293,9 +293,9 @@ func resetProbeState(ctx context.Context, target *ssh.Client, logPath string, po
 // and the external result is meaningless, so the probe reports "unknown"
 // rather than a false negative.
 func ProbeUDP(ctx context.Context, target, source *ssh.Client, ingressAddr string, port int) (*UDPResult, error) {
-	const logPath = "/tmp/.fluxlite-udp-probe"
-	const localMarker = "FLUXLITE-LOCAL"
-	const remoteMarker = "FLUXLITE-REMOTE"
+	const logPath = "/tmp/.hop-forwarder-udp-probe"
+	const localMarker = "HOP-FORWARDER-LOCAL"
+	const remoteMarker = "HOP-FORWARDER-REMOTE"
 
 	backend := ""
 	var startCmd string

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
 )
 
 // errUpgraded ends the session after the binary was replaced, so the process

@@ -12,13 +12,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT))
+from hop.paths import AGENT_DIR
 
+sys.path.insert(0, str(AGENT_DIR))
 import agent
-import observations
-import server
-import speed_catalog
+from hop.monitoring import observations
+from hop import server
+from hop.catalogs import speed as speed_catalog
 
 
 class SpeedCatalogTests(unittest.TestCase):
@@ -143,7 +143,7 @@ class SpeedtestApiTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.admin_key = 'A' * 43
-        self.srv = server.PulseServer(
+        self.srv = server.HopServer(
             ('127.0.0.1', 0),
             Path(self.tmp.name) / 'speed.sqlite3',
             self.admin_key,
@@ -176,7 +176,7 @@ class SpeedtestApiTests(unittest.TestCase):
     def test_speedtest_upload_query_and_admin_trigger(self):
         _, hdrs, _ = self._req('POST', '/api/admin/session', {'username': 'admin', 'password': self.admin_key})
         cookie = hdrs['Set-Cookie'].split(';', 1)[0]
-        admin_h = {'Cookie': cookie, 'X-Requested-With': 'PulseAdmin'}
+        admin_h = {'Cookie': cookie, 'X-Requested-With': 'HopAdmin'}
 
         _, _, created = self._req('POST', '/api/admin/nodes', {
             'name': '测速测试机', 'provider': 'Test', 'location': 'US', 'specs': '', 'price': '',
@@ -346,7 +346,7 @@ class SpeedtestApiTests(unittest.TestCase):
         # 3. Heartbeat last_run_at tracking & sanitized ipv6_egress flag (zero IP leakage)
         _, hdrs, _ = self._req('POST', '/api/admin/session', {'username': 'admin', 'password': self.admin_key})
         cookie = hdrs['Set-Cookie'].split(';', 1)[0]
-        admin_h = {'Cookie': cookie, 'X-Requested-With': 'PulseAdmin'}
+        admin_h = {'Cookie': cookie, 'X-Requested-With': 'HopAdmin'}
 
         _, _, n_v4 = self._req('POST', '/api/admin/nodes', {
             'name': 'LocalV6-NoPublic', 'provider': 'Test', 'location': 'US', 'specs': '', 'price': '免费',

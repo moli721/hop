@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
 )
 
 const (
@@ -29,7 +29,7 @@ const (
 	// managedLogDir is the only place a log is ever emptied: the panel's own
 	// nodes log there, and nothing but the audit reads those logs. The panel
 	// only asks for it there too; the agent does not take that on trust.
-	managedLogDir = "/var/lib/fluxlite-singbox/"
+	managedLogDir = "/var/lib/hop-forwarder-singbox/"
 )
 
 // Reader runs audit rounds. Both fields are replaceable in tests.

@@ -4,7 +4,7 @@ import { api, isEmbedMode, type Node, type NodeAddress, type SingBoxDiscovery, t
 import { CopyButton } from "../components/CopyButton";
 import { DateField } from "../components/DateField";
 import { DeleteNodesDialog } from "../components/DeleteNodesDialog";
-import { PulseNodesButton } from "../components/EmptyState";
+import { MachinesButton } from "../components/EmptyState";
 import { Flag } from "../components/Flag";
 import { AddressBadge, defaultFamily, NodeAddressFields } from "../components/NodeAddressFields";
 import { NodeBatchBar } from "../components/NodeBatchBar";
@@ -157,7 +157,7 @@ export function SingBox() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [externalOpen, setExternalOpen] = useState(false);
   const [scanNodeID, setScanNodeID] = useState(0);
-  const [view, chooseView] = useLayoutView("fluxlite-singbox-view", "card");
+  const [view, chooseView] = useLayoutView("hop-forwarder-singbox-view", "card");
   const online = useOnlineIPs();
   const [onlineFor, setOnlineFor] = useState<SingBoxUser | null>(null);
 
@@ -554,7 +554,7 @@ export function SingBox() {
               </div>
             : <div className={`sb-grid${view === "compact" ? " dense" : ""}`}>{shownManaged.map(managedCard)}</div>
           : needsMachine
-            ? <div className="sb-empty"><p>先在机器列表添加机器并开启转发，再来创建节点。</p><PulseNodesButton /></div>
+            ? <div className="sb-empty"><p>先在机器列表添加机器并开启转发，再来创建节点。</p><MachinesButton /></div>
             : <p className="sb-empty">{managedUsers.length ? "没有符合筛选条件的节点。" : "还没有节点，点右上角「创建节点」部署第一个。"}</p>}
       </section>
 

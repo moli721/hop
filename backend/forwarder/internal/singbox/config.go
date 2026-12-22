@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/crypto/curve25519"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // Bundle is the encrypted-at-rest payload for one managed user. LinkTemplate
@@ -57,7 +57,7 @@ func Generate(protocol model.SingBoxProtocol, name string, port int, configDir s
 	}
 	u := uuid.NewString()
 	inbound := map[string]any{
-		"tag":    fmt.Sprintf("fluxlite-%s", strings.ToLower(strings.ReplaceAll(name, " ", "-"))),
+		"tag":    fmt.Sprintf("hop-forwarder-%s", strings.ToLower(strings.ReplaceAll(name, " ", "-"))),
 		"listen": "::", "listen_port": port,
 	}
 	link := ""

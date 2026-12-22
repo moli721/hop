@@ -168,7 +168,7 @@ func TestDecodeMasterKeyAcceptsHexAndBase64(t *testing.T) {
 }
 
 func TestIdentityOfMatchesTheIssuedAuthorizedKey(t *testing.T) {
-	pair, err := GenerateSSHKeyPair("fluxlite-CDT HK 香港")
+	pair, err := GenerateSSHKeyPair("hop-forwarder-CDT HK 香港")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,11 +7,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
 )
 
-func singBoxLinuxUser(id int64) string { return fmt.Sprintf("fluxlite-sb-%d", id) }
+func singBoxLinuxUser(id int64) string { return fmt.Sprintf("hop-forwarder-sb-%d", id) }
 
 func ensureSingBoxLinuxUser(ctx context.Context, client *ssh.Client, id int64) error {
 	name := shellQuote(singBoxLinuxUser(id))
@@ -22,13 +22,13 @@ func ensureSingBoxLinuxUser(ctx context.Context, client *ssh.Client, id int64) e
 
 func ensureSingBoxServiceIdentity(ctx context.Context, client *ssh.Client, node *model.Node, u *model.SingBoxUser) error {
 	user := shellQuote(singBoxLinuxUser(u.ID))
-	dir := fmt.Sprintf("/etc/fluxlite/singbox/%d", u.ID)
-	data := "/var/lib/fluxlite-singbox/" + strconv.FormatInt(u.ID, 10)
+	dir := fmt.Sprintf("/etc/hop-forwarder/singbox/%d", u.ID)
+	data := "/var/lib/hop-forwarder-singbox/" + strconv.FormatInt(u.ID, 10)
 	if _, err := sshx.RunCheck(ctx, client, "chown -R "+user+":"+user+" "+shellQuote(dir)+" "+shellQuote(data)); err != nil {
 		return err
 	}
 	if node.InitSystem == model.InitSystemd {
-		dropin := "/etc/systemd/system/" + u.ServiceName + ".service.d/10-fluxlite-user.conf"
+		dropin := "/etc/systemd/system/" + u.ServiceName + ".service.d/10-hop-forwarder-user.conf"
 		if err := sshx.WriteFile(ctx, client, dropin, []byte("[Service]\nUser="+singBoxLinuxUser(u.ID)+"\nGroup="+singBoxLinuxUser(u.ID)+"\n"), "0644"); err != nil {
 			return err
 		}
@@ -52,7 +52,7 @@ func ensureSingBoxServiceIdentity(ctx context.Context, client *ssh.Client, node 
 }
 
 func applySingBoxRateLimit(ctx context.Context, client *ssh.Client, u *model.SingBoxUser) error {
-	chain := fmt.Sprintf("FLUXLITE_SB_RATE_%d", u.ID)
+	chain := fmt.Sprintf("HOP_FWD_SB_RATE_%d", u.ID)
 	mark := 50000 + u.ID%10000
 	pref := 42000 + u.ID%1000
 	if u.UploadLimitBps == 0 && u.DownloadLimitBps == 0 {
@@ -72,7 +72,7 @@ func policeCommand(direction string, pref, mark, rate int64) string {
 }
 
 func removeSingBoxRateLimit(ctx context.Context, client *ssh.Client, id int64) error {
-	chain := fmt.Sprintf("FLUXLITE_SB_RATE_%d", id)
+	chain := fmt.Sprintf("HOP_FWD_SB_RATE_%d", id)
 	pref := 42000 + id%1000
 	cmd := fmt.Sprintf("iface=$(ip route show default 2>/dev/null | awk 'NR==1{print $5}')\nif [ -n \"$iface\" ] && command -v tc >/dev/null 2>&1; then tc filter del dev \"$iface\" egress pref %d 2>/dev/null || true; tc filter del dev \"$iface\" ingress pref %d 2>/dev/null || true; fi\nfor bin in iptables ip6tables; do command -v \"$bin\" >/dev/null 2>&1 || continue; \"$bin\" -t mangle -D OUTPUT -j %s 2>/dev/null || true; \"$bin\" -t mangle -D PREROUTING -j %s 2>/dev/null || true; \"$bin\" -t mangle -F %s 2>/dev/null || true; \"$bin\" -t mangle -X %s 2>/dev/null || true; done", pref, pref+1, chain, chain, chain, chain)
 	_, err := sshx.RunCheck(ctx, client, cmd)

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/agentaudit"
-	"github.com/kukumi1/fluxlite/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/agentaudit"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
 )
 
 // 同一个进程，agent 找到的和 SSH 脚本找到的必须逐字段一样：配置顺序、目录里的
@@ -114,12 +114,12 @@ func findProc(procs []*procReport, pid string) *procReport {
 	return nil
 }
 
-// TestLiveXrayDiscovery reads this machine's own xray when FLUXLITE_LIVE_XRAY
+// TestLiveXrayDiscovery reads this machine's own xray when HOP_FORWARDER_LIVE_XRAY
 // is set: the agent must find it, its access log, and connections in the
 // log's tail. It only reads.
 func TestLiveXrayDiscovery(t *testing.T) {
-	if os.Getenv("FLUXLITE_LIVE_XRAY") == "" {
-		t.Skip("FLUXLITE_LIVE_XRAY not set")
+	if os.Getenv("HOP_FORWARDER_LIVE_XRAY") == "" {
+		t.Skip("HOP_FORWARDER_LIVE_XRAY not set")
 	}
 	out := outputFromReport(agentaudit.New().Run(context.Background(), agentproto.AuditRequest{ConfigLimit: configReadLimit}))
 	for _, p := range out.procs {

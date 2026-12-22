@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 func seedRoute(t *testing.T, st *Store) *model.Route {

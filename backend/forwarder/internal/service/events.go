@@ -3,7 +3,7 @@ package service
 import (
 	"sync"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // liveEvents tells the open pages what changed, so they show an agent's

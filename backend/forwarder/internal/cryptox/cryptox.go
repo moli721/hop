@@ -25,8 +25,8 @@ const (
 	// MasterKeySize is the AES-256 key length.
 	MasterKeySize = 32
 
-	EnvMasterKey     = "FLUXLITE_MASTER_KEY"
-	EnvMasterKeyFile = "FLUXLITE_MASTER_KEY_FILE"
+	EnvMasterKey     = "HOP_FORWARDER_MASTER_KEY"
+	EnvMasterKeyFile = "HOP_FORWARDER_MASTER_KEY_FILE"
 )
 
 var (
@@ -57,8 +57,8 @@ func NewSealer(key []byte) (*Sealer, error) {
 	return &Sealer{aead: aead}, nil
 }
 
-// LoadMasterKey reads the master key from FLUXLITE_MASTER_KEY (hex) or from
-// the file named by FLUXLITE_MASTER_KEY_FILE. It never falls back to a
+// LoadMasterKey reads the master key from HOP_FORWARDER_MASTER_KEY (hex) or from
+// the file named by HOP_FORWARDER_MASTER_KEY_FILE. It never falls back to a
 // built-in default: an absent key must stop the process, not silently
 // downgrade every stored credential to plaintext-equivalent security.
 func LoadMasterKey() ([]byte, error) {

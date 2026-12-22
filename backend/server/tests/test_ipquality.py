@@ -1,3 +1,4 @@
+import sys
 import json
 from pathlib import Path
 import tempfile
@@ -6,9 +7,12 @@ import time
 import unittest
 import urllib.request
 
+from hop.paths import AGENT_DIR
+
+sys.path.insert(0, str(AGENT_DIR))
 import agent
-from ipquality_source import normalize_ipquality
-from server import PulseServer
+from hop.checks.ipquality import normalize_ipquality
+from hop.server import HopServer
 
 
 class TestQuality(unittest.TestCase):
@@ -41,9 +45,9 @@ class TestQuality(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize_ipquality(raw, 'ipv6')
 
-    def test_pulse_agent_extended_schema(self):
+    def test_hop_agent_extended_schema(self):
         raw = {
-            'Head': {'Source': 'PulseAgent', 'Time': '2026-12-08T04:50:00Z', 'Version': 'PulseAgent-1.8.0'},
+            'Head': {'Source': 'HopAgent', 'Time': '2026-12-08T04:50:00Z', 'Version': 'HopAgent-1.8.0'},
             'Info': {
                 'ASN': 'AS402629',
                 'Organization': 'TAIPEI101 NETWORK LLC',
@@ -83,7 +87,7 @@ class TestQuality(unittest.TestCase):
         }
         norm = normalize_ipquality(raw, 'ipv4')
         blob = json.dumps(norm, ensure_ascii=False)
-        self.assertEqual(norm['source'], 'PulseAgent')
+        self.assertEqual(norm['source'], 'HopAgent')
         self.assertEqual(norm['scores']['SCAMALYTICS']['value'], 0)
         self.assertEqual(norm['scores']['ProxyCheck']['value'], 12)
         self.assertEqual(norm['media']['GoogleSearch']['status'], 'NoCaptcha')
@@ -130,9 +134,9 @@ class TestQuality(unittest.TestCase):
 
     def test_agent_upload_and_admin_trigger_flow(self):
         with tempfile.TemporaryDirectory() as td:
-            db = Path(td) / 'pulse.sqlite3'
+            db = Path(td) / 'hop.sqlite3'
             admin_key = 'A' * 43
-            srv = PulseServer(('127.0.0.1', 0), db, admin_key, 'http://127.0.0.1', auto_seed_cn=False)
+            srv = HopServer(('127.0.0.1', 0), db, admin_key, 'http://127.0.0.1', auto_seed_cn=False)
             base = f'http://127.0.0.1:{srv.server_port}'
             srv.public_url = base
             t = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -170,7 +174,7 @@ class TestQuality(unittest.TestCase):
                 call(f'/api/admin/nodes/{nid}/publish', {'published': True}, {'Cookie': cookie})
                 now_iso = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
                 report = {
-                    'Head': {'Source': 'PulseAgent', 'Time': now_iso, 'Version': 'PulseAgent-1.8.0'},
+                    'Head': {'Source': 'HopAgent', 'Time': now_iso, 'Version': 'HopAgent-1.8.0'},
                     'Info': {'ASN': 'AS402629', 'Organization': 'TestNet', 'Region': {'Code': 'US'}, 'RegisteredRegion': {'Code': 'US'}},
                     'Score': {'SCAMALYTICS': 0},
                     'Factor': {'Proxy': {'IPinfo': False}, 'Server': {'IPinfo': True}},
@@ -186,7 +190,7 @@ class TestQuality(unittest.TestCase):
                 _, _, pub = call(f'/api/nodes/{nid}/reports')
                 self.assertEqual(len(pub['reports']), 1)
                 d = pub['reports'][0]['data']
-                self.assertEqual(d['source'], 'PulseAgent')
+                self.assertEqual(d['source'], 'HopAgent')
                 self.assertEqual(d['platform_regions']['Steam'], 'USD')
                 self.assertEqual(d['geo_sources']['IPinfo']['city'], 'Los Angeles')
             finally:

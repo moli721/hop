@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
 )
 
 // 监听只在 127.0.0.1 上，而 localhost 常常先解析出 ::1：第一个地址不通时要接着

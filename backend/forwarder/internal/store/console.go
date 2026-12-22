@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // MarkConsoleUnlocked records that this session has re-proven the password and

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // 仪表盘的趋势图按这个窗口画固定的横轴，所以三件事必须对：窗口长度、切日的时区、

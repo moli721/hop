@@ -4,7 +4,7 @@
  * Never exposes expires_at, IPs, hostnames or credentials.
  */
 (function () {
-  const KM_PREFS_KEY = 'pulse.live.monitor.v1';
+  const KM_PREFS_KEY = 'hop.live.monitor.v1';
   const INLINE_PROVS = new Set(['四川', '北京', '上海', '广东']);
   const ALLOWED_LAYOUTS = new Set(['detail', 'standard', 'mini', 'list']);
   const ALLOWED_SORTS = new Set(['default', 'cpu', 'mem', 'disk', 'load', 'bw', 'traffic', 'rtt', 'loss', 'price', 'name']);

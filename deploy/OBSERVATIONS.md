@@ -12,7 +12,7 @@
 管理后台支持一键批量下发 Agent OTA 升级；也可在被监控 VPS 上手动执行无损热更新（保留原有凭据）：
 
 ```bash
-(umask 077; t=$(mktemp) || exit; trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsS https://pulse.example.com/update-agent.sh -o "$t" && sudo sh "$t" --system)
+(umask 077; t=$(mktemp) || exit; trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsS https://hop.example.com/update-agent.sh -o "$t" && sudo sh "$t" --system)
 ```
 
 ## 3. BGP 路由观测与 IP 质量报告

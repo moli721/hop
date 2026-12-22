@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // RoutesOnNode 只在「节点确实有链路」时才会执行 Scan，所以列数写错时零链路的

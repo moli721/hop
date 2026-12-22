@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/agentproto"
-	"github.com/kukumi1/fluxlite/internal/audit"
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/audit"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // DMIT-US 上 3x-ui 的 xray：x-ui 用相对路径 -c bin/config.json 启动它，访问日志

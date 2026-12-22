@@ -8,7 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/kukumi1/fluxlite/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
 )
 
 func (s *Server) handleSetupStatus(w http.ResponseWriter, r *http.Request) {

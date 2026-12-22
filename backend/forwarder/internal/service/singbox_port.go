@@ -10,9 +10,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/singbox"
-	"github.com/kukumi1/fluxlite/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/singbox"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
 )
 
 // SingBoxPortMove reports a finished port change.
@@ -120,8 +120,8 @@ func (s *Service) swapSingBoxConfig(ctx context.Context, client *ssh.Client, nod
 	if err != nil {
 		return err
 	}
-	dir := fmt.Sprintf("/etc/fluxlite/singbox/%d", u.ID)
-	data := fmt.Sprintf("/var/lib/fluxlite-singbox/%d", u.ID)
+	dir := fmt.Sprintf("/etc/hop-forwarder/singbox/%d", u.ID)
+	data := fmt.Sprintf("/var/lib/hop-forwarder-singbox/%d", u.ID)
 	if err := sshx.WriteFile(ctx, client, dir+"/config.json.new", config, "0600"); err != nil {
 		return err
 	}
@@ -153,7 +153,7 @@ func (s *Service) swapSingBoxConfig(ctx context.Context, client *ssh.Client, nod
 // singBoxServiceProbes returns a command that succeeds while the service is
 // running and one that restarts it and confirms it stayed up.
 func singBoxServiceProbes(init model.InitSystem, u *model.SingBoxUser) (active, restart string, err error) {
-	if u.ServiceName != fmt.Sprintf("fluxlite-singbox-%d", u.ID) {
+	if u.ServiceName != fmt.Sprintf("hop-forwarder-singbox-%d", u.ID) {
 		return "", "", fmt.Errorf("refusing unit operation outside managed sing-box namespace")
 	}
 	switch init {
@@ -175,10 +175,10 @@ func singBoxServiceProbes(init model.InitSystem, u *model.SingBoxUser) (active, 
 // collector already treats as a reset rather than as negative usage.
 func (s *Service) moveSingBoxAccounting(ctx context.Context, client *ssh.Client, u *model.SingBoxUser) error {
 	// The trailing colon keeps user 27 from matching user 270.
-	tag := fmt.Sprintf("fluxlite-sb:%d:", u.ID)
+	tag := fmt.Sprintf("hop-forwarder-sb:%d:", u.ID)
 	drop := `for bin in iptables ip6tables; do
     command -v "$bin" >/dev/null 2>&1 || continue
-    "$bin" -S FLUXLITE_SB_ACCT 2>/dev/null | grep -F -- ` + shellQuote(tag) + ` | sed 's/^-A /-D /' | while read -r rule; do eval "\"$bin\" $rule"; done
+    "$bin" -S HOP_FWD_SB_ACCT 2>/dev/null | grep -F -- ` + shellQuote(tag) + ` | sed 's/^-A /-D /' | while read -r rule; do eval "\"$bin\" $rule"; done
 done`
 	if _, err := sshx.RunCheck(ctx, client, drop); err != nil {
 		return fmt.Errorf("drop old counting rules: %w", err)

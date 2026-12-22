@@ -2,16 +2,16 @@ from http.cookiejar import CookieJar
 import concurrent.futures, json, os, secrets, sqlite3, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from pathlib import Path
 from contextlib import closing
-from server import PulseServer, digest, ONLINE_SECONDS
+from hop.paths import AGENT_SCRIPT
+from hop.server import HopServer, digest, ONLINE_SECONDS
 
-ROOT=Path(__file__).resolve().parent
 with tempfile.TemporaryDirectory() as tmp:
     db=Path(tmp)/'test.sqlite3'; admin=secrets.token_urlsafe(32)
-    from server import SCHEMA
+    from hop.server import SCHEMA
     with closing(sqlite3.connect(db)) as old, old:
         old.executescript(SCHEMA)
         old.execute("INSERT INTO nodes(name,provider,location,specs,price) VALUES ('旧节点','','旧机房','','')")
-    with PulseServer(('127.0.0.1',0),db,admin,'http://127.0.0.1') as server:
+    with HopServer(('127.0.0.1',0),db,admin,'http://127.0.0.1') as server:
         url=f'http://127.0.0.1:{server.server_port}'; server.public_url=url
         t=threading.Thread(target=server.serve_forever,daemon=True); t.start()
         try:
@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     assert r.code==status,(path,r.code,payload)
                     return payload
             def cli(*args, input=None, ok=True):
-                p=subprocess.run([sys.executable,str(ROOT/'agent.py'),*args],input=input,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
+                p=subprocess.run([sys.executable,str(AGENT_SCRIPT),*args],input=input,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
                 assert (p.returncode==0)==ok,(p.returncode,p.stdout,p.stderr)
             def rows(public=True): return req('/api/nodes' if public else '/api/admin/nodes',key=None if public else admin)['nodes']
             def admin_node(nid): return next(x for x in rows(False) if x['id']==nid)

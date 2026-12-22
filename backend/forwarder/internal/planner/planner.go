@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // NodeLookup resolves nodes and their current port usage.
@@ -60,17 +60,17 @@ type Plan struct {
 // display name may be Chinese or contain punctuation that systemd instance
 // names and shell paths cannot carry.
 func InstanceName(slug string) string {
-	return "fluxlite-" + slug
+	return "hop-forwarder-" + slug
 }
 
 // ConfigPath is where a route's realm config lives on a node.
 func ConfigPath(slug string) string {
-	return "/etc/fluxlite/realm/" + slug + ".toml"
+	return "/etc/hop-forwarder/realm/" + slug + ".toml"
 }
 
 // LogPath is where a route's realm log lives on a node.
 func LogPath(slug string) string {
-	return "/var/log/fluxlite/" + slug + ".log"
+	return "/var/log/hop-forwarder/" + slug + ".log"
 }
 
 var (
@@ -226,7 +226,7 @@ func ListenAddress(route *model.Route, node *model.Node, hopOrder, port int) str
 // renderConfig emits the realm TOML for one hop.
 func renderConfig(route *model.Route, listen string, ipv6Only bool, remote string) string {
 	var b strings.Builder
-	b.WriteString("# Managed by fluxlite. Manual edits are overwritten on apply.\n")
+	b.WriteString("# Managed by hop-forwarder. Manual edits are overwritten on apply.\n")
 	// The slug, never the display name. A display name is free to change at
 	// any time, and anything that reaches this file changes its hash, which
 	// makes the applier rewrite the config and restart the relay — dropping

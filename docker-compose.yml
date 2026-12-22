@@ -1,20 +1,20 @@
 services:
-  pulse:
+  hop:
     image: ghcr.io/moli721/hop:latest
     build:
       context: .
       target: app
-    container_name: pulse-observatory
+    container_name: hop
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
     ports:
-      - "${PULSE_HOST_BIND:-127.0.0.1:18080}:8080"
+      - "${HOP_HOST_BIND:-127.0.0.1:18080}:8080"
     environment:
-      PULSE_PUBLIC_URL: "${PULSE_PUBLIC_URL:-http://127.0.0.1:18080}"
-      PULSE_ADMIN_URL: "${PULSE_ADMIN_URL:-}"
+      HOP_PUBLIC_URL: "${HOP_PUBLIC_URL:-http://127.0.0.1:18080}"
+      HOP_ADMIN_URL: "${HOP_ADMIN_URL:-}"
       # Built-in Realm + sing-box + Web SSH forwarding engine is enabled by default.
-      # Set PULSE_ENABLE_FORWARDER=false only if you want a pure probe-only instance.
-      PULSE_ENABLE_FORWARDER: "${PULSE_ENABLE_FORWARDER:-true}"
+      # Set HOP_ENABLE_FORWARDER=false only if you want a pure probe-only instance.
+      HOP_ENABLE_FORWARDER: "${HOP_ENABLE_FORWARDER:-true}"
     volumes:
-      - ./pulse-data:/data
+      - ./hop-data:/data

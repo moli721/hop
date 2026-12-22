@@ -11,7 +11,7 @@ import (
 
 func openTemp(t *testing.T) *Store {
 	t.Helper()
-	st, err := Open(context.Background(), filepath.Join(t.TempDir(), "fluxlite.db"))
+	st, err := Open(context.Background(), filepath.Join(t.TempDir(), "forwarder.db"))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestMigrateCreatesEnrollTokenColumns(t *testing.T) {
 // shape produced by installing the release that folded the column into CREATE
 // TABLE — must still migrate. Rerunning the ADD COLUMN would abort startup.
 func TestMigrateToleratesPreexistingColumn(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "fluxlite.db")
+	path := filepath.Join(t.TempDir(), "forwarder.db")
 
 	st, err := Open(context.Background(), path)
 	if err != nil {
@@ -119,7 +119,7 @@ func TestAlreadyAppliedMatchesOnlyColumnChanges(t *testing.T) {
 }
 
 func TestMigrateIsIdempotentAcrossReopen(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "fluxlite.db")
+	path := filepath.Join(t.TempDir(), "forwarder.db")
 	for i := 0; i < 3; i++ {
 		st, err := Open(context.Background(), path)
 		if err != nil {
@@ -150,7 +150,7 @@ func TestMigrateIsIdempotentAcrossReopen(t *testing.T) {
 // 这里模拟的就是那种库：版本号已经数满，列却不存在。
 func TestMigrateRepairsColumnSkippedByMidListInsert(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "fluxlite.db")
+	path := filepath.Join(t.TempDir(), "forwarder.db")
 
 	st, err := Open(ctx, path)
 	if err != nil {
@@ -244,7 +244,7 @@ func indexOfDropMigration(t *testing.T, table, column string) int {
 // 已迁移完的库整条跳过、线上静默缺列，所以每加一列都值得守一次。
 func TestMigrateAddsEnrollTargetNodeColumnToExistingDatabase(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "fluxlite.db")
+	path := filepath.Join(t.TempDir(), "forwarder.db")
 
 	st, err := Open(ctx, path)
 	if err != nil {
@@ -294,7 +294,7 @@ func TestEnrollTokenRoundTripsTargetNode(t *testing.T) {
 		PortStart:     10000,
 		PortEnd:       20000,
 		PrivateKey:    []byte("sealed"),
-		AuthorizedKey: "ssh-ed25519 AAAA fluxlite",
+		AuthorizedKey: "ssh-ed25519 AAAA hop-forwarder",
 		ExpiresAt:     time.Now().UTC().Add(time.Hour),
 		TargetNodeID:  &target,
 	}
@@ -329,7 +329,7 @@ func TestEnrollTokenRoundTripsTargetNode(t *testing.T) {
 // 每个连接都要带上 WAL 下的 NORMAL 同步级别：驱动不认识的参数会被静默忽略，
 // 那样每次提交仍要等磁盘，面板的小写入又会变回一次次刷盘。
 func TestConnectionsSyncAtNormal(t *testing.T) {
-	st, err := Open(context.Background(), filepath.Join(t.TempDir(), "fluxlite.db"))
+	st, err := Open(context.Background(), filepath.Join(t.TempDir(), "forwarder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

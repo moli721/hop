@@ -5,7 +5,7 @@ import unittest
 import urllib.error
 from unittest.mock import Mock, patch
 
-from bgp_source import BGPSourceError, MAX_BODY, MAX_PATHS, _NoRedirect, _fetch, collect_bgp
+from hop.checks.bgp import BGPSourceError, MAX_BODY, MAX_PATHS, _NoRedirect, _fetch, collect_bgp
 
 ADDRESS = '8.8.8.8'
 PREFIX = '8.8.8.0/24'
@@ -113,7 +113,7 @@ class TestSource(unittest.TestCase):
         self.assertEqual(len(result['paths']), MAX_PATHS)
         self.assertTrue(result['truncated'])
 
-    @patch('bgp_source.urllib.request.build_opener')
+    @patch('hop.checks.bgp.urllib.request.build_opener')
     def test_http_policy_and_limits(self, factory):
         opener = factory.return_value
         response = Mock(status=200)
@@ -143,7 +143,7 @@ class TestSource(unittest.TestCase):
             _fetch('network-info', {'resource': ADDRESS})
 
     def test_normalize_bgp_report_and_host_redaction(self):
-        from bgp_source import normalize_bgp_report
+        from hop.checks.bgp import normalize_bgp_report
 
         norm = normalize_bgp_report({
             'prefix': '198.51.100.0/24',
@@ -176,12 +176,12 @@ class TestSource(unittest.TestCase):
         import os
         import tempfile
         import threading
-        import server
+        from hop import server
 
         with tempfile.TemporaryDirectory() as tmp:
-            db = os.path.join(tmp, 'pulse.sqlite3')
+            db = os.path.join(tmp, 'hop.sqlite3')
             admin_key = 'A' * 43
-            srv = server.PulseServer(('127.0.0.1', 0), db, admin_key, 'https://demo.example', auto_seed_cn=False)
+            srv = server.HopServer(('127.0.0.1', 0), db, admin_key, 'https://demo.example', auto_seed_cn=False)
             port = srv.server_address[1]
             t = threading.Thread(target=srv.serve_forever, daemon=True)
             t.start()

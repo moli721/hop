@@ -16,7 +16,7 @@ import {
   Waypoints,
   Zap,
 } from "lucide-react";
-import { api, isEmbedMode, isTelegramMode, openPulseNodes } from "./api";
+import { api, isEmbedMode, isTelegramMode, openMachines } from "./api";
 import { TelegramApp } from "./pages/TelegramApp";
 import type { Tone } from "./lib/region";
 import { SidebarPet } from "./components/SidebarPet";
@@ -94,13 +94,13 @@ function Shell() {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [consoleNode, setConsoleNode] = useState(initialConsoleNode);
   const { theme, setTheme, toggle } = useTheme();
-  const [collapsed, setCollapsed] = useState(() => readPreference("fluxlite-sidebar-collapsed") === "true");
+  const [collapsed, setCollapsed] = useState(() => readPreference("hop-forwarder-sidebar-collapsed") === "true");
   const [mobileOpen, setMobileOpen] = useState(false);
   const sidebarRef = useRef<HTMLElement>(null);
 
   function navigate(next: Tab) {
     if (isEmbedMode()) {
-      if (next === "nodes") return openPulseNodes();
+      if (next === "nodes") return openMachines();
       if (!EMBED_TABS.has(next)) return;
     }
     setTab(next);
@@ -109,7 +109,7 @@ function Shell() {
 
   function toggleSidebar() {
     const next = !collapsed;
-    writePreference("fluxlite-sidebar-collapsed", String(next));
+    writePreference("hop-forwarder-sidebar-collapsed", String(next));
     setCollapsed(next);
   }
 
@@ -184,12 +184,12 @@ function Shell() {
   const onParentMessage = useEffectEvent((event: MessageEvent) => {
     if (event.origin !== window.location.origin || event.source !== window.parent) return;
     const { data } = event;
-    if (data?.type === "pulse:navigate") {
+    if (data?.type === "hop:navigate") {
       if (data.tab === "console" && Number.isSafeInteger(data.nodeId) && data.nodeId > 0) openConsole(data.nodeId);
       else if (isTab(data.tab)) navigate(data.tab);
-    } else if (data?.type === "pulse:theme" && (data.theme === "light" || data.theme === "dark")) {
+    } else if (data?.type === "hop:theme" && (data.theme === "light" || data.theme === "dark")) {
       setTheme(data.theme);
-    } else if (data?.type === "pulse:sso-ready") {
+    } else if (data?.type === "hop:sso-ready") {
       if (authState === "out") setSSOState("checking");
       void checkSession();
     }
@@ -203,12 +203,12 @@ function Shell() {
   }, []);
 
   useEffect(() => {
-    if (isEmbedMode()) window.parent.postMessage({ type: "pulse:flux-tab", tab }, window.location.origin);
+    if (isEmbedMode()) window.parent.postMessage({ type: "hop:forwarder-tab", tab }, window.location.origin);
   }, [tab]);
 
   useEffect(() => {
     if (!isEmbedMode() || authState !== "out" || ssoState !== "waiting") return;
-    window.parent.postMessage({ type: "pulse:flux-need-sso" }, window.location.origin);
+    window.parent.postMessage({ type: "hop:forwarder-need-sso" }, window.location.origin);
     const timer = window.setTimeout(() => setSSOState("fallback"), 2500);
     return () => window.clearTimeout(timer);
   }, [authState, ssoState]);
@@ -260,7 +260,7 @@ function Shell() {
             <span className="brand-mark">
               <Zap size={16} />
             </span>
-            <span className="brand-name">fluxlite<span className="brand-dot">.</span></span>
+            <span className="brand-name">hop-forwarder<span className="brand-dot">.</span></span>
           </div>
           <button className="icon-btn mobile-close" onClick={() => setMobileOpen(false)} aria-label="关闭导航"><X size={18} /></button>
         </div>

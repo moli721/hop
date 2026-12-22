@@ -12,7 +12,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-import server
+from hop import server
 
 
 class NodeSortTests(unittest.TestCase):
@@ -22,7 +22,7 @@ class NodeSortTests(unittest.TestCase):
         self.tmpdir = tempfile.TemporaryDirectory()
         self.db_path = os.path.join(self.tmpdir.name, 'sort.sqlite3')
         self.admin_pw = 'SortPass#2026!'
-        self.srv = server.PulseServer(
+        self.srv = server.HopServer(
             ('127.0.0.1', 0),
             self.db_path,
             None,

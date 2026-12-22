@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // expiryWarnAhead is how long before a node expires its owner is told.

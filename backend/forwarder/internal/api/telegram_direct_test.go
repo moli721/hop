@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
 )
 
 func tgTestNode(t *testing.T, s *Server) *model.Node {

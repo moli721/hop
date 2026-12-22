@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // offlineAfterMisses is how many metric samples in a row must fail to connect

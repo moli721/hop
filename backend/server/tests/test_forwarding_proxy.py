@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import urlsplit
 
-import server
-from flux_bridge import FluxBridgeClient
+from hop import server
+from hop.forwarding.bridge import ForwarderBridgeClient
 
 BRIDGE_SECRET = 'proxy-test-bridge-secret-0123456789'
 
@@ -105,10 +105,10 @@ class DummyForwarderHandler(BaseHTTPRequestHandler):
                 ],
             })
         if parsed.path == '/api/internal/sso/issue' and self.command == 'POST':
-            ts = self.headers.get('X-Pulse-Bridge-Ts', '')
+            ts = self.headers.get('X-Hop-Bridge-Ts', '')
             canonical = f"{ts}\nPOST\n{self.path}\n{hashlib.sha256(body).hexdigest()}"
             expected = hmac.new(BRIDGE_SECRET.encode(), canonical.encode(), hashlib.sha256).hexdigest()
-            if not hmac.compare_digest(expected, self.headers.get('X-Pulse-Bridge-Sig', '')):
+            if not hmac.compare_digest(expected, self.headers.get('X-Hop-Bridge-Sig', '')):
                 return self._json(401, {'error': 'bad sig'})
             if fwd.setup_needed:
                 return self._json(404, {'error': 'not found'})
@@ -159,7 +159,7 @@ class DummyForwarderHandler(BaseHTTPRequestHandler):
             {
                 'method': self.command,
                 'path': self.path,
-                'embed': self.headers.get('X-Pulse-Embed', ''),
+                'embed': self.headers.get('X-Hop-Embed', ''),
                 'prefix': self.headers.get('X-Forwarded-Prefix', ''),
                 'host': self.headers.get('Host', ''),
                 'body': body.decode('utf-8', errors='replace'),
@@ -170,7 +170,7 @@ class DummyForwarderHandler(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = handle_all
 
 
-class SinglePortFluxProxyTests(unittest.TestCase):
+class SinglePortForwarderProxyTests(unittest.TestCase):
     """Verify single-port HTTP/SSE/WebSocket transparent proxy and auto-setup."""
 
     def setUp(self) -> None:
@@ -179,36 +179,36 @@ class SinglePortFluxProxyTests(unittest.TestCase):
         self.fwd_thread = threading.Thread(target=self.fwd.serve_forever, daemon=True)
         self.fwd_thread.start()
         self.fwd_url = f'http://127.0.0.1:{self.fwd.server_port}'
-        self.bridge = FluxBridgeClient(
+        self.bridge = ForwarderBridgeClient(
             base_url=self.fwd_url,
             secret=BRIDGE_SECRET,
             public_url='http://127.0.0.1/fl',
         )
         self.admin_pw = 'InitialAdminPass99'
-        self.pulse = server.PulseServer(
+        self.app = server.HopServer(
             ('127.0.0.1', 0),
-            Path(self.tmp.name) / 'pulse.sqlite3',
+            Path(self.tmp.name) / 'hop.sqlite3',
             None,
             'http://127.0.0.1',
             admin_username='admin',
             admin_password=self.admin_pw,
-            flux_bridge=self.bridge,
+            forwarder_bridge=self.bridge,
         )
-        self.pulse.public_url = f'http://127.0.0.1:{self.pulse.server_port}'
-        self.pulse_thread = threading.Thread(target=self.pulse.serve_forever, daemon=True)
-        self.pulse_thread.start()
+        self.app.public_url = f'http://127.0.0.1:{self.app.server_port}'
+        self.hop_thread = threading.Thread(target=self.app.serve_forever, daemon=True)
+        self.hop_thread.start()
 
     def tearDown(self) -> None:
         self.fwd.sse_release.set()
-        self.pulse.shutdown()
-        self.pulse.server_close()
+        self.app.shutdown()
+        self.app.server_close()
         self.fwd.shutdown()
         self.fwd.server_close()
         self.tmp.cleanup()
 
     def _raw_http(self, method: str, path: str, body: bytes | None = None,
                   headers: dict[str, str] | None = None) -> http.client.HTTPResponse:
-        conn = http.client.HTTPConnection('127.0.0.1', self.pulse.server_port, timeout=5.0)
+        conn = http.client.HTTPConnection('127.0.0.1', self.app.server_port, timeout=5.0)
         conn.request(method, path, body=body, headers=headers or {})
         resp = conn.getresponse()
         resp._test_conn = conn  # type: ignore[attr-defined]
@@ -254,16 +254,16 @@ class SinglePortFluxProxyTests(unittest.TestCase):
             self.assertEqual(data['path'], compat)
             self.assertEqual(data['embed'], '')
 
-        # Pulse's own /enroll.sh and /api/agent/enroll must still be served by Pulse!
+        # Hop's own /enroll.sh and /api/agent/enroll must still be served by Hop!
         enr = self._raw_http('GET', '/enroll.sh')
         txt = enr.read().decode('utf-8', errors='replace')
         enr._test_conn.close()  # type: ignore[attr-defined]
         self.assertEqual(enr.status, 200)
-        self.assertIn('pulse-agent', txt)
+        self.assertIn('hop-agent', txt)
 
     def test_dual_domain_blocks_fl_on_public_host(self) -> None:
-        self.pulse.public_url = 'https://public.example.test'
-        self.pulse._admin_url = 'https://admin.example.test'
+        self.app.public_url = 'https://public.example.test'
+        self.app._admin_url = 'https://admin.example.test'
 
         blocked = self._raw_http('GET', '/fl/', headers={'Host': 'public.example.test'})
         blocked.read()
@@ -277,7 +277,7 @@ class SinglePortFluxProxyTests(unittest.TestCase):
         self.assertEqual(data['host'], 'admin.example.test')
 
     def test_streams_chunked_sse_immediately_without_buffering(self) -> None:
-        conn = http.client.HTTPConnection('127.0.0.1', self.pulse.server_port, timeout=5.0)
+        conn = http.client.HTTPConnection('127.0.0.1', self.app.server_port, timeout=5.0)
         conn.request('GET', '/fl/api/events')
         resp = conn.getresponse()
         self.assertEqual(resp.status, 200)
@@ -289,8 +289,8 @@ class SinglePortFluxProxyTests(unittest.TestCase):
         self.assertIn(b'event: tick', rest)
 
     def test_upgrades_websocket_and_preserves_host_origin(self) -> None:
-        host_hdr = f'127.0.0.1:{self.pulse.server_port}'
-        sock = socket.create_connection(('127.0.0.1', self.pulse.server_port), timeout=5.0)
+        host_hdr = f'127.0.0.1:{self.app.server_port}'
+        sock = socket.create_connection(('127.0.0.1', self.app.server_port), timeout=5.0)
         try:
             req = (
                 'GET /fl/api/nodes/1/console HTTP/1.1\r\n'
@@ -315,7 +315,7 @@ class SinglePortFluxProxyTests(unittest.TestCase):
 
     def test_login_auto_initializes_empty_forwarder_and_syncs_password(self) -> None:
         self.assertTrue(self.fwd.setup_needed)
-        origin = self.pulse.public_url
+        origin = self.app.public_url
         login_body = json.dumps({'username': 'admin', 'password': self.admin_pw}).encode()
         resp = self._raw_http(
             'POST',
@@ -328,13 +328,13 @@ class SinglePortFluxProxyTests(unittest.TestCase):
         resp._test_conn.close()  # type: ignore[attr-defined]
 
         self.assertEqual(resp.status, 200)
-        self.assertTrue(data['flux_enabled'])
+        self.assertTrue(data['forwarder_enabled'])
         self.assertFalse(self.fwd.setup_needed)
         self.assertEqual(self.fwd.created_users, [('admin', self.admin_pw)])
-        self.assertTrue(any(c.startswith('fluxlite_session=sso_token_') for c in cookies))
+        self.assertTrue(any(c.startswith('hop_forwarder_session=sso_token_') for c in cookies))
 
-        pulse_cookie = next(c.split(';', 1)[0] for c in cookies if c.startswith('pulse_admin='))
-        flux_cookie = next(c.split(';', 1)[0] for c in cookies if c.startswith('fluxlite_session='))
+        hop_cookie = next(c.split(';', 1)[0] for c in cookies if c.startswith('hop_admin='))
+        forwarder_cookie = next(c.split(';', 1)[0] for c in cookies if c.startswith('hop_forwarder_session='))
         new_pw = 'UpdatedAdminPass88'
         pw_resp = self._raw_http(
             'POST',
@@ -343,7 +343,7 @@ class SinglePortFluxProxyTests(unittest.TestCase):
             {
                 'Content-Type': 'application/json',
                 'Origin': origin,
-                'Cookie': f'{pulse_cookie}; {flux_cookie}',
+                'Cookie': f'{hop_cookie}; {forwarder_cookie}',
             },
         )
         pw_resp.read()
@@ -352,21 +352,21 @@ class SinglePortFluxProxyTests(unittest.TestCase):
         self.assertEqual(len(self.fwd.password_updates), 1)
         self.assertEqual(self.fwd.password_updates[0][1:], (self.admin_pw, new_pw))
 
-    def test_resolve_admin_targets_matches_unlinked_pulse_nodes_and_caches_external_geo(self) -> None:
+    def test_resolve_admin_targets_matches_unlinked_hop_nodes_and_caches_external_geo(self) -> None:
         lookup_calls: list[str] = []
 
         def fake_geo(ip_str: str) -> str:
             lookup_calls.append(ip_str)
             return {'8.8.8.8': 'SG'}.get(ip_str, '')
 
-        self.pulse.geo_lookup_fn = fake_geo
-        with self.pulse.connection() as c:
+        self.app.geo_lookup_fn = fake_geo
+        with self.app.connection() as c:
             c.execute(
                 "INSERT INTO nodes(id,name,provider,location,specs,price,published,public_ipv4,public_ipv6,geo_json) "
                 "VALUES (10,'FACHOST-TW','FAC','','','',1,'203.0.113.10',NULL,'{\"country_code\":\"TW\"}')"
             )
             c.execute(
-                "INSERT INTO flux_node_links(pulse_node_id,flux_node_id,sync_name,linked_at) VALUES (10,52,1,1700000000)"
+                "INSERT INTO forwarder_node_links(monitor_node_id,forwarder_node_id,sync_name,linked_at) VALUES (10,52,1,1700000000)"
             )
             c.execute(
                 "INSERT INTO nodes(id,name,provider,location,specs,price,published,public_ipv4,public_ipv6,geo_json) "
@@ -378,14 +378,14 @@ class SinglePortFluxProxyTests(unittest.TestCase):
             'POST',
             '/api/admin/resolve-targets',
             json.dumps({'hosts': ['1.1.1.1']}).encode(),
-            {'Content-Type': 'application/json', 'Origin': self.pulse.public_url},
+            {'Content-Type': 'application/json', 'Origin': self.app.public_url},
         )
         unauth.read()
         unauth._test_conn.close()  # type: ignore[attr-defined]
         self.assertEqual(unauth.status, 401)
 
         # Login as admin
-        origin = self.pulse.public_url
+        origin = self.app.public_url
         login_resp = self._raw_http(
             'POST',
             '/api/admin/session',
@@ -395,14 +395,14 @@ class SinglePortFluxProxyTests(unittest.TestCase):
         login_resp.read()
         cookies = login_resp.msg.get_all('Set-Cookie') or []
         login_resp._test_conn.close()  # type: ignore[attr-defined]
-        pulse_cookie = next(c.split(';', 1)[0] for c in cookies if c.startswith('pulse_admin='))
+        hop_cookie = next(c.split(';', 1)[0] for c in cookies if c.startswith('hop_admin='))
 
-        # Resolve unlinked Pulse node IPv4 + IPv6 (expanded form), external public IP, and private IP
+        # Resolve unlinked Hop node IPv4 + IPv6 (expanded form), external public IP, and private IP
         res1 = self._raw_http(
             'POST',
             '/api/admin/resolve-targets',
             json.dumps({'hosts': ['1.1.1.1', '[2001:4860:4860:0:0:0:0:8888]', 'nat.example.test', '8.8.8.8', '10.0.0.5', '127.0.0.1']}).encode(),
-            {'Content-Type': 'application/json', 'Origin': origin, 'Cookie': pulse_cookie},
+            {'Content-Type': 'application/json', 'Origin': origin, 'Cookie': hop_cookie},
         )
         body1 = json.loads(res1.read().decode())
         res1._test_conn.close()  # type: ignore[attr-defined]
@@ -422,7 +422,7 @@ class SinglePortFluxProxyTests(unittest.TestCase):
             'POST',
             '/api/admin/resolve-targets',
             json.dumps({'hosts': ['8.8.8.8']}).encode(),
-            {'Content-Type': 'application/json', 'Origin': origin, 'Cookie': pulse_cookie},
+            {'Content-Type': 'application/json', 'Origin': origin, 'Cookie': hop_cookie},
         )
         body2 = json.loads(res2.read().decode())
         res2._test_conn.close()  # type: ignore[attr-defined]
@@ -442,7 +442,7 @@ class SinglePortFluxProxyTests(unittest.TestCase):
         self.assertEqual(data['embed'], '1')
         self.assertEqual(data['prefix'], '/fl')
 
-    def test_toplevel_browser_navigation_on_fl_redirects_to_pulse_admin(self) -> None:
+    def test_toplevel_browser_navigation_on_fl_redirects_to_hop_admin(self) -> None:
         # Single-domain mode: top-level Sec-Fetch-Dest: document bounces to /admin#fl-*
         r_bare = self._raw_http('GET', '/fl', headers={'Sec-Fetch-Dest': 'document'})
         r_bare.read()
@@ -472,8 +472,8 @@ class SinglePortFluxProxyTests(unittest.TestCase):
         self.assertEqual(iframe_data['embed'], '1')
 
         # Dual-domain dedicated admin host bounces cleanly to /#fl-* while public host remains 404
-        self.pulse.public_url = 'https://public.example.test'
-        self.pulse._admin_url = 'https://admin.example.test'
+        self.app.public_url = 'https://public.example.test'
+        self.app._admin_url = 'https://admin.example.test'
 
         r_pub = self._raw_http(
             'GET',

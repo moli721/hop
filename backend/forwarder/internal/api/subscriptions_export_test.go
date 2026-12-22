@@ -7,11 +7,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/service"
-	"github.com/kukumi1/fluxlite/internal/singbox"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/singbox"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 	"strings"
 	"testing"
 	"time"
@@ -42,7 +42,7 @@ func TestSubscriptionHTTPRealExportPipeline(t *testing.T) {
 		t.Fatal(e)
 	}
 	now := time.Now()
-	u := &model.SingBoxUser{NodeID: n.ID, Name: "isolated", Port: 10001, Protocol: model.SingBoxTrojan, Source: model.SingBoxManaged, Enabled: true, Status: model.SingBoxStatusStopped, ServiceName: "fluxlite-singbox-test", ConfigPath: "/tmp/test", ConfigBlob: blob, PeriodStartedAt: now, PeriodEndsAt: now.Add(30 * 24 * time.Hour), PeriodDays: 30}
+	u := &model.SingBoxUser{NodeID: n.ID, Name: "isolated", Port: 10001, Protocol: model.SingBoxTrojan, Source: model.SingBoxManaged, Enabled: true, Status: model.SingBoxStatusStopped, ServiceName: "hop-forwarder-singbox-test", ConfigPath: "/tmp/test", ConfigBlob: blob, PeriodStartedAt: now, PeriodEndsAt: now.Add(30 * 24 * time.Hour), PeriodDays: 30}
 	if e = st.CreateSingBoxUser(ctx, u); e != nil {
 		t.Fatal(e)
 	}

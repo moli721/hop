@@ -4,7 +4,6 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const local = __dirname;
-const source = path.resolve(local, 'shared');
 const dest = path.resolve(local, 'public');
 const temp = fs.mkdtempSync(path.join(local, '.release-'));
 
@@ -66,7 +65,7 @@ function minifyCss(css) {
 const toLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 const toSrgb = (c) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
 
-// The pages PULSE ships are tinted green down to their greys. Hop's greys are neutral, so every
+// The original pages are tinted green down to their greys. Hop's greys are neutral, so every
 // greenish or bluish grey becomes the plain one of the same lightness. Real colours (saturated
 // greens, chart lines, map levels) stay. Done here rather than in the files, which follow upstream.
 function neutralGreys(css) {
@@ -120,11 +119,8 @@ function shortHash(filePath) {
 try {
   const assetsDir = path.join(temp, 'assets');
   fs.mkdirSync(assetsDir);
-  for (const file of ['theme.js', 'live.js', 'live-observations.js', 'live-monitor.js', 'live.css', 'live-monitor.css', 'live-compare.js', 'live-compare.css', 'design-system.css']) {
-    emitAsset(local, assetsDir, file);
-  }
-  for (const file of ['app.css', 'responsive.css', 'list-upgrade.css', 'route-board.css', 'route-world.css', 'globe.css', 'flag-assets.js', 'globe-land.js', 'world-land.js', 'province-map.js']) {
-    emitAsset(source, assetsDir, file);
+  for (const dir of ['css', 'js', 'data'].map((name) => path.join(local, name))) {
+    for (const file of fs.readdirSync(dir)) emitAsset(dir, assetsDir, file);
   }
   const hashes = new Map();
   for (const name of fs.readdirSync(assetsDir)) {

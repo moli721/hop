@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/applier"
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/applier"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 func tgStartFixture(t *testing.T, enabled bool) (*Server, *model.Route) {

@@ -4,8 +4,8 @@
 //
 // The builds are produced before the panel is compiled:
 //
-//	GOOS=linux GOARCH=amd64 go build -o internal/agentbin/dist/fluxlite-agent-linux-amd64 ./cmd/fluxlite-agent
-//	GOOS=linux GOARCH=arm64 go build -o internal/agentbin/dist/fluxlite-agent-linux-arm64 ./cmd/fluxlite-agent
+//	GOOS=linux GOARCH=amd64 go build -o internal/agentbin/dist/hop-forwarder-agent-linux-amd64 ./cmd/agent
+//	GOOS=linux GOARCH=arm64 go build -o internal/agentbin/dist/hop-forwarder-agent-linux-arm64 ./cmd/agent
 //
 // A panel built without them still runs; it just cannot install agents.
 package agentbin
@@ -30,7 +30,7 @@ func Binary(arch string) ([]byte, error) {
 	if arch != "amd64" && arch != "arm64" {
 		return nil, fmt.Errorf("no agent build for architecture %q", arch)
 	}
-	b, err := dist.ReadFile("dist/fluxlite-agent-linux-" + arch)
+	b, err := dist.ReadFile("dist/hop-forwarder-agent-linux-" + arch)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w (%s)", ErrNotBundled, arch)
 	}

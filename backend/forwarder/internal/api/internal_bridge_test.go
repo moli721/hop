@@ -20,12 +20,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/kukumi1/fluxlite/internal/auth"
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/service"
-	"github.com/kukumi1/fluxlite/internal/sshx"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/auth"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
 const bridgeTestSecret = "test-bridge-secret"
@@ -68,8 +68,8 @@ func bridgeRequest(method, path, body string, ts int64) *http.Request {
 	r.RemoteAddr = "127.0.0.1:6789"
 	mac := hmac.New(sha256.New, []byte(bridgeTestSecret))
 	fmt.Fprintf(mac, "%d\n%s\n%s\n%x", ts, method, path, sha256.Sum256([]byte(body)))
-	r.Header.Set("X-Pulse-Bridge-Ts", strconv.FormatInt(ts, 10))
-	r.Header.Set("X-Pulse-Bridge-Sig", fmt.Sprintf("%x", mac.Sum(nil)))
+	r.Header.Set("X-Hop-Bridge-Ts", strconv.FormatInt(ts, 10))
+	r.Header.Set("X-Hop-Bridge-Sig", fmt.Sprintf("%x", mac.Sum(nil)))
 	return r
 }
 
@@ -111,9 +111,9 @@ func TestBridgeAuthentication(t *testing.T) {
 	for _, ts := range []int64{now - 31, now + 60, -1 << 63} {
 		bridgeResponse(t, h, bridgeRequest("GET", "/nodes", "", ts), 401)
 	}
-	for _, sig := range []string{"", strings.Repeat("0", 64), strings.ToUpper(r.Header.Get("X-Pulse-Bridge-Sig"))} {
+	for _, sig := range []string{"", strings.Repeat("0", 64), strings.ToUpper(r.Header.Get("X-Hop-Bridge-Sig"))} {
 		bad := bridgeRequest("GET", "/nodes?b=1&a=%2B", "", now)
-		bad.Header.Set("X-Pulse-Bridge-Sig", sig)
+		bad.Header.Set("X-Hop-Bridge-Sig", sig)
 		bridgeResponse(t, h, bad, 401)
 	}
 	r = bridgeRequest("POST", "/sso/revoke", "{}", now)
@@ -152,7 +152,7 @@ func TestBridgeSSO(t *testing.T) {
 		t.Fatal("incorrect SSO identity or session lifetime")
 	}
 	log, err := st.ListAudit(t.Context(), 10)
-	if err != nil || len(log) != 1 || log[0].Action != "auth.sso_issue" || log[0].Actor != "pulse" {
+	if err != nil || len(log) != 1 || log[0].Action != "auth.sso_issue" || log[0].Actor != "hop" {
 		t.Fatalf("missing SSO audit: %v %v", log, err)
 	}
 	get := func(path string, status int) string {
@@ -315,7 +315,7 @@ func TestBridgeAutoEnrollment(t *testing.T) {
 	path := "/enroll/ticket/" + token
 	before, err := st.EnrollTokenByValue(ctx, token)
 	if err != nil || before.SSHPort != 0 || before.SSHUser != "root" || before.Host != "" || before.Name != "" ||
-		before.PortStart != 10000 || before.PortEnd != 65535 || !strings.Contains(before.AuthorizedKey, "fluxlite-node") {
+		before.PortStart != 10000 || before.PortEnd != 65535 || !strings.Contains(before.AuthorizedKey, "hop-forwarder-node") {
 		t.Fatalf("unexpected auto defaults: %v", err)
 	}
 	checkStatus := func(used, expired bool, id any) {
@@ -371,7 +371,7 @@ func TestBridgeAutoEnrollment(t *testing.T) {
 	}
 	var edits int
 	for _, entry := range entries {
-		if entry.Action == "enroll.ticket_update" && entry.Actor == "pulse" {
+		if entry.Action == "enroll.ticket_update" && entry.Actor == "hop" {
 			edits++
 		}
 		if strings.Contains(entry.Target+entry.Detail, token) {
@@ -432,7 +432,7 @@ func TestBridgePortPoolKeepsKey(t *testing.T) {
 func TestBridgeCreateProbeRollback(t *testing.T) {
 	srv, st := newBridgeServer(t)
 	body := bridgeCall(t, srv.Handler(), "POST", "/nodes",
-		`{"name":"test","host":"example.org","auth_type":"password","secret":"test-secret","pulse_command":"test-command"}`, 502)
+		`{"name":"test","host":"example.org","auth_type":"password","secret":"test-secret","monitor_command":"test-command"}`, 502)
 	if !strings.Contains(body, "offline test node") || strings.Contains(body, "test-secret") || strings.Contains(body, "test-command") {
 		t.Fatalf("unexpected probe failure: %s", body)
 	}
@@ -517,14 +517,14 @@ func TestBridgeCreateWithInstallers(t *testing.T) {
 			port := bridgeSSHPeer(t)
 			srv, _ := bridgeServerWithSSH(t, nil)
 			h := srv.Handler()
-			req := fmt.Sprintf(`{"name":"test","host":"127.0.0.1","ssh_port":%d,"auth_type":"password","secret":"test-secret","skip_udp_probe":true,"install_agent":true,"pulse_command":%q}`, port, cmd)
+			req := fmt.Sprintf(`{"name":"test","host":"127.0.0.1","ssh_port":%d,"auth_type":"password","secret":"test-secret","skip_udp_probe":true,"install_agent":true,"monitor_command":%q}`, port, cmd)
 			body := bridgeCall(t, h, "POST", "/nodes", req, 201)
 			var result struct {
 				Node         model.Node          `json:"node"`
 				Probe        service.ProbeResult `json:"probe"`
 				AgentWarning string              `json:"agent_warning"`
-				Installed    bool                `json:"pulse_installed"`
-				PulseError   string              `json:"pulse_error"`
+				Installed    bool                `json:"monitor_installed"`
+				MonitorError string              `json:"monitor_error"`
 			}
 			if err := json.Unmarshal([]byte(body), &result); err != nil {
 				t.Fatal(err)
@@ -533,7 +533,7 @@ func TestBridgeCreateWithInstallers(t *testing.T) {
 			if n.Arch != "arm64" || n.Status != model.StatusOnline || n.SSHUser != "root" ||
 				n.PortStart != 10000 || n.PortEnd != 65535 || result.Probe.Facts == nil ||
 				result.AgentWarning != service.ErrAgentsDisabled.Error() || result.Installed != (cmd == "installer-ok") ||
-				(result.Installed && result.PulseError != "") || (!result.Installed && !strings.Contains(result.PulseError, "exited 9")) {
+				(result.Installed && result.MonitorError != "") || (!result.Installed && !strings.Contains(result.MonitorError, "exited 9")) {
 				t.Fatalf("incorrect installation result: %s", body)
 			}
 			bridgeCall(t, h, "POST", fmt.Sprintf("/nodes/%d/probe", n.ID), "", 200)
@@ -571,7 +571,7 @@ func TestBridgeHeadersAndOrigin(t *testing.T) {
 		r := httptest.NewRequest("GET", "/", nil)
 		r.RemoteAddr = tc.peer
 		r.Header.Set("X-Forwarded-For", "127.0.0.1")
-		r.Header.Set("X-Pulse-Embed", tc.embed)
+		r.Header.Set("X-Hop-Embed", tc.embed)
 		headers := bridgeResponse(t, h, r, 200).Header()
 		if headers.Get("X-Frame-Options") != tc.frame || !strings.Contains(headers.Get("Content-Security-Policy"), "frame-ancestors "+tc.ancestors) {
 			t.Errorf("peer %q, embed %q: %v", tc.peer, tc.embed, headers)
@@ -579,7 +579,7 @@ func TestBridgeHeadersAndOrigin(t *testing.T) {
 	}
 	r := httptest.NewRequest("GET", "/telegram/", nil)
 	r.RemoteAddr = "127.0.0.1:123"
-	r.Header.Set("X-Pulse-Embed", "1")
+	r.Header.Set("X-Hop-Embed", "1")
 	headers := bridgeResponse(t, h, r, 200).Header()
 	if headers.Get("X-Frame-Options") != "" || !strings.Contains(headers.Get("Content-Security-Policy"), "https://web.telegram.org") {
 		t.Fatal("embed header changed the Telegram policy")

@@ -3,18 +3,18 @@ package service
 import (
 	"fmt"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 const (
 	// agentBinaryPath is where the agent build is installed on a node.
-	agentBinaryPath = "/usr/local/bin/fluxlite-agent"
+	agentBinaryPath = "/usr/local/bin/hop-forwarder-agent"
 	// agentConfigPath holds the panel address and the token. It sits under
-	// /etc/fluxlite so the node uninstaller, which removes that directory,
+	// /etc/hop-forwarder so the node uninstaller, which removes that directory,
 	// takes it along.
-	agentConfigPath = "/etc/fluxlite/agent.json"
+	agentConfigPath = "/etc/hop-forwarder/agent.json"
 	// agentService is the unit name under both service managers.
-	agentService = "fluxlite-agent"
+	agentService = "hop-forwarder-agent"
 )
 
 // agentUnit returns the service definition for the node's service manager,
@@ -25,7 +25,7 @@ func agentUnit(init model.InitSystem) (path, unit, start string, err error) {
 	switch init {
 	case model.InitSystemd:
 		return "/etc/systemd/system/" + agentService + ".service", `[Unit]
-Description=fluxlite agent
+Description=hop-forwarder agent
 After=network-online.target
 Wants=network-online.target
 
@@ -42,7 +42,7 @@ WantedBy=multi-user.target
 `, "systemctl daemon-reload && systemctl enable " + agentService + ".service && systemctl restart " + agentService + ".service", nil
 	case model.InitOpenRC:
 		return "/etc/init.d/" + agentService, `#!/sbin/openrc-run
-description="fluxlite agent"
+description="hop-forwarder agent"
 supervisor=supervise-daemon
 command=` + agentBinaryPath + `
 command_args="-config ` + agentConfigPath + `"

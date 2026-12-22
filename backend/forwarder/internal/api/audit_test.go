@@ -8,14 +8,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/service"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
 func newAuditTestServer(t *testing.T) (*Server, *store.Store) {
 	t.Helper()
 
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "fluxlite.db"))
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "forwarder.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

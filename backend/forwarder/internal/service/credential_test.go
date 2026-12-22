@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // A key the panel could never log in with is refused when it is entered,

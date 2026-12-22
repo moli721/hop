@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pulse heartbeat agent. Requires Python 3.10+; intended for Linux VPSes."""
+"""Hop heartbeat agent. Requires Python 3.10+; intended for Linux VPSes."""
 
 import argparse
 import ast
@@ -206,7 +206,7 @@ def close_persistent_connections():
 
 def post(url, path, payload, token=None):
     headers = {'Content-Type': 'application/json', 'Accept': 'application/json',
-               'Connection': 'keep-alive', 'User-Agent': 'PulseAgent/' + VERSION}
+               'Connection': 'keep-alive', 'User-Agent': 'HopAgent/' + VERSION}
     if token is not None:
         headers['Authorization'] = 'Bearer ' + token
     body = json.dumps(payload, separators=(',', ':')).encode('utf-8')
@@ -261,7 +261,7 @@ def check_id(value):
 def store_state(path, data):
     if os.path.lexists(path):
         raise AgentError('State file already exists; choose a different path.')
-    fd, temp = tempfile.mkstemp(prefix='.pulse-agent-', dir=path.parent)
+    fd, temp = tempfile.mkstemp(prefix='.app-agent-', dir=path.parent)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as fp:
             if os.name == 'posix':
@@ -361,7 +361,7 @@ def fetch_geo_info(timeout=4.0):
     ctx = ssl.create_default_context()
     for url in sources:
         try:
-            req = urllib.request.Request(url, headers={'User-Agent': f'pulse-agent/{VERSION}'})
+            req = urllib.request.Request(url, headers={'User-Agent': f'hop-agent/{VERSION}'})
             with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
                 raw = resp.read(16384)
             data = json.loads(raw.decode('utf-8'))
@@ -431,7 +431,7 @@ class GeoDiscoverer:
                 self._refresh()
                 with self._lock:
                     return dict(self._geo) if self._geo else None
-            threading.Thread(target=self._refresh, name='pulse-geo', daemon=True).start()
+            threading.Thread(target=self._refresh, name='hop-geo', daemon=True).start()
         return snap
 
 
@@ -865,7 +865,7 @@ class ManagementProbe:
             finally:
                 done.set()
 
-        self.resolver = threading.Thread(target=worker, name='pulse-probe-dns', daemon=True)
+        self.resolver = threading.Thread(target=worker, name='hop-probe-dns', daemon=True)
         self.resolver.start()
         return result[0] if done.wait(timeout) else None
 
@@ -1119,7 +1119,7 @@ def _lookup_router_ips_geo(ip_list):
             req = urllib.request.Request(
                 'http://ip-api.com/batch',
                 data=json.dumps(body).encode('utf-8'),
-                headers={'Content-Type': 'application/json', 'User-Agent': f'pulse-agent/{VERSION}'},
+                headers={'Content-Type': 'application/json', 'User-Agent': f'hop-agent/{VERSION}'},
                 method='POST',
             )
             with urllib.request.urlopen(req, timeout=8.0) as resp:
@@ -1338,7 +1338,7 @@ def _ensure_nexttrace():
             return cached
         # Installed by install-agent.sh / update-agent.sh (root, outside the service sandbox).
         here = os.path.dirname(os.path.abspath(__file__))
-        for pre in (os.path.join(here, f'nexttrace-{NEXTTRACE_VERSION}'), f'/opt/pulse-agent/nexttrace-{NEXTTRACE_VERSION}'):
+        for pre in (os.path.join(here, f'nexttrace-{NEXTTRACE_VERSION}'), f'/opt/hop-agent/nexttrace-{NEXTTRACE_VERSION}'):
             if os.path.isfile(pre) and os.access(pre, os.X_OK):
                 try:
                     if _sha256_file(pre) == want:
@@ -1349,7 +1349,7 @@ def _ensure_nexttrace():
         if time.monotonic() - _NEXTTRACE_STATE['failed_at'] < 6 * 3600:
             return None
         base = None
-        for cand in ('/var/lib/pulse-agent', here):
+        for cand in ('/var/lib/hop-agent', here):
             if os.path.isdir(cand) and os.access(cand, os.W_OK):
                 base = cand
                 break
@@ -1364,7 +1364,7 @@ def _ensure_nexttrace():
                 return target
             url = (f'https://github.com/nxtrace/NTrace-core/releases/download/v{NEXTTRACE_VERSION}/'
                    f'nexttrace-tiny_linux_{arch}')
-            req = urllib.request.Request(url, headers={'User-Agent': f'pulse-agent/{VERSION}'})
+            req = urllib.request.Request(url, headers={'User-Agent': f'hop-agent/{VERSION}'})
             digest = hashlib.sha256()
             total = 0
             with urllib.request.urlopen(req, timeout=60, context=ssl.create_default_context()) as resp:
@@ -1538,7 +1538,7 @@ def _get_public_ipv4(timeout=5.0):
     ctx = ssl.create_default_context()
     for src in ('https://api4.ipify.org', 'https://ipv4.icanhazip.com'):
         try:
-            req = urllib.request.Request(src, headers={'User-Agent': f'pulse-agent/{VERSION}'})
+            req = urllib.request.Request(src, headers={'User-Agent': f'hop-agent/{VERSION}'})
             with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
                 ip_s = resp.read(128).decode('ascii', errors='ignore').strip()
             if _safe_target_ip(ip_s, allow_loopback=False) and ':' not in ip_s:
@@ -1623,7 +1623,7 @@ def _collect_globalping_outbound(clean_targets, self_geo=None, only_targets=None
         return []
     ctx = ssl.create_default_context()
     try:
-        req = urllib.request.Request('https://api.globalping.io/v1/probes', headers={'User-Agent': f'pulse-agent/{VERSION}'})
+        req = urllib.request.Request('https://api.globalping.io/v1/probes', headers={'User-Agent': f'hop-agent/{VERSION}'})
         with urllib.request.urlopen(req, timeout=12.0, context=ctx) as resp:
             probes = _extract_cn_probes_stream(resp, max_bytes=16_777_216)
     except (OSError, ValueError, urllib.error.URLError):
@@ -1676,7 +1676,7 @@ def _collect_globalping_outbound(clean_targets, self_geo=None, only_targets=None
                 req = urllib.request.Request(
                     'https://api.globalping.io/v1/measurements',
                     data=json.dumps(payload).encode('utf-8'),
-                    headers={'Content-Type': 'application/json', 'User-Agent': f'pulse-agent/{VERSION}'},
+                    headers={'Content-Type': 'application/json', 'User-Agent': f'hop-agent/{VERSION}'},
                     method='POST',
                 )
                 with urllib.request.urlopen(req, timeout=12.0, context=ctx) as resp:
@@ -1692,7 +1692,7 @@ def _collect_globalping_outbound(clean_targets, self_geo=None, only_targets=None
                 try:
                     greq = urllib.request.Request(
                         f'https://api.globalping.io/v1/measurements/{urllib.parse.quote(str(mid))}',
-                        headers={'User-Agent': f'pulse-agent/{VERSION}'},
+                        headers={'User-Agent': f'hop-agent/{VERSION}'},
                     )
                     with urllib.request.urlopen(greq, timeout=10.0, context=ctx) as resp:
                         doc = json.loads(resp.read(524_288).decode('utf-8', errors='replace'))
@@ -2207,7 +2207,7 @@ class SpeedtestRunner:
         threading.Thread(
             target=self._execute,
             args=(url, token, clean, duration),
-            name='pulse-speedtest',
+            name='hop-speedtest',
             daemon=True,
         ).start()
 
@@ -3344,9 +3344,9 @@ def _collect_ip_quality(family, api_keys=None):
     now_utc = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     return {
         'Head': {
-            'Source': 'PulseAgent',
+            'Source': 'HopAgent',
             'Time': now_utc,
-            'Version': f'PulseAgent-{VERSION}',
+            'Version': f'HopAgent-{VERSION}',
         },
         'Info': {
             'ASN': asn_str,
@@ -3430,7 +3430,7 @@ class IpQualityRunner:
         threading.Thread(
             target=self._execute,
             args=(url, token, dict(keys)),
-            name='pulse-ipquality',
+            name='hop-ipquality',
             daemon=True,
         ).start()
 
@@ -3570,7 +3570,7 @@ def _bench_mem_headroom_kb():
 
 def _bench_pick_disk_dir():
     """Prefer real root disk directory over RAM tmpfs for accurate disk I/O measurements."""
-    for cand in ('/var/lib/pulse-agent', '/var/tmp'):
+    for cand in ('/var/lib/hop-agent', '/var/tmp'):
         try:
             if os.path.isdir(cand) and os.access(cand, os.W_OK):
                 return cand
@@ -3585,12 +3585,12 @@ def _bench_disk():
     blocks = ('4k', '64k', '512k', '1m')
     out = {}
     base_dir = _bench_pick_disk_dir()
-    with tempfile.TemporaryDirectory(prefix='pulse-bench-', dir=base_dir) as td:
+    with tempfile.TemporaryDirectory(prefix='hop-bench-', dir=base_dir) as td:
         fpath = os.path.join(td, 'bench.dat')
         if fio:
             def _run_fio(bs, direct):
                 cmd = [
-                    fio, '--name=pulse', f'--filename={fpath}', '--ioengine=psync',
+                    fio, '--name=hop', f'--filename={fpath}', '--ioengine=psync',
                     '--rw=randrw', '--rwmixread=50', f'--direct={direct}', '--size=32M',
                     '--runtime=2', '--time_based', f'--bs={bs}', '--output-format=json',
                 ]
@@ -3820,7 +3820,7 @@ class BenchmarkRunner:
         threading.Thread(
             target=self._execute,
             args=(url, token, include_gb),
-            name='pulse-benchmark',
+            name='hop-benchmark',
             daemon=True,
         ).start()
 
@@ -3842,7 +3842,7 @@ class BgpRunner:
         url = f'https://stat.ripe.net/data/{endpoint}/data.json?{qs}'
         req = urllib.request.Request(
             url,
-            headers={'Accept': 'application/json', 'User-Agent': f'PulseAgent/{VERSION}'},
+            headers={'Accept': 'application/json', 'User-Agent': f'HopAgent/{VERSION}'},
         )
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
         with opener.open(req, timeout=10.0) as resp:
@@ -4036,7 +4036,7 @@ class BgpRunner:
         threading.Thread(
             target=self._execute,
             args=(url, token),
-            name='pulse-bgp',
+            name='hop-bgp',
             daemon=True,
         ).start()
 
@@ -4260,7 +4260,7 @@ class ObservationRunner:
             threading.Thread(
                 target=self._execute,
                 args=(url, token, clean, gen),
-                name='pulse-observations',
+                name='hop-observations',
                 daemon=True,
             ).start()
 
@@ -4342,7 +4342,7 @@ class RouteTraceRunner:
                 _run_outbound()
                 gc.collect()
             else:
-                threading.Thread(target=_run_outbound, name='pulse-outbound-mtr', daemon=True).start()
+                threading.Thread(target=_run_outbound, name='hop-outbound-mtr', daemon=True).start()
 
         trace_targets = [t for t in scoped if t.get('trace_enabled')]
         if not trace_targets or sys.platform != 'linux':
@@ -4510,7 +4510,7 @@ class RouteTraceRunner:
             target=self._execute,
             args=(url, token, clean, dict(cfg), dict(cached_ips or {}), self_geo),
             kwargs={'scope_filter': scope_filter if manual else None, 'quick': quick},
-            name='pulse-route-trace',
+            name='hop-route-trace',
             daemon=True,
         ).start()
 
@@ -4532,7 +4532,7 @@ def _median_value(values):
 
 def _icmp_ping_ip(ip_addr, family, count=4, timeout=2.0):
     """Run bounded ICMP ping probes to a validated IP and return median RTT/loss or None."""
-    if os.environ.get('PULSE_TEST_FORCE_TCP_FALLBACK') == '1':
+    if os.environ.get('HOP_TEST_FORCE_TCP_FALLBACK') == '1':
         return None
     if sys.platform == 'win32':
         cmd = ['ping', '-n', str(count), '-w', str(int(timeout * 1000)), '-6' if family == 'ipv6' else '-4', ip_addr]
@@ -4688,8 +4688,8 @@ class PublicIpWatcher:
 
     def current(self, blocking=False):
         if not self.enabled:
-            env_v4 = os.environ.get('PULSE_TEST_PUBLIC_IPV4', '').strip()
-            env_v6 = os.environ.get('PULSE_TEST_PUBLIC_IPV6', '').strip()
+            env_v4 = os.environ.get('HOP_TEST_PUBLIC_IPV4', '').strip()
+            env_v6 = os.environ.get('HOP_TEST_PUBLIC_IPV6', '').strip()
             out = {}
             if env_v4:
                 out['ipv4'] = env_v4
@@ -4708,7 +4708,7 @@ class PublicIpWatcher:
                 self._refresh()
                 with self._lock:
                     return dict(self._ips) if self._ips else None
-            threading.Thread(target=self._refresh, name='pulse-public-ip', daemon=True).start()
+            threading.Thread(target=self._refresh, name='hop-public-ip', daemon=True).start()
         return snap
 
 
@@ -4786,7 +4786,7 @@ class PeerProbeRunner:
             threading.Thread(
                 target=self._execute,
                 args=(url, token, clean),
-                name='pulse-peer-probe',
+                name='hop-peer-probe',
                 daemon=True,
             ).start()
 
@@ -4992,7 +4992,7 @@ class BlockCheckRunner:
             threading.Thread(
                 target=self._execute,
                 args=(url, token, t4, t6, gen),
-                name='pulse-block-check',
+                name='hop-block-check',
                 daemon=True,
             ).start()
 
@@ -5058,7 +5058,7 @@ class SelfUpgradeRunner:
         try:
             req = urllib.request.Request(
                 f'{url.rstrip("/")}/agent.py',
-                headers={'Accept': 'text/plain', 'User-Agent': f'PulseAgent/{VERSION}'},
+                headers={'Accept': 'text/plain', 'User-Agent': f'HopAgent/{VERSION}'},
             )
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
             with opener.open(req, timeout=25.0) as resp:
@@ -5104,7 +5104,7 @@ class SelfUpgradeRunner:
             except OSError:
                 pass
 
-            print(f'OTA upgraded Pulse Agent v{VERSION} -> v{parsed_ver}; restarting in-place.', file=sys.stderr, flush=True)
+            print(f'OTA upgraded Hop Agent v{VERSION} -> v{parsed_ver}; restarting in-place.', file=sys.stderr, flush=True)
             os.execv(sys.executable, [sys.executable, '-B', str(script_path), 'run', '--state', str(self.state_path)])
         except Exception as exc:
             print(f'OTA self-upgrade skipped ({exc}).', file=sys.stderr, flush=True)
@@ -5157,7 +5157,7 @@ class ForwardEnrollRunner:
         threading.Thread(
             target=self._execute,
             args=(url, agent_token, panel_url, enroll_tok, trigger_at),
-            name='pulse-forward-enroll',
+            name='hop-forward-enroll',
             daemon=True,
         ).start()
         return True
@@ -5192,7 +5192,7 @@ class ForwardEnrollRunner:
                 return
             req = urllib.request.Request(
                 f'{panel_url}/enroll.sh',
-                headers={'Accept': 'text/plain', 'User-Agent': f'PulseAgent/{VERSION}'},
+                headers={'Accept': 'text/plain', 'User-Agent': f'HopAgent/{VERSION}'},
             )
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
             with opener.open(req, timeout=25.0) as resp:

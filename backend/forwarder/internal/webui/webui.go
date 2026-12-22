@@ -1,6 +1,6 @@
-// Package web serves the compiled single-page frontend from the binary, so
-// deploying fluxlite means copying one file.
-package web
+// Package webui serves the pages built from frontend/forwarding out of the
+// binary, so deploying the forwarder means copying one file.
+package webui
 
 import (
 	"embed"

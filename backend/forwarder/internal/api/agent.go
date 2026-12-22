@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kukumi1/fluxlite/internal/agentbin"
-	"github.com/kukumi1/fluxlite/internal/agenthub"
+	"github.com/moli721/hop/backend/forwarder/internal/agentbin"
+	"github.com/moli721/hop/backend/forwarder/internal/agenthub"
 )
 
 // handleAgentSocket is an agent's connection. It is outside the session

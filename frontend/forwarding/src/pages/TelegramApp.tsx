@@ -83,10 +83,10 @@ export function TelegramApp() {
     };
   }, [draftQuery]);
 
-  if (!authenticated) return <main className="telegram-entry"><h1>fluxlite · Telegram</h1>{error ? <Banner kind="err">{error}</Banner> : <p role="status">正在验证 Telegram 身份…</p>}<p className="hint">仅允许已在网页个人中心绑定的管理员使用。</p></main>;
+  if (!authenticated) return <main className="telegram-entry"><h1>hop-forwarder · Telegram</h1>{error ? <Banner kind="err">{error}</Banner> : <p role="status">正在验证 Telegram 身份…</p>}<p className="hint">仅允许已在网页个人中心绑定的管理员使用。</p></main>;
 
   return <div className="telegram-app">
-    <header className="telegram-header"><strong>fluxlite · Telegram</strong><span className="tag ok">管理员面板</span></header>
+    <header className="telegram-header"><strong>hop-forwarder · Telegram</strong><span className="tag ok">管理员面板</span></header>
     <nav className="telegram-nav" aria-label="Telegram 面板导航">{tabs.map(({ id, label, icon: Icon }) => <button key={id} className={`btn${tab === id ? " primary" : ""}`} aria-current={tab === id ? "page" : undefined} onClick={() => { if (tab === "nodes" && id !== "nodes") setDraft(undefined); setTab(id); }}><Icon size={17} />{label}</button>)}</nav>
     <main className="telegram-content">
       {draftError && <Banner kind="err">{draftError}</Banner>}

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/singbox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/singbox"
 )
 
 // Narrow operation boundary permits deterministic failure tests without SSH.
@@ -93,7 +93,7 @@ func selectSingBoxPort(ctx context.Context, node *model.Node, requested int, use
 // Removal is fail-closed: confirm the dedicated unit is stopped, remove its
 // files and only its accounting rules. Never touch the shared sing-box service.
 func singBoxRemovalCommand(init model.InitSystem, u *model.SingBoxUser) (string, error) {
-	expected := fmt.Sprintf("fluxlite-singbox-%d", u.ID)
+	expected := fmt.Sprintf("hop-forwarder-singbox-%d", u.ID)
 	if u.Source != model.SingBoxManaged || u.ID <= 0 || u.ServiceName != expected {
 		return "", errors.New("refusing cleanup outside managed sing-box namespace")
 	}
@@ -121,23 +121,23 @@ func singBoxRemovalCommand(init model.InitSystem, u *model.SingBoxUser) (string,
 	default:
 		return "", fmt.Errorf("unsupported init system %q", init)
 	}
-	cmd += fmt.Sprintf("rm -rf %s %s || exit 1\n", shellQuote(fmt.Sprintf("/etc/fluxlite/singbox/%d", u.ID)), shellQuote(fmt.Sprintf("/var/lib/fluxlite-singbox/%d", u.ID)))
+	cmd += fmt.Sprintf("rm -rf %s %s || exit 1\n", shellQuote(fmt.Sprintf("/etc/hop-forwarder/singbox/%d", u.ID)), shellQuote(fmt.Sprintf("/var/lib/hop-forwarder-singbox/%d", u.ID)))
 	// Avoid a pipeline subshell swallowing deletion failures. Read the complete
 	// chain first, and fail on listing/deletion errors rather than free the port.
 	cmd += fmt.Sprintf(`for bin in iptables ip6tables; do
  if command -v "$bin" >/dev/null 2>&1; then
   chains=$("$bin" -S) || exit 1
-  if printf '%%s\n' "$chains" | grep -q '^-N FLUXLITE_SB_ACCT$'; then
-   rules=$("$bin" -S FLUXLITE_SB_ACCT) || exit 1
-   deletes=$(printf '%%s\n' "$rules" | grep 'fluxlite-sb:%d:' | sed 's/^-A /-D /')
+  if printf '%%s\n' "$chains" | grep -q '^-N HOP_FWD_SB_ACCT$'; then
+   rules=$("$bin" -S HOP_FWD_SB_ACCT) || exit 1
+   deletes=$(printf '%%s\n' "$rules" | grep 'hop-forwarder-sb:%d:' | sed 's/^-A /-D /')
    while IFS= read -r rule; do
     [ -z "$rule" ] && continue
     eval "\"$bin\" $rule" || exit 1
    done <<EOF
 $deletes
 EOF
-   remaining=$("$bin" -S FLUXLITE_SB_ACCT) || exit 1
-   if printf '%%s\n' "$remaining" | grep -q 'fluxlite-sb:%d:'; then exit 1; fi
+   remaining=$("$bin" -S HOP_FWD_SB_ACCT) || exit 1
+   if printf '%%s\n' "$remaining" | grep -q 'hop-forwarder-sb:%d:'; then exit 1; fi
   fi
  fi
 done`, u.ID, u.ID)

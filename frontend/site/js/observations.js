@@ -124,7 +124,7 @@ const obs={
 };
 const PEER_CACHE_MS=90000;
 const PEER_ERR_COOLDOWN_MS=15000;
-const CHAINS_STORAGE_KEY='pulse.live.chains.v1';
+const CHAINS_STORAGE_KEY='hop.live.chains.v1';
 
 function sanitizeSavedChains(raw){
   if(!raw||typeof raw!=='object'||!Array.isArray(raw.chains)||!raw.chains.length)return null;
@@ -1233,7 +1233,7 @@ function resolveLatencyMode(hasCustom,node=null){
   return 'cn';
 }
 
-/* Metric switch stays in view; the four drawing options live in one popover (live.js toggles them,
+/* Metric switch stays in view; the four drawing options live in one popover (site.js toggles them,
    the open state is handled at the bottom of this file). */
 function renderChartTools(){
   const metric=`<div class="seg tight mon-metric-seg" role="group" aria-label="指标">${[['latency','延迟'],['loss','丢包率']].map(([k,lb])=>`<button type="button" data-obs-lat-metric="${k}" class="${obs.latMetric===k?'on':''}" aria-pressed="${obs.latMetric===k}">${lb}</button>`).join('')}</div>`;
@@ -2461,8 +2461,8 @@ function renderOverviewLatencyCard(node,site,family,win){
   return `<section class="card live-card ov-lat-card" id="ov-lat-card" data-ov-node="${node.id}" data-ov-mode="cn"><div class="ov-lat-head"><h3>延迟</h3><div class="ov-lat-right">${modeSeg}${famSeg}${dd}<button type="button" class="ov-more-btn" data-ov-jump-detail="cn" aria-label="查看完整延迟监测">›</button></div></div><div class="ov-lat-grid${gridCls}">${cols}</div></section>`;
 }
 
-/* Chart options popover: open state lives here because live.js only knows its own menus. This
-   listener is added before live.js's, so a click on an option inside keeps the popover open. */
+/* Chart options popover: open state lives here because site.js only knows its own menus. This
+   listener is added before site.js's, so a click on an option inside keeps the popover open. */
 document.addEventListener('click',e=>{
   const t=e.target.closest?.('button');
   if(t?.hasAttribute('data-obs-chart-opts')){obs.chartOptsOpen=!obs.chartOptsOpen;window.fillObsPane?.();return;}
@@ -2470,7 +2470,7 @@ document.addEventListener('click',e=>{
   if(t?.hasAttribute('data-obs-retry')){window.fillObsPane?.(true);return;}
   const undoAttr=t&&Object.keys(CHAIN_UNDO).find(a=>t.hasAttribute(a));
   if(undoAttr&&typeof window.liveUndo==='function'){
-    // live.js applies the change in this same click; offer the copy taken before it back.
+    // site.js applies the change in this same click; offer the copy taken before it back.
     const before=JSON.stringify(obs.chains), active=obs.activeChain;
     setTimeout(()=>{
       if(JSON.stringify(obs.chains)===before)return;

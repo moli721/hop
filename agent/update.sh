@@ -1,5 +1,5 @@
 #!/bin/sh
-# Update the installed Pulse collector without enrolling again.
+# Update the installed Hop collector without enrolling again.
 # Supports systemd (--system / --user) and OpenRC (--system).
 set -eu
 umask 077
@@ -18,25 +18,25 @@ init_sys="systemd"
 case "$1" in
  --system)
   [ "$(id -u)" = 0 ] || fail 'Run this command with sudo or as root.'
-  dir=/opt/pulse-agent; cfg=/var/lib/pulse-agent/agent.json
-  if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 && [ -f /etc/systemd/system/pulse-agent.service ]; then
+  dir=/opt/hop-agent; cfg=/var/lib/hop-agent/agent.json
+  if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 && [ -f /etc/systemd/system/hop-agent.service ]; then
       init_sys="systemd"
-      unit=/etc/systemd/system/pulse-agent.service
-      svc_restart(){ systemctl restart pulse-agent.service; }
-      svc_active(){ systemctl is-active --quiet pulse-agent.service; }
-  elif [ -x /sbin/openrc-run ] && command -v rc-service >/dev/null 2>&1 && [ -f /etc/init.d/pulse-agent ]; then
+      unit=/etc/systemd/system/hop-agent.service
+      svc_restart(){ systemctl restart hop-agent.service; }
+      svc_active(){ systemctl is-active --quiet hop-agent.service; }
+  elif [ -x /sbin/openrc-run ] && command -v rc-service >/dev/null 2>&1 && [ -f /etc/init.d/hop-agent ]; then
       init_sys="openrc"
-      unit=/etc/init.d/pulse-agent
-      svc_restart(){ rc-service pulse-agent restart; }
-      svc_active(){ rc-service pulse-agent status >/dev/null 2>&1; }
+      unit=/etc/init.d/hop-agent
+      svc_restart(){ rc-service hop-agent restart; }
+      svc_active(){ rc-service hop-agent status >/dev/null 2>&1; }
   else
       fail 'Existing system service (systemd or OpenRC) not found.'
   fi
   run_once() {
       if command -v runuser >/dev/null 2>&1; then
-          runuser -u pulseagent -- "$1" -B "$dir/agent.py" run --state "$cfg" --once
+          runuser -u hopagent -- "$1" -B "$dir/agent.py" run --state "$cfg" --once
       else
-          su -s /bin/sh pulseagent -c "\"$1\" -B \"$dir/agent.py\" run --state \"$cfg\" --once"
+          su -s /bin/sh hopagent -c "\"$1\" -B \"$dir/agent.py\" run --state \"$cfg\" --once"
       fi
   }
   ;;
@@ -44,10 +44,10 @@ case "$1" in
   command -v systemctl >/dev/null 2>&1 || fail 'User mode requires systemd.'
   home=$(canon_path "${HOME:?}") || fail 'Unexpected home path.'
   [ "$home" != / ] || fail 'Unexpected home path.'
-  dir="$home/.pulse"; cfg="$dir/agent.json"; unit="$home/.config/systemd/user/pulse-agent.service"
-  exec_line='ExecStart=/usr/bin/python3 %h/.pulse/agent.py run --state %h/.pulse/agent.json'
-  svc_restart(){ systemctl --user restart pulse-agent.service; }
-  svc_active(){ systemctl --user is-active --quiet pulse-agent.service; }
+  dir="$home/.hop"; cfg="$dir/agent.json"; unit="$home/.config/systemd/user/hop-agent.service"
+  exec_line='ExecStart=/usr/bin/python3 %h/.hop/agent.py run --state %h/.hop/agent.json'
+  svc_restart(){ systemctl --user restart hop-agent.service; }
+  svc_active(){ systemctl --user is-active --quiet hop-agent.service; }
   run_once(){ "$1" "$dir/agent.py" run --state "$cfg" --once; }
   ;;
  *) fail 'Choose --system or --user.';;
@@ -58,11 +58,11 @@ py_bin=/usr/bin/python3
 
 [ -f "$dir/agent.py" ] && [ ! -L "$dir/agent.py" ] && [ "$(canon_path "$dir/agent.py")" = "$dir/agent.py" ] || fail 'Original collector not found.'
 if [ "$1" = '--user' ]; then
-    [ "$(systemctl --user show -p FragmentPath --value pulse-agent.service)" = "$unit" ] && [ "$(canon_path "$unit")" = "$unit" ] && grep -Fxq "$exec_line" "$unit" || fail 'Existing service does not match the selected mode.'
+    [ "$(systemctl --user show -p FragmentPath --value hop-agent.service)" = "$unit" ] && [ "$(canon_path "$unit")" = "$unit" ] && grep -Fxq "$exec_line" "$unit" || fail 'Existing service does not match the selected mode.'
 elif [ "$init_sys" = "systemd" ]; then
-    [ "$(systemctl show -p FragmentPath --value pulse-agent.service)" = "$unit" ] && [ "$(canon_path "$unit")" = "$unit" ] && grep -Fq '/opt/pulse-agent/agent.py run --state /var/lib/pulse-agent/agent.json' "$unit" || fail 'Existing service does not match the selected mode.'
+    [ "$(systemctl show -p FragmentPath --value hop-agent.service)" = "$unit" ] && [ "$(canon_path "$unit")" = "$unit" ] && grep -Fq '/opt/hop-agent/agent.py run --state /var/lib/hop-agent/agent.json' "$unit" || fail 'Existing service does not match the selected mode.'
 else
-    [ ! -L "$unit" ] && [ "$(canon_path "$unit")" = "$unit" ] && grep -Fq '/opt/pulse-agent/agent.py run --state /var/lib/pulse-agent/agent.json' "$unit" || fail 'Existing OpenRC service does not match the selected mode.'
+    [ ! -L "$unit" ] && [ "$(canon_path "$unit")" = "$unit" ] && grep -Fq '/opt/hop-agent/agent.py run --state /var/lib/hop-agent/agent.json' "$unit" || fail 'Existing OpenRC service does not match the selected mode.'
 fi
 
 origin=$("$py_bin" - "$cfg" <<'PY'
@@ -97,7 +97,7 @@ cp -p "$dir/agent.py" "$backup"
 chmod 0644 "$tmp"
 mv -f "$tmp" "$dir/agent.py"
 if [ "$1" = '--system' ]; then
-  chown pulseagent:pulseagent "$dir" "$dir/agent.py" "$backup" 2>/dev/null || true
+  chown hopagent:hopagent "$dir" "$dir/agent.py" "$backup" 2>/dev/null || true
   chmod 0755 "$dir" 2>/dev/null || true
 fi
 cap_and_mem=$("$py_bin" - <<'PY'
@@ -155,7 +155,7 @@ if [ "$1" = '--system' ] && [ "$has_cap_raw" = "1" ] && [ "$is_tiny_mem" = "0" ]
     fi
   fi
 elif [ "$1" = '--system' ]; then
-  rm -f -- "$dir/nexttrace-1.7.6" /var/lib/pulse-agent/nexttrace-1.7.6 2>/dev/null || true
+  rm -f -- "$dir/nexttrace-1.7.6" /var/lib/hop-agent/nexttrace-1.7.6 2>/dev/null || true
 fi
 if [ "$1" = '--system' ] && [ "$init_sys" = "systemd" ]; then
   unit_changed=0
@@ -163,8 +163,8 @@ if [ "$1" = '--system' ] && [ "$init_sys" = "systemd" ]; then
     sed -i '/^NoNewPrivileges=yes$/a AmbientCapabilities=CAP_NET_RAW\nCapabilityBoundingSet=CAP_NET_RAW' "$unit"
     unit_changed=1
   fi
-  if grep -Fxq 'ProtectSystem=strict' "$unit" && ! grep -Fq 'ReadWritePaths=/opt/pulse-agent' "$unit"; then
-    sed -i '/^ProtectSystem=strict$/a ReadWritePaths=/opt/pulse-agent /var/lib/pulse-agent' "$unit"
+  if grep -Fxq 'ProtectSystem=strict' "$unit" && ! grep -Fq 'ReadWritePaths=/opt/hop-agent' "$unit"; then
+    sed -i '/^ProtectSystem=strict$/a ReadWritePaths=/opt/hop-agent /var/lib/hop-agent' "$unit"
     unit_changed=1
   fi
   if grep -Fxq 'Restart=on-failure' "$unit" || grep -Fxq 'RestartSec=30' "$unit"; then

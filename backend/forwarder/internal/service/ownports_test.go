@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
 func newTestLookup(t *testing.T) (*store.Store, *Service) {
@@ -136,7 +136,7 @@ func TestLiveListenersCountWhenNothingIsExcluded(t *testing.T) {
 	}
 }
 
-// A NAT claim never belongs to fluxlite — it deploys relays, not rules — so
+// A NAT claim never belongs to hop-forwarder — it deploys relays, not rules — so
 // the exemption that lets a route keep its own listeners must not extend to
 // it. Handing back a diverted port would produce a relay that binds, looks
 // healthy, and never sees the traffic aimed at it.

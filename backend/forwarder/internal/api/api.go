@@ -17,13 +17,13 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/kukumi1/fluxlite/internal/auth"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/service"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/auth"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
-const sessionCookie = "fluxlite_session"
+const sessionCookie = "hop_forwarder_session"
 
 // auditWriteTimeout bounds an audit write that has outlived its request.
 const auditWriteTimeout = 5 * time.Second
@@ -254,7 +254,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		frame, ancestors := "DENY", "'none'"
-		if isRawLoopback(r) && r.Header.Get("X-Pulse-Embed") == "1" {
+		if isRawLoopback(r) && r.Header.Get("X-Hop-Embed") == "1" {
 			frame, ancestors = "SAMEORIGIN", "'self'"
 		}
 		h.Set("X-Frame-Options", frame)
@@ -393,7 +393,7 @@ func (s *Server) clearSessionCookie(w http.ResponseWriter) {
 func (s *Server) audit(r *http.Request, action, target, detail string) {
 	actor := "anonymous"
 	if r.Context().Value(bridgeActorKey) == true {
-		actor = "pulse"
+		actor = "hop"
 	}
 	if u := userFrom(r.Context()); u != nil {
 		actor = u.Username

@@ -25,7 +25,7 @@ import { ActionButton } from "../components/ActionButton";
 import { Card } from "../components/Card";
 import { CopyIconButton } from "../components/CopyButton";
 import { Flag } from "../components/Flag";
-import { EmptyState, PulseNodesButton } from "../components/EmptyState";
+import { EmptyState, MachinesButton } from "../components/EmptyState";
 import { ListToolbar } from "../components/ListToolbar";
 import { PageHeader } from "../components/PageHeader";
 import { Drawer } from "../components/Drawer";
@@ -41,7 +41,7 @@ import { ageOf, describeAge, formatBytes, staleAfterMs } from "../lib/format";
 
 type Family = "v4" | "v6";
 
-const FAMILY_KEY = "fluxlite-routes-family";
+const FAMILY_KEY = "hop-forwarder-routes-family";
 
 const FAMILY_OPTIONS = [
   { id: "v4", label: "IPv4 转发" },
@@ -102,8 +102,8 @@ function HostPort({ address }: { address: string }) {
 function onNodeIdentity(slug: string): string {
   return (
     `节点上的标识：${slug}\n` +
-    `服务：fluxlite-relay@${slug}（OpenRC 为 fluxlite-${slug}）\n` +
-    `配置：/etc/fluxlite/realm/${slug}.toml`
+    `服务：hop-forwarder-relay@${slug}（OpenRC 为 hop-forwarder-${slug}）\n` +
+    `配置：/etc/hop-forwarder/realm/${slug}.toml`
   );
 }
 
@@ -245,7 +245,7 @@ export function Routes() {
   const [creating, setCreating] = useState(false);
   const [applyResult, setApplyResult] = useState<ApplyResult | null>(null);
   const [verifyReport, setVerifyReport] = useState<VerifyReport | null>(null);
-  const [view, chooseView] = useLayoutView("fluxlite-routes-view", "card");
+  const [view, chooseView] = useLayoutView("hop-forwarder-routes-view", "card");
   const [family, setFamily] = useState<Family>(storedFamily);
   const [confirm, confirmDialog] = useConfirm();
   const sync = useRouteSync(() => void refresh());
@@ -297,7 +297,7 @@ export function Routes() {
         api.status(),
         api.traffic(),
         api.quotas(),
-        // Pulse can add the first machine without remounting this iframe.
+        // Hop can add the first machine without remounting this iframe.
         needsMachine ? api.listNodes() : undefined,
       ]);
       if (order.acceptsRead(version)) setRoutes(r ?? []);
@@ -650,7 +650,7 @@ export function Routes() {
             icon={<Waypoints size={22} />}
             title={familyRoutes.length > 0 ? "没有符合筛选条件的链路" : routes.length === 0 ? "还没有链路" : family === "v6" ? "还没有 IPv6 链路" : "还没有 IPv4 链路"}
             desc={emptyDescription()}
-            action={needsMachine ? <PulseNodesButton /> : (
+            action={needsMachine ? <MachinesButton /> : (
               <button className="btn primary" disabled={order.pending} onClick={() => setCreating(true)}>
                 <Plus size={15} />
                 新建链路

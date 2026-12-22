@@ -81,7 +81,7 @@ class PersistentTransportTests(unittest.TestCase):
             path, headers, received = self.server.requests[-1]
             self.assertEqual((path, received), ('/ok', payload))
             self.assertEqual(headers.get('Authorization'), 'Bearer ' + token if token else None)
-            self.assertEqual(headers['User-Agent'], 'PulseAgent/' + agent.VERSION)
+            self.assertEqual(headers['User-Agent'], 'HopAgent/' + agent.VERSION)
             self.assertEqual(headers['Content-Type'], 'application/json')
             self.assertEqual(headers['Accept'], 'application/json')
             self.assertEqual(headers['Connection'], 'keep-alive')

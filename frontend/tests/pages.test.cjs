@@ -1,21 +1,22 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {randomBytes}=require('node:crypto'),{spawn,execFileSync}=require('node:child_process'),{once}=require('node:events');
+const ROOT=path.resolve(__dirname,'..','..');
 const key=randomBytes(32).toString('base64url');
-const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pulse-browser-'));
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hop-browser-'));
 const python=process.env.PYTHON||'python';
-const browser=process.env.PULSE_TEST_BROWSER||'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+const browser=process.env.HOP_TEST_BROWSER||'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 function wait(ms){return new Promise(r=>setTimeout(r,ms))}
 async function until(fn){const end=Date.now()+20000;while(Date.now()<end){const result=await fn();if(result)return result;await wait(80)}throw Error('Browser condition did not become true: '+fn.toString())}
 async function main(){
- let server,fluxTestSrv,edge,ws;
+ let server,forwarderTestSrv,edge,ws;
  try{
-  server=spawn(python,[path.join(__dirname,'test_frontend_server.py'),path.join(dir,'test.sqlite3')],{env:{...process.env,PULSE_TEST_KEY:key},stdio:['ignore','pipe','inherit']});
+  server=spawn(python,[path.join(__dirname,'site_server.py'),path.join(dir,'test.sqlite3')],{env:{...process.env,HOP_TEST_KEY:key},stdio:['ignore','pipe','inherit']});
   const first=await Promise.race([once(server.stdout,'data').then(x=>x[0].toString().trim()),once(server,'exit').then(()=>{throw Error('Backend exited')}),wait(7500).then(()=>{throw Error('Backend did not start')})]);
   const origin=first;
   const api=async(p,body,token=key)=>{const r=await fetch(origin+p,{method:body===undefined?'GET':'POST',headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});assert(r.ok,p+' returned '+r.status);return r.json()};
   const one=await api('/api/admin/enrollments',{auto_publish:false}), state=path.join(dir,'agent.json');
-  const agent=path.join(__dirname,'agent.py');
+  const agent=path.join(ROOT,'agent','agent.py');
   execFileSync(python,[agent,'enroll','--url',origin,'--state',state,'--token-stdin'],{input:one.token+'\n',encoding:'utf8'});
   execFileSync(python,[agent,'run','--state',state,'--once'],{encoding:'utf8'});
   const {id,token}=JSON.parse(fs.readFileSync(state,'utf8')), node=`/api/admin/nodes/${id}`;
@@ -52,7 +53,7 @@ async function main(){
     assert(await ev(`!!document.querySelector('link[rel="icon"][href="${href}"]')`),href);
     const response=await fetch(origin+href);
     assert.equal(response.status,200,href);
-    assert(Buffer.from(await response.arrayBuffer()).equals(fs.readFileSync(path.join(__dirname,file))),href+' bytes');
+    assert(Buffer.from(await response.arrayBuffer()).equals(fs.readFileSync(path.join(ROOT,'frontend',file))),href+' bytes');
    }
   };
   await Promise.all([call('Runtime.enable'),call('Network.enable'),call('Log.enable')]);
@@ -151,7 +152,7 @@ async function main(){
   assert(await ev("document.querySelectorAll('select:not(.psel-native)').length===0"));
   await ev("document.querySelector('#alert-tg-token').value='123456789:TestBotTokenabcdefghijklmnop';document.querySelector('#alert-tg-chat').value='100010001';document.querySelector('#alert-save-btn').click()");
   await until(()=>ev("document.querySelector('#alert-tg-status')?.textContent==='已配置启用' && document.querySelector('#alert-tg-token').value===''"));
-  assert(await ev("document.querySelectorAll('#view-system .panel-collapsible').length===4 && !$('panel-body-sys_alert').hidden && $('panel-body-sys_backup').hidden && $('panel-body-sys_brand').hidden && !$('alert-advanced').open && $('flux-alert-panel').hidden && $('flux-audit-panel').hidden && !!document.querySelector('#view-audit #flux-audit-panel') && !!document.querySelector('#view-system #acc-branding-form') && document.querySelector('#page-title').textContent==='系统设置'"));
+  assert(await ev("document.querySelectorAll('#view-system .panel-collapsible').length===4 && !$('panel-body-sys_alert').hidden && $('panel-body-sys_backup').hidden && $('panel-body-sys_brand').hidden && !$('alert-advanced').open && $('forwarder-alert-panel').hidden && $('forwarder-audit-panel').hidden && !!document.querySelector('#view-audit #forwarder-audit-panel') && !!document.querySelector('#view-system #acc-branding-form') && document.querySelector('#page-title').textContent==='系统设置'"));
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=sys_backup]').click()");
   assert(await ev("!$('panel-body-sys_backup').hidden"));
   await ev("document.querySelector('#backup-create-now').click()");
@@ -326,7 +327,7 @@ async function main(){
    const quick='ct-node-quick-'+fam;
    const button=`document.querySelector('#custom-task-dialog [data-psel-btn="${quick}"]')`;
    const placeholder=`从已接入机器填入 IP${fam}（1 台）…`;
-   assert(await ev(`!!${button} && !${button}.disabled`),quick+' PulseSelect');
+   assert(await ev(`!!${button} && !${button}.disabled`),quick+' HopSelect');
    assert.deepEqual(await ev(`[...$('${quick}').options].map(o=>[o.value,o.textContent])`),
     [['',placeholder],[`${fam}|现场测试 VPS|${ip}`,`现场测试 VPS (${ip})`]]);
    await ev(`${button}.click(); document.querySelector('#custom-task-dialog .psel-pop [data-psel-idx="1"]').click()`);
@@ -358,9 +359,9 @@ async function main(){
   assert(await ev("!document.querySelector('#custom-node-list .ct-nrow').classList.contains('is-open') ? true : (document.querySelector('#custom-node-list .ct-nrow .ct-nrow-btn').click(), true)"));
   assert(await ev("!document.querySelector('#custom-node-list .ct-nrow').classList.contains('is-open') && getComputedStyle(document.querySelector('#custom-node-list .ct-nrow .ct-nrow-btn .panel-chevron')).transform !== getComputedStyle(document.querySelector('.panel-toggle-btn[data-panel-toggle=custom_latency] .panel-chevron')).transform"));
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=custom_latency]').click()");
-  assert.deepEqual(await ev("[$('custom-latency-panel').classList.contains('is-collapsed'), $('panel-body-custom_latency').hidden, document.querySelector('.panel-toggle-btn[data-panel-toggle=custom_latency]').getAttribute('aria-expanded'), document.querySelector('.panel-toggle-btn[data-panel-toggle=custom_latency] span').textContent, JSON.parse(localStorage.getItem('pulse.admin.collapsed')).custom_latency]"), [true, true, 'false', '展开', true]);
+  assert.deepEqual(await ev("[$('custom-latency-panel').classList.contains('is-collapsed'), $('panel-body-custom_latency').hidden, document.querySelector('.panel-toggle-btn[data-panel-toggle=custom_latency]').getAttribute('aria-expanded'), document.querySelector('.panel-toggle-btn[data-panel-toggle=custom_latency] span').textContent, JSON.parse(localStorage.getItem('hop.admin.collapsed')).custom_latency]"), [true, true, 'false', '展开', true]);
   await ev("document.querySelector('[data-ct-view=by-task]').click()");
-  assert.deepEqual(await ev("[$('custom-latency-panel').classList.contains('is-collapsed'), $('panel-body-custom_latency').hidden, document.querySelector('.panel-toggle-btn[data-panel-toggle=custom_latency] span').textContent, JSON.parse(localStorage.getItem('pulse.admin.collapsed')).custom_latency]"), [false, false, '收起', false]);
+  assert.deepEqual(await ev("[$('custom-latency-panel').classList.contains('is-collapsed'), $('panel-body-custom_latency').hidden, document.querySelector('.panel-toggle-btn[data-panel-toggle=custom_latency] span').textContent, JSON.parse(localStorage.getItem('hop.admin.collapsed')).custom_latency]"), [false, false, '收起', false]);
   await until(()=>ev("document.querySelector('#custom-task-rows')?.textContent.includes('概览展示')"));
   const facRow="[...document.querySelectorAll('#custom-task-rows tr')].find(r=>r.querySelector('strong')?.textContent==='FAC-TW')";
   const editFac=async checked=>{
@@ -434,25 +435,25 @@ async function main(){
   // One button at the top right flips light/dark for the whole admin.
   const themeWas=await ev("document.documentElement.dataset.theme");
   await ev("document.querySelector('.page-head [data-theme-toggle]').click()");
-  assert(await ev(`document.documentElement.dataset.theme!==${JSON.stringify(themeWas)} && document.querySelector('.page-head [data-theme-toggle]').getAttribute('aria-pressed')===String(document.documentElement.dataset.theme==='dark') && !!localStorage.getItem('pulse.theme')`));
+  assert(await ev(`document.documentElement.dataset.theme!==${JSON.stringify(themeWas)} && document.querySelector('.page-head [data-theme-toggle]').getAttribute('aria-pressed')===String(document.documentElement.dataset.theme==='dark') && !!localStorage.getItem('hop.theme')`));
   assert(await ev("document.querySelector('#panel-body-acc_mcp').hidden && document.querySelector('#acc-mcp-panel').classList.contains('is-collapsed') && !document.querySelector('#acc-logout-btn') && !document.querySelector('#acc-cli-box')"));
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=acc_mcp]').click()");
   await until(()=>ev("!document.querySelector('#panel-body-acc_mcp').hidden && document.querySelector('#acc-mcp-http-url')?.textContent.endsWith('/api/admin/mcp') && !!document.querySelector('#acc-mcp-tokens-list .empty') && document.querySelector('#acc-mcp-cfg-code')?.textContent.includes('<YOUR_PMCP_TOKEN>') && !document.querySelector('#acc-mcp-ssh-unavail').hidden && document.querySelectorAll('#view-account [style]').length===0 && document.querySelectorAll('select:not(.psel-native)').length===0"));
   assert(await ev("['mcp_token_create','mcp_token_update','mcp_token_revoke','mcp_auth_failed','mcp_ssh_exec','mcp_ssh_blocked'].every(a=>actionNames.has(a)&&auditCategoryOf(a)==='security') && actionNames.has('mcp_tool_write') && auditCategoryOf('mcp_tool_write')==='system' && auditToneOf('mcp_token_create')==='good' && ['mcp_token_revoke','mcp_auth_failed','mcp_ssh_blocked'].every(a=>auditToneOf(a)==='warn')"));
-  assert(await ev("!document.querySelector('#acc-mcp-panel').classList.contains('is-collapsed') && JSON.parse(localStorage.getItem('pulse.admin.collapsed')).acc_mcp===false"));
+  assert(await ev("!document.querySelector('#acc-mcp-panel').classList.contains('is-collapsed') && JSON.parse(localStorage.getItem('hop.admin.collapsed')).acc_mcp===false"));
   await ev("document.querySelector('#acc-mcp-name').value='Claude 主力运维'; document.querySelector('#acc-mcp-create-form').requestSubmit()");
   await until(()=>ev("!document.querySelector('#acc-mcp-secret-box').hidden && /^pmcp_[A-Za-z0-9_-]{43}$/.test(document.querySelector('#acc-mcp-secret-output')?.textContent||'') && document.querySelectorAll('#acc-mcp-tokens-list .acc-mcp-item').length===1"));
   const plainMcpTok=await ev("document.querySelector('#acc-mcp-secret-output').textContent.trim()");
   assert(await ev(`document.querySelector('#acc-mcp-stat-enabled')?.textContent==='1' && document.querySelector('#acc-mcp-stat-total')?.textContent==='1' && document.querySelector('#acc-mcp-stat-ssh')?.textContent==='0' && document.querySelector('[data-mcp-act=toggle-scope]')?.textContent==='只读监控' && document.querySelector('[data-mcp-act=toggle-ssh]')?.textContent==='禁止 SSH' && document.querySelector('[data-mcp-act=toggle-enabled]')?.textContent==='已启用' && document.querySelector('#acc-mcp-cfg-code').textContent.includes('serverUrl') && document.querySelector('#acc-mcp-cfg-code').textContent.includes(${JSON.stringify(plainMcpTok)}) && document.querySelector('#acc-mcp-stdio-bar').hidden`));
   await ev("document.querySelector('[data-mcp-client=claude]').click()");
-  assert(await ev(`document.querySelector('#acc-mcp-cfg-code').textContent.includes('claude mcp add --transport http pulse-observatory') && document.querySelector('#acc-mcp-cfg-code').textContent.includes(${JSON.stringify(plainMcpTok)})`));
+  assert(await ev(`document.querySelector('#acc-mcp-cfg-code').textContent.includes('claude mcp add --transport http hop') && document.querySelector('#acc-mcp-cfg-code').textContent.includes(${JSON.stringify(plainMcpTok)})`));
   await ev("document.querySelector('[data-mcp-client=codex]').click()");
-  assert(await ev(`document.querySelector('#acc-mcp-cfg-code').textContent.includes('[mcp_servers.pulse-observatory]') && document.querySelector('#acc-mcp-cfg-code').textContent.includes('http_headers') && document.querySelector('#acc-mcp-cfg-code').textContent.includes(${JSON.stringify(plainMcpTok)})`));
+  assert(await ev(`document.querySelector('#acc-mcp-cfg-code').textContent.includes('[mcp_servers.hop]') && document.querySelector('#acc-mcp-cfg-code').textContent.includes('http_headers') && document.querySelector('#acc-mcp-cfg-code').textContent.includes(${JSON.stringify(plainMcpTok)})`));
   await ev("document.querySelector('[data-mcp-client=cursor]').click()");
   assert(await ev(`document.querySelector('#acc-mcp-cfg-code').textContent.includes('"url":') && !document.querySelector('#acc-mcp-cfg-code').textContent.includes('serverUrl') && document.querySelector('#acc-mcp-cfg-code').textContent.includes(${JSON.stringify(plainMcpTok)})`));
   await ev("document.querySelector('[data-mcp-transport=stdio]').click()");
-  assert(await ev(`!document.querySelector('#acc-mcp-stdio-bar').hidden && document.querySelector('#acc-mcp-cfg-code').textContent.includes('pulse_mcp_stdio.py') && document.querySelector('#acc-mcp-cfg-code').textContent.includes('PULSE_MCP_TOKEN') && document.querySelector('#acc-mcp-cfg-code').textContent.includes(${JSON.stringify(plainMcpTok)})`));
-  assert(await ev("(async()=>{const r=await fetch('/api/admin/mcp/stdio.py',{credentials:'same-origin'}); const t=await r.text(); return r.status===200 && t.includes('PULSE_MCP_URL') && (r.headers.get('content-disposition')||'').includes('pulse_mcp_stdio.py');})()"));
+  assert(await ev(`!document.querySelector('#acc-mcp-stdio-bar').hidden && document.querySelector('#acc-mcp-cfg-code').textContent.includes('hop_mcp_stdio.py') && document.querySelector('#acc-mcp-cfg-code').textContent.includes('HOP_MCP_TOKEN') && document.querySelector('#acc-mcp-cfg-code').textContent.includes(${JSON.stringify(plainMcpTok)})`));
+  assert(await ev("(async()=>{const r=await fetch('/api/admin/mcp/stdio.py',{credentials:'same-origin'}); const t=await r.text(); return r.status===200 && t.includes('HOP_MCP_URL') && (r.headers.get('content-disposition')||'').includes('hop_mcp_stdio.py');})()"));
   await ev("document.querySelector('[data-mcp-transport=http]').click(); document.querySelector('[data-mcp-client=antigravity]').click()");
   await ev("document.querySelector('[data-mcp-act=toggle-scope]').click()");
   await until(()=>ev("document.querySelector('[data-mcp-act=toggle-scope]')?.textContent==='读写编排' && document.querySelector('[data-mcp-act=toggle-scope]').classList.contains('is-write')"));
@@ -470,7 +471,7 @@ async function main(){
   await until(()=>ev("!!document.querySelector('#acc-mcp-tokens-list .empty') && document.querySelector('#acc-mcp-stat-total')?.textContent==='0' && document.querySelectorAll('#view-account [style]').length===0"));
   await ev("document.querySelector('#acc-display-name').value='运维主号'; document.querySelector('#acc-profile-form').requestSubmit()");
   await until(()=>ev("document.querySelector('#acc-hero-display')?.textContent==='运维主号' && document.querySelector('#side-user-role')?.textContent==='运维主号'"));
-  const changedPw='PulseAdmin#2026!';
+  const changedPw='HopAdmin#2026!';
   await ev(`document.querySelector('#acc-cur-pw').value=${JSON.stringify(key)}; document.querySelector('#acc-new-pw').value=${JSON.stringify(changedPw)}; document.querySelector('#acc-new-pw').dispatchEvent(new Event('input',{bubbles:true})); document.querySelector('#acc-confirm-pw').value=${JSON.stringify(changedPw)};`);
   assert(await ev("document.querySelector('#acc-pw-meter').classList.contains('is-strong')"));
   await ev("document.querySelector('#acc-password-form').requestSubmit()");
@@ -499,10 +500,10 @@ async function main(){
       const mock = window.__bridge;
       if (url === '/api/admin/nodes') {
         const data = await (await original(url, opts)).json();
-        Object.assign(data.nodes[0], {public_ipv4:'192.0.2.8', flux:mock.linked
-          ? {linked:true, flux_node_id:42, host:'edge.test', ssh_port:2222, auth_type:'password'}
+        Object.assign(data.nodes[0], {public_ipv4:'192.0.2.8', forwarder:mock.linked
+          ? {linked:true, forwarder_node_id:42, host:'edge.test', ssh_port:2222, auth_type:'password'}
           : {linked:false}});
-        return Response.json({...data, flux_enabled:true, flux_online:true, flux_nodes:[{id:42,name:'edge'}]});
+        return Response.json({...data, forwarder_enabled:true, forwarder_online:true, forwarder_nodes:[{id:42,name:'edge'}]});
       }
       if (url === '/api/admin/enrollments') return Response.json({public_url:location.origin,
         token:'a'.repeat(43), expires_at:Math.floor(Date.now()/1000)+900, combined_command:'forward && probe'});
@@ -510,10 +511,10 @@ async function main(){
         mock.preset = JSON.parse(opts.body);
         return Response.json({ok:true});
       }
-      if (url.endsWith('/flux-enroll')) return Response.json({command:'forward only'});
-      if (url.endsWith('/flux-probe')) return Response.json({ok:true,
+      if (url.endsWith('/forwarder-enroll')) return Response.json({command:'forward only'});
+      if (url.endsWith('/forwarder-probe')) return Response.json({ok:true,
         facts:{OSID:'debian', Arch:'amd64', InitSystem:'systemd', RealmVersion:'2.9.4'}, udp:{Supported:true}});
-      if (url.endsWith('/flux-repair')) return Response.json({ok:true, realm:{realm_version:'2.9.4'}, agent:{connected:true}});
+      if (url.endsWith('/forwarder-repair')) return Response.json({ok:true, realm:{realm_version:'2.9.4'}, agent:{connected:true}});
       if (url === '/api/admin/nodes/ssh-deploy') {
         mock.ssh = JSON.parse(opts.body);
         mock.linked = true;
@@ -523,37 +524,37 @@ async function main(){
         mock.edit = JSON.parse(opts.body);
         return Response.json({ok:true});
       }
-      if (url.startsWith('/api/admin/flux/') && mock.offline) return Response.json({error:'offline'}, {status:502});
-      if (url === '/api/admin/flux/audit') return Response.json({entries:[
+      if (url.startsWith('/api/admin/forwarder/') && mock.offline) return Response.json({error:'offline'}, {status:502});
+      if (url === '/api/admin/forwarder/audit') return Response.json({entries:[
         {action:'nodes.reorder', ts:'2026-12-16T02:30:00Z', at:'2025-01-01T00:00:00Z'},
         {action:'routes.reorder'}, {action:'console.unlock_failed'},
         {action:'route.apply', target:'edge'}, {action:'singbox.create',ok:false}]});
-      if (url === '/api/admin/flux/alerts/sync-telegram') {
-        mock.channel = {telegram_bound:true, bot_username:'pulse_bot', bound_username:'@owner', bound_user_id:100010001};
+      if (url === '/api/admin/forwarder/alerts/sync-telegram') {
+        mock.channel = {telegram_bound:true, bot_username:'hop_bot', bound_username:'@owner', bound_user_id:100010001};
         return Response.json(mock.channel);
       }
-      if (url === '/api/admin/flux/alerts') {
+      if (url === '/api/admin/forwarder/alerts') {
         if (opts.body) mock.alerts = JSON.parse(opts.body);
-        return Response.json({...mock.channel, pulse_telegram_ready:true, pulse_chat_id:'100010001',
+        return Response.json({...mock.channel, monitor_telegram_ready:true, monitor_chat_id:'100010001',
           settings:{events:{quota:true},daily_hour:0,excluded_nodes:{node_offline:[42]}}});
       }
       return original(url, opts);
     };
     await loadNodes();
   })()`);
-  assert(await ev("document.querySelectorAll('#nav-flux-group [data-view]').length===5 && !document.querySelector('[data-view=fl-settings],#flux-settings-bar,#enroll-mode-bar')"));
+  assert(await ev("document.querySelectorAll('#nav-forwarder-group [data-view]').length===5 && !document.querySelector('[data-view=fl-settings],#forwarder-settings-bar,#enroll-mode-bar')"));
   await ev("$('new-node').click()");
   await until(()=>ev("$('enroll-dialog').open && $('install-command').textContent==='forward && probe'"));
-  await ev("{$('enroll-flux-box').open=true;const f=$('enroll-flux-form').elements; f.port_start.value=20001; f.port_end.value=20020; f.ssh_port.value=20011; $('enroll-nat-preset').click()}");
-  await until(()=>ev("__bridge.preset?.flux_config.skip_udp_probe && __bridge.preset.flux_config.ssh_port===20011 && $('enroll-preset-summary').textContent.includes('20001–20020') && !$('enroll-preset-summary').classList.contains('is-pending')"));
+  await ev("{$('enroll-forwarder-box').open=true;const f=$('enroll-forwarder-form').elements; f.port_start.value=20001; f.port_end.value=20020; f.ssh_port.value=20011; $('enroll-nat-preset').click()}");
+  await until(()=>ev("__bridge.preset?.forwarder_config.skip_udp_probe && __bridge.preset.forwarder_config.ssh_port===20011 && $('enroll-preset-summary').textContent.includes('20001–20020') && !$('enroll-preset-summary').classList.contains('is-pending')"));
   await ev("document.querySelector('[data-enroll-tab=ssh]').click()");
   assert(await ev("!$('enroll-pane-ssh').hidden && $('enroll-ssh-form').elements.ssh_port.value==='22'"));
-  await ev("$('enroll-dialog').close();document.querySelector('.flux-open-attach-btn').click()");
-  await until(()=>ev("$('flux-attach-dialog').open && $('flux-attach-command').textContent==='forward only'"));
+  await ev("$('enroll-dialog').close();document.querySelector('.forwarder-open-attach-btn').click()");
+  await until(()=>ev("$('forwarder-attach-dialog').open && $('forwarder-attach-command').textContent==='forward only'"));
   await ev("document.querySelector('[data-attach-tab=ssh]').click()");
-  assert(await ev("$('flux-attach-ssh-form').elements.host.value==='192.0.2.8'"));
-  await ev("$('flux-attach-ssh-form').elements.password.value='test';$('flux-attach-ssh-form').requestSubmit()");
-  await until(()=>ev("!$('flux-attach-dialog').open && ui.nodes[0].flux?.linked && __bridge.ssh.node_id===ui.nodes[0].id"));
+  assert(await ev("$('forwarder-attach-ssh-form').elements.host.value==='192.0.2.8'"));
+  await ev("$('forwarder-attach-ssh-form').elements.password.value='test';$('forwarder-attach-ssh-form').requestSubmit()");
+  await until(()=>ev("!$('forwarder-attach-dialog').open && ui.nodes[0].forwarder?.linked && __bridge.ssh.node_id===ui.nodes[0].id"));
   await call('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   assert.deepEqual(await ev(`(()=>{
    const sort=ui.nodeSort;
@@ -573,41 +574,41 @@ async function main(){
   })()`),{sidebar:true,manual:true,buttons:['终端','编辑','下架','更多'],overflow:false,visible:true});
   await call('Emulation.clearDeviceMetricsOverride');
   await ev("editNode(ui.nodes[0])");
-  assert(await ev("$('edit-flux-fields').elements.password.disabled && $('edit-flux-fields').elements.private_key.disabled"));
-  await ev("$('edit-flux-fields').elements.port_end.value=30000;$('node-form').requestSubmit()");
-  await until(()=>ev("__bridge.edit?.flux_config.secret==='' && __bridge.edit.flux_config.auth_type==='password' && __bridge.edit.flux_config.port_end===30000 && !$('node-dialog').open && !$('save-node').disabled"));
-  await ev("runNodeAction('flux-probe', ui.nodes[0], document.createElement('button'))");
+  assert(await ev("$('edit-forwarder-fields').elements.password.disabled && $('edit-forwarder-fields').elements.private_key.disabled"));
+  await ev("$('edit-forwarder-fields').elements.port_end.value=30000;$('node-form').requestSubmit()");
+  await until(()=>ev("__bridge.edit?.forwarder_config.secret==='' && __bridge.edit.forwarder_config.auth_type==='password' && __bridge.edit.forwarder_config.port_end===30000 && !$('node-dialog').open && !$('save-node').disabled"));
+  await ev("runNodeAction('forwarder-probe', ui.nodes[0], document.createElement('button'))");
   await until(()=>ev("$('notice').textContent.endsWith('debian/amd64 · Realm 2.9.4 · UDP 通')"));
-  assert.equal(await ev("fluxActionSummary('flux-probe', {udp:{Supported:false}})"), 'UDP 不通');
-  assert.equal(await ev("fluxActionSummary('flux-probe', {udp:{Supported:null}})"), 'UDP 未知/跳过');
-  assert.equal(await ev("fluxActionSummary('flux-probe', {udp:null})"), 'UDP 未知/跳过');
-  await ev("runNodeAction('flux-repair', ui.nodes[0], document.createElement('button'))");
+  assert.equal(await ev("forwarderActionSummary('forwarder-probe', {udp:{Supported:false}})"), 'UDP 不通');
+  assert.equal(await ev("forwarderActionSummary('forwarder-probe', {udp:{Supported:null}})"), 'UDP 未知/跳过');
+  assert.equal(await ev("forwarderActionSummary('forwarder-probe', {udp:null})"), 'UDP 未知/跳过');
+  await ev("runNodeAction('forwarder-repair', ui.nodes[0], document.createElement('button'))");
   await until(()=>ev("$('notice').textContent.endsWith('Realm 2.9.4 · 审计 Agent 已连接')"));
   await ev("location.hash='fl-settings'");
-  await until(()=>ev("location.hash==='#system' && !$('flux-alert-panel').hidden && !$('flux-alert-settings').hidden"));
-  await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=flux_alert]').click()");
+  await until(()=>ev("location.hash==='#system' && !$('forwarder-alert-panel').hidden && !$('forwarder-alert-settings').hidden"));
+  await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=forwarder_alert]').click()");
   await ev("location.hash='audit'");
-  await until(()=>ev("!$('view-audit').hidden && !$('flux-audit-panel').hidden && $('flux-audit-rows').textContent.includes('下发链路') && document.querySelectorAll('#view-audit [style]').length===0"));
-  await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=flux_audit]').click()");
-  assert(await ev("!$('panel-body-flux_alert').hidden && !$('panel-body-flux_audit').hidden && $('flux-alert-daily-hour').options.length===24 && !$('flux-alert-sync-btn').hidden"));
-  assert(await ev("$('flux-audit-rows').rows[0].cells[0].textContent===time('2026-12-16T02:30:00Z')"));
-  assert(await ev("!$('flux-alert-save-btn').disabled && $('flux-alert-test-btn').disabled"));
-  await ev("$('flux-alert-sync-btn').click()");
-  await until(()=>ev("!$('flux-alert-test-btn').disabled && $('flux-alert-bot').textContent==='@pulse_bot · @owner · Chat 100010001'"));
-  await ev("__bridge.channel={telegram_bound:true,bot_username:'@pulse_bot',bound_username:'owner',bound_user_id:-123};loadFluxAlerts()");
-  assert(await ev("!$('flux-alert-test-btn').disabled && $('flux-alert-bot').textContent==='@pulse_bot · @owner · Chat -123'"));
-  await ev("__bridge.channel={telegram_bound:false};loadFluxAlerts({channelOnly:true})");
-  assert(await ev("$('flux-alert-test-btn').disabled && !$('flux-alert-save-btn').disabled"));
+  await until(()=>ev("!$('view-audit').hidden && !$('forwarder-audit-panel').hidden && $('forwarder-audit-rows').textContent.includes('下发链路') && document.querySelectorAll('#view-audit [style]').length===0"));
+  await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=forwarder_audit]').click()");
+  assert(await ev("!$('panel-body-forwarder_alert').hidden && !$('panel-body-forwarder_audit').hidden && $('forwarder-alert-daily-hour').options.length===24 && !$('forwarder-alert-sync-btn').hidden"));
+  assert(await ev("$('forwarder-audit-rows').rows[0].cells[0].textContent===time('2026-12-16T02:30:00Z')"));
+  assert(await ev("!$('forwarder-alert-save-btn').disabled && $('forwarder-alert-test-btn').disabled"));
+  await ev("$('forwarder-alert-sync-btn').click()");
+  await until(()=>ev("!$('forwarder-alert-test-btn').disabled && $('forwarder-alert-bot').textContent==='@hop_bot · @owner · Chat 100010001'"));
+  await ev("__bridge.channel={telegram_bound:true,bot_username:'@hop_bot',bound_username:'owner',bound_user_id:-123};loadForwarderAlerts()");
+  assert(await ev("!$('forwarder-alert-test-btn').disabled && $('forwarder-alert-bot').textContent==='@hop_bot · @owner · Chat -123'"));
+  await ev("__bridge.channel={telegram_bound:false};loadForwarderAlerts({channelOnly:true})");
+  assert(await ev("$('forwarder-alert-test-btn').disabled && !$('forwarder-alert-save-btn').disabled"));
   for (const [category, label] of [['machine','调整机器顺序'], ['route','调整链路顺序']]) {
-    await ev(`$('flux-audit-cat').value='${category}';$('flux-audit-cat').dispatchEvent(new Event('change'))`);
-    assert(await ev(`$('flux-audit-rows').textContent.includes('${label}')`));
+    await ev(`$('forwarder-audit-cat').value='${category}';$('forwarder-audit-cat').dispatchEvent(new Event('change'))`);
+    assert(await ev(`$('forwarder-audit-rows').textContent.includes('${label}')`));
   }
-  await ev("$('flux-alert-save-btn').click();$('flux-audit-cat').value='failed';$('flux-audit-cat').dispatchEvent(new Event('change'))");
-  await until(()=>ev("__bridge.alerts?.daily_hour===0 && __bridge.alerts.excluded_nodes.node_offline[0]===42 && $('flux-audit-rows').rows.length===2 && $('flux-audit-rows').textContent.includes('创建节点')"));
-  assert.equal(await ev("$('flux-audit-rows').rows[0].cells[1].textContent"), '解锁终端失败');
-  await ev("__bridge.offline=true;Promise.all([loadSystemView(),loadFluxAudit()])");
-  assert(await ev("$('flux-alert-status').textContent.includes('暂不可用') && $('flux-audit-caption').textContent.includes('暂不可用') && $('alert-tg-status').textContent==='已配置启用' && !$('panel-body-sys_backup').hidden"));
-  await ev("window.dispatchEvent(new MessageEvent('message',{origin:location.origin,source:$('flux-frame').contentWindow,data:{type:'pulse:open-nodes'}}))");
+  await ev("$('forwarder-alert-save-btn').click();$('forwarder-audit-cat').value='failed';$('forwarder-audit-cat').dispatchEvent(new Event('change'))");
+  await until(()=>ev("__bridge.alerts?.daily_hour===0 && __bridge.alerts.excluded_nodes.node_offline[0]===42 && $('forwarder-audit-rows').rows.length===2 && $('forwarder-audit-rows').textContent.includes('创建节点')"));
+  assert.equal(await ev("$('forwarder-audit-rows').rows[0].cells[1].textContent"), '解锁终端失败');
+  await ev("__bridge.offline=true;Promise.all([loadSystemView(),loadForwarderAudit()])");
+  assert(await ev("$('forwarder-alert-status').textContent.includes('暂不可用') && $('forwarder-audit-caption').textContent.includes('暂不可用') && $('alert-tg-status').textContent==='已配置启用' && !$('panel-body-sys_backup').hidden"));
+  await ev("window.dispatchEvent(new MessageEvent('message',{origin:location.origin,source:$('forwarder-frame').contentWindow,data:{type:'hop:open-nodes'}}))");
   await until(()=>ev("location.hash==='#nodes'"));
   await ev("window.fetch=__bridge.original;loadNodes()");
   await api('/api/agent/heartbeat',{metrics:{cpu_percent:0,cpu_steal_percent:0.4,cpu_iowait_percent:1.2,memory_used_bytes:0,memory_total_bytes:2000},management_probe:current.management_probe},token);
@@ -655,7 +656,7 @@ async function main(){
   await ev("document.querySelector('[data-theme-toggle]').click()");
   assert(await ev("document.documentElement.dataset.theme==='light' && document.querySelector('[data-theme-toggle]').getAttribute('aria-pressed')==='false'"));
   await ev("document.querySelector('[data-theme-toggle]').click()");
-  assert(await ev("document.documentElement.dataset.theme==='dark' && localStorage.getItem('pulse.theme')===(matchMedia('(prefers-color-scheme: dark)').matches?'auto':'dark')"));
+  assert(await ev("document.documentElement.dataset.theme==='dark' && localStorage.getItem('hop.theme')===(matchMedia('(prefers-color-scheme: dark)').matches?'auto':'dark')"));
   await ev("document.querySelector('[data-theme-toggle]').click()");
   assert(await ev("document.documentElement.dataset.theme==='light'"));
   await checkBrand('Hop · VPS 网络观测');
@@ -888,7 +889,7 @@ async function main(){
    await changeOrder("$('ct-auto-group-btn').click()",grouped);
    console.log('PASS custom latency pin order, move, keyboard, drag and auto-group via SSE');
   }finally{await call('Target.closeTarget',{targetId});}
-  await api(node+'/ipquality',{family:'ipv4',report:{Head:{Source:'PulseAgent',Time:'2026-01-15T09:31:25Z',Version:'PulseAgent-1.8.0',Command:'PRIVATE_SENTINEL'},Info:{ASN:'3462',Organization:'HiNet',Region:{Code:'TW'},RegisteredRegion:{Code:'TW'},Type:'ISP'},Type:{Usage:{IPinfo:'ISP'},Company:{IPinfo:'ISP'}},Score:{DBIP:'0',SCAMALYTICS:'3'},Factor:{Proxy:{DBIP:false,IPinfo:false},Server:{DBIP:true,IPinfo:false}},Geo:{IPinfo:{Country:'TW',City:'Taipei'},DBIP:{Country:'TW',City:'Taipei'}},Media:{Netflix:{Status:'Unlock',Region:'TW',Type:'Native'},GoogleSearch:{Status:'NoCaptcha'}},LocalMedia:{Bahamut:{Name:'巴哈姆特动画疯',Status:'Yes',Region:'TW'}},Platform:{Apple:'TW',Steam:'TWD',NetflixCDN:'台北 TPE'},Mail:{Port25:false,DNSBlacklist:{Total:100,Clean:100,Marked:0,Blacklisted:0}}}});
+  await api(node+'/ipquality',{family:'ipv4',report:{Head:{Source:'HopAgent',Time:'2026-01-15T09:31:25Z',Version:'HopAgent-1.8.0',Command:'PRIVATE_SENTINEL'},Info:{ASN:'3462',Organization:'HiNet',Region:{Code:'TW'},RegisteredRegion:{Code:'TW'},Type:'ISP'},Type:{Usage:{IPinfo:'ISP'},Company:{IPinfo:'ISP'}},Score:{DBIP:'0',SCAMALYTICS:'3'},Factor:{Proxy:{DBIP:false,IPinfo:false},Server:{DBIP:true,IPinfo:false}},Geo:{IPinfo:{Country:'TW',City:'Taipei'},DBIP:{Country:'TW',City:'Taipei'}},Media:{Netflix:{Status:'Unlock',Region:'TW',Type:'Native'},GoogleSearch:{Status:'NoCaptcha'}},LocalMedia:{Bahamut:{Name:'巴哈姆特动画疯',Status:'Yes',Region:'TW'}},Platform:{Apple:'TW',Steam:'TWD',NetflixCDN:'台北 TPE'},Mail:{Port25:false,DNSBlacklist:{Total:100,Clean:100,Marked:0,Blacklisted:0}}}});
   const bgpSample=JSON.stringify({source:'RIPEstat / RIS',family:'ipv4',status:'ok',prefix:'203.0.113.0/24',prefix_length:24,origins:[906],paths:[{as_path:[65001,2914,13335,906],collector:'rrc00',observed_at:1768469400},{as_path:[1299,3356,906],collector:'rrc01',observed_at:1768469400}],rpki:{'906':'valid'},observed_at:1768469400,collectors:['rrc00','rrc01'],truncated:false,warnings:[],top_asns:[{asn:906,path_count:2},{asn:2914,path_count:1},{asn:3356,path_count:1}],fetched_at:1768469400});
   execFileSync(python,['-c','import sqlite3,sys,time;c=sqlite3.connect(sys.argv[1]);c.execute("INSERT OR REPLACE INTO node_reports VALUES(?,?,?,?,?)",(int(sys.argv[2]),"bgp","ipv4",int(time.time()),sys.argv[3]));c.commit();c.close()',path.join(dir,'test.sqlite3'),String(id),bgpSample]);
   await ev("Array.from(document.querySelectorAll('[data-detail-tab]')).find(t=>t.dataset.detailTab==='IP 质量').click()");
@@ -954,7 +955,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   // Verify versioned assets & deferred province-map lazy loading on home page
   await navigate('/');
   await until(()=>ev("!!document.querySelector('#km-monitor-root') && document.querySelectorAll('[data-km-node]').length>0"));
-  assert(await ev("!document.querySelector('script[src*=\"province-map.js\"]') && !!document.documentElement.dataset.provinceMap && document.querySelector('script[src*=\"live.js?v=\"]')!==null"), 'Expected versioned assets & lazy province-map');
+  assert(await ev("!document.querySelector('script[src*=\"province-map.js\"]') && !!document.documentElement.dataset.provinceMap && document.querySelector('script[src*=\"site.js?v=\"]')!==null"), 'Expected versioned assets & lazy province-map');
   await ev("location.hash='probe'");
   await until(()=>ev("document.querySelector('[data-compare]')!==null"));
   await ev("document.querySelector('[data-compare]').click();location.hash='compare'");
@@ -1561,95 +1562,18 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await until(()=>ev(`${bindings}?.querySelectorAll('.ct-chip').length===1 && !${bindings}.textContent.includes('FAC-TW-v6')`));
   console.log('PASS custom latency IPv6 node filtering, saved bindings and legacy unbinding');
 
-  // The forwarding pages, as built from fluxlite/web, inside the admin and against a scripted engine.
-  const fluxDist=path.join(__dirname,'..','fluxlite','web','dist');
-  assert(fs.existsSync(path.join(fluxDist,'index.html')),'Build fluxlite/web first (npm ci && npm run build)');
-  const fluxHarnessPy=path.join(dir,'flux_e2e_harness.py');
-  fs.writeFileSync(fluxHarnessPy,String.raw`import json, mimetypes, os, pathlib, sys, threading
-from urllib.parse import urlsplit
-sys.path.insert(0, sys.argv[1])
-import server, test_flux_orchestrator as tfo
-from flux_bridge import FluxBridgeClient
-
-DIST = pathlib.Path(sys.argv[3])
-
-class Handler(tfo.StatefulMockForwarderHandler):
-    def _raw(self, code, raw, content_type):
-        self.send_response(code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        if self.command != "HEAD": self.wfile.write(raw)
-    def _json(self):
-        return json.loads(self.rfile.read(int(self.headers.get("Content-Length") or "0")).decode("utf-8") or "{}")
-    def handle_all(self):
-        path = urlsplit(self.path).path
-        if path == "/api/control":
-            cfg = self._json()
-            self.server.apply_errors[int(cfg["route_id"])] = str(cfg["next_apply_error"])
-            return self._reply(200, {"ok": True})
-        if path == "/api/nodes" and self.command == "GET":
-            return self._reply(200, [
-                {"id": 10, "name": "HK-Edge", "host": "198.51.100.10", "arch": "amd64", "ipv6_address": "2001:db8:10::99", "ipv6_entry": "", "status": "online"},
-                {"id": 20, "name": "JP-Relay", "host": "198.51.100.20", "arch": "amd64", "ipv6_address": "", "ipv6_entry": "", "status": "online"}])
-        if path == "/api/online-ips":
-            return self._reply(200, {"window_sec": 120, "routes": {}, "singbox": {}})
-        if path == "/api/subscriptions" and self.command == "GET":
-            return self._reply(200, {"subscriptions": [{"id": 1, "mode": "collection", "name": "自用", "enabled": True, "status": "running", "quota_bytes": 0,
-                "used_bytes": 0, "expires_at": None, "created_at": "2027-01-01T00:00:00Z", "members": [{"node_id": 10, "protocol": "vless-reality", "user_id": 1}], "info_nodes": False}]})
-        if path == "/api/singbox/users" and self.command == "GET":
-            return self._reply(200, list(self.server.sb_users.values()))
-        if path == "/api/singbox/users" and self.command == "POST":
-            body = self._json()
-            uid = max(self.server.sb_users, default=0) + 1
-            self.server.sb_users[uid] = node(uid, body["name"], int(body["quota_bytes"]))
-            return self._reply(201, self.server.sb_users[uid])
-        if path.startswith("/api/singbox/users/"):
-            uid, _, act = path[len("/api/singbox/users/"):].partition("/")
-            rec = self.server.sb_users.get(int(uid))
-            if not rec: return self._reply(404, {"error": "not found"})
-            body = self._json()
-            if self.command == "DELETE": del self.server.sb_users[int(uid)]
-            elif act == "expiry": rec["expires_at"] = body["expires_at"]
-            return self._reply(200, {"ok": True})
-        if not path.startswith(("/api/", "/sub/")):
-            file = DIST / path.lstrip("/")
-            if not file.is_file(): file = DIST / "index.html"
-            return self._raw(200, file.read_bytes(), mimetypes.guess_type(file.name)[0] or "application/octet-stream")
-        return super().handle_all()
-    do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = handle_all
-
-def node(uid, name, quota=0):
-    return {"id": uid, "node_id": 10, "node_name": "HK-Edge", "name": name, "protocol": "vless-reality", "port": 31000 + uid,
-            "enabled": True, "source": "managed", "status": "running", "service_name": "sb", "config_path": "",
-            "base_quota_bytes": quota, "top_up_bytes": 0, "used_in": 0, "used_out": 0, "period_days": 30,
-            "period_started_at": "2027-01-01T00:00:00Z", "period_ends_at": "2027-01-31T00:00:00Z", "expires_at": "2099-01-10T00:00:00Z",
-            "quota_paused_at": None, "upload_limit_bps": 0, "download_limit_bps": 0}
-
-fwd = tfo.StatefulMockForwarder()
-fwd.RequestHandlerClass = Handler
-fwd.nodes[10]["ipv6_address"] = "2001:db8:10::99"
-fwd.sb_users = {1: node(1, "Seed-v4", 107374182400)}
-fwd.apply_delay_sec = 0.70
-fwd.delete_delay_sec = 0.45
-first = fwd.seed_route("香港直连", [10], entry_port=21000, running=True)
-fwd.delete_leftovers[first["id"]] = [{"node_id": 10, "node_name": "HK-Edge", "reason": "dial tcp timeout"}]
-threading.Thread(target=fwd.serve_forever, daemon=True).start()
-bridge = FluxBridgeClient(base_url=f"http://127.0.0.1:{fwd.server_port}", secret=tfo.TEST_BRIDGE_SECRET, public_url="http://127.0.0.1/fl")
-with server.PulseServer(("127.0.0.1", 0), sys.argv[2], None, "http://127.0.0.1", auto_seed_cn=False, admin_username="admin", admin_password=os.environ["PULSE_TEST_KEY"], flux_bridge=bridge) as app:
-    app.public_url = f"http://127.0.0.1:{app.server_port}"
-    print(json.dumps({"pulse": app.public_url, "fwd": f"http://127.0.0.1:{fwd.server_port}"}), flush=True)
-    app.serve_forever()
-`,'utf8');
-  fluxTestSrv=spawn(python,[fluxHarnessPy,__dirname,path.join(dir,'flux-e2e.sqlite3'),fluxDist],{env:{...process.env,PULSE_TEST_KEY:key},stdio:['ignore','pipe','inherit']});
-  const fluxUrls=JSON.parse(await Promise.race([once(fluxTestSrv.stdout,'data').then(x=>x[0].toString().trim()),once(fluxTestSrv,'exit').then(()=>{throw Error('Flux E2E backend exited')}),wait(7500).then(()=>{throw Error('Flux E2E backend timeout')})]));
-  await call('Page.navigate',{url:fluxUrls.pulse+'/admin'});
+  // The forwarding pages, as built from frontend/forwarding, inside the admin and against a scripted engine.
+  const forwarderDist=path.join(ROOT,'backend','forwarder','internal','webui','dist');
+  assert(fs.existsSync(path.join(forwarderDist,'index.html')),'Build frontend/forwarding first (npm ci && npm run build)');
+  forwarderTestSrv=spawn(python,[path.join(__dirname,'forwarding_server.py'),path.join(dir,'forwarder-e2e.sqlite3'),forwarderDist],{env:{...process.env,HOP_TEST_KEY:key},stdio:['ignore','pipe','inherit']});
+  const forwarderUrls=JSON.parse(await Promise.race([once(forwarderTestSrv.stdout,'data').then(x=>x[0].toString().trim()),once(forwarderTestSrv,'exit').then(()=>{throw Error('Forwarder E2E backend exited')}),wait(7500).then(()=>{throw Error('Forwarder E2E backend timeout')})]));
+  await call('Page.navigate',{url:forwarderUrls.app+'/admin'});
   await until(()=>ev("document.querySelector('#login-view')?.hidden===false && !!document.querySelector('#login-password')"));
   await ev(`document.querySelector('#login-username').value='admin';document.querySelector('#login-password').value=${JSON.stringify(key)};document.querySelector('#login-form').requestSubmit()`);
-  await until(()=>ev("document.querySelector('#app-shell')?.hidden===false && ui.fluxEnabled===true && ui.fluxOnline===true"));
+  await until(()=>ev("document.querySelector('#app-shell')?.hidden===false && ui.forwarderEnabled===true && ui.forwarderOnline===true"));
   await ev(`window.fl={
-   get doc(){return document.querySelector('#flux-frame').contentDocument},
-   get win(){return document.querySelector('#flux-frame').contentWindow},
+   get doc(){return document.querySelector('#forwarder-frame').contentDocument},
+   get win(){return document.querySelector('#forwarder-frame').contentWindow},
    route(name){return [...this.doc.querySelectorAll('.route-card,.lane-row')].find(x=>x.querySelector('.has-detail')?.textContent===name)},
    apply(name){return this.route(name)?.querySelector('.route-actions-main button')},
    node(name){return [...this.doc.querySelectorAll('.sb-card')].find(x=>x.querySelector('h3').textContent.startsWith(name))},
@@ -1663,7 +1587,7 @@ with server.PulseServer(("127.0.0.1", 0), sys.argv[2], None, "http://127.0.0.1",
   await ev("document.querySelector('[data-view=\"fl-routes\"]').click()");
 
   // 1. A healthy route's button is quiet.
-  await until(()=>ev("!!document.querySelector('#flux-frame')?.contentDocument && fl.apply('香港直连')?.dataset.applyState==='synced'"));
+  await until(()=>ev("!!document.querySelector('#forwarder-frame')?.contentDocument && fl.apply('香港直连')?.dataset.applyState==='synced'"));
   assert(await ev("fl.apply('香港直连').textContent==='重下发' && fl.doc.title==='Hop · 控制台' && document.querySelectorAll('[style]').length===0"),'A healthy route offers a quiet 重下发');
 
   // 2. Saving a route applies it in the background and the page follows without a reload.
@@ -1688,13 +1612,13 @@ with server.PulseServer(("127.0.0.1", 0), sys.argv[2], None, "http://127.0.0.1",
   await ev("fl.restore()");
 
   // 4. A failed background apply asks for attention on the route and in the admin.
-  await fetch(fluxUrls.fwd+'/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({route_id:3,next_apply_error:'realm port bind failed'})});
+  await fetch(forwarderUrls.fwd+'/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({route_id:3,next_apply_error:'realm port bind failed'})});
   await ev("fl.newRoute('异常告警链路','198.51.100.30:443')");
   await until(()=>ev("fl.apply('异常告警链路')?.dataset.applyState==='attention' && fl.apply('异常告警链路').textContent==='重新同步' && fl.route('异常告警链路').textContent.includes('下发异常') && document.querySelector('#notice').textContent.includes('realm port bind failed')"));
 
   // 5. A frame that lost its query string still opens the right page; nodes keep their address and batch tools.
-  await ev("document.querySelector('[data-view=\"fl-singbox\"]').click();document.querySelector('#flux-frame').src='/fl/'");
-  await until(()=>ev("fl.doc?.documentElement?.dataset.pulseEmbed==='1' && !!fl.node('Seed-v4')"));
+  await ev("document.querySelector('[data-view=\"fl-singbox\"]').click();document.querySelector('#forwarder-frame').src='/fl/'");
+  await until(()=>ev("fl.doc?.documentElement?.dataset.hopEmbed==='1' && !!fl.node('Seed-v4')"));
   await ev("fl.button('创建节点').click()");
   await until(()=>ev("fl.doc.querySelectorAll('.hop-fam-btn').length===3"));
   await ev("fl.fill(fl.doc.querySelector('.dialog-form input'),'HK-v6-A')");
@@ -1741,7 +1665,7 @@ with server.PulseServer(("127.0.0.1", 0), sys.argv[2], None, "http://127.0.0.1",
   await until(()=>ev("fl.doc.querySelector('.node-task[data-kind=delete] h2')?.textContent==='正在删除 2 个节点'"));
   await until(()=>ev("fl.doc.querySelector('.node-task h2')?.textContent==='2 个节点已删除'"));
   await until(()=>ev("!fl.doc.querySelector('.modal') && fl.doc.querySelectorAll('.sb-card').length===0 && !fl.doc.querySelector('.hop-batch-bar')"));
-  await call('Page.navigate',{url:fluxUrls.pulse+'/fl/?tab=singbox'});
+  await call('Page.navigate',{url:forwarderUrls.app+'/fl/?tab=singbox'});
   await until(()=>ev("location.pathname==='/admin' && location.hash==='#fl-singbox' && document.querySelector('#app-shell')?.hidden===false && ui.view==='fl-singbox'"));
   // 6. On a phone every page is one tap away from 菜单, without scrolling sideways.
   await call('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:2,mobile:true});
@@ -1756,6 +1680,6 @@ with server.PulseServer(("127.0.0.1", 0), sys.argv[2], None, "http://127.0.0.1",
   console.log('PASS forwarding pages: background apply, delete, node address, deletion impact, batch tools, the standalone redirect and the phone menu');
   assert.equal(errors.length,0,errors.join('\n'));
   console.log('PASS Agent → admin publish → public home → history → route picker → unpublish');
- }finally{ws?.close();for(const p of [edge,server,fluxTestSrv])if(p?.exitCode===null){p.kill();await Promise.race([once(p,'exit'),wait(1500)]);}try{if(fs.realpathSync(dir)===dir)fs.rmSync(dir,{recursive:true,force:true});}catch{}}
+ }finally{ws?.close();for(const p of [edge,server,forwarderTestSrv])if(p?.exitCode===null){p.kill();await Promise.race([once(p,'exit'),wait(1500)]);}try{if(fs.realpathSync(dir)===dir)fs.rmSync(dir,{recursive:true,force:true});}catch{}}
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

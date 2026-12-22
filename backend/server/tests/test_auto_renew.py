@@ -15,11 +15,11 @@ from contextlib import closing
 from http.cookiejar import CookieJar
 from pathlib import Path
 
-from server import (
+from hop.server import (
     BEIJING_TZ,
     SCHEMA,
     Problem,
-    PulseServer,
+    HopServer,
     add_months_date,
     compute_auto_renew_date,
     infer_price_months,
@@ -112,7 +112,7 @@ class AutoRenewIntegrationTests(unittest.TestCase):
             with closing(sqlite3.connect(db)) as old, old:
                 old.executescript(SCHEMA)
 
-            with PulseServer(('127.0.0.1', 0), db, None, 'http://127.0.0.1', admin_password=admin_pw) as srv:
+            with HopServer(('127.0.0.1', 0), db, None, 'http://127.0.0.1', admin_password=admin_pw) as srv:
                 base = f'http://127.0.0.1:{srv.server_port}'
                 srv.public_url = base
                 t = threading.Thread(target=srv.serve_forever, daemon=True)

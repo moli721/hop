@@ -3,7 +3,7 @@ package prober
 import (
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 func TestDetectInit(t *testing.T) {

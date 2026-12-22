@@ -1,4 +1,4 @@
-// Package model defines the domain types shared across fluxlite.
+// Package model defines the domain types shared across hop-forwarder.
 package model
 
 import (
@@ -42,7 +42,7 @@ func ValidateDisplayName(name string) error {
 	return nil
 }
 
-// AuthType selects how fluxlite authenticates to a node over SSH.
+// AuthType selects how hop-forwarder authenticates to a node over SSH.
 type AuthType string
 
 const (
@@ -95,7 +95,7 @@ func (p Protocol) NeedsUDP() bool {
 	return p == ProtocolTCPUDP
 }
 
-// Node is a machine that can carry traffic and that fluxlite manages over SSH.
+// Node is a machine that can carry traffic and that hop-forwarder manages over SSH.
 type Node struct {
 	ID       int64    `json:"id"`
 	Name     string   `json:"name"`
@@ -112,7 +112,7 @@ type Node struct {
 	// that only accept traffic from a specific peer need this; nil means direct.
 	ViaNodeID *int64 `json:"via_node_id"`
 
-	// PortStart and PortEnd bound the ports fluxlite may allocate on this node.
+	// PortStart and PortEnd bound the ports hop-forwarder may allocate on this node.
 	// NAT hosts typically expose only a narrow forwarded range.
 	PortStart int `json:"port_start"`
 	PortEnd   int `json:"port_end"`

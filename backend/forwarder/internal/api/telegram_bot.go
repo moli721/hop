@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // No Telegram response or transport error is exposed: both may contain the bot token.
@@ -390,7 +390,7 @@ func (s *Server) telegramView(ctx context.Context, page string) (string, error) 
 			in += v.BytesIn
 			out += v.BytesOut
 		}
-		fmt.Fprintf(&b, "Fluxlite 整体仪表盘\n机器在线：%d / %d\n链路启用：%d / %d\n节点总数：%d\n累计入向：%.2f GB\n累计出向：%.2f GB\n流量为已采集数据，未采集不代表零流量。\n", online, len(nodes), enabled, len(routes), len(users), float64(in)/(1<<30), float64(out)/(1<<30))
+		fmt.Fprintf(&b, "Hop 整体仪表盘\n机器在线：%d / %d\n链路启用：%d / %d\n节点总数：%d\n累计入向：%.2f GB\n累计出向：%.2f GB\n流量为已采集数据，未采集不代表零流量。\n", online, len(nodes), enabled, len(routes), len(users), float64(in)/(1<<30), float64(out)/(1<<30))
 	}
 	b.WriteString("\n使用下方菜单管理；SSH 密码和私钥仅在安全内嵌表单填写，不要发送到聊天。")
 	return telegramMessageText(b.String()), nil

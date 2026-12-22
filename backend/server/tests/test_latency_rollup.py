@@ -7,7 +7,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 
-from latency_rollup import (
+from hop.monitoring.latency_rollup import (
     WM_1H_KEY,
     WM_5M_KEY,
     delete_target_samples,
@@ -19,8 +19,8 @@ from latency_rollup import (
     run_latency_maintenance,
     tiered_rows,
 )
-from observations import build_network_summaries, build_node_latency_detail
-from server import ADMIN_SCHEMA, SCHEMA
+from hop.monitoring.observations import build_network_summaries, build_node_latency_detail
+from hop.server import ADMIN_SCHEMA, SCHEMA
 
 NOW = 1_800_000_000 // 3600 * 3600 + 1800  # fixed, half past an hour
 

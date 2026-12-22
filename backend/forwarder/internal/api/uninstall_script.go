@@ -11,7 +11,7 @@ package api
 // Strict POSIX sh for the same reason as the installer: Alpine ships busybox
 // ash and no bash.
 const uninstallScript = `#!/bin/sh
-# fluxlite node uninstall
+# hop-forwarder node uninstall
 set -eu
 
 say()  { printf '%s\n' "$*"; }
@@ -38,7 +38,7 @@ done
 [ "$(id -u)" = "0" ] || die "需要 root 权限执行"
 
 say ""
-say "fluxlite 节点卸载"
+say "hop-forwarder 节点卸载"
 say ""
 
 # ---------- 停止并移除服务 ----------
@@ -50,8 +50,8 @@ if [ -d /run/systemd/system ]; then
     # 「已启用但当前没跑」或「在跑但没启用」的实例。
     UNITS="$(
         {
-            systemctl list-units --all --plain --no-legend 'fluxlite-relay@*' 2>/dev/null | awk '{print $1}'
-            ls /etc/systemd/system/multi-user.target.wants/ 2>/dev/null | grep '^fluxlite-relay@' || true
+            systemctl list-units --all --plain --no-legend 'hop-forwarder-relay@*' 2>/dev/null | awk '{print $1}'
+            ls /etc/systemd/system/multi-user.target.wants/ 2>/dev/null | grep '^hop-forwarder-relay@' || true
         } | sed 's/\.service$//' | sort -u
     )"
     for unit in $UNITS; do
@@ -61,18 +61,18 @@ if [ -d /run/systemd/system ]; then
         ok "已停止 $unit"
         STOPPED=$((STOPPED + 1))
     done
-    if [ -f /etc/systemd/system/fluxlite-relay@.service ]; then
-        rm -f /etc/systemd/system/fluxlite-relay@.service
+    if [ -f /etc/systemd/system/hop-forwarder-relay@.service ]; then
+        rm -f /etc/systemd/system/hop-forwarder-relay@.service
         ok "已删除 systemd 模板单元"
     fi
-    if [ -f /etc/systemd/system/fluxlite-agent.service ]; then
-        systemctl disable --now fluxlite-agent.service 2>/dev/null || true
-        rm -f /etc/systemd/system/fluxlite-agent.service
-        ok "已停止并删除 fluxlite agent"
+    if [ -f /etc/systemd/system/hop-forwarder-agent.service ]; then
+        systemctl disable --now hop-forwarder-agent.service 2>/dev/null || true
+        rm -f /etc/systemd/system/hop-forwarder-agent.service
+        ok "已停止并删除 hop-forwarder agent"
     fi
     systemctl daemon-reload 2>/dev/null || true
 else
-    for script in /etc/init.d/fluxlite-*; do
+    for script in /etc/init.d/hop-forwarder-*; do
         [ -e "$script" ] || continue
         name="$(basename "$script")"
         rc-service "$name" stop 2>/dev/null || true
@@ -82,12 +82,12 @@ else
         STOPPED=$((STOPPED + 1))
     done
 fi
-[ "$STOPPED" -gt 0 ] || warn "没有找到 fluxlite 的转发服务"
+[ "$STOPPED" -gt 0 ] || warn "没有找到 hop-forwarder 的转发服务"
 
 # ---------- 移除配置与日志 ----------
 step 2/6 "删除配置与日志"
 
-for path in /etc/fluxlite /var/log/fluxlite /usr/local/bin/fluxlite-agent; do
+for path in /etc/hop-forwarder /var/log/hop-forwarder /usr/local/bin/hop-forwarder-agent; do
     if [ -e "$path" ]; then
         rm -rf "$path"
         ok "已删除 $path"
@@ -95,7 +95,7 @@ for path in /etc/fluxlite /var/log/fluxlite /usr/local/bin/fluxlite-agent; do
 done
 
 # supervise-daemon 的 pid 文件在 /run 下，正常停止时会自己清掉，异常退出时会残留。
-for pidfile in /run/fluxlite-*.pid; do
+for pidfile in /run/hop-forwarder-*.pid; do
     [ -e "$pidfile" ] || continue
     rm -f "$pidfile"
     ok "已删除 $pidfile"
@@ -104,41 +104,41 @@ done
 # ---------- 流量计数规则 ----------
 step 3/6 "删除流量计数规则"
 
-# fluxlite 唯一会创建的 iptables 内容：一条专用链 FLUXLITE_ACCT，里面全是
+# hop-forwarder 唯一会创建的 iptables 内容：一条专用链 HOP_FWD_ACCT，里面全是
 # 无 target 的计数规则（只累加字节数，不做任何判决），以及 INPUT/OUTPUT 上
 # 指向它的两条跳转。删掉这些不影响任何转发，也碰不到别的工具的规则。
 if ! command -v iptables >/dev/null 2>&1; then
     ok "本机没有 iptables，跳过"
-elif ! iptables -nL FLUXLITE_ACCT >/dev/null 2>&1; then
+elif ! iptables -nL HOP_FWD_ACCT >/dev/null 2>&1; then
     ok "没有计数链，跳过"
 else
-    RULES="$(iptables -S FLUXLITE_ACCT 2>/dev/null | grep -c '^-A' || true)"
-    iptables -D INPUT -j FLUXLITE_ACCT 2>/dev/null || true
-    iptables -D OUTPUT -j FLUXLITE_ACCT 2>/dev/null || true
-    iptables -F FLUXLITE_ACCT 2>/dev/null || true
-    if iptables -X FLUXLITE_ACCT 2>/dev/null; then
-        ok "已删除计数链 FLUXLITE_ACCT（含 ${RULES:-0} 条计数规则）"
+    RULES="$(iptables -S HOP_FWD_ACCT 2>/dev/null | grep -c '^-A' || true)"
+    iptables -D INPUT -j HOP_FWD_ACCT 2>/dev/null || true
+    iptables -D OUTPUT -j HOP_FWD_ACCT 2>/dev/null || true
+    iptables -F HOP_FWD_ACCT 2>/dev/null || true
+    if iptables -X HOP_FWD_ACCT 2>/dev/null; then
+        ok "已删除计数链 HOP_FWD_ACCT（含 ${RULES:-0} 条计数规则）"
     else
         # -X 只在链还被引用时失败，那说明有别处也跳到了它
         warn "计数链已清空但删不掉，可能还有别的规则引用它："
-        iptables -S 2>/dev/null | grep FLUXLITE_ACCT | sed 's/^/      /' || true
+        iptables -S 2>/dev/null | grep HOP_FWD_ACCT | sed 's/^/      /' || true
     fi
 fi
 
 # ---------- 撤销面板公钥 ----------
 step 4/6 "撤销面板的登录公钥"
 
-# 面板下发的公钥注释固定为 fluxlite-<节点名>。只按这个注释匹配，绝不整行清空：
+# 面板下发的公钥注释固定为 hop-forwarder-<节点名>。只按这个注释匹配，绝不整行清空：
 # 同一个 authorized_keys 里通常还有机主自己的密钥，删错就把人锁在门外了。
 revoke_keys() {
     f="$1"
     [ -f "$f" ] || return 0
-    awk '$3 ~ /^fluxlite-/ { found = 1 } END { exit !found }' "$f" || return 0
+    awk '$3 ~ /^hop-forwarder-/ { found = 1 } END { exit !found }' "$f" || return 0
 
-    backup="$f.fluxlite-removed-$(date +%Y%m%d%H%M%S)"
+    backup="$f.hop-forwarder-removed-$(date +%Y%m%d%H%M%S)"
     cp "$f" "$backup"
-    awk '!($3 ~ /^fluxlite-/)' "$f" > "$f.fluxlite-tmp"
-    mv "$f.fluxlite-tmp" "$f"
+    awk '!($3 ~ /^hop-forwarder-/)' "$f" > "$f.hop-forwarder-tmp"
+    mv "$f.hop-forwarder-tmp" "$f"
     chmod 600 "$f"
 
     removed="$(( $(wc -l < "$backup") - $(wc -l < "$f") ))"
@@ -152,7 +152,7 @@ FOUND_KEY=0
 for home in /root /home/*; do
     [ -d "$home" ] || continue
     if [ -f "$home/.ssh/authorized_keys" ] &&
-       awk '$3 ~ /^fluxlite-/ { found = 1 } END { exit !found }' "$home/.ssh/authorized_keys"; then
+       awk '$3 ~ /^hop-forwarder-/ { found = 1 } END { exit !found }' "$home/.ssh/authorized_keys"; then
         FOUND_KEY=1
     fi
     revoke_keys "$home/.ssh/authorized_keys"
@@ -214,7 +214,7 @@ elif [ "$PURGE_REALM" = "1" ]; then
     rm -f "$REALM"
     ok "已删除 $REALM（--purge-realm）"
 else
-    # fluxlite 的单元此时已经删掉了，所以还引用它的一定是别人 —— 手工配置的
+    # hop-forwarder 的单元此时已经删掉了，所以还引用它的一定是别人 —— 手工配置的
     # realm.service、别的面板装的，删掉会静默弄坏那些转发。
     OTHER="$(grep -rls "$REALM" /etc/systemd/system /etc/init.d /usr/lib/systemd/system 2>/dev/null | head -3 || true)"
     RUNNING="$(pgrep -f "$REALM" 2>/dev/null | head -1 || true)"
@@ -235,8 +235,8 @@ LEFT=""
 note_left() { LEFT="$LEFT
       · $1"; }
 
-for path in /etc/fluxlite /var/log/fluxlite /etc/systemd/system/fluxlite-relay@.service \
-            /etc/init.d/fluxlite-* /run/fluxlite-*.pid /etc/runlevels/*/fluxlite-*; do
+for path in /etc/hop-forwarder /var/log/hop-forwarder /etc/systemd/system/hop-forwarder-relay@.service \
+            /etc/init.d/hop-forwarder-* /run/hop-forwarder-*.pid /etc/runlevels/*/hop-forwarder-*; do
     # 通配符没匹配到时 shell 原样保留模式串，-e 会判否，这里正好当作不存在
     if [ -e "$path" ]; then
         note_left "$path"
@@ -244,15 +244,15 @@ for path in /etc/fluxlite /var/log/fluxlite /etc/systemd/system/fluxlite-relay@.
 done
 
 if command -v iptables >/dev/null 2>&1; then
-    if iptables -nL FLUXLITE_ACCT >/dev/null 2>&1; then
-        note_left "iptables 计数链 FLUXLITE_ACCT"
+    if iptables -nL HOP_FWD_ACCT >/dev/null 2>&1; then
+        note_left "iptables 计数链 HOP_FWD_ACCT"
     fi
 fi
 
 for home in /root /home/*; do
     if [ -f "$home/.ssh/authorized_keys" ] &&
-       awk '$3 ~ /^fluxlite-/ { found = 1 } END { exit !found }' "$home/.ssh/authorized_keys" 2>/dev/null; then
-        note_left "$home/.ssh/authorized_keys 里仍有 fluxlite- 公钥"
+       awk '$3 ~ /^hop-forwarder-/ { found = 1 } END { exit !found }' "$home/.ssh/authorized_keys" 2>/dev/null; then
+        note_left "$home/.ssh/authorized_keys 里仍有 hop-forwarder- 公钥"
     fi
 done
 
@@ -273,7 +273,7 @@ say ""
 say "提示：如果面板里还有链路经过本机，请先在面板上停止或删除那些链路，"
 say "      否则删不掉节点记录。"
 say ""
-say "fluxlite 不创建任何转发规则，它只跑 realm 进程 —— 上面删掉的计数链只统计"
+say "hop-forwarder 不创建任何转发规则，它只跑 realm 进程 —— 上面删掉的计数链只统计"
 say "字节数，不做判决。机器上如果有 DNAT/端口转发规则，那是别的工具建的，"
 say "本脚本不会碰，请用那个工具清理。"
 say ""

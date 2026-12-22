@@ -4,13 +4,13 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // Availability changes include boot policy: stopping alone would resurrect an
 // expired or disabled inbound after the next node reboot.
 func singBoxUnitCommand(init model.InitSystem, u *model.SingBoxUser, action string) (string, error) {
-	if u == nil || u.ID <= 0 || u.Source != model.SingBoxManaged || u.ServiceName != fmt.Sprintf("fluxlite-singbox-%d", u.ID) {
+	if u == nil || u.ID <= 0 || u.Source != model.SingBoxManaged || u.ServiceName != fmt.Sprintf("hop-forwarder-singbox-%d", u.ID) {
 		return "", errors.New("refusing unit operation outside managed sing-box namespace")
 	}
 	if action != "start" && action != "stop" {

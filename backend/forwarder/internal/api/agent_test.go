@@ -16,11 +16,11 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"github.com/kukumi1/fluxlite/internal/agentbin"
-	"github.com/kukumi1/fluxlite/internal/agentproto"
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/agentbin"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
 )
 
 func TestAgentConnectionEndToEnd(t *testing.T) {

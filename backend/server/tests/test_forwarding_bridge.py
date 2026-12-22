@@ -1,4 +1,4 @@
-"""Exercise the Pulse admin API against a signed, loopback-only FluxLite double."""
+"""Exercise the Hop admin API against a signed, loopback-only forwarder double."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shlex
+import sys
 import tempfile
 import threading
 import time
@@ -25,14 +26,15 @@ from typing import Callable, cast
 from unittest.mock import patch
 from urllib.parse import parse_qs, quote, urlsplit
 
-import server
-from traffic_ledger import TEST_KEYS
-from flux_bridge import FluxBridgeClient, FluxBridgeError, reconcile_flux_links
+from hop.paths import AGENT_DIR
+from hop import server
+from hop.monitoring.traffic_ledger import TEST_KEYS
+from hop.forwarding.bridge import ForwarderBridgeClient, ForwarderBridgeError, reconcile_forwarder_links
 
 
 SECRET = 'test-bridge-secret'
 PUBLIC = 'https://forward.example.test'
-COMMAND = 'sh flux-enroll.sh ticket'
+COMMAND = 'sh forwarder-enroll.sh ticket'
 SESSION = '/api/admin/session'
 NODES = '/api/admin/nodes'
 ENROLL = '/api/admin/enrollments'
@@ -40,7 +42,7 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'se
        "img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 
 
-class MockFlux(ThreadingHTTPServer):
+class MockForwarder(ThreadingHTTPServer):
     """State for a single test, reachable only over the local HTTP listener."""
 
     def __init__(self) -> None:
@@ -62,7 +64,7 @@ class MockFlux(ThreadingHTTPServer):
         self.invalid_snapshot = False
 
     def add(self, nid: int, name: str, **fields: object) -> None:
-        """Add a FluxLite machine with optional network and usage details."""
+        """Add a forwarder machine with optional network and usage details."""
         self.nodes[nid] = dict(id=nid, name=name, status='online', ssh_port=22, **fields)
 
 
@@ -84,17 +86,17 @@ class BridgeHandler(BaseHTTPRequestHandler):
         if not ipaddress.ip_address(self.client_address[0]).is_loopback:
             return self.reply(403, error='loopback only')
         raw = self.rfile.read(int(self.headers.get('Content-Length', 0)))
-        ts = self.headers.get('X-Pulse-Bridge-Ts', '')
+        ts = self.headers.get('X-Hop-Bridge-Ts', '')
         canonical = '\n'.join((ts, self.command, self.path, hashlib.sha256(raw).hexdigest()))
         signature = hmac.digest(SECRET.encode(), canonical.encode(), 'sha256').hex()
         if (not ts.isdecimal() or abs(int(time.time()) - int(ts)) > 30
-                or not hmac.compare_digest(signature, self.headers.get('X-Pulse-Bridge-Sig', ''))):
+                or not hmac.compare_digest(signature, self.headers.get('X-Hop-Bridge-Sig', ''))):
             return self.reply(401, error='invalid bridge signature')
         if raw and self.headers.get_content_type() != 'application/json':
             return self.reply(400, error='expected JSON')
         body = json.loads(raw or b'{}')
         url = urlsplit(self.path)
-        mock = cast(MockFlux, self.server)
+        mock = cast(MockForwarder, self.server)
         if url.path == '/api/internal/alerts':
             if self.command == 'PUT':
                 mock.settings = body
@@ -118,9 +120,9 @@ class BridgeHandler(BaseHTTPRequestHandler):
             mock.installs.append(body)
             fid = 80 + len(mock.installs)
             mock.add(fid, body['name'], host=body['host'], secret=body['secret'])
-            if body['pulse_command'] and mock.install_callback:
-                mock.install_callback(shlex.split(body['pulse_command'])[-1])
-            return self.reply(201, node=mock.nodes[fid], pulse_installed=bool(body['pulse_command']),
+            if body['monitor_command'] and mock.install_callback:
+                mock.install_callback(shlex.split(body['monitor_command'])[-1])
+            return self.reply(201, node=mock.nodes[fid], monitor_installed=bool(body['monitor_command']),
                               probe={'facts': {'Hostname': 'late-host'}})
         if self.command == 'GET' and url.path == '/api/internal/nodes':
             mock.listed += 1
@@ -185,22 +187,22 @@ def serve(stack: ExitStack, endpoint: ThreadingHTTPServer) -> None:
     stack.callback(endpoint.shutdown)
 
 
-class FluxBridgeTests(unittest.TestCase):
-    """Run Pulse with a private database, real cookies and a separately stoppable bridge."""
+class ForwarderBridgeTests(unittest.TestCase):
+    """Run Hop with a private database, real cookies and a separately stoppable bridge."""
 
     def setUp(self) -> None:
         """Create independent listeners and an initially anonymous browser."""
         stack = ExitStack()
         self.addCleanup(stack.close)
         self.mock_stack = stack.enter_context(ExitStack())
-        self.mock = MockFlux()
+        self.mock = MockForwarder()
         serve(self.mock_stack, self.mock)
         self.url = f'http://127.0.0.1:{self.mock.server_port}'
-        self.client = FluxBridgeClient(base_url=self.url, secret=SECRET, public_url=PUBLIC)
+        self.client = ForwarderBridgeClient(base_url=self.url, secret=SECRET, public_url=PUBLIC)
         tmp = stack.enter_context(tempfile.TemporaryDirectory())
-        self.srv = server.PulseServer(('127.0.0.1', 0), Path(tmp) / 'db.sqlite3',
+        self.srv = server.HopServer(('127.0.0.1', 0), Path(tmp) / 'db.sqlite3',
                                       auto_seed_cn=False, admin_password='BridgeTest#2026',
-                                      flux_bridge=self.client)
+                                      forwarder_bridge=self.client)
         self.srv.public_url = f'http://127.0.0.1:{self.srv.server_port}'
         serve(stack, self.srv)
         self.browser = urllib.request.build_opener(
@@ -224,11 +226,11 @@ class FluxBridgeTests(unittest.TestCase):
             return json.loads(content) if path.startswith('/api/') else {'source': content}
 
     def login(self) -> None:
-        """Sign in with the configured Pulse account."""
+        """Sign in with the configured Hop account."""
         self.assertTrue(self.request(SESSION, {'username': 'admin', 'password': 'BridgeTest#2026'})['ok'])
 
     def seed(self, name: str, ip: str = '', geo: str = '') -> int:
-        """Insert a visible Pulse node with optional report addresses."""
+        """Insert a visible Hop node with optional report addresses."""
         with self.srv.connection() as conn:
             nid = server.next_node_id(conn)
             conn.execute("INSERT INTO nodes(id,name,provider,location,specs,price,published,"
@@ -239,12 +241,12 @@ class FluxBridgeTests(unittest.TestCase):
     def links(self) -> dict[int, int]:
         """Read persisted associations independently from the admin response."""
         with self.srv.connection() as conn:
-            return dict(conn.execute('SELECT pulse_node_id,flux_node_id FROM flux_node_links'))
+            return dict(conn.execute('SELECT monitor_node_id,forwarder_node_id FROM forwarder_node_links'))
 
     def cli(self, *args: str, secret: str = SECRET) -> dict:
         """Run the real command dispatcher against the same isolated database."""
-        env = {'PULSE_DB': str(self.srv.db), 'PULSE_PUBLIC_URL': self.srv.public_url,
-               'PULSE_FLUX_BRIDGE_URL': self.url, 'PULSE_FLUX_BRIDGE_SECRET': secret}
+        env = {'HOP_DB': str(self.srv.db), 'HOP_PUBLIC_URL': self.srv.public_url,
+               'HOP_FORWARDER_BRIDGE_URL': self.url, 'HOP_FORWARDER_BRIDGE_SECRET': secret}
         output = io.StringIO()
         with patch.dict(os.environ, env), redirect_stdout(output), redirect_stderr(io.StringIO()):
             server.main(list(args))
@@ -260,7 +262,7 @@ class FluxBridgeTests(unittest.TestCase):
         with self.srv.connection() as c:
             row = c.execute('SELECT * FROM quick_enrollments').fetchone()
             event = c.execute("SELECT detail FROM audit_events WHERE action='enrollment'").fetchone()
-        self.assertEqual(result, {'ok': True, 'command': server.build_pulse_install_shell(PUBLIC, token),
+        self.assertEqual(result, {'ok': True, 'command': server.build_monitor_install_shell(PUBLIC, token),
                                   'expires_at': row['expires'], 'auto_publish': False})
         self.assertLessEqual(before, row['expires'] - server.REGISTER_SECONDS)
         self.assertLessEqual(row['expires'] - server.REGISTER_SECONDS, int(time.time()))
@@ -293,42 +295,42 @@ class FluxBridgeTests(unittest.TestCase):
         self.mock.add(60, 'Other')
         self.mock.add(61, 'A')
         self.mock.add(70, 'Unmatched')
-        result = self.cli('flux-reconcile', '--pair', f'{third}:60', '--pair', f'{second}:52')
+        result = self.cli('forwarder-reconcile', '--pair', f'{third}:60', '--pair', f'{second}:52')
         expected = {first: 61, second: 52, third: 60}
         self.assertEqual(self.links(), expected)
-        self.assertEqual(result, {'ok': True, 'flux_total': 4, 'linked_count': 3,
-                                  'unlinked_flux_ids': [70],
-                                  'links': [{'pulse_id': k, 'flux_id': v} for k, v in expected.items()]})
+        self.assertEqual(result, {'ok': True, 'forwarder_total': 4, 'linked_count': 3,
+                                  'unlinked_forwarder_ids': [70],
+                                  'links': [{'hop_id': k, 'forwarder_id': v} for k, v in expected.items()]})
         with self.srv.connection() as c:
-            event = c.execute("SELECT detail FROM audit_events WHERE action='flux_reconcile'").fetchone()
+            event = c.execute("SELECT detail FROM audit_events WHERE action='forwarder_reconcile'").fetchone()
         self.assertEqual(event[0], 'CLI 对齐 3 台机器')
 
     def test_cli_reconcile_failures_preserve_links(self) -> None:
         """Malformed pairs, failed fetches and failed audit writes must not prune links."""
         nid = self.seed('A')
         self.mock.add(52, 'A')
-        self.cli('flux-reconcile')
+        self.cli('forwarder-reconcile')
         self.mock.nodes.clear()
         self.mock.add(53, 'B')
         for pairs in (('1-2',), ('0:1',), (f'{nid}:99',), (f'{nid}:53', f'{nid}:53')):
             args = [arg for pair in pairs for arg in ('--pair', pair)]
             with self.subTest(pairs=pairs), self.assertRaises(SystemExit):
-                self.cli('flux-reconcile', *args)
+                self.cli('forwarder-reconcile', *args)
         with self.assertRaisesRegex(SystemExit, '未启用'):
-            self.cli('flux-reconcile', secret='')
+            self.cli('forwarder-reconcile', secret='')
         with self.assertRaisesRegex(SystemExit, '离线'):
-            self.cli('flux-reconcile', secret='invalid')
+            self.cli('forwarder-reconcile', secret='invalid')
         with patch.object(server, 'audit', side_effect=ValueError('audit failed')):
             with self.assertRaisesRegex(SystemExit, 'audit failed'):
-                self.cli('flux-reconcile', '--pair', f'{nid}:53')
+                self.cli('forwarder-reconcile', '--pair', f'{nid}:53')
         self.assertEqual(self.links(), {nid: 52})
         with self.srv.connection() as c:
-            self.assertEqual(c.execute("SELECT count(*) FROM audit_events WHERE action='flux_reconcile'").fetchone()[0], 1)
+            self.assertEqual(c.execute("SELECT count(*) FROM audit_events WHERE action='forwarder_reconcile'").fetchone()[0], 1)
 
     def test_signature_cache_and_mutations(self) -> None:
         """Verify rejection of bad signatures, short caching and explicit refresh."""
-        with self.assertRaises(FluxBridgeError) as caught:
-            FluxBridgeClient(base_url=self.url, secret='wrong').issue_sso()
+        with self.assertRaises(ForwarderBridgeError) as caught:
+            ForwarderBridgeClient(base_url=self.url, secret='wrong').issue_sso()
         self.assertEqual(caught.exception.status, 401)
         self.assertEqual(self.mock.issued, 0)
         self.mock.add(12, 'HK')
@@ -344,24 +346,24 @@ class FluxBridgeTests(unittest.TestCase):
         self.assertTrue(self.client.install_agent(12)['ok'])
 
     def test_session_lifecycle(self) -> None:
-        """Authenticate, silently renew and revoke the latest FluxLite session."""
-        self.request('/api/admin/flux/sso', {}, 401)
+        """Authenticate, silently renew and revoke the latest forwarder session."""
+        self.request('/api/admin/forwarder/sso', {}, 401)
         self.assertEqual(self.mock.issued, 0)
         self.login()
         cookies = self.headers.get_all('Set-Cookie', [])
         self.assertEqual(len(cookies), 2)
-        self.assertTrue(cookies[0].startswith('pulse_admin='))
-        self.assertEqual(cookies[1], f'fluxlite_session={1:043d}; Path=/; Max-Age=600; HttpOnly; SameSite=Strict')
-        self.assertTrue(self.request(SESSION)['flux_enabled'])
-        renewed = self.request('/api/admin/flux/sso', {})
+        self.assertTrue(cookies[0].startswith('hop_admin='))
+        self.assertEqual(cookies[1], f'hop_forwarder_session={1:043d}; Path=/; Max-Age=600; HttpOnly; SameSite=Strict')
+        self.assertTrue(self.request(SESSION)['forwarder_enabled'])
+        renewed = self.request('/api/admin/forwarder/sso', {})
         self.assertTrue(renewed['ok'] and renewed['enabled'])
         self.assertEqual(renewed['username'], 'operator')
         self.assertNotIn('token', renewed)
-        self.assertIn(f'fluxlite_session={2:043d};', self.headers['Set-Cookie'])
+        self.assertIn(f'hop_forwarder_session={2:043d};', self.headers['Set-Cookie'])
         self.request(SESSION + '/logout', {})
         self.assertIn(f'{2:043d}', self.mock.revoked)
         cleared = self.headers.get_all('Set-Cookie', [])
-        self.assertEqual([cookie.split(';')[0] for cookie in cleared], ['pulse_admin=', 'fluxlite_session='])
+        self.assertEqual([cookie.split(';')[0] for cookie in cleared], ['hop_admin=', 'hop_forwarder_session='])
         self.assertTrue(all('Max-Age=0' in cookie for cookie in cleared))
         self.request(SESSION, status=401)
 
@@ -370,7 +372,7 @@ class FluxBridgeTests(unittest.TestCase):
         self.login()
         nid = self.seed('HK')
         self.mock.add(12, 'HK', route_count=2, singbox_count=3, ssh_user='private-user')
-        self.assertEqual(self.request(NODES)['nodes'][0]['flux']['route_count'], 2)
+        self.assertEqual(self.request(NODES)['nodes'][0]['forwarder']['route_count'], 2)
         html = self.request('/admin')['source']
         self.assertIn("frame-src 'self'", self.headers['Content-Security-Policy'])
         self.assertIn("style-src 'self'", self.headers['Content-Security-Policy'])
@@ -379,13 +381,13 @@ class FluxBridgeTests(unittest.TestCase):
         js = self.request('/admin.js')['source']
         self.assertNotRegex(js, r'\sstyle\s*=|\.style\.\w+\s*=')
         self.assertNotIn('data-view="fl-settings"', html)
-        for removed in ('flux-settings-bar', 'fluxSubtab', 'enroll-mode-bar', 'flux-enroll-form'):
+        for removed in ('forwarder-settings-bar', 'forwarderSubtab', 'enroll-mode-bar', 'forwarder-enroll-form'):
             self.assertNotIn(removed, html + js)
         self.assertNotIn('SSH 与端口池</button>', html)
-        self.assertIn('pulse:open-nodes', js)
+        self.assertIn('hop:open-nodes', js)
         self.assertIn('time(entry.ts ?? entry.at ?? entry.created_at ?? entry.timestamp)', js)
         self.assertIn('channel.bound_user_id || channel.chat_id', js)
-        for panel in ('sys_alert', 'flux_alert', 'flux_audit', 'sys_backup'):
+        for panel in ('sys_alert', 'forwarder_alert', 'forwarder_audit', 'sys_backup'):
             self.assertIn(f'data-collapse-panel="{panel}"', html)
             self.assertIn(f'id="panel-body-{panel}"', html)
         self.request('/')
@@ -400,8 +402,8 @@ class FluxBridgeTests(unittest.TestCase):
                 if path == '/api/nodes':
                     self.assertEqual(result['nodes'][0]['id'], nid)
                     self.assertEqual(self.headers['Content-Security-Policy'], CSP)
-                self.assertNotRegex(json.dumps(result), r'"(?:flux|ssh|route_count|singbox|expires_at|port_start|port_end|via_node_id|skip_udp_probe|ipv6_entry)[^"]*":')
-        self.assertNotIn('flux', self.request(f'/api/nodes/{nid}', status=404))
+                self.assertNotRegex(json.dumps(result), r'"(?:forwarder|ssh|route_count|singbox|expires_at|port_start|port_end|via_node_id|skip_udp_probe|ipv6_entry)[^"]*":')
+        self.assertNotIn('forwarder', self.request(f'/api/nodes/{nid}', status=404))
 
     def test_auto_link_explicit_pair_and_import(self) -> None:
         """Prefer IP matches, then unique names, preserving manual choices across refreshes."""
@@ -416,24 +418,24 @@ class FluxBridgeTests(unittest.TestCase):
         self.mock.add(21, 'us')
         self.mock.add(22, 'Extra')
         initial = self.request(NODES)
-        self.assertTrue(initial['flux_enabled'] and initial['flux_online'])
-        self.assertEqual(initial['flux_public_url'], PUBLIC)
-        self.assertEqual(initial['flux_nodes'][0], {'id': 12, 'name': 'V6VPS-HK', 'status': 'online'})
-        self.assertEqual({n['id'] for n in initial['flux_unlinked_nodes']}, {18, 22})
+        self.assertTrue(initial['forwarder_enabled'] and initial['forwarder_online'])
+        self.assertEqual(initial['forwarder_public_url'], PUBLIC)
+        self.assertEqual(initial['forwarder_nodes'][0], {'id': 12, 'name': 'V6VPS-HK', 'status': 'online'})
+        self.assertEqual({n['id'] for n in initial['forwarder_unlinked_nodes']}, {18, 22})
         self.assertEqual(self.links(), {hk: 12, jp: 20, us: 21})
-        self.request('/api/admin/flux/reconcile', {
-            'explicit_pairs': [{'pulse_node_id': tw, 'flux_node_id': 18}], 'import_unlinked': True})
+        self.request('/api/admin/forwarder/reconcile', {
+            'explicit_pairs': [{'monitor_node_id': tw, 'forwarder_node_id': 18}], 'import_unlinked': True})
         self.assertEqual(self.links()[tw], 18)
         with self.srv.connection() as conn:
             extra = conn.execute("SELECT id,published,auto_publish FROM nodes WHERE name='Extra'").fetchone()
             self.assertEqual(tuple(extra)[1:], (0, 0))
             self.assertEqual(self.links()[extra['id']], 22)
-        self.assertEqual(self.request(NODES)['flux_unlinked_nodes'], [])
-        self.request(f'{NODES}/{tw}/flux-link', {'flux_node_id': None})
+        self.assertEqual(self.request(NODES)['forwarder_unlinked_nodes'], [])
+        self.request(f'{NODES}/{tw}/forwarder-link', {'forwarder_node_id': None})
         self.assertNotIn(tw, self.links())
-        self.request(f'{NODES}/{tw}/flux-link', {'flux_node_id': 18})
+        self.request(f'{NODES}/{tw}/forwarder-link', {'forwarder_node_id': 18})
         self.assertEqual(self.links()[tw], 18)
-        self.request(f'{NODES}/{hk}/flux-link', {'flux_node_id': None})
+        self.request(f'{NODES}/{hk}/forwarder-link', {'forwarder_node_id': None})
         self.request(NODES)
         self.assertNotIn(hk, self.links(), 'a routine refresh must respect an explicit unlink')
 
@@ -445,11 +447,11 @@ class FluxBridgeTests(unittest.TestCase):
         self.mock.add(11, 'NAT', host='192.0.2.8')
         self.mock.add(12, 'unique')
         with self.srv.connection() as conn:
-            reconcile_flux_links(conn, list(self.mock.nodes.values()))
-            reconcile_flux_links(conn, [], online=False)
+            reconcile_forwarder_links(conn, list(self.mock.nodes.values()))
+            reconcile_forwarder_links(conn, [], online=False)
         self.assertEqual(self.links(), {unique: 12})
         with self.srv.connection() as conn:
-            reconcile_flux_links(conn, [], online=True)
+            reconcile_forwarder_links(conn, [], online=True)
         self.assertEqual(self.links(), {})
 
     def test_enrollment_modes_and_attach(self) -> None:
@@ -459,18 +461,18 @@ class FluxBridgeTests(unittest.TestCase):
         self.assertTrue(probe['token'])
         self.assertEqual(self.mock.tickets, [])
         full = self.request(ENROLL, {'access_mode': 'full', 'name': '上海',
-                                    'flux_config': {'host': 'cn.example.test'}})
+                                    'forwarder_config': {'host': 'cn.example.test'}})
         origin = self.srv.public_url
         self.assertEqual(full['access_mode'], 'full')
         self.assertEqual(full['combined_command'],
                          f"{COMMAND} && curl -fsSL {origin}/enroll.sh | sh -s -- {origin} {full['token']}")
-        self.assertEqual(full['flux_ticket']['command'], COMMAND)
+        self.assertEqual(full['forwarder_ticket']['command'], COMMAND)
         for key, value in dict(name='上海', host='cn.example.test', ssh_user='root', ssh_port=0, auto_detect=True,
                                port_start=10000, port_end=65535, install_agent=True).items():
             self.assertEqual(self.mock.tickets[-1][key], value)
         private = self.request(ENROLL, {'access_mode': 'forward_only', 'name': 'Hidden',
                                         'provider': 'Test', 'expires_at': '2030-01-01', 'auto_renew': True,
-                                        'renew_cycle': 'monthly', 'flux_config': {'host': '192.0.2.13'}})
+                                        'renew_cycle': 'monthly', 'forwarder_config': {'host': '192.0.2.13'}})
         self.assertEqual(private['combined_command'], COMMAND)
         self.assertEqual(private['access_mode'], 'forward_only')
         self.assertEqual(self.request('/api/nodes')['nodes'], [])
@@ -480,20 +482,20 @@ class FluxBridgeTests(unittest.TestCase):
                                'renew_cycle FROM nodes WHERE id=?', (private['node_id'],)).fetchone()
             self.assertEqual(tuple(row), ('Hidden', 'Test', 0, 0, None, '2030-01-01', 1, 'monthly'))
         self.mock.add(19, 'Hidden')
-        self.assertEqual(self.request(NODES)['nodes'][0]['flux']['flux_node_id'], 19)
+        self.assertEqual(self.request(NODES)['nodes'][0]['forwarder']['forwarder_node_id'], 19)
         nid = self.seed('Existing', '192.0.2.54')
-        self.assertEqual(self.request(f'{NODES}/{nid}/flux-enroll', {})['command'], COMMAND)
+        self.assertEqual(self.request(f'{NODES}/{nid}/forwarder-enroll', {})['command'], COMMAND)
         self.assertEqual(self.mock.tickets[-1]['host'], '192.0.2.54')
         self.assertEqual(self.mock.tickets[-1]['name'], 'Existing')
 
     def test_invalid_enrollments_leave_no_local_rows(self) -> None:
-        """Validate before issuing tickets and abort cleanly on a FluxLite name conflict."""
+        """Validate before issuing tickets and abort cleanly on a forwarder name conflict."""
         self.login()
-        base = {'access_mode': 'full', 'name': 'HK', 'flux_config': {'host': 'hk.example.test'}}
-        for update in ({'name': 'x' * 101}, {'access_mode': 'invalid'}, {'flux_config': {'host': 'bad host'}},
-                       {'flux_config': {'host': 'hk', 'ssh_port': 65536}},
-                       {'flux_config': {'host': 'hk', 'port_start': 500, 'port_end': 200}},
-                       {'flux_config': {'host': 'hk', 'via_node_id': 0}}):
+        base = {'access_mode': 'full', 'name': 'HK', 'forwarder_config': {'host': 'hk.example.test'}}
+        for update in ({'name': 'x' * 101}, {'access_mode': 'invalid'}, {'forwarder_config': {'host': 'bad host'}},
+                       {'forwarder_config': {'host': 'hk', 'ssh_port': 65536}},
+                       {'forwarder_config': {'host': 'hk', 'port_start': 500, 'port_end': 200}},
+                       {'forwarder_config': {'host': 'hk', 'via_node_id': 0}}):
             with self.subTest(update=update):
                 self.request(ENROLL, base | update, 400)
         self.assertEqual(self.mock.tickets, [])
@@ -511,25 +513,25 @@ class FluxBridgeTests(unittest.TestCase):
         enrolled = self.request(ENROLL, {})
         token = enrolled['token']
         self.assertEqual(enrolled['combined_command'], COMMAND + ' && ' +
-                         server.build_pulse_install_shell(self.srv.public_url, token))
+                         server.build_monitor_install_shell(self.srv.public_url, token))
         ticket = self.mock.tickets[0]
         self.assertEqual((ticket['name'], ticket['host'], ticket['ssh_port'], ticket['auto_detect']),
                          ('', '', 0, True))
         with self.srv.connection() as c:
-            row = c.execute('SELECT * FROM flux_pending_tickets').fetchone()
+            row = c.execute('SELECT * FROM forwarder_pending_tickets').fetchone()
             self.assertEqual(tuple(row)[:3], (server.digest(token), 'ticket', None))
         cfg = {'host': '192.0.2.99', 'port_start': 20001, 'port_end': 20020, 'ssh_port': 20011,
                'skip_udp_probe': True}
-        preset = {'name': 'NAT-1', 'token': token, 'flux_config': cfg}
+        preset = {'name': 'NAT-1', 'token': token, 'forwarder_config': cfg}
         self.request(ENROLL + '/preset', preset)
         self.assertEqual(len(self.mock.tickets), 1)
         self.assertEqual({k: ticket[k] for k in cfg}, cfg)
         self.assertEqual(ticket['name'], 'NAT-1')
-        self.request(ENROLL + '/preset', {**preset, 'name': 'invalid', 'flux_config': {'ssh_port': -1}}, 400)
+        self.request(ENROLL + '/preset', {**preset, 'name': 'invalid', 'forwarder_config': {'ssh_port': -1}}, 400)
         nid = self.request('/api/agent/enroll', {'token': token, 'hostname': 'nat-host'})['id']
         with self.srv.connection() as c:
             c.execute("UPDATE nodes SET public_ipv4='192.0.2.1' WHERE id=?", (nid,))
-            self.assertEqual(c.execute('SELECT pulse_node_id FROM flux_pending_tickets').fetchone()[0], nid)
+            self.assertEqual(c.execute('SELECT monitor_node_id FROM forwarder_pending_tickets').fetchone()[0], nid)
         self.mock.add(10, 'unrelated', host='192.0.2.1')
         self.mock.add(11, 'nat-host', host=cfg['host'])
         self.mock.ticket_state = {'used': True, 'node_id': True}
@@ -540,41 +542,41 @@ class FluxBridgeTests(unittest.TestCase):
         self.assertEqual(self.links(), {nid: 11})
         self.assertEqual(self.mock.nodes[11]['name'], 'NAT-1')
         with self.srv.connection() as c:
-            self.assertFalse(c.execute('SELECT * FROM flux_pending_tickets').fetchall())
+            self.assertFalse(c.execute('SELECT * FROM forwarder_pending_tickets').fetchall())
 
     def test_attach_ticket_refresh_expiration_and_manual_unlink(self) -> None:
         self.login()
         nid = self.seed('existing')
-        path = f'{NODES}/{nid}/flux-enroll'
+        path = f'{NODES}/{nid}/forwarder-enroll'
         self.request(path, {})
         self.assertEqual(self.mock.tickets[-1]['host'], '')
-        self.request(path, {'flux_config': {'host': 'ingress.example.test'}})
+        self.request(path, {'forwarder_config': {'host': 'ingress.example.test'}})
         with self.srv.connection() as c:
-            self.assertEqual([r[0] for r in c.execute('SELECT ticket_key FROM flux_pending_tickets')],
+            self.assertEqual([r[0] for r in c.execute('SELECT ticket_key FROM forwarder_pending_tickets')],
                              [f'attach:{nid}:ticket'])
-            c.execute("INSERT INTO flux_pending_tickets VALUES ('old','stale',NULL,1)")
+            c.execute("INSERT INTO forwarder_pending_tickets VALUES ('old','stale',NULL,1)")
         self.mock.ticket_state = {'expired': True}
         self.request(NODES)
         with self.srv.connection() as c:
-            self.assertFalse(c.execute('SELECT * FROM flux_pending_tickets').fetchall())
-            c.execute('INSERT INTO flux_manual_unlinks VALUES (?,20)', (nid,))
+            self.assertFalse(c.execute('SELECT * FROM forwarder_pending_tickets').fetchall())
+            c.execute('INSERT INTO forwarder_manual_unlinks VALUES (?,20)', (nid,))
         self.request(path, {})
         self.mock.add(20, 'different')
         self.mock.ticket_state = {'used': True, 'node_id': 20}
         self.request(NODES)
         self.assertEqual(self.links(), {nid: 20})
         with self.srv.connection() as c:
-            self.assertIsNone(c.execute('SELECT * FROM flux_manual_unlinks').fetchone())
+            self.assertIsNone(c.execute('SELECT * FROM forwarder_manual_unlinks').fetchone())
 
     def test_used_ticket_precedes_inventory_and_stale_lookup_is_ignored(self) -> None:
         self.login()
         nid = self.seed('NAT')
-        self.request(f'{NODES}/{nid}/flux-enroll', {})
+        self.request(f'{NODES}/{nid}/forwarder-enroll', {})
 
         def replace_pending(token):
             # Acquiring another writer here proves that the lookup is outside the transaction.
             with self.srv.connection() as c:
-                c.execute('UPDATE flux_pending_tickets SET flux_token=? WHERE flux_token=?', ('new', token))
+                c.execute('UPDATE forwarder_pending_tickets SET forwarder_token=? WHERE forwarder_token=?', ('new', token))
             return {'used': True, 'node_id': 21}
 
         with patch.object(self.client, 'get_enroll_ticket', side_effect=replace_pending):
@@ -590,21 +592,21 @@ class FluxBridgeTests(unittest.TestCase):
     def test_ssh_error_removes_unconsumed_token_and_redacts_credentials(self) -> None:
         self.login()
         cfg = {'host': 'edge.example.test', 'secret': 'sensitive-example'}
-        failure = FluxBridgeError(502, 'rejected ' + cfg['secret'])
+        failure = ForwarderBridgeError(502, 'rejected ' + cfg['secret'])
         with patch.object(self.client, 'create_node_ssh', side_effect=failure):
             result = self.request(NODES + '/ssh-deploy', cfg, 502)
         self.assertNotIn(cfg['secret'], result['error'])
         with self.srv.connection() as c:
-            self.assertIsNone(c.execute('SELECT * FROM flux_ssh_deployments').fetchone())
+            self.assertIsNone(c.execute('SELECT * FROM forwarder_ssh_deployments').fetchone())
             self.assertIsNone(c.execute('SELECT * FROM quick_enrollments').fetchone())
 
     def test_offline_enrollment_falls_back_only_for_defaults(self) -> None:
         self.login()
         self.mock_stack.close()
-        result = self.request(ENROLL, {'flux_config': {'ssh_port': 0, 'host': ''}})
-        self.assertIn('flux_warning', result)
+        result = self.request(ENROLL, {'forwarder_config': {'ssh_port': 0, 'host': ''}})
+        self.assertIn('forwarder_warning', result)
         self.assertNotIn('combined_command', result)
-        self.request(ENROLL, {'flux_config': {'port_start': 20000}}, 502)
+        self.request(ENROLL, {'forwarder_config': {'port_start': 20000}}, 502)
         self.request('/api/agent/enroll', {'token': result['token']})
 
     def test_edit_reinstall_and_maintenance(self) -> None:
@@ -617,28 +619,28 @@ class FluxBridgeTests(unittest.TestCase):
                'secret': '', 'auth_type': 'key', 'ipv6_entry': '2001:db8::3'}
         for key, value in (('host', ''), ('ssh_port', 0), ('auth_type', 'other'), ('secret', False),
                            ('ipv6_entry', 'x' * 129), ('via_node_id', True), ('port_end', 20000)):
-            self.request(path + 'edit', {'name': 'invalid', 'flux_config': cfg | {key: value}}, 400)
+            self.request(path + 'edit', {'name': 'invalid', 'forwarder_config': cfg | {key: value}}, 400)
         self.assertEqual(self.request(NODES)['nodes'][0]['name'], 'HK')
-        result = self.request(path + 'edit', {'name': '香港', 'flux_config': cfg})
-        self.assertNotIn('flux_warning', result)
+        result = self.request(path + 'edit', {'name': '香港', 'forwarder_config': cfg})
+        self.assertNotIn('forwarder_warning', result)
         self.assertEqual({k: self.mock.nodes[33][k] for k in cfg}, cfg | {'secret': 'original'})
         self.assertEqual(self.mock.nodes[33]['name'], '香港')
-        self.request(path + 'flux-probe', {})
-        self.request(path + 'flux-repair', {})
+        self.request(path + 'forwarder-probe', {})
+        self.request(path + 'forwarder-repair', {})
         self.assertEqual(self.mock.maintenance, ['/probe', '/install-realm', '/install-agent'])
         reinstall = self.request(path + 'enrollment', {})
         self.assertEqual(reinstall['combined_command'], COMMAND + ' && ' +
-                         server.build_pulse_install_shell(self.srv.public_url, reinstall['token']) + ' --reinstall')
+                         server.build_monitor_install_shell(self.srv.public_url, reinstall['token']) + ' --reinstall')
         self.mock_stack.close()
-        self.assertIn('flux_warning', self.request(path + 'enrollment', {}))
+        self.assertIn('forwarder_warning', self.request(path + 'enrollment', {}))
 
     def test_ssh_deploy_callback_before_and_after_response(self) -> None:
         self.login()
         path = NODES + '/ssh-deploy'
         cfg = {'host': 'edge.example.test', 'auth_type': 'password', 'secret': 'local-example'}
-        self.request(path, {'flux_config': cfg | {'secret': ''}}, 400)
+        self.request(path, {'forwarder_config': cfg | {'secret': ''}}, 400)
         self.mock.install_callback = lambda token: self.request('/api/agent/enroll', {'token': token, 'hostname': 'first'})
-        result = self.request(path, {'flux_config': cfg, 'group_name': 'Asia', 'auto_publish': False})
+        result = self.request(path, {'forwarder_config': cfg, 'group_name': 'Asia', 'auto_publish': False})
         self.assertTrue(result['node_id'])
         self.assertEqual(self.links(), {result['node_id']: 81})
         self.assertEqual(self.mock.nodes[81]['name'], 'first')
@@ -647,28 +649,28 @@ class FluxBridgeTests(unittest.TestCase):
         late = self.request(path, cfg)
         self.assertIsNone(late['node_id'])
         self.assertEqual(self.mock.nodes[82]['name'], 'late-host')
-        token = shlex.split(self.mock.installs[-1]['pulse_command'])[-1]
+        token = shlex.split(self.mock.installs[-1]['monitor_command'])[-1]
         second = self.request('/api/agent/enroll', {'token': token, 'hostname': 'late-host'})['id']
         self.assertEqual(self.links()[second], 82)
         existing = self.seed('existing', '192.0.2.44')
-        attach = {'node_id': existing, 'flux_config': {'secret': 'local-key'}}
+        attach = {'node_id': existing, 'forwarder_config': {'secret': 'local-key'}}
         self.request(path, attach)
         self.assertEqual(self.mock.installs[-1]['host'], '192.0.2.44')
-        self.assertEqual(self.mock.installs[-1]['pulse_command'], '')
+        self.assertEqual(self.mock.installs[-1]['monitor_command'], '')
         self.assertEqual(self.links()[existing], 83)
         self.request(path, attach, 409)
         with self.srv.connection() as c:
-            self.assertIsNone(c.execute('SELECT * FROM flux_ssh_deployments').fetchone())
+            self.assertIsNone(c.execute('SELECT * FROM forwarder_ssh_deployments').fetchone())
             self.assertEqual(tuple(c.execute('SELECT group_name,auto_publish FROM nodes WHERE id=?',
                                              (result['node_id'],)).fetchone()), ('Asia', 0))
-            self.assertEqual([r[0] for r in c.execute("SELECT action FROM audit_events WHERE action LIKE 'flux_ssh_%' ORDER BY id")],
-                             ['flux_ssh_deploy', 'flux_ssh_deploy', 'flux_ssh_attach'])
+            self.assertEqual([r[0] for r in c.execute("SELECT action FROM audit_events WHERE action LIKE 'forwarder_ssh_%' ORDER BY id")],
+                             ['forwarder_ssh_deploy', 'forwarder_ssh_deploy', 'forwarder_ssh_attach'])
 
     def test_telegram_sync_and_audit_redaction(self) -> None:
-        path = '/api/admin/flux/alerts'
+        path = '/api/admin/forwarder/alerts'
         self.request(path, status=401)
         self.login()
-        self.assertFalse(self.request(path)['pulse_telegram_ready'])
+        self.assertFalse(self.request(path)['monitor_telegram_ready'])
         settings = {'events': {'route_down': True, 'daily': False}, 'daily_hour': 7,
                     'excluded_nodes': {'node_offline': [12]}}
         self.assertEqual(self.request(path, settings)['settings'], settings)
@@ -677,18 +679,18 @@ class FluxBridgeTests(unittest.TestCase):
         for chat in ('@channel', '-10012345678', '100010001'):
             self.request('/api/admin/alerts', {'telegram': {'chat_id': chat, 'bot_token': bot}})
             current = self.request(path)
-            self.assertEqual(current['pulse_chat_id'], chat)
+            self.assertEqual(current['monitor_chat_id'], chat)
             self.assertNotIn(bot, json.dumps(current))
             if chat.startswith('@'):
-                self.assertFalse(current['pulse_telegram_ready'])
+                self.assertFalse(current['monitor_telegram_ready'])
                 self.request(path + '/sync-telegram', {}, 400)
                 continue
-            self.assertTrue(current['pulse_telegram_ready'])
+            self.assertTrue(current['monitor_telegram_ready'])
             synced = self.request(path + '/sync-telegram', {})
             self.assertEqual(self.mock.telegram, {'bot_token': bot, 'chat_id': int(chat), 'bound': True})
             self.assertTrue(synced['telegram']['bound'])
             self.assertNotIn(bot, json.dumps(synced))
-        entries = self.request('/api/admin/flux/audit')['entries']
+        entries = self.request('/api/admin/forwarder/audit')['entries']
         self.assertEqual(entries[0]['action'], 'route.apply')
         self.assertNotIn(bot, json.dumps(entries))
 
@@ -725,10 +727,10 @@ class FluxBridgeTests(unittest.TestCase):
         self.mock.add(13, 'Other')
         self.request(NODES)
         path = f'{NODES}/{nid}'
-        self.assertIn('flux_warning', self.request(path + '/edit', {'name': 'Other'}))
+        self.assertIn('forwarder_warning', self.request(path + '/edit', {'name': 'Other'}))
         self.mock.invalid_snapshot = True
         listing = self.request(NODES)
-        self.assertFalse(listing['flux_online'])
+        self.assertFalse(listing['forwarder_online'])
         self.assertEqual(listing['nodes'][0]['name'], 'Other')
         self.assertEqual(self.links(), {nid: 12})
         self.mock.invalid_snapshot = False
@@ -736,7 +738,7 @@ class FluxBridgeTests(unittest.TestCase):
         self.mock.nodes[12].update(subscription=False, unconfirmed=True)
         self.request(path + '/delete', {'confirm': True}, 502)
         self.assertEqual(self.links(), {nid: 12})
-        self.request(path + '/delete', {'confirm': True, 'also_delete_flux': False})
+        self.request(path + '/delete', {'confirm': True, 'also_delete_forwarder': False})
         self.assertEqual(self.links(), {})
         self.assertIn(12, self.mock.nodes)
         self.assertEqual(len(self.mock.deletes), 2)
@@ -753,9 +755,9 @@ class FluxBridgeTests(unittest.TestCase):
         for key, invalid in [('host', ' bad.test'), ('ssh_user', '  '), ('ssh_port', True),
                              ('install_agent', 'false'), ('skip_udp_probe', 1), ('via_node_id', False)]:
             with self.subTest(key=key):
-                self.request(ENROLL, payload | {'flux_config': config | {key: invalid}}, 400)
+                self.request(ENROLL, payload | {'forwarder_config': config | {key: invalid}}, 400)
         self.assertEqual(self.mock.tickets, [])
-        self.request(ENROLL, payload | {'flux_config': config | {'base_url': 'https://ignored.test'}})
+        self.request(ENROLL, payload | {'forwarder_config': config | {'base_url': 'https://ignored.test'}})
         self.assertEqual(self.mock.tickets, [config | {'name': 'Private', 'base_url': PUBLIC}])
         asset = self.request(NODES)['nodes'][0]
         self.assertEqual(asset['group_name'], 'US')
@@ -766,55 +768,55 @@ class FluxBridgeTests(unittest.TestCase):
         self.assertEqual(self.request('/api/nodes')['nodes'], [])
 
     def test_offline_login_and_nodes(self) -> None:
-        """Close the real listener before login and verify Pulse remains usable."""
+        """Close the real listener before login and verify Hop remains usable."""
         self.seed('HK')
         self.mock_stack.close()
         self.login()
         self.assertEqual(len(self.headers.get_all('Set-Cookie', [])), 1)
         nodes = self.request(NODES)
-        self.assertTrue(nodes['flux_enabled'])
-        self.assertFalse(nodes['flux_online'])
+        self.assertTrue(nodes['forwarder_enabled'])
+        self.assertFalse(nodes['forwarder_online'])
         self.assertEqual(nodes['nodes'][0]['name'], 'HK')
-        self.assertEqual(nodes['flux_nodes'], [])
+        self.assertEqual(nodes['forwarder_nodes'], [])
 
     def test_disabled_bridge(self) -> None:
         """Keep probe-only enrollment usable with no shared secret."""
-        self.srv.flux_bridge = FluxBridgeClient(base_url=self.url, secret=' ')
+        self.srv.forwarder_bridge = ForwarderBridgeClient(base_url=self.url, secret=' ')
         self.login()
-        self.assertFalse(self.request(SESSION)['flux_enabled'])
-        self.assertEqual(self.request('/api/admin/flux/sso', {}), {'ok': False, 'enabled': False})
+        self.assertFalse(self.request(SESSION)['forwarder_enabled'])
+        self.assertEqual(self.request('/api/admin/forwarder/sso', {}), {'ok': False, 'enabled': False})
         self.assertTrue(self.request(ENROLL, {})['token'])
         self.request(ENROLL, {'access_mode': 'full'}, 400)
-        self.assertFalse(self.request(NODES)['flux_enabled'])
+        self.assertFalse(self.request(NODES)['forwarder_enabled'])
         self.assertEqual((self.mock.issued, self.mock.listed), (0, 0))
 
     def test_same_origin_fl_normalization_and_online_agent_auto_attach(self) -> None:
         """Normalize missing /fl suffix on same-origin bridge URLs and auto-attach online agents."""
         with tempfile.TemporaryDirectory() as tmp:
             # 1. Empty or root-only same-origin bridge public_url auto-normalizes to <admin_url>/fl
-            b_empty = FluxBridgeClient(base_url=self.url, secret=SECRET, public_url='')
-            with server.PulseServer(
+            b_empty = ForwarderBridgeClient(base_url=self.url, secret=SECRET, public_url='')
+            with server.HopServer(
                 ('127.0.0.1', 0),
                 Path(tmp) / 'n1.db',
                 'pw-123456789012',
                 'https://pub.example.test',
                 admin_url='https://adm.example.test',
-                flux_bridge=b_empty,
+                forwarder_bridge=b_empty,
                 auto_seed_cn=False,
             ) as s1:
-                self.assertEqual(s1.flux_bridge.public_url, 'https://adm.example.test/fl')
+                self.assertEqual(s1.forwarder_bridge.public_url, 'https://adm.example.test/fl')
 
-            b_root = FluxBridgeClient(base_url=self.url, secret=SECRET, public_url='https://adm.example.test')
-            with server.PulseServer(
+            b_root = ForwarderBridgeClient(base_url=self.url, secret=SECRET, public_url='https://adm.example.test')
+            with server.HopServer(
                 ('127.0.0.1', 0),
                 Path(tmp) / 'n2.db',
                 'pw-123456789012',
                 'https://pub.example.test',
                 admin_url='https://adm.example.test',
-                flux_bridge=b_root,
+                forwarder_bridge=b_root,
                 auto_seed_cn=False,
             ) as s2:
-                self.assertEqual(s2.flux_bridge.public_url, 'https://adm.example.test/fl')
+                self.assertEqual(s2.forwarder_bridge.public_url, 'https://adm.example.test/fl')
 
         # 2. Online agent with older version (2.12.1) under HTTPS auto-queues OTA first, then receives forward_enroll & links
         self.login()
@@ -829,18 +831,18 @@ class FluxBridgeTests(unittest.TestCase):
         )
 
         local_base = f'http://127.0.0.1:{self.srv.server_port}'
-        with patch.object(self.srv, 'public_url', 'https://pulse.example.test'):
+        with patch.object(self.srv, 'public_url', 'https://hop.example.test'):
             att_req = urllib.request.Request(
-                f'{local_base}{NODES}/{nid}/flux-enroll',
+                f'{local_base}{NODES}/{nid}/forwarder-enroll',
                 data=b'{}',
-                headers={'Content-Type': 'application/json', 'Origin': 'https://pulse.example.test'},
+                headers={'Content-Type': 'application/json', 'Origin': 'https://hop.example.test'},
             )
             with self.browser.open(att_req, timeout=8) as r:
                 att = json.loads(r.read().decode('utf-8'))
             self.assertTrue(att['agent_online'])
             self.assertTrue(att['auto_dispatched'])
             self.assertTrue(att['upgrading_agent'])
-            flux_tok = str(att['flux_ticket']['token'])
+            forwarder_tok = str(att['forwarder_ticket']['token'])
 
             # Old agent 2.12.1 heartbeat gets agent_upgrade first while forward_enroll waits for >=2.13.0
             hb_old = self.agent_post(
@@ -859,7 +861,7 @@ class FluxBridgeTests(unittest.TestCase):
             )
             self.assertNotIn('agent_upgrade', hb_new)
             self.assertIn('forward_enroll', hb_new)
-            self.assertEqual(hb_new['forward_enroll']['token'], flux_tok)
+            self.assertEqual(hb_new['forward_enroll']['token'], forwarder_tok)
             self.assertEqual(hb_new['forward_enroll']['panel_url'], PUBLIC)
 
         # Simulate forwarder ticket consumption + agent completion callback -> immediate link!
@@ -867,31 +869,32 @@ class FluxBridgeTests(unittest.TestCase):
         self.mock.ticket_state = {'used': True, 'node_id': 77, 'expired': False}
         cb = self.agent_post(
             '/api/agent/forward-enroll',
-            {'token': flux_tok, 'trigger_at': hb_new['forward_enroll']['trigger_at'], 'ok': True, 'exit_code': 0, 'detail': '✓ 节点注册完成'},
+            {'token': forwarder_tok, 'trigger_at': hb_new['forward_enroll']['trigger_at'], 'ok': True, 'exit_code': 0, 'detail': '✓ 节点注册完成'},
             bearer=atok,
         )
         self.assertTrue(cb['ok'])
         self.assertTrue(cb['linked'])
         linked_node = next(n for n in self.request(NODES)['nodes'] if n['id'] == nid)
-        self.assertTrue(linked_node['flux']['linked'])
-        self.assertEqual(linked_node['flux']['flux_node_id'], 77)
+        self.assertTrue(linked_node['forwarder']['linked'])
+        self.assertEqual(linked_node['forwarder']['forwarder_node_id'], 77)
 
         # 3. Verify legacy DB migration populates route_config.node_ids for existing route-enabled nodes
         with tempfile.TemporaryDirectory() as tmp2:
             mig_db = Path(tmp2) / 'legacy.db'
-            with server.PulseServer(('127.0.0.1', 0), mig_db, 'pw-123456789012', 'https://pub.example.test', auto_seed_cn=False) as s_old:
+            with server.HopServer(('127.0.0.1', 0), mig_db, 'pw-123456789012', 'https://pub.example.test', auto_seed_cn=False) as s_old:
                 with s_old.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     c.execute("INSERT INTO nodes(id,name,provider,location,specs,price,sort_order,tests_config_json) VALUES (1,'KeepOn','','','','',1,NULL)")
                     c.execute("INSERT INTO nodes(id,name,provider,location,specs,price,sort_order,tests_config_json) VALUES (2,'WasOff','','','','',2,'{\"route\":false}')")
                     c.execute("DELETE FROM app_settings WHERE key IN ('migrated_route_nodes_v1','route_config')")
-            with server.PulseServer(('127.0.0.1', 0), mig_db, 'pw-123456789012', 'https://pub.example.test', auto_seed_cn=False) as s_mig:
+            with server.HopServer(('127.0.0.1', 0), mig_db, 'pw-123456789012', 'https://pub.example.test', auto_seed_cn=False) as s_mig:
                 with s_mig.connection() as c:
                     rc_after = server.load_route_config(c)
                     self.assertEqual(rc_after['node_ids'], [1])
                     self.assertEqual(len(rc_after['targets']), 93)
 
         # 4. Verify Agent ForwardEnrollRunner validates inputs, fetches script, strips ANSI, and reports back
+        sys.path.insert(0, str(AGENT_DIR))
         import agent as agent_mod
         reported: list[tuple[str, dict]] = []
         fake_resp = io.BytesIO(b'#!/bin/sh\necho "ok"\n')

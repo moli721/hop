@@ -12,10 +12,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/singbox"
-	"github.com/kukumi1/fluxlite/internal/sshx"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/singbox"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
 type SingBoxUserInput struct {
@@ -298,7 +298,7 @@ func (s *Service) createSingBoxUser(ctx context.Context, in SingBoxUserInput, op
 	if err := u.Validate(); err != nil {
 		return nil, err
 	}
-	bundle, err := singbox.Generate(u.Protocol, u.Name, u.Port, "/etc/fluxlite/singbox/pending", in.Cipher)
+	bundle, err := singbox.Generate(u.Protocol, u.Name, u.Port, "/etc/hop-forwarder/singbox/pending", in.Cipher)
 	if err != nil {
 		return nil, err
 	}
@@ -336,9 +336,9 @@ func (s *Service) createSingBoxUser(ctx context.Context, in SingBoxUserInput, op
 		}
 		return nil, err
 	}
-	u.ServiceName = fmt.Sprintf("fluxlite-singbox-%d", u.ID)
-	u.ConfigPath = fmt.Sprintf("/etc/fluxlite/singbox/%d/config.json", u.ID)
-	bundle, err = singbox.Generate(u.Protocol, u.Name, u.Port, fmt.Sprintf("/etc/fluxlite/singbox/%d", u.ID), in.Cipher)
+	u.ServiceName = fmt.Sprintf("hop-forwarder-singbox-%d", u.ID)
+	u.ConfigPath = fmt.Sprintf("/etc/hop-forwarder/singbox/%d/config.json", u.ID)
+	bundle, err = singbox.Generate(u.Protocol, u.Name, u.Port, fmt.Sprintf("/etc/hop-forwarder/singbox/%d", u.ID), in.Cipher)
 	if err != nil {
 		return rollback(err)
 	}
@@ -411,8 +411,8 @@ func (s *Service) AdoptSingBoxUser(ctx context.Context, id int64, quota int64) e
 	u.Source = model.SingBoxManaged
 	u.Enabled = true
 	u.Status = model.SingBoxStatusUnknown
-	u.ServiceName = fmt.Sprintf("fluxlite-singbox-%d", u.ID)
-	u.ConfigPath = fmt.Sprintf("/etc/fluxlite/singbox/%d/config.json", u.ID)
+	u.ServiceName = fmt.Sprintf("hop-forwarder-singbox-%d", u.ID)
+	u.ConfigPath = fmt.Sprintf("/etc/hop-forwarder/singbox/%d/config.json", u.ID)
 	u.BaseQuotaBytes = quota
 	u.TopUpBytes, u.UsedIn, u.UsedOut, u.RawIn, u.RawOut = 0, 0, 0, 0, 0
 	u.PeriodStartedAt, u.PeriodEndsAt = now, now.Add(time.Duration(u.PeriodDays)*24*time.Hour)
@@ -421,7 +421,7 @@ func (s *Service) AdoptSingBoxUser(ctx context.Context, id int64, quota int64) e
 	if err != nil {
 		return err
 	}
-	backup := u.ExternalPath + fmt.Sprintf(".fluxlite-backup-%d", u.ID)
+	backup := u.ExternalPath + fmt.Sprintf(".hop-forwarder-backup-%d", u.ID)
 	return handoverSingBox(ctx, node.InitSystem, u.ExternalPath, backup,
 		func(ctx context.Context, cmd string) (string, error) {
 			return sshx.RunCheck(ctx, client.Client, cmd)
@@ -898,11 +898,11 @@ func (s *Service) deploySingBoxUser(ctx context.Context, node *model.Node, u *mo
 		return fmt.Errorf("sing-box is not installed on %s; install it first: %w", node.Name, err)
 	}
 	bin = strings.TrimSpace(strings.Split(bin, "\n")[0])
-	dir := fmt.Sprintf("/etc/fluxlite/singbox/%d", u.ID)
+	dir := fmt.Sprintf("/etc/hop-forwarder/singbox/%d", u.ID)
 	if err := ensureSingBoxLinuxUser(ctx, client.Client, u.ID); err != nil {
 		return fmt.Errorf("create isolated sing-box user: %w", err)
 	}
-	if _, err := sshx.RunCheck(ctx, client.Client, "mkdir -p "+shellQuote(dir)+" /var/lib/fluxlite-singbox/"+strconv.FormatInt(u.ID, 10)); err != nil {
+	if _, err := sshx.RunCheck(ctx, client.Client, "mkdir -p "+shellQuote(dir)+" /var/lib/hop-forwarder-singbox/"+strconv.FormatInt(u.ID, 10)); err != nil {
 		return err
 	}
 	config, _, err := singbox.WithAuditLog(bundle.Config, u.ID)
@@ -912,29 +912,29 @@ func (s *Service) deploySingBoxUser(ctx context.Context, node *model.Node, u *mo
 	if err := sshx.WriteFile(ctx, client.Client, dir+"/config.json", config, "0600"); err != nil {
 		return err
 	}
-	certCmd := fmt.Sprintf("if [ ! -s %s/server.crt ] || [ ! -s %s/server.key ]; then openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj '/CN=fluxlite' -keyout %s/server.key -out %s/server.crt >/dev/null 2>&1 && chmod 600 %s/server.key; fi", shellQuote(dir), shellQuote(dir), shellQuote(dir), shellQuote(dir), shellQuote(dir))
+	certCmd := fmt.Sprintf("if [ ! -s %s/server.crt ] || [ ! -s %s/server.key ]; then openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj '/CN=hop-forwarder' -keyout %s/server.key -out %s/server.crt >/dev/null 2>&1 && chmod 600 %s/server.key; fi", shellQuote(dir), shellQuote(dir), shellQuote(dir), shellQuote(dir), shellQuote(dir))
 	if _, err := sshx.RunCheck(ctx, client.Client, certCmd); err != nil {
 		return fmt.Errorf("create self-signed certificate: %w", err)
 	}
-	unit := fmt.Sprintf("[Unit]\nDescription=fluxlite sing-box user %d\nAfter=network-online.target\n[Service]\nUser=%s\nGroup=%s\nExecStart=%s -D /var/lib/fluxlite-singbox/%d -c %s run\nRestart=on-failure\nRestartSec=2\n[Install]\nWantedBy=multi-user.target\n", u.ID, singBoxLinuxUser(u.ID), singBoxLinuxUser(u.ID), bin, u.ID, dir+"/config.json")
+	unit := fmt.Sprintf("[Unit]\nDescription=hop-forwarder sing-box user %d\nAfter=network-online.target\n[Service]\nUser=%s\nGroup=%s\nExecStart=%s -D /var/lib/hop-forwarder-singbox/%d -c %s run\nRestart=on-failure\nRestartSec=2\n[Install]\nWantedBy=multi-user.target\n", u.ID, singBoxLinuxUser(u.ID), singBoxLinuxUser(u.ID), bin, u.ID, dir+"/config.json")
 	unitPath := "/etc/systemd/system/" + u.ServiceName + ".service"
-	if _, err := sshx.RunCheck(ctx, client.Client, "chown -R "+shellQuote(singBoxLinuxUser(u.ID))+":"+shellQuote(singBoxLinuxUser(u.ID))+" "+shellQuote(dir)+" /var/lib/fluxlite-singbox/"+strconv.FormatInt(u.ID, 10)); err != nil {
+	if _, err := sshx.RunCheck(ctx, client.Client, "chown -R "+shellQuote(singBoxLinuxUser(u.ID))+":"+shellQuote(singBoxLinuxUser(u.ID))+" "+shellQuote(dir)+" /var/lib/hop-forwarder-singbox/"+strconv.FormatInt(u.ID, 10)); err != nil {
 		return err
 	}
 	if node.InitSystem == model.InitSystemd {
 		if err := sshx.WriteFile(ctx, client.Client, unitPath, []byte(unit), "0644"); err != nil {
 			return err
 		}
-		if _, err := sshx.RunCheck(ctx, client.Client, "systemctl daemon-reload && "+bin+" check -D /var/lib/fluxlite-singbox/"+strconv.FormatInt(u.ID, 10)+" -c "+shellQuote(dir+"/config.json")+" && systemctl enable --now "+shellQuote(u.ServiceName)+".service"); err != nil {
+		if _, err := sshx.RunCheck(ctx, client.Client, "systemctl daemon-reload && "+bin+" check -D /var/lib/hop-forwarder-singbox/"+strconv.FormatInt(u.ID, 10)+" -c "+shellQuote(dir+"/config.json")+" && systemctl enable --now "+shellQuote(u.ServiceName)+".service"); err != nil {
 			return fmt.Errorf("start sing-box service: %w", err)
 		}
 	} else if node.InitSystem == model.InitOpenRC {
-		script := fmt.Sprintf("#!/sbin/openrc-run\nname=%q\ndescription=%q\ncommand_user=%q\nsupervisor=supervise-daemon\ncommand=%q\ncommand_args=%q\ncommand_background=true\npidfile=%q\nrespawn_delay=2\nrespawn_max=0\ndepend() { need net; after firewall; }\n", u.ServiceName, fmt.Sprintf("fluxlite sing-box user %d", u.ID), singBoxLinuxUser(u.ID), bin, fmt.Sprintf("-D /var/lib/fluxlite-singbox/%d -c %s run", u.ID, dir+"/config.json"), "/run/"+u.ServiceName+".pid")
+		script := fmt.Sprintf("#!/sbin/openrc-run\nname=%q\ndescription=%q\ncommand_user=%q\nsupervisor=supervise-daemon\ncommand=%q\ncommand_args=%q\ncommand_background=true\npidfile=%q\nrespawn_delay=2\nrespawn_max=0\ndepend() { need net; after firewall; }\n", u.ServiceName, fmt.Sprintf("hop-forwarder sing-box user %d", u.ID), singBoxLinuxUser(u.ID), bin, fmt.Sprintf("-D /var/lib/hop-forwarder-singbox/%d -c %s run", u.ID, dir+"/config.json"), "/run/"+u.ServiceName+".pid")
 		path := "/etc/init.d/" + u.ServiceName
 		if err := sshx.WriteFile(ctx, client.Client, path, []byte(script), "0755"); err != nil {
 			return err
 		}
-		if _, err := sshx.RunCheck(ctx, client.Client, bin+" check -D /var/lib/fluxlite-singbox/"+strconv.FormatInt(u.ID, 10)+" -c "+shellQuote(dir+"/config.json")+" && rc-update add "+shellQuote(u.ServiceName)+" default && rc-service "+shellQuote(u.ServiceName)+" start"); err != nil {
+		if _, err := sshx.RunCheck(ctx, client.Client, bin+" check -D /var/lib/hop-forwarder-singbox/"+strconv.FormatInt(u.ID, 10)+" -c "+shellQuote(dir+"/config.json")+" && rc-update add "+shellQuote(u.ServiceName)+" default && rc-service "+shellQuote(u.ServiceName)+" start"); err != nil {
 			return fmt.Errorf("start sing-box OpenRC service: %w", err)
 		}
 	} else {
@@ -985,7 +985,7 @@ func (s *Service) removeSingBoxUser(ctx context.Context, node *model.Node, u *mo
 
 func (s *Service) ensureSingBoxAccounting(ctx context.Context, client *ssh.Client, id int64, port int) error {
 	for _, bin := range []string{"iptables", "ip6tables"} {
-		cmd := fmt.Sprintf("command -v %s >/dev/null 2>&1 || exit 1; %s -N FLUXLITE_SB_ACCT 2>/dev/null || true; %s -C INPUT -j FLUXLITE_SB_ACCT 2>/dev/null || %s -I INPUT 1 -j FLUXLITE_SB_ACCT; %s -C OUTPUT -j FLUXLITE_SB_ACCT 2>/dev/null || %s -I OUTPUT 1 -j FLUXLITE_SB_ACCT; for p in tcp udp; do %s -C FLUXLITE_SB_ACCT -p $p --dport %d -m comment --comment 'fluxlite-sb:%d:in' 2>/dev/null || %s -A FLUXLITE_SB_ACCT -p $p --dport %d -m comment --comment 'fluxlite-sb:%d:in'; %s -C FLUXLITE_SB_ACCT -p $p --sport %d -m comment --comment 'fluxlite-sb:%d:out' 2>/dev/null || %s -A FLUXLITE_SB_ACCT -p $p --sport %d -m comment --comment 'fluxlite-sb:%d:out'; done", bin, bin, bin, bin, bin, bin, bin, port, id, bin, port, id, bin, port, id, bin, port, id)
+		cmd := fmt.Sprintf("command -v %s >/dev/null 2>&1 || exit 1; %s -N HOP_FWD_SB_ACCT 2>/dev/null || true; %s -C INPUT -j HOP_FWD_SB_ACCT 2>/dev/null || %s -I INPUT 1 -j HOP_FWD_SB_ACCT; %s -C OUTPUT -j HOP_FWD_SB_ACCT 2>/dev/null || %s -I OUTPUT 1 -j HOP_FWD_SB_ACCT; for p in tcp udp; do %s -C HOP_FWD_SB_ACCT -p $p --dport %d -m comment --comment 'hop-forwarder-sb:%d:in' 2>/dev/null || %s -A HOP_FWD_SB_ACCT -p $p --dport %d -m comment --comment 'hop-forwarder-sb:%d:in'; %s -C HOP_FWD_SB_ACCT -p $p --sport %d -m comment --comment 'hop-forwarder-sb:%d:out' 2>/dev/null || %s -A HOP_FWD_SB_ACCT -p $p --sport %d -m comment --comment 'hop-forwarder-sb:%d:out'; done", bin, bin, bin, bin, bin, bin, bin, port, id, bin, port, id, bin, port, id, bin, port, id)
 		if _, err := sshx.RunCheck(ctx, client, "set -e\n"+cmd); err != nil {
 			return err
 		}
@@ -993,7 +993,7 @@ func (s *Service) ensureSingBoxAccounting(ctx context.Context, client *ssh.Clien
 	return nil
 }
 
-var singBoxCounterLine = regexp.MustCompile(`\s+\d+\s+(\d+).*fluxlite-sb:(\d+):(in|out)`)
+var singBoxCounterLine = regexp.MustCompile(`\s+\d+\s+(\d+).*hop-forwarder-sb:(\d+):(in|out)`)
 
 // errSingBoxAccountingMissing means a node's counting rules are gone from the
 // kernel, as opposed to unreadable.
@@ -1039,7 +1039,7 @@ func sampleWithRepair(sample func() ([2]int64, error), repair func() error) ([2]
 func sampleSingBoxCounters(ctx context.Context, client *ssh.Client, id int64) ([2]int64, error) {
 	var out [2]int64
 	for _, bin := range []string{"iptables", "ip6tables"} {
-		res, err := sshx.Run(ctx, client, bin+" -C INPUT -j FLUXLITE_SB_ACCT && "+bin+" -C OUTPUT -j FLUXLITE_SB_ACCT")
+		res, err := sshx.Run(ctx, client, bin+" -C INPUT -j HOP_FWD_SB_ACCT && "+bin+" -C OUTPUT -j HOP_FWD_SB_ACCT")
 		// 127 is the shell saying the binary is not installed: nothing to
 		// restore there.
 		if err != nil || res.ExitCode == 127 {
@@ -1048,7 +1048,7 @@ func sampleSingBoxCounters(ctx context.Context, client *ssh.Client, id int64) ([
 		if res.ExitCode != 0 {
 			return out, errSingBoxAccountingMissing
 		}
-		res, err = sshx.Run(ctx, client, bin+" -nvxL FLUXLITE_SB_ACCT")
+		res, err = sshx.Run(ctx, client, bin+" -nvxL HOP_FWD_SB_ACCT")
 		if err != nil || res.ExitCode != 0 {
 			return out, errors.New("accounting chain unavailable")
 		}

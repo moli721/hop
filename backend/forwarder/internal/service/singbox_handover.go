@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
 )
 
 type singBoxRemoteRun func(context.Context, string) (string, error)
@@ -170,7 +170,7 @@ func (s *Service) rollbackAdoptedSingBoxUser(ctx context.Context, node *model.No
 	}
 	// Check directory removal separately: ordinary deletion is best-effort, but
 	// adoption rollback must not claim success if these writes fail.
-	cmd = "rm -rf " + shellQuote(fmt.Sprintf("/etc/fluxlite/singbox/%d", u.ID)) + " " + shellQuote(fmt.Sprintf("/var/lib/fluxlite-singbox/%d", u.ID))
+	cmd = "rm -rf " + shellQuote(fmt.Sprintf("/etc/hop-forwarder/singbox/%d", u.ID)) + " " + shellQuote(fmt.Sprintf("/var/lib/hop-forwarder-singbox/%d", u.ID))
 	if _, err := sshx.RunCheck(ctx, client.Client, cmd); err != nil {
 		return err
 	}

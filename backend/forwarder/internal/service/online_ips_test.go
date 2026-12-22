@@ -14,10 +14,10 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"github.com/kukumi1/fluxlite/internal/agentproto"
-	"github.com/kukumi1/fluxlite/internal/audit"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/audit"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
 func onlineTestService(t *testing.T) (*store.Store, *Service) {

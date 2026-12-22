@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/service"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
 func TestBridgeAlertsAndAudit(t *testing.T) {
@@ -45,7 +45,7 @@ func TestBridgeAlertsAndAudit(t *testing.T) {
 		}
 		return out
 	}
-	if logs := entries("/audit"); len(logs) != 1 || logs[0].Actor != "pulse" || logs[0].Action != "alerts.settings" {
+	if logs := entries("/audit"); len(logs) != 1 || logs[0].Actor != "hop" || logs[0].Action != "alerts.settings" {
 		t.Fatalf("unexpected audit: %v", logs)
 	}
 	for range 200 {

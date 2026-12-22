@@ -16,9 +16,9 @@ import (
 	"github.com/boombuler/barcode/qr"
 	"github.com/go-chi/chi/v5"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/service"
-	"github.com/kukumi1/fluxlite/internal/singbox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/singbox"
 )
 
 func (s *Server) handleScanSingBox(w http.ResponseWriter, r *http.Request) {

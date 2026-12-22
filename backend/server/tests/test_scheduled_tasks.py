@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 import tempfile
 import threading
 import time
@@ -10,7 +11,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from server import PulseServer, secret
+from hop.paths import AGENT_DIR
+from hop.server import HopServer, secret
 
 
 def _req(
@@ -56,9 +58,9 @@ def _enroll_node(base: str, admin_key: str, name: str) -> tuple[int, str]:
 def run_tests() -> None:
     """Execute end-to-end assertions for targeted runs and scheduled tasks."""
     admin_key = secret()
-    with tempfile.TemporaryDirectory(prefix='pulse-sched-') as tmp:
-        db_path = Path(tmp) / 'pulse.sqlite3'
-        server = PulseServer(('127.0.0.1', 0), db_path, admin_key, 'http://127.0.0.1', auto_seed_cn=False)
+    with tempfile.TemporaryDirectory(prefix='hop-sched-') as tmp:
+        db_path = Path(tmp) / 'hop.sqlite3'
+        server = HopServer(('127.0.0.1', 0), db_path, admin_key, 'http://127.0.0.1', auto_seed_cn=False)
         base = f'http://127.0.0.1:{server.server_port}'
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -205,7 +207,7 @@ def run_tests() -> None:
             assert sc_row['options'] == {'regions': ['四川']} and sc_row['status'] == 'dispatched', sc_row
 
             # 11. Hop rows keep public router IPs / hostnames, drop private ones
-            from observations import normalize_hops
+            from hop.monitoring.observations import normalize_hops
             hops = normalize_hops([
                 {'hop': 1, 'ip': '10.0.0.1', 'hostname': 'gw.local'},
                 {'hop': 2, 'ip': '223.120.141.69', 'hostname': 'core1.cmi.net', 'asn': 58807, 'whois': 'CMI-INT', 'isp': '中国移动'},
@@ -216,6 +218,7 @@ def run_tests() -> None:
             assert hops[2]['hop'] == 2 and hops[2]['ip'] == '223.120.141.70', hops[2]
 
             # 12. Agent NextTrace JSON parser merges passes by TTL and keeps ECMP routers
+            sys.path.insert(0, str(AGENT_DIR))
             import agent as agent_mod
             sample = (
                 'noise {"Hops":[[{"Address":{"IP":"223.120.141.69"},"Hostname":"","RTT":5000000,'

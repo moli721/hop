@@ -3,7 +3,7 @@ package service
 import (
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // 页面还没取走的读数被同一台机器的新读数替换；发布永不阻塞，哪怕页面一直不取。

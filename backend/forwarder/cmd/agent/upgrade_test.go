@@ -24,7 +24,7 @@ func TestReplaceWithChecksTheDigest(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	exe := filepath.Join(t.TempDir(), "fluxlite-agent")
+	exe := filepath.Join(t.TempDir(), "hop-forwarder-agent")
 	if err := os.WriteFile(exe, []byte("old build"), 0o755); err != nil {
 		t.Fatal(err)
 	}

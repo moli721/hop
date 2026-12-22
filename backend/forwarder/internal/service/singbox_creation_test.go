@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/singbox"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/singbox"
 )
 
 func TestCreateSingBoxRollback(t *testing.T) {
@@ -137,19 +137,19 @@ func TestSelectSingBoxPort(t *testing.T) {
 
 func TestSingBoxRemovalIsScopedAndStrict(t *testing.T) {
 	for _, init := range []model.InitSystem{model.InitSystemd, model.InitOpenRC} {
-		u := &model.SingBoxUser{ID: 12, Source: model.SingBoxManaged, ServiceName: "fluxlite-singbox-12"}
+		u := &model.SingBoxUser{ID: 12, Source: model.SingBoxManaged, ServiceName: "hop-forwarder-singbox-12"}
 		cmd, err := singBoxRemovalCommand(init, u)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(cmd, "|| true") || !strings.Contains(cmd, "fluxlite-sb:12:") || !strings.Contains(cmd, "remaining=") {
+		if strings.Contains(cmd, "|| true") || !strings.Contains(cmd, "hop-forwarder-sb:12:") || !strings.Contains(cmd, "remaining=") {
 			t.Fatalf("cleanup silently ignores failures: %s", cmd)
 		}
 		u.ServiceName = "sing-box"
 		if _, err := singBoxRemovalCommand(init, u); err == nil {
 			t.Fatal("allowed shared service cleanup")
 		}
-		u.ServiceName = "fluxlite-singbox-12"
+		u.ServiceName = "hop-forwarder-singbox-12"
 		u.Source = model.SingBoxExternal
 		if _, err := singBoxRemovalCommand(init, u); err == nil {
 			t.Fatal("allowed external cleanup")

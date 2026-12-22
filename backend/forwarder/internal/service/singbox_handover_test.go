@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 func TestSharedSingBoxState(t *testing.T) {
@@ -69,7 +69,7 @@ func TestSharedSingBoxStateOpenRC(t *testing.T) {
 
 func TestSingBoxHandover(t *testing.T) {
 	const path = "/etc/sing-box/conf.d/CDT-HK.json"
-	const backup = path + ".fluxlite-backup-9"
+	const backup = path + ".hop-forwarder-backup-9"
 	remoteFailure := errors.New("remote failed")
 	cases := []struct {
 		name, load, active, enabled, failure string

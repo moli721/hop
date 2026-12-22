@@ -43,7 +43,7 @@ function timeOf(at: Date): string {
 }
 
 type AuditTab = "feed" | "online";
-const TAB_KEY = "fluxlite-audit-tab";
+const TAB_KEY = "hop-forwarder-audit-tab";
 
 /** 流量审计分两栏：访问记录看节点访问了什么，在线 IP 看此刻是谁在连。 */
 export function TrafficAudit() {

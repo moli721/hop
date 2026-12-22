@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  const KEY = 'pulse.theme';
+  const KEY = 'hop.theme';
   const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const read = () => {
     try {
@@ -34,5 +34,5 @@
     apply(next === resolve('auto') ? 'auto' : next, true);
   });
   window.addEventListener('storage', e => { if (e.key === KEY) apply(read(), false); });
-  window.PulseTheme = { apply, getPref: () => pref, getTheme: () => document.documentElement.dataset.theme || 'light', sync };
+  window.HopTheme = { apply, getPref: () => pref, getTheme: () => document.documentElement.dataset.theme || 'light', sync };
 })();

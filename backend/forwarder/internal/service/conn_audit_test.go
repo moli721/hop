@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/agentaudit"
-	"github.com/kukumi1/fluxlite/internal/audit"
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/agentaudit"
+	"github.com/moli721/hop/backend/forwarder/internal/audit"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 func vlessLine(id int, dir, addr string) string {
-	return "+0900 2026-10-22 19:17:41 INFO [" + strconv.Itoa(id) + " 0ms] inbound/vless[fluxlite-dmit-jp-szhhaoo]: [DMIT-JP-szhhaoo] inbound connection " + dir + " " + addr + "\n"
+	return "+0900 2026-10-22 19:17:41 INFO [" + strconv.Itoa(id) + " 0ms] inbound/vless[hop-forwarder-dmit-jp-szhhaoo]: [DMIT-JP-szhhaoo] inbound connection " + dir + " " + addr + "\n"
 }
 
 func ssJournalLine(id int, dir, addr string) string {
@@ -45,13 +45,13 @@ func dmitDiscovery() string {
 		"",
 		m + "CFGEND",
 		m + "PROC 843997",
-		m + "CWD /var/lib/fluxlite-singbox/27",
+		m + "CWD /var/lib/hop-forwarder-singbox/27",
 		m + "EXE /usr/bin/sing-box",
-		m + "CG 0::/system.slice/fluxlite-singbox-27.service",
+		m + "CG 0::/system.slice/hop-forwarder-singbox-27.service",
 		m + "FD2 socket:[2924254]",
-		m + "CFG c /etc/fluxlite/singbox/27/config.json",
-		`{"log":{"level":"info","output":"/var/lib/fluxlite-singbox/27/access.log","timestamp":true},`,
-		`"inbounds":[{"type":"vless","tag":"fluxlite-dmit-jp-szhhaoo","listen":"::","listen_port":10002,"users":[{"name":"DMIT-JP-szhhaoo"}]}]}`,
+		m + "CFG c /etc/hop-forwarder/singbox/27/config.json",
+		`{"log":{"level":"info","output":"/var/lib/hop-forwarder-singbox/27/access.log","timestamp":true},`,
+		`"inbounds":[{"type":"vless","tag":"hop-forwarder-dmit-jp-szhhaoo","listen":"::","listen_port":10002,"users":[{"name":"DMIT-JP-szhhaoo"}]}]}`,
 		"",
 		m + "CFGEND",
 		m + "DEND",
@@ -65,9 +65,9 @@ var (
 
 const (
 	selfBuiltKey = "51:22023:ss2022-DMIT-JP"
-	managedKey   = "51:10002:fluxlite-dmit-jp-szhhaoo"
+	managedKey   = "51:10002:hop-forwarder-dmit-jp-szhhaoo"
 	journalID    = "u:sb-sing-box.service"
-	managedLogID = "f:/var/lib/fluxlite-singbox/27/access.log"
+	managedLogID = "f:/var/lib/hop-forwarder-singbox/27/access.log"
 )
 
 func TestParseDiscoveryOfBothProcesses(t *testing.T) {
@@ -284,7 +284,7 @@ func testAuditFileRead(t *testing.T, read func(t *testing.T, dir string, m *mach
 		t.Fatalf("新增连接读错: %+v", conns)
 	}
 
-	write("ess[fluxlite-dmit-jp-szhhaoo]: [DMIT-JP-szhhaoo] inbound connection from 5.6.7.8:1\n"+vlessLine(3, "to", "x.com:443"), true)
+	write("ess[hop-forwarder-dmit-jp-szhhaoo]: [DMIT-JP-szhhaoo] inbound connection from 5.6.7.8:1\n"+vlessLine(3, "to", "x.com:443"), true)
 	conns = round()
 	if len(conns) != 1 || conns[0].To != "x.com:443" || conns[0].From != "5.6.7.8:1" {
 		t.Fatalf("半行续读错: %+v", conns)

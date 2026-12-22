@@ -1,4 +1,4 @@
-"""Unit and integration tests for mcp_ssh.py and pulse_mcp_stdio.py."""
+"""Unit and integration tests for hop.mcp.ssh and hop.mcp.stdio."""
 from __future__ import annotations
 
 import base64
@@ -20,13 +20,9 @@ import time
 from typing import Any
 import unittest
 
-ROOT = Path(__file__).resolve().parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from flux_bridge import FluxBridgeClient
-import mcp_ssh
-import pulse_mcp_stdio
+from hop.forwarding.bridge import ForwarderBridgeClient
+from hop.mcp import ssh as mcp_ssh
+from hop.mcp import stdio as mcp_stdio
 
 BRIDGE_SECRET = 'test-mcp-ssh-bridge-secret-0123456789abcdef'
 
@@ -75,7 +71,7 @@ def _ws_read_client_frame(sock: socket.socket) -> tuple[int, bool, bytes] | None
 
 
 class _MockForwarderServer(ThreadingHTTPServer):
-    """Loopback mock of FluxLite's HMAC bridge, SQLite sessions table, and WebSSH PTY."""
+    """Loopback mock of the forwarder's HMAC bridge, SQLite sessions table, and WebSSH PTY."""
 
     daemon_threads = True
     allow_reuse_address = True
@@ -170,7 +166,7 @@ class _MockForwarderHandler(BaseHTTPRequestHandler):
             self._reply_json(404, {'error': 'node 999: not found'})
             return
 
-        # Enforce FluxLite's strict Origin == Host CSWSH defense.
+        # Enforce the forwarder's strict Origin == Host CSWSH defense.
         host_hdr = (self.headers.get('Host') or '').strip()
         origin_hdr = (self.headers.get('Origin') or '').strip()
         if origin_hdr != f'http://{host_hdr}':
@@ -178,13 +174,13 @@ class _MockForwarderHandler(BaseHTTPRequestHandler):
             return
 
         cookie_hdr = self.headers.get('Cookie') or ''
-        tok_match = re.search(r'fluxlite_session=([A-Za-z0-9_-]+)', cookie_hdr)
+        tok_match = re.search(r'hop_forwarder_session=([A-Za-z0-9_-]+)', cookie_hdr)
         token = tok_match.group(1) if tok_match else ''
         if not token:
             self._reply_json(401, {'error': 'not authenticated'})
             return
 
-        # Enforce FluxLite's requireConsoleUnlocked check against real SQLite!
+        # Enforce the forwarder's requireConsoleUnlocked check against real SQLite!
         if srv.fwd_db_path is not None:
             with closing(sqlite3.connect(str(srv.fwd_db_path))) as c:
                 row = c.execute(
@@ -284,7 +280,7 @@ class _MockForwarderHandler(BaseHTTPRequestHandler):
                     return
 
         if srv.send_ping_first:
-            sock.sendall(_ws_encode_server_frame(0x9, b'pulse-ping-check'))
+            sock.sendall(_ws_encode_server_frame(0x9, b'hop-ping-check'))
             pong_frame = _ws_read_client_frame(sock)
             if pong_frame is None or pong_frame[0] != 0xA or not pong_frame[1]:
                 return
@@ -300,12 +296,12 @@ class _MockForwarderHandler(BaseHTTPRequestHandler):
         assert all(len(line) <= 76 for line in b64_lines), 'Base64 lines must wrap at <=76 cols'
         decoded_cmd = base64.b64decode(''.join(b64_lines)).decode('utf-8')
 
-        begin_bytes = f'\r\n__PULSE_B_{nonce}__\r\n'.encode('ascii')
+        begin_bytes = f'\r\n__HOP_B_{nonce}__\r\n'.encode('ascii')
         if srv.mode == 'echo_cmd':
             body_bytes = f'CMD={decoded_cmd}'.encode('utf-8')
         else:
             body_bytes = srv.custom_output
-        end_bytes = f'\r\n__PULSE_E_{nonce}:{srv.custom_exit_code}__\r\nlogout\r\n'.encode('ascii')
+        end_bytes = f'\r\n__HOP_E_{nonce}:{srv.custom_exit_code}__\r\nlogout\r\n'.encode('ascii')
 
         full_stream = begin_bytes + body_bytes + end_bytes
         if srv.fragment_frames:
@@ -322,12 +318,12 @@ class _MockForwarderHandler(BaseHTTPRequestHandler):
             sock.sendall(_ws_encode_server_frame(0x2, full_stream))
 
 
-class _FakePulseServer:
-    """Lightweight server stub carrying db path and flux_bridge client."""
+class _FakeHopServer:
+    """Lightweight server stub carrying db path and forwarder_bridge client."""
 
-    def __init__(self, db_path: Path, flux_bridge: FluxBridgeClient) -> None:
+    def __init__(self, db_path: Path, forwarder_bridge: ForwarderBridgeClient) -> None:
         self.db = db_path
-        self.flux_bridge = flux_bridge
+        self.forwarder_bridge = forwarder_bridge
 
 
 class TestSshCommandGuardrail(unittest.TestCase):
@@ -339,7 +335,7 @@ class TestSshCommandGuardrail(unittest.TestCase):
             'rm -rf /*',
             'sudo rm -fr /etc',
             '/bin/rm --no-preserve-root -rf /',
-            'rm -rf /var/lib/pulse-observatory',
+            'rm -rf /var/lib/hop',
             'rm -rf ~',
             'rm -rf $HOME/*',
             'find / -name "*.tmp" -delete',
@@ -368,12 +364,12 @@ class TestSshCommandGuardrail(unittest.TestCase):
             'kill -9 -1',
             'kill -KILL 1',
             'pkill sshd',
-            'killall pulse-agent',
-            'killall fluxlite-agent',
+            'killall hop-agent',
+            'killall hop-forwarder-agent',
             'systemctl stop sshd',
             'systemctl disable ssh.service',
-            'systemctl mask pulse-agent',
-            'systemctl stop fluxlite-agent',
+            'systemctl mask hop-agent',
+            'systemctl stop hop-forwarder-agent',
             'service sshd stop',
             'passwd root',
             'echo "root:123456" | chpasswd',
@@ -407,9 +403,9 @@ class TestSshCommandGuardrail(unittest.TestCase):
             'stat /etc/shadow',
             "grep -v '^#' /etc/sudoers",
             'systemctl status',
-            'systemctl status sshd pulse-agent',
+            'systemctl status sshd hop-agent',
             'systemctl restart realm',
-            'systemctl restart fluxlite-relay@hk-line.service',
+            'systemctl restart hop-forwarder-relay@hk-line.service',
             'systemctl list-units --type=service --state=running',
             'journalctl -u sing-box -n 100 --no-pager',
             'ss -tulnp',
@@ -426,7 +422,7 @@ class TestSshCommandGuardrail(unittest.TestCase):
             'fdisk -l',
             'lsblk -f && df -h && free -m && uptime',
             'dd if=/dev/zero of=/dev/null bs=1M count=32',
-            'rm -f /tmp/pulse-diag-check.tmp',
+            'rm -f /tmp/hop-diag-check.tmp',
             'command -v reboot && which shutdown',
         ]
         for cmd in safe_cases:
@@ -443,19 +439,19 @@ class TestExecuteNodeSshWebSocket(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.base_dir = Path(self.tmp.name)
-        self.pulse_db = self.base_dir / 'pulse.sqlite3'
-        self.pulse_db.touch()
-        self.fwd_db = self.base_dir / 'forwarder' / 'fluxlite.db'
+        self.hop_db = self.base_dir / 'hop.sqlite3'
+        self.hop_db.touch()
+        self.fwd_db = self.base_dir / 'forwarder' / 'forwarder.db'
         self.fwd_srv = _MockForwarderServer(self.fwd_db)
         self.fwd_thread = threading.Thread(target=self.fwd_srv.serve_forever, daemon=True)
         self.fwd_thread.start()
 
-        self.bridge = FluxBridgeClient(
+        self.bridge = ForwarderBridgeClient(
             base_url=f'http://127.0.0.1:{self.fwd_srv.server_port}',
             secret=BRIDGE_SECRET,
             public_url='http://127.0.0.1/fl',
         )
-        self.pulse = _FakePulseServer(self.pulse_db, self.bridge)
+        self.app = _FakeHopServer(self.hop_db, self.bridge)
 
     def tearDown(self) -> None:
         self.fwd_srv.shutdown()
@@ -471,8 +467,8 @@ class TestExecuteNodeSshWebSocket(unittest.TestCase):
         self.fwd_srv.send_ping_first = True
 
         res = mcp_ssh.execute_node_ssh(
-            self.pulse,
-            flux_node_id=1,
+            self.app,
+            forwarder_node_id=1,
             node_label='HK-Edge-01',
             command="systemctl status sing-box | head -n 5 && echo '单引号$HOME!特殊字符'",
             timeout_sec=10,
@@ -487,7 +483,7 @@ class TestExecuteNodeSshWebSocket(unittest.TestCase):
             '● sing-box.service - sing-box proxy\n   Active: active (running)\n',
         )
         self.assertEqual(self.fwd_srv.received_resizes, [{'cols': 512, 'rows': 64}])
-        self.assertEqual(self.fwd_srv.pong_payloads, [b'pulse-ping-check'])
+        self.assertEqual(self.fwd_srv.pong_payloads, [b'hop-ping-check'])
         self.assertEqual(len(self.fwd_srv.issued_tokens), 1)
         self.assertEqual(self.fwd_srv.revoked_tokens, self.fwd_srv.issued_tokens)
 
@@ -500,8 +496,8 @@ class TestExecuteNodeSshWebSocket(unittest.TestCase):
         self.fwd_srv.custom_exit_code = 23
         complex_cmd = 'printf "%s" "hello \'world\' $(uname) !@# 中文"'
         res = mcp_ssh.execute_node_ssh(
-            self.pulse,
-            flux_node_id=2,
+            self.app,
+            forwarder_node_id=2,
             command=complex_cmd,
             timeout_sec=10,
         )
@@ -515,8 +511,8 @@ class TestExecuteNodeSshWebSocket(unittest.TestCase):
         self.fwd_srv.custom_output = b''
         self.fwd_srv.custom_exit_code = 0
         res_empty = mcp_ssh.execute_node_ssh(
-            self.pulse,
-            flux_node_id=2,
+            self.app,
+            forwarder_node_id=2,
             command='true',
             timeout_sec=10,
         )
@@ -533,8 +529,8 @@ class TestExecuteNodeSshWebSocket(unittest.TestCase):
         self.fwd_srv.custom_output = exact_payload
         self.fwd_srv.custom_exit_code = 0
         res1 = mcp_ssh.execute_node_ssh(
-            self.pulse,
-            flux_node_id=3,
+            self.app,
+            forwarder_node_id=3,
             command='head -c 1020 /dev/zero',
             max_output_bytes=1024,
         )
@@ -542,14 +538,14 @@ class TestExecuteNodeSshWebSocket(unittest.TestCase):
         self.assertFalse(res1['truncated'])
         self.assertEqual(len(res1['output']), 1020)
         self.assertTrue(res1['output'].endswith('Z'))
-        self.assertNotIn('__PULSE_', res1['output'])
+        self.assertNotIn('__HOP_', res1['output'])
 
         # Case 2: Output is 4500 bytes and cap is 1024 bytes -> truncated=True, exact 1024 bytes kept, exit_code=7.
         self.fwd_srv.custom_output = b'X' * 4500
         self.fwd_srv.custom_exit_code = 7
         res2 = mcp_ssh.execute_node_ssh(
-            self.pulse,
-            flux_node_id=3,
+            self.app,
+            forwarder_node_id=3,
             command='yes X | head -c 4500',
             max_output_bytes=1024,
         )
@@ -561,8 +557,8 @@ class TestExecuteNodeSshWebSocket(unittest.TestCase):
     def test_surfaces_remote_dial_error_and_timeout_interrupt(self) -> None:
         self.fwd_srv.mode = 'dial_error'
         res_err = mcp_ssh.execute_node_ssh(
-            self.pulse,
-            flux_node_id=4,
+            self.app,
+            forwarder_node_id=4,
             node_label='JP-Offline',
             command='uptime',
         )
@@ -573,8 +569,8 @@ class TestExecuteNodeSshWebSocket(unittest.TestCase):
 
         self.fwd_srv.mode = 'hang'
         res_timeout = mcp_ssh.execute_node_ssh(
-            self.pulse,
-            flux_node_id=4,
+            self.app,
+            forwarder_node_id=4,
             node_label='JP-Hang',
             command='sleep 60',
             timeout_sec=3,
@@ -586,8 +582,8 @@ class TestExecuteNodeSshWebSocket(unittest.TestCase):
 
     def test_guardrail_and_length_and_mock_without_db_diagnostics(self) -> None:
         blocked = mcp_ssh.execute_node_ssh(
-            self.pulse,
-            flux_node_id=1,
+            self.app,
+            forwarder_node_id=1,
             command='sudo reboot',
         )
         self.assertFalse(blocked['ok'])
@@ -595,36 +591,36 @@ class TestExecuteNodeSshWebSocket(unittest.TestCase):
         self.assertEqual(len(self.fwd_srv.issued_tokens), 0)
 
         oversize = mcp_ssh.execute_node_ssh(
-            self.pulse,
-            flux_node_id=1,
+            self.app,
+            forwarder_node_id=1,
             command='echo ' + ('a' * 17000),
         )
         self.assertFalse(oversize['ok'])
         self.assertFalse(oversize['blocked'])
         self.assertIn('16384', oversize['error'])
 
-        # Pure mock server without local fluxlite.db file:
+        # Pure mock server without local forwarder.db file:
         no_db_srv = _MockForwarderServer(None)
         th = threading.Thread(target=no_db_srv.serve_forever, daemon=True)
         th.start()
         try:
             other_dir = self.base_dir / 'isolated'
             other_dir.mkdir()
-            other_pulse_db = other_dir / 'pulse.sqlite3'
-            other_pulse_db.touch()
-            no_db_bridge = FluxBridgeClient(
+            other_hop_db = other_dir / 'hop.sqlite3'
+            other_hop_db.touch()
+            no_db_bridge = ForwarderBridgeClient(
                 base_url=f'http://127.0.0.1:{no_db_srv.server_port}',
                 secret=BRIDGE_SECRET,
             )
-            fake_pulse = _FakePulseServer(other_pulse_db, no_db_bridge)
+            fake_hop = _FakeHopServer(other_hop_db, no_db_bridge)
 
-            ok_mock = mcp_ssh.execute_node_ssh(fake_pulse, flux_node_id=1, command='uname -a')
+            ok_mock = mcp_ssh.execute_node_ssh(fake_hop, forwarder_node_id=1, command='uname -a')
             self.assertTrue(ok_mock['ok'], ok_mock)
 
             no_db_srv.mode = 'reject_403'
-            err_403 = mcp_ssh.execute_node_ssh(fake_pulse, flux_node_id=1, command='uname -a')
+            err_403 = mcp_ssh.execute_node_ssh(fake_hop, forwarder_node_id=1, command='uname -a')
             self.assertFalse(err_403['ok'])
-            self.assertIn('PULSE_FORWARDER_DB', err_403['error'])
+            self.assertIn('HOP_FORWARDER_DB', err_403['error'])
         finally:
             no_db_srv.shutdown()
             no_db_srv.server_close()
@@ -640,7 +636,7 @@ class TestExecuteNodeSshWebSocket(unittest.TestCase):
         orig_wait = mcp_ssh.SEM_ACQUIRE_TIMEOUT
         mcp_ssh.SEM_ACQUIRE_TIMEOUT = 0.05
         try:
-            busy = mcp_ssh.execute_node_ssh(self.pulse, flux_node_id=777, command='uptime')
+            busy = mcp_ssh.execute_node_ssh(self.app, forwarder_node_id=777, command='uptime')
             self.assertFalse(busy['ok'])
             self.assertIn('单节点上限 2', busy['error'])
         finally:
@@ -683,7 +679,7 @@ class _MockMcpHttpHandler(BaseHTTPRequestHandler):
                     'id': msg['id'],
                     'result': {
                         'protocolVersion': '2025-06-18',
-                        'serverInfo': {'name': 'pulse-observatory', 'version': '1.7.2'},
+                        'serverInfo': {'name': 'hop', 'version': '1.7.2'},
                         'capabilities': {'tools': {'listChanged': False}},
                     },
                 },
@@ -691,7 +687,7 @@ class _MockMcpHttpHandler(BaseHTTPRequestHandler):
             ).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
-            self.send_header('Mcp-Session-Id', 'sess_pulse_test_12345')
+            self.send_header('Mcp-Session-Id', 'sess_hop_test_12345')
             self.send_header('Content-Length', str(len(pretty)))
             self.end_headers()
             self.wfile.write(pretty)
@@ -725,7 +721,7 @@ class _MockMcpHttpHandler(BaseHTTPRequestHandler):
             {
                 'jsonrpc': '2.0',
                 'id': msg.get('id'),
-                'result': {'tools': [{'name': 'pulse_cluster_overview'}]},
+                'result': {'tools': [{'name': 'hop_cluster_overview'}]},
             },
             ensure_ascii=False,
         ).encode('utf-8')
@@ -745,8 +741,8 @@ class _MockMcpHttpHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
-class TestPulseMcpStdioBridge(unittest.TestCase):
-    """Subprocess end-to-end tests of pulse_mcp_stdio.py binary UTF-8 line protocol."""
+class TestHopMcpStdioBridge(unittest.TestCase):
+    """Subprocess end-to-end tests of mcp_stdio.py binary UTF-8 line protocol."""
 
     def setUp(self) -> None:
         self.http_srv = _MockMcpHttpServer()
@@ -761,12 +757,12 @@ class TestPulseMcpStdioBridge(unittest.TestCase):
 
     def test_stdio_subprocess_session_notifications_errors_redaction_and_eof_delete(self) -> None:
         env = dict(os.environ)
-        env['PULSE_MCP_URL'] = self.url
-        env['PULSE_MCP_TOKEN'] = self.secret_tok
-        env['PULSE_MCP_NO_PROXY'] = '1'
+        env['HOP_MCP_URL'] = self.url
+        env['HOP_MCP_TOKEN'] = self.secret_tok
+        env['HOP_MCP_NO_PROXY'] = '1'
 
         proc = subprocess.Popen(
-            [sys.executable, '-B', str(ROOT / 'pulse_mcp_stdio.py')],
+            [sys.executable, '-B', mcp_stdio.__file__],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -798,7 +794,7 @@ class TestPulseMcpStdioBridge(unittest.TestCase):
             line2 = proc.stdout.readline()
             parsed2 = json.loads(line2.decode('utf-8'))
             self.assertEqual(parsed2['id'], 2)
-            self.assertEqual(parsed2['result']['tools'][0]['name'], 'pulse_cluster_overview')
+            self.assertEqual(parsed2['result']['tools'][0]['name'], 'hop_cluster_overview')
 
             # 3. Request encountering HTTP 401 -> must synthesize single-line JSON-RPC error with redacted token
             proc.stdin.write(b'{"jsonrpc":"2.0","id":99,"method":"tools/fail_401"}\n')
@@ -824,17 +820,17 @@ class TestPulseMcpStdioBridge(unittest.TestCase):
             self.assertTrue(self.http_srv.delete_called.wait(timeout=2.0))
 
             # Verify Mcp-Session-Id was propagated on post-initialize calls and DELETE
-            self.assertEqual(self.http_srv.requests[1][1].get('mcp-session-id'), 'sess_pulse_test_12345')
+            self.assertEqual(self.http_srv.requests[1][1].get('mcp-session-id'), 'sess_hop_test_12345')
             self.assertEqual(self.http_srv.requests[-1][0], 'DELETE')
-            self.assertEqual(self.http_srv.requests[-1][1].get('mcp-session-id'), 'sess_pulse_test_12345')
+            self.assertEqual(self.http_srv.requests[-1][1].get('mcp-session-id'), 'sess_hop_test_12345')
         finally:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
 
     def test_owned_files_use_pure_lf_line_endings(self) -> None:
-        for fname in ('mcp_ssh.py', 'pulse_mcp_stdio.py', 'test_mcp_ssh_and_stdio.py'):
-            raw = (ROOT / fname).read_bytes()
+        for fname in (mcp_ssh.__file__, mcp_stdio.__file__, __file__):
+            raw = Path(fname).read_bytes()
             self.assertNotIn(b'\r', raw, f'{fname} must use pure LF (\\n) line endings')
 
 

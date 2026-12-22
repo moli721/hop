@@ -9,8 +9,8 @@ import time
 from collections import defaultdict
 from operator import itemgetter
 
-from bgp_source import public_address
-from latency_rollup import stream_summary_rows, tiered_rows
+from hop.checks.bgp import public_address
+from hop.monitoring.latency_rollup import stream_summary_rows, tiered_rows
 
 CATEGORIES = frozenset(('cn', 'intl', 'mesh', 'custom'))
 CN_CARRIERS = frozenset(('电信', '联通', '移动', '教育网'))
@@ -1356,7 +1356,7 @@ def build_node_latency_detail(conn, node_id: int, range_name: str, family: str, 
                         'peak_fail_rate': peak_stats['fail_rate'],
                     }
         elif t['category'] == 'intl':
-            from intl_catalog import intl_target_meta
+            from hop.catalogs.intl import intl_target_meta
             meta = intl_target_meta(t.get('host', ''), t.get('region', ''))
             pts_compact = _compact_chart_points(pts[-150:], 0) if include_points else []
             intl_groups[t['carrier'] or 'AWS'].append({

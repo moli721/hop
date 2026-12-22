@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/planner"
-	"github.com/kukumi1/fluxlite/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/planner"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
 )
 
 // Verdict is the confidence level of a check.
@@ -335,9 +335,9 @@ func (v *Verifier) proveDelivery(ctx context.Context, plan *planner.Plan, target
 	}
 	// Keep the marker alphanumeric so it survives tcpdump's ASCII rendering
 	// and grep without escaping surprises.
-	marker = "FLUXLITE" + strings.NewReplacer("-", "", "_", "").Replace(marker)
+	marker = "HOP_FORWARDER" + strings.NewReplacer("-", "", "_", "").Replace(marker)
 
-	capturePath := "/tmp/.fluxlite-verify-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	capturePath := "/tmp/.hop-forwarder-verify-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	// Two things here are load-bearing:
 	//
 	// -U makes tcpdump flush every packet to the file immediately. Without it

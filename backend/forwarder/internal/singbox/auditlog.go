@@ -11,7 +11,7 @@ import (
 // The data directory is already owned by the user's service account, so the
 // unprivileged process can create the file there.
 func AuditLogPath(id int64) string {
-	return fmt.Sprintf("/var/lib/fluxlite-singbox/%d/access.log", id)
+	return fmt.Sprintf("/var/lib/hop-forwarder-singbox/%d/access.log", id)
 }
 
 // auditLog is the log section the panel's traffic audit reads. warn level

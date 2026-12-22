@@ -21,11 +21,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-ROOT = Path(__file__).resolve().parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from alerts import (  # noqa: E402
+from hop.monitoring.alerts import (
     evaluate_periodic_alerts,
     is_free_node_price,
     load_alert_config,
@@ -34,14 +30,14 @@ from alerts import (  # noqa: E402
     validate_alert_config,
     validate_webhook_url,
 )
-from backups import (  # noqa: E402
+from hop.backups import (
     BACKUP_NAME_RE,
     backups_dir_for,
     create_local_backup,
     ensure_backup_disk_space,
     maybe_run_scheduled_backup,
 )
-from server import PulseServer, digest  # noqa: E402
+from hop.server import HopServer, digest
 
 
 class _MockSinkServer(ThreadingHTTPServer):
@@ -101,12 +97,12 @@ def _req(
 class OpsFeaturesTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.db_path = Path(self.tmp.name) / 'pulse.sqlite3'
+        self.db_path = Path(self.tmp.name) / 'hop.sqlite3'
         self.sink = _MockSinkServer()
         self.sink_thread = Thread(target=self.sink.serve_forever, daemon=True)
         self.sink_thread.start()
         self.sink_url = f'http://127.0.0.1:{self.sink.server_port}'
-        self.srv = PulseServer(
+        self.srv = HopServer(
             ('127.0.0.1', 0),
             self.db_path,
             None,
@@ -232,7 +228,7 @@ class OpsFeaturesTest(unittest.TestCase):
 
         wh_req = next(r for r in self.sink.requests if r['path'] == '/wh')
         expected_sig = 'sha256=' + hmac.new(wh_secret.encode('utf-8'), wh_req['raw'], hashlib.sha256).hexdigest()  # type: ignore[arg-type]
-        self.assertEqual(wh_req['headers']['x-pulse-signature'], expected_sig)  # type: ignore[index]
+        self.assertEqual(wh_req['headers']['x-hop-signature'], expected_sig)  # type: ignore[index]
         self.assertEqual(wh_req['json']['event'], 'test')  # type: ignore[index]
 
         with self.srv.connection() as c:
@@ -436,8 +432,8 @@ class OpsFeaturesTest(unittest.TestCase):
             self.assertIn('Backup-Target', names)
 
         # Reject path traversal on download & delete
-        self.assertEqual(_req(self.base_url, '/api/admin/backups/download/..%2Fpulse.sqlite3', cookie=self.cookie)[0], 404)
-        self.assertEqual(_req(self.base_url, '/api/admin/backups/delete', method='POST', cookie=self.cookie, body={'name': '../pulse.sqlite3'})[0], 404)
+        self.assertEqual(_req(self.base_url, '/api/admin/backups/download/..%2Fhop.sqlite3', cookie=self.cookie)[0], 404)
+        self.assertEqual(_req(self.base_url, '/api/admin/backups/delete', method='POST', cookie=self.cookie, body={'name': '../hop.sqlite3'})[0], 404)
 
         # Delete legitimate snapshot
         code, _, del_raw = _req(self.base_url, '/api/admin/backups/delete', method='POST', cookie=self.cookie, body={'name': dl_name})
@@ -480,10 +476,10 @@ class OpsFeaturesTest(unittest.TestCase):
         ran2 = maybe_run_scheduled_backup(self.db_path, self.srv.connection, now=1800000100)
         self.assertIsNone(ran2)
 
-        # Built-in forwarder database alongside Pulse DB is snapshotted and rotated independently
+        # Built-in forwarder database alongside Hop DB is snapshotted and rotated independently
         fwd_dir = self.db_path.parent / 'forwarder'
         fwd_dir.mkdir(parents=True, exist_ok=True)
-        fwd_db = fwd_dir / 'fluxlite.db'
+        fwd_db = fwd_dir / 'forwarder.db'
         with closing(sqlite3.connect(str(fwd_db))) as fc:
             fc.execute('CREATE TABLE routes (id INTEGER PRIMARY KEY, name TEXT)')
             fc.execute("INSERT INTO routes(name) VALUES ('HK-Relay')")
@@ -495,8 +491,8 @@ class OpsFeaturesTest(unittest.TestCase):
         code, _, dual_list_raw = _req(self.base_url, '/api/admin/backups', cookie=self.cookie)
         self.assertEqual(code, 200)
         dual_list = json.loads(dual_list_raw)['backups']
-        primary_snaps = [b for b in dual_list if not b['name'].startswith('pulse-forwarder-backup-')]
-        forwarder_snaps = [b for b in dual_list if b['name'].startswith('pulse-forwarder-backup-')]
+        primary_snaps = [b for b in dual_list if not b['name'].startswith('hop-forwarder-backup-')]
+        forwarder_snaps = [b for b in dual_list if b['name'].startswith('hop-forwarder-backup-')]
         self.assertEqual(len(primary_snaps), 2)
         self.assertEqual(len(forwarder_snaps), 2)
         fwd_dl_name = forwarder_snaps[0]['name']
@@ -719,7 +715,7 @@ class OpsFeaturesTest(unittest.TestCase):
         with self.srv.connection() as c:
             self.assertEqual(c.execute('SELECT count(*) FROM latency_samples WHERE target_id=?', (tid1,)).fetchone()[0], 0)
 
-        # Simulate interrupted purge across process restart: a fresh PulseServer auto-resumes draining on startup.
+        # Simulate interrupted purge across process restart: a fresh HopServer auto-resumes draining on startup.
         ghost_nid = 999991
         with self.srv.connection() as c:
             c.execute('BEGIN IMMEDIATE')
@@ -735,7 +731,7 @@ class OpsFeaturesTest(unittest.TestCase):
         self.srv.server_close()
         self.srv_thread.join(timeout=2)
 
-        self.srv = PulseServer(
+        self.srv = HopServer(
             ('127.0.0.1', 0),
             self.db_path,
             None,

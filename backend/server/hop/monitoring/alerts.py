@@ -20,10 +20,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from block_source import (
+from hop.checks.block import (
     BLOCK_IP, BLOCK_NONE, BLOCK_PARTIAL, BLOCK_TCP, BLOCK_TCP_UNKNOWN,
 )
-from traffic_ledger import (
+from hop.monitoring.traffic_ledger import (
     evaluate_quotas_batch, format_bytes_human,
 )
 
@@ -384,7 +384,7 @@ def _post_json(
     timeout: float = 8.0,
 ) -> tuple[bool, str]:
     raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-    req_headers = {'Content-Type': 'application/json; charset=utf-8', 'User-Agent': 'PulseAlert/1.0'}
+    req_headers = {'Content-Type': 'application/json; charset=utf-8', 'User-Agent': 'HopAlert/1.0'}
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, data=raw, headers=req_headers, method='POST')
@@ -448,7 +448,7 @@ def deliver_to_channels(
         wh_url = str(wh['url'])
         wh_secret = str(wh.get('secret') or '')
         wh_payload: dict[str, object] = {
-            'source': 'pulse-observatory',
+            'source': 'hop',
             'event': event_type,
             'title': title,
             'message': '\n'.join(line for line in lines if line),
@@ -462,11 +462,11 @@ def deliver_to_channels(
         if wh_secret:
             body_bytes = json.dumps(wh_payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             sig = hmac.new(wh_secret.encode('utf-8'), body_bytes, hashlib.sha256).hexdigest()
-            headers['X-Pulse-Signature'] = f'sha256={sig}'
+            headers['X-Hop-Signature'] = f'sha256={sig}'
             req = urllib.request.Request(
                 wh_url,
                 data=body_bytes,
-                headers={**headers, 'Content-Type': 'application/json; charset=utf-8', 'User-Agent': 'PulseAlert/1.0'},
+                headers={**headers, 'Content-Type': 'application/json; charset=utf-8', 'User-Agent': 'HopAlert/1.0'},
                 method='POST',
             )
             try:
@@ -538,7 +538,7 @@ class AlertDispatcher:
     def start(self) -> None:
         if self._thread is not None:
             return
-        self._thread = Thread(target=self._run, name='pulse-alert-worker', daemon=True)
+        self._thread = Thread(target=self._run, name='hop-alert-worker', daemon=True)
         self._thread.start()
 
     def stop(self) -> None:

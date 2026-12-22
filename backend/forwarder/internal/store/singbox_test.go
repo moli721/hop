@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 func TestSingBoxTrafficAndPeriodRollover(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(ctx, filepath.Join(t.TempDir(), "fluxlite.db"))
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "forwarder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestSingBoxTrafficAndPeriodRollover(t *testing.T) {
 
 func TestReduceSingBoxQuotaUsesTopUpBeforeBase(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(ctx, filepath.Join(t.TempDir(), "fluxlite.db"))
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "forwarder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

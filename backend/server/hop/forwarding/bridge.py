@@ -1,4 +1,4 @@
-"""Private Pulse ↔ FluxLite bridge. No public serializers depend on this module."""
+"""Private Hop ↔ forwarder bridge. No public serializers depend on this module."""
 from __future__ import annotations
 
 import hashlib
@@ -17,7 +17,7 @@ from collections import defaultdict
 from http.client import HTTPException
 
 
-class FluxBridgeError(Exception):
+class ForwarderBridgeError(Exception):
     """A transport failure or an explicit rejection by the forwarding engine."""
 
     def __init__(self, status: int, message: str, code: str = '') -> None:
@@ -37,16 +37,16 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-class FluxBridgeClient:
+class ForwarderBridgeClient:
     """Sign the exact request bytes and URI consumed by internal_bridge.go."""
 
     def __init__(self, base_url: str | None = None, secret: str | None = None,
                  public_url: str | None = None) -> None:
         """Allow explicit overrides, including an intentionally empty secret."""
-        self.base_url = (os.environ.get('PULSE_FLUX_BRIDGE_URL', 'http://127.0.0.1:7800')
+        self.base_url = (os.environ.get('HOP_FORWARDER_BRIDGE_URL', 'http://127.0.0.1:7800')
                          if base_url is None else base_url).rstrip('/')
-        self.secret = os.environ.get('PULSE_FLUX_BRIDGE_SECRET', '') if secret is None else secret
-        self.public_url = (os.environ.get('PULSE_FLUX_PUBLIC_URL', '')
+        self.secret = os.environ.get('HOP_FORWARDER_BRIDGE_SECRET', '') if secret is None else secret
+        self.public_url = (os.environ.get('HOP_FORWARDER_PUBLIC_URL', '')
                            if public_url is None else public_url).rstrip('/')
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         self._lock = threading.Lock()
@@ -62,7 +62,7 @@ class FluxBridgeClient:
                      *, timeout: float = 3.0) -> object:
         """Send one signed request, translating failures into a stable error type."""
         if not self.enabled:
-            raise FluxBridgeError(400, '转发引擎桥接未启用')
+            raise ForwarderBridgeError(400, '转发引擎桥接未启用')
         try:
             body = (b'' if payload is None else
                     json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
@@ -72,8 +72,8 @@ class FluxBridgeClient:
             body_hash = hashlib.sha256(body).hexdigest()
             canonical = f'{ts}\n{method.upper()}\n{req.selector}\n{body_hash}'.encode('utf-8')
             sig = hmac.new(self.secret.encode('utf-8'), canonical, hashlib.sha256).hexdigest()
-            req.add_header('X-Pulse-Bridge-Ts', ts)
-            req.add_header('X-Pulse-Bridge-Sig', sig)
+            req.add_header('X-Hop-Bridge-Ts', ts)
+            req.add_header('X-Hop-Bridge-Sig', sig)
             if payload is not None:
                 req.add_header('Content-Type', 'application/json')
             try:
@@ -87,17 +87,17 @@ class FluxBridgeClient:
                         error = {}
                 if not isinstance(error, dict):
                     error = {}
-                raise FluxBridgeError(exc.code, str(error.get('error') or exc.reason),
+                raise ForwarderBridgeError(exc.code, str(error.get('error') or exc.reason),
                                       str(error.get('code') or '')) from exc
         except (OSError, HTTPException, ValueError, RecursionError) as exc:
-            raise FluxBridgeError(502, f'转发引擎暂不可用：{exc}') from exc
+            raise ForwarderBridgeError(502, f'转发引擎暂不可用：{exc}') from exc
 
     def _request(self, method: str, path: str, payload: dict | None = None,
                  *, timeout: float = 3.0) -> dict:
         """Enforce the object contract for all endpoints except the audit stream."""
         result = self._request_raw(method, path, payload, timeout=timeout)
         if not isinstance(result, dict):
-            raise FluxBridgeError(502, '转发引擎响应格式错误')
+            raise ForwarderBridgeError(502, '转发引擎响应格式错误')
         return result
 
     def _public_json(self, method: str, path: str, payload: dict | None = None,
@@ -109,7 +109,7 @@ class FluxBridgeClient:
         if payload is not None:
             req.add_header('Content-Type', 'application/json')
         if session_token:
-            req.add_header('Cookie', f'fluxlite_session={session_token}')
+            req.add_header('Cookie', f'hop_forwarder_session={session_token}')
         try:
             with self._opener.open(req, timeout=timeout) as resp:
                 data = json.load(resp)
@@ -122,7 +122,7 @@ class FluxBridgeClient:
                     err = {}
             return exc.code, err if isinstance(err, dict) else {}
         except (OSError, HTTPException, ValueError) as exc:
-            raise FluxBridgeError(502, f'转发引擎暂不可用：{exc}') from exc
+            raise ForwarderBridgeError(502, f'转发引擎暂不可用：{exc}') from exc
 
     def ensure_initialized(self, username: str = 'admin', password: str | None = None) -> bool:
         """Provision the initial forwarder operator account when its database is still empty."""
@@ -148,7 +148,7 @@ class FluxBridgeClient:
 
     def sync_password(self, username: str, current_password: str, next_password: str,
                       *, session_token: str = '') -> bool:
-        """Best-effort synchronize Web SSH unlock password when changed in Pulse console."""
+        """Best-effort synchronize Web SSH unlock password when changed in Hop console."""
         if not self.enabled or len(next_password) < 12:
             return False
         try:
@@ -167,7 +167,7 @@ class FluxBridgeClient:
                 session_token=tok, timeout=4.0,
             )
             return code == 200
-        except FluxBridgeError:
+        except ForwarderBridgeError:
             return False
 
     def issue_sso(self, *, fallback_username: str = 'admin',
@@ -175,7 +175,7 @@ class FluxBridgeClient:
         """Issue a panel session, auto-initializing a fresh empty forwarder DB if needed."""
         try:
             return self._request('POST', '/sso/issue')
-        except FluxBridgeError as exc:
+        except ForwarderBridgeError as exc:
             if exc.status == 404:
                 if self.ensure_initialized(fallback_username, fallback_password):
                     return self._request('POST', '/sso/issue')
@@ -203,10 +203,10 @@ class FluxBridgeClient:
                     not isinstance(n, dict) or type(n.get('id')) is not int or n['id'] <= 0
                     or not isinstance(n.get('name'), str) for n in nodes
                 ):
-                    raise FluxBridgeError(502, '转发引擎机器列表格式错误')
+                    raise ForwarderBridgeError(502, '转发引擎机器列表格式错误')
                 result = {'online': True, 'nodes': nodes,
                           'public_url': self.public_url or data.get('public_url', '')}
-            except FluxBridgeError as exc:
+            except ForwarderBridgeError as exc:
                 self._cache = None
                 return {'online': False, 'public_url': self.public_url, 'nodes': [], 'error': str(exc)}
             self._cache = (time.monotonic() + 2.0, result)
@@ -235,25 +235,25 @@ class FluxBridgeClient:
     def create_auto_enroll_ticket(self, payload: dict) -> dict:
         return self.create_enroll_ticket({'auto_detect': True, **payload})
 
-    def update_enroll_ticket(self, flux_token: str, payload: dict) -> dict:
-        path = '/enroll/ticket/' + urllib.parse.quote(flux_token, safe='')
+    def update_enroll_ticket(self, forwarder_token: str, payload: dict) -> dict:
+        path = '/enroll/ticket/' + urllib.parse.quote(forwarder_token, safe='')
         return self._mutate('PUT', path, self._with_origin(payload), timeout=5.0)
 
-    def get_enroll_ticket(self, flux_token: str) -> dict:
-        path = '/enroll/ticket/' + urllib.parse.quote(flux_token, safe='')
+    def get_enroll_ticket(self, forwarder_token: str) -> dict:
+        path = '/enroll/ticket/' + urllib.parse.quote(forwarder_token, safe='')
         return self._request('GET', path, timeout=3.0)
 
     def create_node_ssh(self, payload: dict) -> dict:
         return self._mutate('POST', '/nodes', self._with_origin(payload), timeout=110.0)
 
-    def update_node(self, flux_node_id: int, payload: dict) -> dict:
-        return self._mutate('PUT', f'/nodes/{flux_node_id}', payload, timeout=10.0)
+    def update_node(self, forwarder_node_id: int, payload: dict) -> dict:
+        return self._mutate('PUT', f'/nodes/{forwarder_node_id}', payload, timeout=10.0)
 
-    def probe_node(self, flux_node_id: int) -> dict:
-        return self._mutate('POST', f'/nodes/{flux_node_id}/probe', timeout=45.0)
+    def probe_node(self, forwarder_node_id: int) -> dict:
+        return self._mutate('POST', f'/nodes/{forwarder_node_id}/probe', timeout=45.0)
 
-    def install_realm(self, flux_node_id: int) -> dict:
-        return self._mutate('POST', f'/nodes/{flux_node_id}/install-realm', timeout=45.0)
+    def install_realm(self, forwarder_node_id: int) -> dict:
+        return self._mutate('POST', f'/nodes/{forwarder_node_id}/install-realm', timeout=45.0)
 
     def get_alerts(self) -> dict:
         return self._request('GET', '/alerts')
@@ -271,60 +271,60 @@ class FluxBridgeClient:
     def list_audit(self, limit: int = 200) -> list[dict]:
         result = self._request_raw('GET', f'/audit?limit={int(limit)}')
         if not isinstance(result, list) or any(not isinstance(row, dict) for row in result):
-            raise FluxBridgeError(502, '转发引擎审计日志格式错误')
+            raise ForwarderBridgeError(502, '转发引擎审计日志格式错误')
         return result
 
-    def create_reenroll_ticket(self, flux_node_id: int) -> dict:
+    def create_reenroll_ticket(self, forwarder_node_id: int) -> dict:
         """Issue a replacement command for an existing machine."""
-        return self._mutate('POST', f'/nodes/{flux_node_id}/reenroll', timeout=5.0)
+        return self._mutate('POST', f'/nodes/{forwarder_node_id}/reenroll', timeout=5.0)
 
-    def install_agent(self, flux_node_id: int) -> dict:
-        """Request the forwarding audit agent from FluxLite."""
-        return self._mutate('POST', f'/nodes/{flux_node_id}/install-agent', timeout=25.0)
+    def install_agent(self, forwarder_node_id: int) -> dict:
+        """Request the forwarding audit agent from forwarder."""
+        return self._mutate('POST', f'/nodes/{forwarder_node_id}/install-agent', timeout=25.0)
 
-    def rename_node(self, flux_node_id: int, name: str) -> dict:
+    def rename_node(self, forwarder_node_id: int, name: str) -> dict:
         """Synchronize a linked machine's display name."""
-        return self._mutate('POST', f'/nodes/{flux_node_id}/rename', {'name': name})
+        return self._mutate('POST', f'/nodes/{forwarder_node_id}/rename', {'name': name})
 
-    def reorder_nodes(self, flux_ids: list[int]) -> dict:
-        """Let FluxLite append any unlinked machines in their existing order."""
-        return self._mutate('PUT', '/nodes/order', {'ids': flux_ids})
+    def reorder_nodes(self, forwarder_ids: list[int]) -> dict:
+        """Let forwarder append any unlinked machines in their existing order."""
+        return self._mutate('PUT', '/nodes/order', {'ids': forwarder_ids})
 
-    def delete_node(self, flux_node_id: int, *, force: bool = False,
+    def delete_node(self, forwarder_node_id: int, *, force: bool = False,
                     auto_force_unreachable: bool = True) -> dict:
         """Include both deletion flags in the signed request URI."""
         query = f'force={int(force)}&auto_force_unreachable={int(auto_force_unreachable)}'
-        return self._mutate('DELETE', f'/nodes/{flux_node_id}?{query}', timeout=25.0)
+        return self._mutate('DELETE', f'/nodes/{forwarder_node_id}?{query}', timeout=25.0)
 
 
-FLUX_LINK_SCHEMA = """
-CREATE TABLE IF NOT EXISTS flux_node_links (
-    pulse_node_id INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
-    flux_node_id INTEGER NOT NULL UNIQUE,
+FORWARDER_LINK_SCHEMA = """
+CREATE TABLE IF NOT EXISTS forwarder_node_links (
+    monitor_node_id INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+    forwarder_node_id INTEGER NOT NULL UNIQUE,
     sync_name INTEGER NOT NULL DEFAULT 1,
     linked_at INTEGER NOT NULL
 )
 """
 
 
-def ensure_flux_bridge_schema(conn: sqlite3.Connection) -> None:
+def ensure_forwarder_bridge_schema(conn: sqlite3.Connection) -> None:
     """Keep manual unlinks from being undone by the next automatic refresh."""
-    conn.execute(FLUX_LINK_SCHEMA)
-    conn.execute('''CREATE TABLE IF NOT EXISTS flux_manual_unlinks (
-        pulse_node_id INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
-        flux_node_id INTEGER NOT NULL
+    conn.execute(FORWARDER_LINK_SCHEMA)
+    conn.execute('''CREATE TABLE IF NOT EXISTS forwarder_manual_unlinks (
+        monitor_node_id INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+        forwarder_node_id INTEGER NOT NULL
     )''')
-    conn.execute('''CREATE TABLE IF NOT EXISTS flux_pending_tickets (
+    conn.execute('''CREATE TABLE IF NOT EXISTS forwarder_pending_tickets (
         ticket_key TEXT PRIMARY KEY,
-        flux_token TEXT NOT NULL,
-        pulse_node_id INTEGER REFERENCES nodes(id) ON DELETE CASCADE,
+        forwarder_token TEXT NOT NULL,
+        monitor_node_id INTEGER REFERENCES nodes(id) ON DELETE CASCADE,
         created_at INTEGER NOT NULL
     )''')
     # The SSH response and the probe callback may arrive in either order.
-    conn.execute('''CREATE TABLE IF NOT EXISTS flux_ssh_deployments (
+    conn.execute('''CREATE TABLE IF NOT EXISTS forwarder_ssh_deployments (
         ticket_key TEXT PRIMARY KEY,
-        pulse_node_id INTEGER UNIQUE REFERENCES nodes(id) ON DELETE CASCADE,
-        flux_node_id INTEGER UNIQUE,
+        monitor_node_id INTEGER UNIQUE REFERENCES nodes(id) ON DELETE CASCADE,
+        forwarder_node_id INTEGER UNIQUE,
         created_at INTEGER NOT NULL
     )''')
 
@@ -360,44 +360,44 @@ def _unique_keys(nodes: dict[int, dict], by_ip: bool) -> dict[str, int]:
     return {key: ids[0] for key, ids in owners.items() if len(ids) == 1}
 
 
-def reconcile_flux_links(conn: sqlite3.Connection, flux_nodes: list[dict], *,
+def reconcile_forwarder_links(conn: sqlite3.Connection, forwarder_nodes: list[dict], *,
                          explicit_pairs: list[tuple[int, int]] | None = None,
                          online: bool = True) -> dict[int, int]:
     """Reconcile one authoritative snapshot inside the caller's transaction."""
-    links = dict(conn.execute('SELECT pulse_node_id, flux_node_id FROM flux_node_links'))
+    links = dict(conn.execute('SELECT monitor_node_id, forwarder_node_id FROM forwarder_node_links'))
     if not online:
         return links
     fields = ('id', 'name', 'public_ipv4', 'public_ipv6', 'geo_json')
-    pulse = {row[0]: dict(zip(fields, row)) for row in conn.execute(
+    monitors = {row[0]: dict(zip(fields, row)) for row in conn.execute(
         'SELECT id, name, public_ipv4, public_ipv6, geo_json FROM nodes')}
-    flux = {node['id']: node for node in flux_nodes}
+    forwarders = {node['id']: node for node in forwarder_nodes}
     pairs = explicit_pairs or []
-    if any(pid not in pulse or fid not in flux for pid, fid in pairs):
+    if any(pid not in monitors or fid not in forwarders for pid, fid in pairs):
         raise ValueError('指定的探针或转发机器不存在')
     if len(dict(pairs)) != len(pairs) or len({fid for _, fid in pairs}) != len(pairs):
         raise ValueError('每台机器只能绑定一次')
     for pid, fid in links.items():
-        if pid not in pulse or fid not in flux:
-            conn.execute('DELETE FROM flux_node_links WHERE pulse_node_id=?', (pid,))
+        if pid not in monitors or fid not in forwarders:
+            conn.execute('DELETE FROM forwarder_node_links WHERE monitor_node_id=?', (pid,))
     now = int(time.time())
     for pid, fid in pairs:
-        conn.execute('DELETE FROM flux_pending_tickets WHERE pulse_node_id=?', (pid,))
-        conn.execute('DELETE FROM flux_manual_unlinks WHERE pulse_node_id=?', (pid,))
-        conn.execute('INSERT OR REPLACE INTO flux_node_links(pulse_node_id,flux_node_id,linked_at) '
+        conn.execute('DELETE FROM forwarder_pending_tickets WHERE monitor_node_id=?', (pid,))
+        conn.execute('DELETE FROM forwarder_manual_unlinks WHERE monitor_node_id=?', (pid,))
+        conn.execute('INSERT OR REPLACE INTO forwarder_node_links(monitor_node_id,forwarder_node_id,linked_at) '
                      'VALUES (?,?,?)', (pid, fid, now))
-    links = dict(conn.execute('SELECT pulse_node_id, flux_node_id FROM flux_node_links'))
+    links = dict(conn.execute('SELECT monitor_node_id, forwarder_node_id FROM forwarder_node_links'))
     for pid, fid in links.items():
-        pulse.pop(pid)
-        flux.pop(fid)
+        monitors.pop(pid)
+        forwarders.pop(fid)
     # Do not bind a waiting machine to an unrelated peer behind the same NAT.
-    for (pid,) in conn.execute('SELECT pulse_node_id FROM flux_pending_tickets '
-                               'UNION ALL SELECT pulse_node_id FROM flux_ssh_deployments'):
-        pulse.pop(pid, None)
-    for (fid,) in conn.execute('SELECT flux_node_id FROM flux_ssh_deployments'):
-        flux.pop(fid, None)
-    excluded = dict(conn.execute('SELECT pulse_node_id,flux_node_id FROM flux_manual_unlinks'))
+    for (pid,) in conn.execute('SELECT monitor_node_id FROM forwarder_pending_tickets '
+                               'UNION ALL SELECT monitor_node_id FROM forwarder_ssh_deployments'):
+        monitors.pop(pid, None)
+    for (fid,) in conn.execute('SELECT forwarder_node_id FROM forwarder_ssh_deployments'):
+        forwarders.pop(fid, None)
+    excluded = dict(conn.execute('SELECT monitor_node_id,forwarder_node_id FROM forwarder_manual_unlinks'))
     for by_ip in (True, False):
-        left, right = _unique_keys(pulse, by_ip), _unique_keys(flux, by_ip)
+        left, right = _unique_keys(monitors, by_ip), _unique_keys(forwarders, by_ip)
         # Two different unique IPs can still point to conflicting dual-stack machines.
         candidates: dict[int, set[int]] = defaultdict(set)
         reverse: dict[int, set[int]] = defaultdict(set)
@@ -411,14 +411,14 @@ def reconcile_flux_links(conn: sqlite3.Connection, flux_nodes: list[dict], *,
             fid = next(iter(ids))
             if len(reverse[fid]) != 1 or excluded.get(pid) == fid:
                 continue
-            conn.execute('INSERT INTO flux_node_links(pulse_node_id,flux_node_id,linked_at) '
+            conn.execute('INSERT INTO forwarder_node_links(monitor_node_id,forwarder_node_id,linked_at) '
                          'VALUES (?,?,?)', (pid, fid, now))
             links[pid] = fid
-            pulse.pop(pid)
-            flux.pop(fid)
+            monitors.pop(pid)
+            forwarders.pop(fid)
     return links
 
 
-def build_unified_install_command(flux_cmd: str, pulse_cmd: str) -> str:
-    """Start Pulse only after the forwarding installer reports success."""
-    return f'{flux_cmd.strip()} && {pulse_cmd.strip()}'
+def build_unified_install_command(forwarder_cmd: str, monitor_cmd: str) -> str:
+    """Start Hop only after the forwarding installer reports success."""
+    return f'{forwarder_cmd.strip()} && {monitor_cmd.strip()}'

@@ -41,7 +41,7 @@ func TestMigrateMovesListenIPv6FromNodeToRoute(t *testing.T) {
 // 空操作，否则版本号一旦错位，Open 会直接失败、面板起不来。
 func TestMigrateToleratesReplayingADroppedColumn(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "fluxlite.db")
+	path := filepath.Join(t.TempDir(), "forwarder.db")
 
 	st, err := Open(ctx, path)
 	if err != nil {

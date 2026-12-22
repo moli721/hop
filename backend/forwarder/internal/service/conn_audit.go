@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/agentproto"
-	"github.com/kukumi1/fluxlite/internal/audit"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/singbox"
-	"github.com/kukumi1/fluxlite/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/audit"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/singbox"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
 )
 
 const (
@@ -42,17 +42,17 @@ const (
 	// connAuditConcurrency bounds how many machines are read at once.
 	connAuditConcurrency = 6
 
-	auditMarker = "__FLUXLITE_AUDIT__"
+	auditMarker = "__HOP_FORWARDER_AUDIT__"
 	// managedLogDir holds the logs of the nodes the panel created. Only logs
 	// under it are ever truncated: any other belongs to whoever set that
 	// sing-box up.
-	managedLogDir = "/var/lib/fluxlite-singbox/"
+	managedLogDir = "/var/lib/hop-forwarder-singbox/"
 	// logDropIn is the file the panel adds to an operator's -C directory to
 	// raise its log level without touching their own files.
-	logDropIn = "zz-fluxlite-audit-log.json"
+	logDropIn = "zz-hop-forwarder-audit-log.json"
 )
 
-var managedConfigPath = regexp.MustCompile(`^/etc/fluxlite/singbox/(\d+)/config\.json$`)
+var managedConfigPath = regexp.MustCompile(`^/etc/hop-forwarder/singbox/(\d+)/config\.json$`)
 
 type fileCursor struct {
 	inode    string
@@ -995,14 +995,14 @@ func (s *Service) raiseLogLevel(ctx context.Context, f logFix) error {
 		if err != nil {
 			return err
 		}
-		tmp := file.Path + ".fluxlite-audit-new"
+		tmp := file.Path + ".hop-forwarder-audit-new"
 		if err := sshx.WriteFile(ctx, client.Client, tmp, next, "0600"); err != nil {
 			return err
 		}
 		checked := strings.Replace(check.String(), " -c "+shellQuote(file.Path), " -c "+shellQuote(tmp), 1)
 		cmd = "f=" + shellQuote(file.Path) + "; t=" + shellQuote(tmp) + "\n" +
 			"chown \"$(stat -c '%u:%g' \"$f\")\" \"$t\" && chmod \"$(stat -c '%a' \"$f\")\" \"$t\" && " + checked + " >/dev/null || { rm -f \"$t\"; exit 1; }\n" +
-			"[ -e \"$f.bak-fluxlite-audit\" ] || cp -p \"$f\" \"$f.bak-fluxlite-audit\"\n" +
+			"[ -e \"$f.bak-hop-forwarder-audit\" ] || cp -p \"$f\" \"$f.bak-hop-forwarder-audit\"\n" +
 			"mv \"$t\" \"$f\" && " + restart
 	}
 	if _, err := sshx.RunCheck(ctx, client.Client, cmd); err != nil {
@@ -1036,8 +1036,8 @@ func (s *Service) ensureAuditLogs(ctx context.Context, byID map[int64]*model.Nod
 }
 
 func (s *Service) ensureSingBoxAuditLog(ctx context.Context, node *model.Node, u *model.SingBoxUser) error {
-	dir := fmt.Sprintf("/etc/fluxlite/singbox/%d", u.ID)
-	if u.ServiceName != fmt.Sprintf("fluxlite-singbox-%d", u.ID) || u.ConfigPath != dir+"/config.json" {
+	dir := fmt.Sprintf("/etc/hop-forwarder/singbox/%d", u.ID)
+	if u.ServiceName != fmt.Sprintf("hop-forwarder-singbox-%d", u.ID) || u.ConfigPath != dir+"/config.json" {
 		return fmt.Errorf("refusing to edit %s outside the managed namespace", u.ConfigPath)
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -1059,7 +1059,7 @@ func (s *Service) ensureSingBoxAuditLog(ctx context.Context, node *model.Node, u
 	if err := sshx.WriteFile(ctx, client.Client, tmp, next, "0600"); err != nil {
 		return err
 	}
-	data := fmt.Sprintf("/var/lib/fluxlite-singbox/%d", u.ID)
+	data := fmt.Sprintf("/var/lib/hop-forwarder-singbox/%d", u.ID)
 	// The replacement takes the current file's owner rather than the service
 	// account's name: nodes created before per-node accounts run as root and
 	// have no such user to hand the file to.

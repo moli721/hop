@@ -16,9 +16,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/planner"
-	"github.com/kukumi1/fluxlite/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/planner"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
 )
 
 const realmPath = "/usr/local/bin/realm"
@@ -195,7 +195,7 @@ func (a *Applier) ensureRealm(ctx context.Context, client *ssh.Client, node *mod
 	// cannot open its log file, and a node that already carries the right
 	// realm build would otherwise skip directory creation entirely and end up
 	// in a restart loop.
-	if _, err := sshx.RunCheck(ctx, client, "mkdir -p /etc/fluxlite/realm /var/log/fluxlite"); err != nil {
+	if _, err := sshx.RunCheck(ctx, client, "mkdir -p /etc/hop-forwarder/realm /var/log/hop-forwarder"); err != nil {
 		return false, fmt.Errorf("create directories: %w", err)
 	}
 
@@ -421,11 +421,11 @@ func (a *Applier) InstallRealm(ctx context.Context, node *model.Node) (bool, err
 // left a trace: a config file, an enabled or loaded systemd instance, or an
 // OpenRC script. A route torn down half way can leave any one of them behind.
 // OpenRC scripts are recognised by their realm command line, because managed
-// sing-box services share the fluxlite- prefix in /etc/init.d.
-const deployedCommand = `for f in /etc/fluxlite/realm/*.toml; do [ -f "$f" ] && basename "$f" .toml; done
-for f in /etc/systemd/system/*.wants/fluxlite-relay@*.service; do [ -e "$f" ] || [ -L "$f" ] || continue; n="${f##*/fluxlite-relay@}"; echo "${n%.service}"; done
-systemctl list-units --all --plain --no-legend 'fluxlite-relay@*' 2>/dev/null | awk '{ n = $1; sub(/^fluxlite-relay@/, "", n); sub(/\.service$/, "", n); print n }'
-for f in /etc/init.d/fluxlite-*; do [ -f "$f" ] && grep -q '^command="/usr/local/bin/realm"' "$f" && echo "${f#/etc/init.d/fluxlite-}"; done
+// sing-box services share the hop-forwarder- prefix in /etc/init.d.
+const deployedCommand = `for f in /etc/hop-forwarder/realm/*.toml; do [ -f "$f" ] && basename "$f" .toml; done
+for f in /etc/systemd/system/*.wants/hop-forwarder-relay@*.service; do [ -e "$f" ] || [ -L "$f" ] || continue; n="${f##*/hop-forwarder-relay@}"; echo "${n%.service}"; done
+systemctl list-units --all --plain --no-legend 'hop-forwarder-relay@*' 2>/dev/null | awk '{ n = $1; sub(/^hop-forwarder-relay@/, "", n); sub(/\.service$/, "", n); print n }'
+for f in /etc/init.d/hop-forwarder-*; do [ -f "$f" ] && grep -q '^command="/usr/local/bin/realm"' "$f" && echo "${f#/etc/init.d/hop-forwarder-}"; done
 true`
 
 // slugPattern is what makeSlug can produce. Anything else found on a node was

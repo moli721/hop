@@ -12,9 +12,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from flux_orchestrator import (
+from hop.forwarding.orchestrator import (
     RESERVATION_WAIT_TIMEOUT,
-    FluxRouteOrchestrator,
+    ForwarderRouteOrchestrator,
     ReservationTimeoutError,
     extract_input_nodes,
     extract_name_key,
@@ -23,7 +23,7 @@ from flux_orchestrator import (
     is_old_route_unhealthy,
     sanitize_read_payload,
 )
-from flux_singbox import (
+from hop.forwarding.singbox import (
     _load_forwarder_subscription_targets,
     delete_singbox_profiles,
     enrich_nodes_list,
@@ -32,7 +32,7 @@ from flux_singbox import (
     execute_singbox_batch,
     generate_qr_svg_data_url,
     infer_subscription_format,
-    load_pulse_linked_ips,
+    load_linked_monitor_ips,
     load_singbox_profiles,
     resolve_export_targets,
     resolve_node_endpoints,
@@ -62,9 +62,9 @@ _HOP_BY_HOP_HEADERS = frozenset({
 })
 
 _STRIP_REQUEST_HEADERS = _HOP_BY_HOP_HEADERS | frozenset({
-    'x-pulse-bridge-ts',
-    'x-pulse-bridge-sig',
-    'x-pulse-embed',
+    'x-hop-bridge-ts',
+    'x-hop-bridge-sig',
+    'x-hop-embed',
     'x-forwarded-prefix',
 })
 
@@ -100,11 +100,11 @@ _FILTERED_READ_PATHS = frozenset({
 })
 
 
-class FluxTunnelTracker:
+class ForwarderTunnelTracker:
     """Track active long-lived SSE and WebSocket proxy sockets for clean shutdown."""
 
     def __init__(self, server: Any, max_tunnels: int = MAX_PROXY_TUNNELS) -> None:
-        """Bind tunnel lifecycle tracking to the owning PulseServer instance."""
+        """Bind tunnel lifecycle tracking to the owning HopServer instance."""
         self._server = server
         self._max_tunnels = max_tunnels
         self._lock = threading.Lock()
@@ -174,11 +174,11 @@ def is_internal_bridge_path(path: str) -> bool:
     )
 
 
-def has_flux_embed_headers(headers: Any) -> bool:
-    """Return True when upstream gateway stripped /fl and marked X-Forwarded-Prefix or X-Pulse-Embed."""
+def has_forwarder_embed_headers(headers: Any) -> bool:
+    """Return True when upstream gateway stripped /fl and marked X-Forwarded-Prefix or X-Hop-Embed."""
     if headers is None:
         return False
-    if (headers.get('X-Pulse-Embed') or '').strip() == '1':
+    if (headers.get('X-Hop-Embed') or '').strip() == '1':
         return True
     prefix = (headers.get('X-Forwarded-Prefix') or '').split(',', 1)[0].strip().strip('/').lower()
     return prefix == 'fl'
@@ -196,7 +196,7 @@ _FORWARDER_EXACT_COMPAT_PATHS = frozenset({
 })
 
 
-def resolve_flux_proxy_route(
+def resolve_forwarder_proxy_route(
     path: str,
     *,
     has_public_asset: bool = False,
@@ -205,14 +205,14 @@ def resolve_flux_proxy_route(
     """Map an incoming request path to a built-in forwarder proxy action.
 
     Returns a tuple of ``(kind, target_path, embed)`` where ``kind`` is
-    ``'redirect'`` or ``'proxy'``, or ``None`` when the path belongs to Pulse.
+    ``'redirect'`` or ``'proxy'``, or ``None`` when the path belongs to Hop.
     """
     if path == '/fl':
         return ('redirect', '/fl/', True)
     if path.startswith('/fl/'):
         stripped = path[3:] or '/'
         return ('proxy', stripped, True)
-    if has_flux_embed_headers(headers):
+    if has_forwarder_embed_headers(headers):
         return ('proxy', path or '/', True)
     if (
         path in _FORWARDER_EXACT_COMPAT_PATHS
@@ -284,7 +284,7 @@ def _resolve_toplevel_embed_redirect(
     target_path: str,
     query: str,
 ) -> str | None:
-    """Redirect direct top-level browser navigation on /fl/* back to the unified Pulse console."""
+    """Redirect direct top-level browser navigation on /fl/* back to the unified Hop console."""
     if handler.command not in ('GET', 'HEAD') or _is_websocket_upgrade(handler):
         return None
     sec_dest = (handler.headers.get('Sec-Fetch-Dest') or '').strip().lower()
@@ -341,8 +341,8 @@ def _forwarded_meta(handler: Any) -> tuple[str, str, str]:
     return client_ip, proto, raw_host
 
 
-def _extract_flux_cookie(handler: Any) -> str:
-    """Extract fluxlite_session token from request Cookie header."""
+def _extract_forwarder_cookie(handler: Any) -> str:
+    """Extract hop_forwarder_session token from request Cookie header."""
     raw_cookie = handler.headers.get('Cookie') or ''
     if not raw_cookie:
         return ''
@@ -351,14 +351,14 @@ def _extract_flux_cookie(handler: Any) -> str:
         jar.load(raw_cookie)
     except CookieError:
         return ''
-    morsel = jar.get('fluxlite_session')
+    morsel = jar.get('hop_forwarder_session')
     if morsel and re.fullmatch(r'[A-Za-z0-9_-]{1,256}', morsel.value):
         return morsel.value
     return ''
 
 
-def _has_valid_pulse_admin(handler: Any) -> bool:
-    """Check whether the incoming request carries a valid pulse_admin session or bearer token."""
+def _has_valid_admin(handler: Any) -> bool:
+    """Check whether the incoming request carries a valid hop_admin session or bearer token."""
     if hasattr(handler, 'session_hash') and hasattr(handler.server, 'connection'):
         try:
             tok_hash = handler.session_hash()
@@ -444,15 +444,15 @@ def _send_json_direct(
 
 def _serve_orchestrator_state(
     handler: Any,
-    orchestrator: FluxRouteOrchestrator,
+    orchestrator: ForwarderRouteOrchestrator,
     query: str,
 ) -> None:
-    """Authenticate and serve GET /fl/api/pulse-orchestrator-state?since=<seq>."""
+    """Authenticate and serve GET /fl/api/hop-orchestrator-state?since=<seq>."""
     if handler.command not in ('GET', 'HEAD'):
         _send_proxy_error(handler, 405, '不支持的请求方法')
         return
-    flux_tok = _extract_flux_cookie(handler)
-    if not (orchestrator.verify_flux_session(flux_tok) or _has_valid_pulse_admin(handler)):
+    forwarder_tok = _extract_forwarder_cookie(handler)
+    if not (orchestrator.verify_forwarder_session(forwarder_tok) or _has_valid_admin(handler)):
         _send_proxy_error(handler, 401, '未登录或会话已过期')
         return
     since = 0
@@ -465,7 +465,7 @@ def _serve_orchestrator_state(
     _send_json_direct(handler, 200, orchestrator.get_state(since=since))
 
 
-def handle_flux_proxy(handler: Any, route: tuple[str, str, bool]) -> None:
+def handle_forwarder_proxy(handler: Any, route: tuple[str, str, bool]) -> None:
     """Proxy an incoming request to the built-in forwarding engine over loopback."""
     kind, target_path, embed = route
     if is_internal_bridge_path(target_path):
@@ -497,10 +497,10 @@ def handle_flux_proxy(handler: Any, route: tuple[str, str, bool]) -> None:
         handler.end_headers()
         return
 
-    orchestrator: FluxRouteOrchestrator | None = getattr(
-        handler.server, 'flux_orchestrator', None
+    orchestrator: ForwarderRouteOrchestrator | None = getattr(
+        handler.server, 'forwarder_orchestrator', None
     )
-    if embed and target_path == '/api/pulse-orchestrator-state' and orchestrator is not None:
+    if embed and target_path == '/api/hop-orchestrator-state' and orchestrator is not None:
         _serve_orchestrator_state(handler, orchestrator, query)
         return
 
@@ -541,11 +541,11 @@ def _allow_loopback_endpoints(handler: Any) -> bool:
     return pub.startswith(('http://127.0.0.1', 'http://localhost', 'http://[::1]'))
 
 
-def _cached_flux_nodes_by_id(
+def _cached_forwarder_nodes_by_id(
     handler: Any,
-    orchestrator: FluxRouteOrchestrator | None = None,
+    orchestrator: ForwarderRouteOrchestrator | None = None,
 ) -> dict[int, dict[str, Any]]:
-    bridge = getattr(handler.server, 'flux_bridge', None)
+    bridge = getattr(handler.server, 'forwarder_bridge', None)
     if bridge is not None and getattr(bridge, 'enabled', False):
         snap = bridge.list_nodes()
         raw_nodes = snap.get('nodes') if isinstance(snap, dict) else None
@@ -574,7 +574,7 @@ def _load_singbox_context(
     if not hasattr(handler.server, 'connection'):
         return {}, {}
     with handler.server.connection() as pconn:
-        return load_singbox_profiles(pconn), load_pulse_linked_ips(pconn)
+        return load_singbox_profiles(pconn), load_linked_monitor_ips(pconn)
 
 
 def _handle_enriched_nodes_list(handler: Any, upstream_target: str) -> None:
@@ -583,7 +583,7 @@ def _handle_enriched_nodes_list(handler: Any, upstream_target: str) -> None:
         try:
             parsed = json.loads(raw_resp.decode('utf-8'))
             with handler.server.connection() as pconn:
-                linked_ips = load_pulse_linked_ips(pconn)
+                linked_ips = load_linked_monitor_ips(pconn)
             enriched = enrich_nodes_list(parsed, linked_ips)
             raw_resp = json.dumps(enriched, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         except (ValueError, OSError):
@@ -593,7 +593,7 @@ def _handle_enriched_nodes_list(handler: Any, upstream_target: str) -> None:
 
 def _handle_enriched_singbox_list(
     handler: Any,
-    orchestrator: FluxRouteOrchestrator,
+    orchestrator: ForwarderRouteOrchestrator,
     upstream_target: str,
 ) -> None:
     status, resp_headers, raw_resp = _call_upstream_raw(handler, upstream_target, b'', embed=True)
@@ -601,7 +601,7 @@ def _handle_enriched_singbox_list(
         try:
             parsed = json.loads(raw_resp.decode('utf-8'))
             profiles, linked_ips = _load_singbox_context(handler)
-            nodes_by_id = _cached_flux_nodes_by_id(handler, orchestrator)
+            nodes_by_id = _cached_forwarder_nodes_by_id(handler, orchestrator)
             enriched = enrich_singbox_users_list(parsed, profiles, nodes_by_id, linked_ips)
             raw_resp = json.dumps(enriched, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         except (ValueError, OSError):
@@ -611,13 +611,13 @@ def _handle_enriched_singbox_list(
 
 def _validate_node_family_reachability(
     handler: Any,
-    orchestrator: FluxRouteOrchestrator,
+    orchestrator: ForwarderRouteOrchestrator,
     node_id: int,
     prof: dict[str, Any],
 ) -> None:
     if prof['public_host'] or node_id <= 0:
         return
-    nodes_by_id = _cached_flux_nodes_by_id(handler, orchestrator)
+    nodes_by_id = _cached_forwarder_nodes_by_id(handler, orchestrator)
     _, linked_ips = _load_singbox_context(handler)
     fnode = nodes_by_id.get(node_id)
     if fnode is None and node_id not in linked_ips:
@@ -635,7 +635,7 @@ def _validate_node_family_reachability(
 
 def _handle_create_singbox_user(
     handler: Any,
-    orchestrator: FluxRouteOrchestrator,
+    orchestrator: ForwarderRouteOrchestrator,
     upstream_target: str,
 ) -> None:
     try:
@@ -680,7 +680,7 @@ def _handle_create_singbox_user(
             eff_prof = prof
             if eff_prof is None:
                 nid = int(created.get('node_id') or 0)
-                nodes_by_id = _cached_flux_nodes_by_id(handler, orchestrator)
+                nodes_by_id = _cached_forwarder_nodes_by_id(handler, orchestrator)
                 _, linked_ips = _load_singbox_context(handler)
                 eps = resolve_node_endpoints(nodes_by_id.get(nid), linked_ips.get(nid))
                 default_fam = 'ipv6' if (eps['ipv6'] and not eps['ipv4']) else 'ipv4'
@@ -705,7 +705,7 @@ def _handle_create_singbox_user(
 
 def _handle_update_singbox_user(
     handler: Any,
-    orchestrator: FluxRouteOrchestrator,
+    orchestrator: ForwarderRouteOrchestrator,
     user_id: int,
     upstream_target: str,
 ) -> None:
@@ -781,7 +781,7 @@ def _handle_delete_singbox_user(handler: Any, user_id: int, upstream_target: str
 
 def _handle_export_singbox_user(
     handler: Any,
-    orchestrator: FluxRouteOrchestrator,
+    orchestrator: ForwarderRouteOrchestrator,
     user_id: int,
     upstream_target: str,
 ) -> None:
@@ -807,7 +807,7 @@ def _handle_export_singbox_user(
     nid = int(user_obj.get('node_id') or 0)
     listen_port = int(user_obj.get('port') or 0)
     profiles, linked_ips = _load_singbox_context(handler)
-    nodes_by_id = _cached_flux_nodes_by_id(handler, orchestrator)
+    nodes_by_id = _cached_forwarder_nodes_by_id(handler, orchestrator)
     eps = resolve_node_endpoints(nodes_by_id.get(nid), linked_ips.get(nid))
     prof = profiles.get(user_id)
 
@@ -823,7 +823,7 @@ def _handle_export_singbox_user(
         return
 
     # Fetch base decrypted bundle from upstream without ?address_family so upstream
-    # never fails when IPv6 comes from Pulse telemetry or a custom NAT entry.
+    # never fails when IPv6 comes from Hop telemetry or a custom NAT entry.
     status, resp_headers, raw_resp = _call_upstream_raw(
         handler, f'/api/singbox/users/{user_id}/export', b'', embed=True
     )
@@ -869,9 +869,9 @@ def _handle_export_singbox_user(
     _write_buffered_response(handler, status, resp_headers, raw_resp, force_no_store=True)
 
 
-def _handle_singbox_batch_http(handler: Any, orchestrator: FluxRouteOrchestrator) -> None:
-    flux_tok = _extract_flux_cookie(handler)
-    if not (orchestrator.verify_flux_session(flux_tok) or _has_valid_pulse_admin(handler)):
+def _handle_singbox_batch_http(handler: Any, orchestrator: ForwarderRouteOrchestrator) -> None:
+    forwarder_tok = _extract_forwarder_cookie(handler)
+    if not (orchestrator.verify_forwarder_session(forwarder_tok) or _has_valid_admin(handler)):
         _send_proxy_error(handler, 401, '未登录或会话已过期')
         return
     try:
@@ -889,7 +889,7 @@ def _handle_singbox_batch_http(handler: Any, orchestrator: FluxRouteOrchestrator
 
     code, payload = execute_singbox_batch(
         orchestrator=orchestrator,
-        pulse_server=handler.server,
+        hop_server=handler.server,
         auth_headers=_forward_auth_headers(handler),
         body=body,
     )
@@ -944,7 +944,7 @@ def _maybe_handle_subscription_download(
 
 def _maybe_orchestrate_http(
     handler: Any,
-    orchestrator: FluxRouteOrchestrator,
+    orchestrator: ForwarderRouteOrchestrator,
     target_path: str,
     upstream_target: str,
 ) -> bool:
@@ -995,7 +995,7 @@ def _maybe_orchestrate_http(
             return True
         return False
 
-    if target_path == '/api/pulse-singbox/batch' and method == 'POST':
+    if target_path == '/api/hop-singbox/batch' and method == 'POST':
         _handle_singbox_batch_http(handler, orchestrator)
         return True
 
@@ -1035,7 +1035,7 @@ def _maybe_orchestrate_http(
 
 def _handle_orchestrated_delete_route(
     handler: Any,
-    orchestrator: FluxRouteOrchestrator,
+    orchestrator: ForwarderRouteOrchestrator,
     route_id: int,
 ) -> None:
     """Validate auth via loopback GET, atomically register tombstone + reservation, return <0.1s."""
@@ -1061,14 +1061,14 @@ def _handle_orchestrated_delete_route(
         _send_proxy_error(handler, status if status >= 400 else 502, msg)
         return
 
-    session_token = _extract_flux_cookie(handler)
+    session_token = _extract_forwarder_cookie(handler)
     orchestrator.schedule_async_delete(data, session_token=session_token)
     _send_json_direct(handler, 200, {'ok': True, 'leftovers': []})
 
 
 def _handle_orchestrated_create_route(
     handler: Any,
-    orchestrator: FluxRouteOrchestrator,
+    orchestrator: ForwarderRouteOrchestrator,
     upstream_target: str,
 ) -> None:
     """Serialize route creation with conflicting node/name tombstones and queue auto-apply."""
@@ -1092,7 +1092,7 @@ def _handle_orchestrated_create_route(
 
     req_nodes = extract_input_nodes(parsed_in)
     req_name_key = extract_name_key(parsed_in)
-    session_token = _extract_flux_cookie(handler)
+    session_token = _extract_forwarder_cookie(handler)
 
     try:
         with orchestrator.reserve(req_nodes, name_key=req_name_key):
@@ -1124,7 +1124,7 @@ def _handle_orchestrated_create_route(
                 status,
                 resp_headers,
                 raw_resp,
-                extra_headers={'X-Pulse-Auto-Apply': auto_hdr},
+                extra_headers={'X-Hop-Auto-Apply': auto_hdr},
             )
     except ReservationTimeoutError as exc:
         _send_proxy_error(handler, 504, str(exc))
@@ -1132,7 +1132,7 @@ def _handle_orchestrated_create_route(
 
 def _handle_orchestrated_update_route(
     handler: Any,
-    orchestrator: FluxRouteOrchestrator,
+    orchestrator: ForwarderRouteOrchestrator,
     route_id: int,
     upstream_target: str,
 ) -> None:
@@ -1170,7 +1170,7 @@ def _handle_orchestrated_update_route(
     new_req_nodes = extract_input_nodes(parsed_in)
     lock_nodes = old_nodes | new_req_nodes
     req_name_key = extract_name_key(parsed_in)
-    session_token = _extract_flux_cookie(handler)
+    session_token = _extract_forwarder_cookie(handler)
 
     try:
         with orchestrator.reserve(lock_nodes, name_key=req_name_key):
@@ -1204,7 +1204,7 @@ def _handle_orchestrated_update_route(
                 status,
                 resp_headers,
                 raw_resp,
-                extra_headers={'X-Pulse-Auto-Apply': auto_hdr},
+                extra_headers={'X-Hop-Auto-Apply': auto_hdr},
             )
     except ReservationTimeoutError as exc:
         _send_proxy_error(handler, 504, str(exc))
@@ -1212,7 +1212,7 @@ def _handle_orchestrated_update_route(
 
 def _handle_orchestrated_route_action(
     handler: Any,
-    orchestrator: FluxRouteOrchestrator,
+    orchestrator: ForwarderRouteOrchestrator,
     route_id: int,
     action: str,
     upstream_target: str,
@@ -1268,7 +1268,7 @@ def _handle_orchestrated_route_action(
 
 def _handle_orchestrated_reorder_routes(
     handler: Any,
-    orchestrator: FluxRouteOrchestrator,
+    orchestrator: ForwarderRouteOrchestrator,
     upstream_target: str,
 ) -> None:
     """Append in-flight tombstoned route IDs to PUT /api/routes/order so SQLite count checks pass."""
@@ -1314,7 +1314,7 @@ def _call_upstream_raw(
     embed: bool,
 ) -> tuple[int, list[tuple[str, str]], bytes]:
     """Send one buffered HTTP request to the upstream forwarder and read full response bytes."""
-    up_host, up_port = _upstream_endpoint(handler.server.flux_bridge.base_url)
+    up_host, up_port = _upstream_endpoint(handler.server.forwarder_bridge.base_url)
     client_ip, proto, fwd_host = _forwarded_meta(handler)
     conn = http.client.HTTPConnection(up_host, up_port, timeout=180.0)
     try:
@@ -1339,7 +1339,7 @@ def _call_upstream_raw(
         if fwd_host:
             conn.putheader('X-Forwarded-Host', fwd_host)
         if embed:
-            conn.putheader('X-Pulse-Embed', '1')
+            conn.putheader('X-Hop-Embed', '1')
             conn.putheader('X-Forwarded-Prefix', '/fl')
         if body or handler.command in ('POST', 'PUT', 'PATCH'):
             conn.putheader('Content-Length', str(len(body)))
@@ -1402,7 +1402,7 @@ def _proxy_http(
     upstream_target: str,
     *,
     embed: bool,
-    orchestrator: FluxRouteOrchestrator | None = None,
+    orchestrator: ForwarderRouteOrchestrator | None = None,
 ) -> None:
     try:
         body = _read_request_body(handler)
@@ -1423,7 +1423,7 @@ def _proxy_http(
         and orchestrator.has_active_filters()
     )
 
-    up_host, up_port = _upstream_endpoint(handler.server.flux_bridge.base_url)
+    up_host, up_port = _upstream_endpoint(handler.server.forwarder_bridge.base_url)
     client_ip, proto, fwd_host = _forwarded_meta(handler)
 
     strip_extra = {
@@ -1453,7 +1453,7 @@ def _proxy_http(
         if fwd_host:
             conn.putheader('X-Forwarded-Host', fwd_host)
         if embed:
-            conn.putheader('X-Pulse-Embed', '1')
+            conn.putheader('X-Hop-Embed', '1')
             conn.putheader('X-Forwarded-Prefix', '/fl')
         if body or handler.command in ('POST', 'PUT', 'PATCH'):
             conn.putheader('Content-Length', str(len(body)))
@@ -1527,7 +1527,7 @@ def _detach_sse_stream(
     conn: http.client.HTTPConnection,
     resp: http.client.HTTPResponse,
 ) -> None:
-    tracker: FluxTunnelTracker = handler.server.flux_tunnels
+    tracker: ForwarderTunnelTracker = handler.server.forwarder_tunnels
     client_sock: socket.socket = handler.connection
     if not tracker.acquire(client_sock, conn):
         _close_quietly(conn)
@@ -1573,11 +1573,11 @@ def _detach_sse_stream(
         finally:
             tracker.release(pair)
 
-    threading.Thread(target=pump_sse, name='pulse-flux-sse', daemon=True).start()
+    threading.Thread(target=pump_sse, name='hop-forwarder-sse', daemon=True).start()
 
 
 def _proxy_websocket(handler: Any, upstream_target: str, *, embed: bool) -> None:
-    up_host, up_port = _upstream_endpoint(handler.server.flux_bridge.base_url)
+    up_host, up_port = _upstream_endpoint(handler.server.forwarder_bridge.base_url)
     client_ip, proto, fwd_host = _forwarded_meta(handler)
     try:
         up_sock = socket.create_connection((up_host, up_port), timeout=15.0)
@@ -1591,7 +1591,7 @@ def _proxy_websocket(handler: Any, upstream_target: str, *, embed: bool) -> None
     for k, v in handler.headers.items():
         lk = k.lower()
         if lk in (
-            'x-pulse-bridge-ts', 'x-pulse-bridge-sig', 'x-pulse-embed',
+            'x-hop-bridge-ts', 'x-hop-bridge-sig', 'x-hop-embed',
             'x-forwarded-prefix', 'x-real-ip', 'x-forwarded-for',
             'x-forwarded-proto', 'x-forwarded-host',
         ) or '\r' in k or '\n' in k or '\r' in v or '\n' in v:
@@ -1607,7 +1607,7 @@ def _proxy_websocket(handler: Any, upstream_target: str, *, embed: bool) -> None
     if fwd_host:
         lines.append(f'X-Forwarded-Host: {fwd_host}')
     if embed:
-        lines.append('X-Pulse-Embed: 1')
+        lines.append('X-Hop-Embed: 1')
         lines.append('X-Forwarded-Prefix: /fl')
     raw_req = ('\r\n'.join(lines) + '\r\n\r\n').encode('latin-1', errors='replace')
 
@@ -1653,7 +1653,7 @@ def _proxy_websocket(handler: Any, upstream_target: str, *, embed: bool) -> None
             _close_quietly(up_sock)
         return
 
-    tracker: FluxTunnelTracker = handler.server.flux_tunnels
+    tracker: ForwarderTunnelTracker = handler.server.forwarder_tunnels
     if not tracker.acquire(client_sock, up_sock):
         _close_quietly(up_sock)
         return
@@ -1686,7 +1686,7 @@ def _proxy_websocket(handler: Any, upstream_target: str, *, embed: bool) -> None
                 _shutdown_socket(client_sock)
                 _shutdown_socket(up_sock)
 
-        reader = threading.Thread(target=upstream_to_client, name='pulse-flux-ws-rx', daemon=True)
+        reader = threading.Thread(target=upstream_to_client, name='hop-forwarder-ws-rx', daemon=True)
         reader.start()
         try:
             while True:
@@ -1702,10 +1702,10 @@ def _proxy_websocket(handler: Any, upstream_target: str, *, embed: bool) -> None
             reader.join(timeout=2.0)
             tracker.release(pair)
 
-    threading.Thread(target=run_tunnel, name='pulse-flux-ws-tx', daemon=True).start()
+    threading.Thread(target=run_tunnel, name='hop-forwarder-ws-tx', daemon=True).start()
 
 
-class FluxCompanionHandler(BaseHTTPRequestHandler):
+class ForwarderCompanionHandler(BaseHTTPRequestHandler):
     """Dedicated HTTP/SSE/WebSocket handler for the zero-reload Caddy companion listener."""
 
     protocol_version = 'HTTP/1.1'
@@ -1733,13 +1733,13 @@ class FluxCompanionHandler(BaseHTTPRequestHandler):
         return peer or '127.0.0.1'
 
     def session_hash(self) -> str | None:
-        """Extract SHA-256 digest of pulse_admin cookie when present."""
+        """Extract SHA-256 digest of hop_admin cookie when present."""
         jar = SimpleCookie()
         try:
             jar.load(self.headers.get('Cookie') or '')
         except CookieError:
             return None
-        morsel = jar.get('pulse_admin')
+        morsel = jar.get('hop_admin')
         if morsel and re.fullmatch(r'[A-Za-z0-9_-]{20,256}', morsel.value):
             return hashlib.sha256(morsel.value.encode('utf-8')).hexdigest()
         return None
@@ -1767,19 +1767,19 @@ class FluxCompanionHandler(BaseHTTPRequestHandler):
         if is_internal_bridge_path(path):
             self.reply(404, {'error': '页面或接口不存在'})
             return
-        if not getattr(self.server.flux_bridge, 'enabled', False):
+        if not getattr(self.server.forwarder_bridge, 'enabled', False):
             self.reply(404, {'error': '页面或接口不存在'})
             return
-        if has_flux_embed_headers(self.headers) or path == '/fl' or path.startswith('/fl/'):
-            route = resolve_flux_proxy_route(
+        if has_forwarder_embed_headers(self.headers) or path == '/fl' or path.startswith('/fl/'):
+            route = resolve_forwarder_proxy_route(
                 path, has_public_asset=False, headers=self.headers
             )
             if route is not None:
-                handle_flux_proxy(self, route)
+                handle_forwarder_proxy(self, route)
                 return
-        route = resolve_flux_proxy_route(path, has_public_asset=False, headers=None)
+        route = resolve_forwarder_proxy_route(path, has_public_asset=False, headers=None)
         if route is not None:
-            handle_flux_proxy(self, route)
+            handle_forwarder_proxy(self, route)
             return
         self.reply(404, {'error': '页面或接口不存在'})
 
@@ -1797,47 +1797,47 @@ class FluxCompanionHandler(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = _handle_all
 
 
-class FluxCompanionServer(ThreadingHTTPServer):
+class ForwarderCompanionServer(ThreadingHTTPServer):
     """Companion loopback listener allowing existing Caddy handle_path /fl/* to pass without reload."""
 
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address: tuple[str, int], pulse_server: Any) -> None:
-        """Delegate all bridge, tunnel, orchestrator, and host-isolation state to pulse_server."""
-        self.pulse = pulse_server
-        super().__init__(address, FluxCompanionHandler)
+    def __init__(self, address: tuple[str, int], hop_server: Any) -> None:
+        """Delegate all bridge, tunnel, orchestrator, and host-isolation state to hop_server."""
+        self.app = hop_server
+        super().__init__(address, ForwarderCompanionHandler)
 
     @property
-    def flux_bridge(self) -> Any:
-        return self.pulse.flux_bridge
+    def forwarder_bridge(self) -> Any:
+        return self.app.forwarder_bridge
 
     @property
-    def flux_tunnels(self) -> FluxTunnelTracker:
-        return self.pulse.flux_tunnels
+    def forwarder_tunnels(self) -> ForwarderTunnelTracker:
+        return self.app.forwarder_tunnels
 
     @property
-    def flux_orchestrator(self) -> FluxRouteOrchestrator:
-        return self.pulse.flux_orchestrator
+    def forwarder_orchestrator(self) -> ForwarderRouteOrchestrator:
+        return self.app.forwarder_orchestrator
 
     @property
     def public_url(self) -> str:
-        return self.pulse.public_url
+        return self.app.public_url
 
     @property
     def _admin_url(self) -> str | None:
-        return self.pulse._admin_url
+        return self.app._admin_url
 
     @property
     def admin_url(self) -> str:
-        return self.pulse.admin_url
+        return self.app.admin_url
 
     @property
     def db(self) -> Any:
-        return getattr(self.pulse, 'db', None)
+        return getattr(self.app, 'db', None)
 
     def connection(self) -> Any:
-        return self.pulse.connection()
+        return self.app.connection()
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         """Keep detached SSE and WebSocket sockets open after the handler returns."""

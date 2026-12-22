@@ -11,9 +11,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
 // EnrollTTL bounds how long a generated command stays usable.
@@ -178,7 +178,7 @@ func (s *Service) issueEnrollTicket(ctx context.Context, baseURL string, req Enr
 }
 
 func (s *Service) saveEnrollTicket(ctx context.Context, baseURL string, req EnrollRequest, target *int64) (*EnrollTicket, error) {
-	pair, err := cryptox.GenerateSSHKeyPair("fluxlite-" + cmp.Or(strings.TrimSpace(req.Name), "node"))
+	pair, err := cryptox.GenerateSSHKeyPair("hop-forwarder-" + cmp.Or(strings.TrimSpace(req.Name), "node"))
 	if err != nil {
 		return nil, err
 	}

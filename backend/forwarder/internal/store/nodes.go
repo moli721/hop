@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 const nodeColumns = `id, name, host, ssh_port, ssh_user, auth_type, auth_secret,

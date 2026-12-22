@@ -8,7 +8,7 @@ import time
 import urllib.error
 import urllib.request
 
-from observations import MAX_TARGETS, validate_target
+from hop.monitoring.observations import MAX_TARGETS, validate_target
 
 ZSTATIC_API_URL = 'https://www.zstaticcdn.com/api/v1/DescribeAllNodes'
 ZSTATIC_BUILTIN_UPDATED_AT = '2026-11-29T11:22:24Z'
@@ -174,7 +174,7 @@ def fetch_zstatic_catalog(mode: str = 'dualstack', timeout: float = 10.0) -> tup
         ZSTATIC_API_URL,
         headers={
             'Accept': 'application/json',
-            'User-Agent': 'PulseObservatory/1.4 (+https://www.zstaticcdn.com/)',
+            'User-Agent': 'HopObservatory/1.4 (+https://www.zstaticcdn.com/)',
         },
         method='GET',
     )

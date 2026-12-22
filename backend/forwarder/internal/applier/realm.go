@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// RealmVersion is the realm release fluxlite deploys. Pinning it keeps every
+// RealmVersion is the realm release hop-forwarder deploys. Pinning it keeps every
 // node on a known build instead of whatever upstream published today.
 const RealmVersion = "2.9.4"
 

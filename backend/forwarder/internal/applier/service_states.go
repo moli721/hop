@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
 )
 
 // statesReuse is how long one listing of a node's relays answers for every
@@ -81,10 +81,10 @@ func (s *serviceStates) forget(nodeID int64) {
 func listServicesCommand(init model.InitSystem) (string, error) {
 	switch init {
 	case model.InitSystemd:
-		return `systemctl list-units --all --plain --no-legend --no-pager 'fluxlite-relay@*' 2>/dev/null |` +
+		return `systemctl list-units --all --plain --no-legend --no-pager 'hop-forwarder-relay@*' 2>/dev/null |` +
 			` awk '$3 == "active" { sub(/\.service$/, "", $1); print $1 }'`, nil
 	case model.InitOpenRC:
-		return `for f in /etc/init.d/fluxlite-*; do [ -e "$f" ] || continue; s=${f##*/};` +
+		return `for f in /etc/init.d/hop-forwarder-*; do [ -e "$f" ] || continue; s=${f##*/};` +
 			` rc-service "$s" status >/dev/null 2>&1 && echo "$s"; done; :`, nil
 	default:
 		return "", fmt.Errorf("unsupported init system %q", init)

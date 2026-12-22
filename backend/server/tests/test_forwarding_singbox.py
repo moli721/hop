@@ -17,9 +17,9 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
-import server
-from flux_bridge import FluxBridgeClient
-from flux_singbox import (
+from hop import server
+from hop.forwarding.bridge import ForwarderBridgeClient
+from hop.forwarding.singbox import (
     generate_qr_svg_data_url,
     normalize_public_host,
     rewrite_client_config_json,
@@ -261,7 +261,7 @@ class MockSingBoxForwarderHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == '/api/me' and self.command == 'GET':
-            if 'fluxlite_session=valid_flux_tok' in (self.headers.get('Cookie') or ''):
+            if 'hop_forwarder_session=valid_forwarder_tok' in (self.headers.get('Cookie') or ''):
                 return self._reply_json(200, {'username': 'admin'})
             return self._reply_json(401, {'error': 'unauthorized'})
 
@@ -284,7 +284,7 @@ class MockSingBoxForwarderHandler(BaseHTTPRequestHandler):
 
         if path == '/api/singbox/users' and self.command == 'POST':
             body = json.loads(raw_body.decode('utf-8'))
-            # Forwarder rejects unknown keys if strict; assert Pulse stripped extension fields!
+            # Forwarder rejects unknown keys if strict; assert Hop stripped extension fields!
             for forbidden in ('address_family', 'public_host', 'public_port'):
                 if forbidden in body:
                     return self._reply_json(400, {'error': f'unexpected field {forbidden}'})
@@ -302,8 +302,8 @@ class MockSingBoxForwarderHandler(BaseHTTPRequestHandler):
                     'enabled': True,
                     'source': 'managed',
                     'status': 'running',
-                    'service_name': f'fluxlite-singbox-{uid}',
-                    'config_path': f'/etc/fluxlite/singbox/{uid}/config.json',
+                    'service_name': f'hop-forwarder-singbox-{uid}',
+                    'config_path': f'/etc/hop-forwarder/singbox/{uid}/config.json',
                     'base_quota_bytes': int(body.get('quota_bytes') or 0),
                     'top_up_bytes': 0,
                     'used_in': 0,
@@ -509,14 +509,14 @@ class SingBoxProfileUnitTests(unittest.TestCase):
 
 
 class SingBoxProxyIntegrationTests(unittest.TestCase):
-    """End-to-end HTTP integration tests over PulseServer + flux_proxy + SQLite."""
+    """End-to-end HTTP integration tests over HopServer + forwarder_proxy + SQLite."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         root = Path(self._tmp.name)
-        self.pulse_db = root / 'pulse.sqlite3'
-        self.fwd_db = root / 'forwarder' / 'fluxlite.db'
+        self.hop_db = root / 'hop.sqlite3'
+        self.fwd_db = root / 'forwarder' / 'forwarder.db'
 
         self.fwd = MockSingBoxForwarder(self.fwd_db)
         self.fwd_thread = threading.Thread(target=self.fwd.serve_forever, daemon=True)
@@ -524,36 +524,36 @@ class SingBoxProxyIntegrationTests(unittest.TestCase):
         self.addCleanup(self.fwd.server_close)
         self.addCleanup(self.fwd.shutdown)
 
-        bridge = FluxBridgeClient(
+        bridge = ForwarderBridgeClient(
             base_url=f'http://127.0.0.1:{self.fwd.server_port}',
             secret=BRIDGE_SECRET,
             public_url='https://panel.example.test/fl',
         )
-        self.pulse = server.PulseServer(
+        self.app = server.HopServer(
             ('127.0.0.1', 0),
-            self.pulse_db,
+            self.hop_db,
             None,
             'https://status.example.test',
             admin_url='https://panel.example.test',
             auto_seed_cn=False,
             admin_username='admin',
             admin_password='StrongPassword!234',
-            flux_bridge=bridge,
+            forwarder_bridge=bridge,
         )
-        # Seed linked Pulse probe telemetry giving DMIT-JP (flux_node_id=10) a live public IPv6!
-        with self.pulse.connection() as c:
+        # Seed linked Hop probe telemetry giving DMIT-JP (forwarder_node_id=10) a live public IPv6!
+        with self.app.connection() as c:
             c.execute(
                 "INSERT INTO nodes(id,name,provider,location,specs,price,published,public_ipv4,public_ipv6) "
                 "VALUES(1,'DMIT-JP','DMIT','JP','','',1,'198.51.100.10','2001:db8:10::88')"
             )
             c.execute(
-                'INSERT INTO flux_node_links(pulse_node_id,flux_node_id,sync_name,linked_at) VALUES(1,10,1,1000)'
+                'INSERT INTO forwarder_node_links(monitor_node_id,forwarder_node_id,sync_name,linked_at) VALUES(1,10,1,1000)'
             )
 
-        self.pulse_thread = threading.Thread(target=self.pulse.serve_forever, daemon=True)
-        self.pulse_thread.start()
-        self.addCleanup(self.pulse.server_close)
-        self.addCleanup(self.pulse.shutdown)
+        self.hop_thread = threading.Thread(target=self.app.serve_forever, daemon=True)
+        self.hop_thread.start()
+        self.addCleanup(self.app.server_close)
+        self.addCleanup(self.app.shutdown)
 
     def _req(
         self,
@@ -562,9 +562,9 @@ class SingBoxProxyIntegrationTests(unittest.TestCase):
         payload: Any = None,
         *,
         host: str = 'panel.example.test',
-        cookie: str = 'fluxlite_session=valid_flux_tok',
+        cookie: str = 'hop_forwarder_session=valid_forwarder_tok',
     ) -> tuple[int, Any]:
-        conn = http.client.HTTPConnection('127.0.0.1', self.pulse.server_port, timeout=10.0)
+        conn = http.client.HTTPConnection('127.0.0.1', self.app.server_port, timeout=10.0)
         try:
             headers = {'Host': host}
             if cookie:
@@ -584,7 +584,7 @@ class SingBoxProxyIntegrationTests(unittest.TestCase):
             conn.close()
 
     def test_ipv6_dual_nat_creation_export_and_five_subscription_formats(self) -> None:
-        # 1. GET /fl/api/nodes merges Pulse probe public_ipv6 onto DMIT-JP (id=10)
+        # 1. GET /fl/api/nodes merges Hop probe public_ipv6 onto DMIT-JP (id=10)
         st, nodes = self._req('GET', '/fl/api/nodes')
         self.assertEqual(st, 200)
         dmit = next(n for n in nodes if n['id'] == 10)
@@ -678,7 +678,7 @@ class SingBoxProxyIntegrationTests(unittest.TestCase):
 
     def test_batch_operations_expiry_quota_and_delete(self) -> None:
         # Unauthenticated batch call must be rejected with 401
-        st_unauth, _ = self._req('POST', '/fl/api/pulse-singbox/batch', {'user_ids': [1], 'action': 'delete'}, cookie='')
+        st_unauth, _ = self._req('POST', '/fl/api/hop-singbox/batch', {'user_ids': [1], 'action': 'delete'}, cookie='')
         self.assertEqual(st_unauth, 401)
 
         future_base = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=10)).replace(microsecond=0)
@@ -712,7 +712,7 @@ class SingBoxProxyIntegrationTests(unittest.TestCase):
         ids = [u1['id'], u2['id'], u3['id']]
 
         # 1. Batch extend_expiry +30 days (u1 adds 30d to future_base, u2 adds 30d from now & restarts, u3 permanent skipped)
-        st_ext, res_ext = self._req('POST', '/fl/api/pulse-singbox/batch', {
+        st_ext, res_ext = self._req('POST', '/fl/api/hop-singbox/batch', {
             'user_ids': ids,
             'action': 'extend_expiry',
             'days_delta': 30,
@@ -726,7 +726,7 @@ class SingBoxProxyIntegrationTests(unittest.TestCase):
 
         # 2. Batch top_up +50 GB (u1 & u2 topped up, u3 unlimited skipped)
         gb50 = 50 * 1024 ** 3
-        st_top, res_top = self._req('POST', '/fl/api/pulse-singbox/batch', {
+        st_top, res_top = self._req('POST', '/fl/api/hop-singbox/batch', {
             'user_ids': ids,
             'action': 'top_up',
             'bytes': gb50,
@@ -738,7 +738,7 @@ class SingBoxProxyIntegrationTests(unittest.TestCase):
 
         # 3. Batch reduce_quota -20 GB
         gb20 = 20 * 1024 ** 3
-        st_red, res_red = self._req('POST', '/fl/api/pulse-singbox/batch', {
+        st_red, res_red = self._req('POST', '/fl/api/hop-singbox/batch', {
             'user_ids': ids,
             'action': 'reduce_quota',
             'bytes': gb20,
@@ -748,14 +748,14 @@ class SingBoxProxyIntegrationTests(unittest.TestCase):
         self.assertEqual(self.fwd.users[u1['id']]['top_up_bytes'], 30 * 1024 ** 3)
 
         # 4. Batch delete across all 3 nodes concurrently and verify profile cleanup
-        st_del, res_del = self._req('POST', '/fl/api/pulse-singbox/batch', {
+        st_del, res_del = self._req('POST', '/fl/api/hop-singbox/batch', {
             'user_ids': ids,
             'action': 'delete',
         })
         self.assertEqual(st_del, 200)
         self.assertEqual(res_del['succeeded_count'], 3)
         self.assertEqual(len(self.fwd.users), 0)
-        with self.pulse.connection() as c:
+        with self.app.connection() as c:
             rem = c.execute('SELECT count(*) FROM singbox_user_profiles').fetchone()[0]
             self.assertEqual(rem, 0)
 

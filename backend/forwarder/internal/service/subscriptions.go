@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/store"
-	"github.com/kukumi1/fluxlite/internal/subscription"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/subscription"
 )
 
 var ErrSubscriptionPolicy = errors.New("subscription policy denies this operation")

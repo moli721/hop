@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
 )
 
 // endpoint encodes an address the way the kernel prints it on this machine.
@@ -129,11 +129,11 @@ func TestParseEndpointReadsTheKernelsFormat(t *testing.T) {
 }
 
 // TestLiveSocketTables reads this machine's own tables when
-// FLUXLITE_PEERS_PORT names a port with connections on it, such as sshd's.
+// HOP_FORWARDER_PEERS_PORT names a port with connections on it, such as sshd's.
 func TestLiveSocketTables(t *testing.T) {
-	port, err := strconv.Atoi(os.Getenv("FLUXLITE_PEERS_PORT"))
+	port, err := strconv.Atoi(os.Getenv("HOP_FORWARDER_PEERS_PORT"))
 	if err != nil {
-		t.Skip("FLUXLITE_PEERS_PORT not set")
+		t.Skip("HOP_FORWARDER_PEERS_PORT not set")
 	}
 	got, err := New().Run(agentproto.PeersRequest{Ports: []int{port}})
 	if err != nil {

@@ -1,11 +1,11 @@
 [Unit]
-Description=Pulse local heartbeat agent
+Description=Hop local heartbeat agent
 StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-WorkingDirectory=%h/.pulse
-ExecStart=/usr/bin/python3 %h/.pulse/agent.py run --state %h/.pulse/agent.json
+WorkingDirectory=%h/.hop
+ExecStart=/usr/bin/python3 %h/.hop/agent.py run --state %h/.hop/agent.json
 UMask=0077
 Restart=on-failure
 RestartSec=30

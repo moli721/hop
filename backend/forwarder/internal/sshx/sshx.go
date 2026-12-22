@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // maxJumpDepth bounds how many hops a via chain may have. It also stops a
@@ -352,7 +352,7 @@ func WriteFile(ctx context.Context, client *ssh.Client, path string, content []b
 		// Session.Run waits for its bounded in-memory stdin copy and closes stdin
 		// when the reader reaches EOF. Connection closure interrupts blocked writes.
 		session.Stdin = bytes.NewReader(content)
-		tmp := path + ".fluxlite.tmp"
+		tmp := path + ".hop-forwarder.tmp"
 		cmd := fmt.Sprintf("mkdir -p %s && cat > %s && chmod %s %s && mv -f %s %s",
 			shellQuote(dirOf(path)), shellQuote(tmp), mode, shellQuote(tmp), shellQuote(tmp), shellQuote(path))
 		if err := session.Run(cmd); err != nil {

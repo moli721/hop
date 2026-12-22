@@ -9,14 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
 func newReinstallService(t *testing.T) *Service {
 	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "fluxlite.db"))
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "forwarder.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -63,7 +63,7 @@ func reinstallToken(target *int64) *store.EnrollToken {
 		PortStart:     1,
 		PortEnd:       65535,
 		PrivateKey:    []byte("new-sealed-key"),
-		AuthorizedKey: "ssh-ed25519 AAAANEW fluxlite",
+		AuthorizedKey: "ssh-ed25519 AAAANEW hop-forwarder",
 		ExpiresAt:     time.Now().UTC().Add(time.Hour),
 		TargetNodeID:  target,
 	}
@@ -205,7 +205,7 @@ func TestAutoEnrollmentDefaultsAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if stored.Name != "" || stored.Host != "" || stored.SSHPort != 0 || stored.SSHUser != "root" ||
-		stored.PortStart != 10000 || stored.PortEnd != 65535 || !strings.HasSuffix(stored.AuthorizedKey, " fluxlite-node") {
+		stored.PortStart != 10000 || stored.PortEnd != 65535 || !strings.HasSuffix(stored.AuthorizedKey, " hop-forwarder-node") {
 		t.Fatal("expected default auto ticket after rejected updates")
 	}
 	// A shared comment must never trigger a remote authorized_keys rewrite.

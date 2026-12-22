@@ -27,9 +27,9 @@ jobs:
         run: |
           sh -n install.sh
           sh -n docker-entrypoint.sh
-          sh -n pulse-server/install-agent.sh
-          sh -n pulse-server/uninstall-agent.sh
-          sh -n pulse-server/update-agent.sh
+          sh -n hop-server/install-agent.sh
+          sh -n hop-server/uninstall-agent.sh
+          sh -n hop-server/update-agent.sh
           bash deploy/test-uninstall.sh
 
       - name: Privacy & secret leak guard
@@ -45,8 +45,8 @@ jobs:
           for f in files:
               if f.endswith((".png", ".ico", ".woff2", ".gz")):
                   continue
-              # FluxLite's own tests use fake key headers as fixtures.
-              if f.startswith("fluxlite/") and f.endswith("_test.go"):
+              # the forwarder's own tests use fake key headers as fixtures.
+              if f.startswith("hop-forwarder/") and f.endswith("_test.go"):
                   continue
               with open(f, "r", encoding="utf-8", errors="ignore") as fp:
                   txt = fp.read()
@@ -61,11 +61,11 @@ jobs:
 
       - name: Run Python unit & flow test suites
         run: |
-          python -B -m unittest discover -s pulse-server -p "test_*.py"
-          python pulse-server/test_flow.py
+          python -B -m unittest discover -s hop-server -p "test_*.py"
+          python hop-server/test_flow.py
 
       - name: Test & build the forwarding pages
-        working-directory: fluxlite/web
+        working-directory: hop-forwarder/web
         run: |
           npm ci
           npm test
@@ -73,22 +73,22 @@ jobs:
 
       - name: Build release frontend & run headless browser E2E
         run: |
-          find pulse-server -type f \( -name '*.js' -o -name '*.cjs' \) ! -path '*/public/*' -print0 | xargs -0 -n 1 node --check
-          node pulse-server/frontend-live/build-release.cjs
-          PULSE_TEST_BROWSER="$(command -v google-chrome)" node pulse-server/test_frontend.cjs
+          find hop-server -type f \( -name '*.js' -o -name '*.cjs' \) ! -path '*/public/*' -print0 | xargs -0 -n 1 node --check
+          node hop-server/frontend-live/build-release.cjs
+          HOP_TEST_BROWSER="$(command -v google-chrome)" node hop-server/test_frontend.cjs
 
   forwarder:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: fluxlite
+        working-directory: hop-forwarder
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: fluxlite/go.mod
-          cache-dependency-path: fluxlite/go.sum
+          go-version-file: hop-forwarder/go.mod
+          cache-dependency-path: hop-forwarder/go.sum
 
       - name: Test the forwarding service
         run: |

@@ -10,9 +10,9 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from observations import build_node_latency_detail, validate_observation_batch
-from server import ADMIN_SCHEMA, SCHEMA, PulseServer
-from zstatic_catalog import (
+from hop.monitoring.observations import build_node_latency_detail, validate_observation_batch
+from hop.server import ADMIN_SCHEMA, SCHEMA, HopServer
+from hop.catalogs.zstatic import (
     BUILTIN_PROVINCE_CODES,
     builtin_zstatic_targets,
     parse_zstatic_catalog,
@@ -116,8 +116,8 @@ class ZstaticCatalogTests(unittest.TestCase):
     def test_server_auto_seed_and_sync_endpoint(self) -> None:
         admin_key = 'A' * 43
         with tempfile.TemporaryDirectory() as tmp:
-            db = Path(tmp) / 'pulse.sqlite3'
-            srv = PulseServer(('127.0.0.1', 0), db, admin_key, 'http://127.0.0.1:1', auto_seed_cn=True)
+            db = Path(tmp) / 'hop.sqlite3'
+            srv = HopServer(('127.0.0.1', 0), db, admin_key, 'http://127.0.0.1:1', auto_seed_cn=True)
             t = threading.Thread(target=srv.serve_forever, daemon=True)
             t.start()
             base = f'http://127.0.0.1:{srv.server_port}'

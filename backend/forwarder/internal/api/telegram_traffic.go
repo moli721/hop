@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"sort"
 	"strings"
 )
@@ -57,7 +57,7 @@ func (s *Server) telegramTrafficPage(ctx context.Context, page int) (string, int
 			totalOut += float64(v.BytesOut)
 		}
 	}
-	fmt.Fprintf(&b, "Fluxlite 整体仪表盘\n机器在线：%d / %d\n链路启用：%d / %d\n节点总数：%d\n", online, len(nodes), enabled, len(routes), len(users))
+	fmt.Fprintf(&b, "Hop 整体仪表盘\n机器在线：%d / %d\n链路启用：%d / %d\n节点总数：%d\n", online, len(nodes), enabled, len(routes), len(users))
 	if sampled == 0 {
 		b.WriteString("累计流量：未采集\n")
 	} else {

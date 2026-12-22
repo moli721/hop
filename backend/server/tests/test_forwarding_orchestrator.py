@@ -1,4 +1,4 @@
-"""Concurrency, instant-delete, auto-apply, and companion-port tests for FluxRouteOrchestrator."""
+"""Concurrency, instant-delete, auto-apply, and companion-port tests for ForwarderRouteOrchestrator."""
 from __future__ import annotations
 
 import datetime
@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
-import server
-from flux_bridge import FluxBridgeClient
+from hop import server
+from hop.forwarding.bridge import ForwarderBridgeClient
 
 TEST_BRIDGE_SECRET = 'orchestrator-test-secret-0123456789abcdef'
 
@@ -113,7 +113,7 @@ class StatefulMockForwarder(ThreadingHTTPServer):
 
 
 class StatefulMockForwarderHandler(BaseHTTPRequestHandler):
-    """Speak the exact FluxLite routes, status, order, and bridge wire protocol."""
+    """Speak the exact forwarder routes, status, order, and bridge wire protocol."""
 
     protocol_version = 'HTTP/1.1'
 
@@ -137,7 +137,7 @@ class StatefulMockForwarderHandler(BaseHTTPRequestHandler):
         raw = self.headers.get('Cookie') or ''
         for part in raw.split(';'):
             part = part.strip()
-            if part.startswith('fluxlite_session='):
+            if part.startswith('hop_forwarder_session='):
                 return part.split('=', 1)[1].strip()
         return ''
 
@@ -150,8 +150,8 @@ class StatefulMockForwarderHandler(BaseHTTPRequestHandler):
         return ok
 
     def _verify_bridge_hmac(self, raw_body: bytes) -> bool:
-        ts = self.headers.get('X-Pulse-Bridge-Ts', '')
-        sig = self.headers.get('X-Pulse-Bridge-Sig', '')
+        ts = self.headers.get('X-Hop-Bridge-Ts', '')
+        sig = self.headers.get('X-Hop-Bridge-Sig', '')
         canonical = f'{ts}\n{self.command}\n{self.path}\n{hashlib.sha256(raw_body).hexdigest()}'
         expected = hmac.new(
             TEST_BRIDGE_SECRET.encode('utf-8'),
@@ -227,7 +227,7 @@ class StatefulMockForwarderHandler(BaseHTTPRequestHandler):
                     self.send_response(304)
                     self.end_headers()
                     return
-                html = b'<!doctype html><html><head><title>FluxLite</title></head><body><div id="root"></div></body></html>'
+                html = b'<!doctype html><html><head><title>forwarder</title></head><body><div id="root"></div></body></html>'
                 return self._reply(200, html, content_type='text/html; charset=utf-8')
             return self._reply(200, {'spa_path': path})
 
@@ -393,7 +393,7 @@ class StatefulMockForwarderHandler(BaseHTTPRequestHandler):
                             'running': prev['running'] if prev else None,
                             'checked_at': prev['checked_at'] if prev else None,
                         })
-                        # Exact FluxLite UpdateRoute contract: response hops always have running=None!
+                        # Exact forwarder UpdateRoute contract: response hops always have running=None!
                         resp_hops.append({
                             'route_id': rid,
                             'hop_order': idx,
@@ -486,7 +486,7 @@ class StatefulMockForwarderHandler(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = handle_all
 
 
-class FluxOrchestratorTests(unittest.TestCase):
+class ForwarderOrchestratorTests(unittest.TestCase):
     """Verify <0.08s instant deletion, per-node FIFO serialization, auto-apply, and companion proxy."""
 
     def setUp(self) -> None:
@@ -494,31 +494,31 @@ class FluxOrchestratorTests(unittest.TestCase):
         self.fwd = StatefulMockForwarder()
         self.fwd_thread = threading.Thread(target=self.fwd.serve_forever, daemon=True)
         self.fwd_thread.start()
-        self.bridge = FluxBridgeClient(
+        self.bridge = ForwarderBridgeClient(
             base_url=f'http://127.0.0.1:{self.fwd.server_port}',
             secret=TEST_BRIDGE_SECRET,
             public_url='http://127.0.0.1/fl',
         )
         self.admin_pw = 'OrchAdminPass#2026'
-        self.pulse = server.PulseServer(
+        self.app = server.HopServer(
             ('127.0.0.1', 0),
-            Path(self.tmp.name) / 'pulse.sqlite3',
+            Path(self.tmp.name) / 'hop.sqlite3',
             None,
             'http://127.0.0.1',
             admin_username='admin',
             admin_password=self.admin_pw,
-            flux_bridge=self.bridge,
+            forwarder_bridge=self.bridge,
         )
-        self.pulse.public_url = f'http://127.0.0.1:{self.pulse.server_port}'
-        self.pulse_thread = threading.Thread(target=self.pulse.serve_forever, daemon=True)
-        self.pulse_thread.start()
-        self.cookie = 'fluxlite_session=valid_session_tok'
+        self.app.public_url = f'http://127.0.0.1:{self.app.server_port}'
+        self.hop_thread = threading.Thread(target=self.app.serve_forever, daemon=True)
+        self.hop_thread.start()
+        self.cookie = 'hop_forwarder_session=valid_session_tok'
 
     def tearDown(self) -> None:
         for ev in list(self.fwd.delete_gate.values()) + list(self.fwd.apply_gate.values()):
             ev.set()
-        self.pulse.shutdown()
-        self.pulse.server_close()
+        self.app.shutdown()
+        self.app.server_close()
         self.fwd.shutdown()
         self.fwd.server_close()
         self.tmp.cleanup()
@@ -533,7 +533,7 @@ class FluxOrchestratorTests(unittest.TestCase):
         cookie: str | None = None,
         headers: dict[str, str] | None = None,
     ) -> tuple[int, dict[str, str], Any]:
-        target_port = self.pulse.server_port if port is None else port
+        target_port = self.app.server_port if port is None else port
         raw = None if body is None else json.dumps(body).encode('utf-8')
         hdrs: dict[str, str] = {}
         if cookie is not None:
@@ -577,9 +577,9 @@ class FluxOrchestratorTests(unittest.TestCase):
         self.fwd.delete_entered[r1['id']] = entered
 
         # Unauthenticated DELETE must be rejected without creating a tombstone
-        code_unauth, _, _ = self._req('DELETE', f"/fl/api/routes/{r1['id']}", cookie='fluxlite_session=bad')
+        code_unauth, _, _ = self._req('DELETE', f"/fl/api/routes/{r1['id']}", cookie='hop_forwarder_session=bad')
         self.assertEqual(code_unauth, 401)
-        self.assertFalse(self.pulse.flux_orchestrator.is_deleting(r1['id']))
+        self.assertFalse(self.app.forwarder_orchestrator.is_deleting(r1['id']))
 
         # Authenticated DELETE must return in < 0.08s even while upstream blocks
         t0 = time.monotonic()
@@ -618,8 +618,8 @@ class FluxOrchestratorTests(unittest.TestCase):
 
         # Release upstream delete and verify tombstone drains cleanly
         gate.set()
-        self._wait_until(lambda: not self.pulse.flux_orchestrator.is_deleting(r1['id']))
-        st_code, _, st_body = self._req('GET', '/fl/api/pulse-orchestrator-state?since=0')
+        self._wait_until(lambda: not self.app.forwarder_orchestrator.is_deleting(r1['id']))
+        st_code, _, st_body = self._req('GET', '/fl/api/hop-orchestrator-state?since=0')
         self.assertEqual(st_code, 200)
         self.assertEqual(st_body['deleting_ids'], [])
         self.assertTrue(any(ev['kind'] == 'delete_done' and ev['route_id'] == r1['id'] for ev in st_body['events']))
@@ -673,40 +673,40 @@ class FluxOrchestratorTests(unittest.TestCase):
         for _, created_at in self.fwd.create_started_at:
             self.assertGreaterEqual(created_at, del_done_at)
 
-        self._wait_until(lambda: not self.pulse.flux_orchestrator.get_state()['syncing_ids'])
+        self._wait_until(lambda: not self.app.forwarder_orchestrator.get_state()['syncing_ids'])
 
     def test_admin_node_count_projection_and_delete_waits_for_route_teardown(self) -> None:
         r1 = self.fwd.seed_route('待删节点链路', [10], entry_port=21500)
         gate = threading.Event()
         self.fwd.delete_gate[r1['id']] = gate
 
-        # Login to Pulse admin
+        # Login to Hop admin
         login_code, login_hdrs, _ = self._req(
             'POST',
             '/api/admin/session',
             {'username': 'admin', 'password': self.admin_pw},
             cookie='',
-            headers={'Origin': self.pulse.public_url},
+            headers={'Origin': self.app.public_url},
         )
         self.assertEqual(login_code, 200)
-        with self.pulse.connection() as c:
+        with self.app.connection() as c:
             c.execute(
                 "INSERT INTO nodes(id,name,provider,location,specs,price,published,public_ipv4) "
                 "VALUES (1,'HK-Edge','','','','',1,'192.0.2.10')"
             )
             c.execute(
-                'INSERT INTO flux_node_links(pulse_node_id,flux_node_id,sync_name,linked_at) VALUES (1,10,1,1700000000)'
+                'INSERT INTO forwarder_node_links(monitor_node_id,forwarder_node_id,sync_name,linked_at) VALUES (1,10,1,1700000000)'
             )
 
-        # Grab pulse_admin cookie via opener
+        # Grab hop_admin cookie via opener
         import urllib.request
         from http.cookiejar import CookieJar
         jar = CookieJar()
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar))
         req_login = urllib.request.Request(
-            self.pulse.public_url + '/api/admin/session',
+            self.app.public_url + '/api/admin/session',
             data=json.dumps({'username': 'admin', 'password': self.admin_pw}).encode(),
-            headers={'Content-Type': 'application/json', 'Origin': self.pulse.public_url},
+            headers={'Content-Type': 'application/json', 'Origin': self.app.public_url},
         )
         opener.open(req_login, timeout=5).read()
 
@@ -714,15 +714,15 @@ class FluxOrchestratorTests(unittest.TestCase):
         self.assertEqual(self._req('DELETE', f"/fl/api/routes/{r1['id']}")[0], 200)
 
         # Admin nodes projection must immediately reflect route_count == 0
-        nodes_resp = json.loads(opener.open(self.pulse.public_url + '/api/admin/nodes', timeout=5).read().decode())
-        self.assertEqual(nodes_resp['nodes'][0]['flux']['route_count'], 0)
+        nodes_resp = json.loads(opener.open(self.app.public_url + '/api/admin/nodes', timeout=5).read().decode())
+        self.assertEqual(nodes_resp['nodes'][0]['forwarder']['route_count'], 0)
 
         # Release gate after 0.15s in background while node delete waits cleanly
         threading.Timer(0.15, gate.set).start()
         req_del_node = urllib.request.Request(
-            self.pulse.public_url + '/api/admin/nodes/1/delete',
+            self.app.public_url + '/api/admin/nodes/1/delete',
             data=json.dumps({'confirm': True}).encode(),
-            headers={'Content-Type': 'application/json', 'Origin': self.pulse.public_url},
+            headers={'Content-Type': 'application/json', 'Origin': self.app.public_url},
         )
         del_node_resp = json.loads(opener.open(req_del_node, timeout=5).read().decode())
         self.assertTrue(del_node_resp.get('ok'))
@@ -746,7 +746,7 @@ class FluxOrchestratorTests(unittest.TestCase):
             'listen_ipv6': False,
         })
         self.assertEqual(c_code, 201)
-        self.assertEqual(c_hdrs.get('x-pulse-auto-apply'), 'queued')
+        self.assertEqual(c_hdrs.get('x-hop-auto-apply'), 'queued')
         rid = created['id']
         self.assertTrue(apply_entered.wait(timeout=2.0))
 
@@ -755,7 +755,7 @@ class FluxOrchestratorTests(unittest.TestCase):
         self.assertIsNone(st_during[0]['hops'][0]['running'])
 
         apply_gate.set()
-        self._wait_until(lambda: rid not in self.pulse.flux_orchestrator.get_state()['syncing_ids'])
+        self._wait_until(lambda: rid not in self.app.forwarder_orchestrator.get_state()['syncing_ids'])
         self.assertEqual(len(self.fwd.apply_calls), 1)
         _, _, st_after = self._req('GET', '/fl/api/status')
         self.assertIs(st_after[0]['hops'][0]['running'], True)
@@ -773,7 +773,7 @@ class FluxOrchestratorTests(unittest.TestCase):
         })
         self.assertEqual(u1_code, 200)
         self.assertIsNone(u1_body['hops'][0]['running'])  # Confirms mock reproduces Go UpdateRoute behavior
-        self.assertEqual(u1_hdrs.get('x-pulse-auto-apply'), 'skipped')
+        self.assertEqual(u1_hdrs.get('x-hop-auto-apply'), 'skipped')
         time.sleep(0.1)
         self.assertEqual(len(self.fwd.apply_calls), 1)
 
@@ -789,25 +789,25 @@ class FluxOrchestratorTests(unittest.TestCase):
             'listen_ipv6': False,
         })
         self.assertEqual(u2_code, 200)
-        self.assertEqual(u2_hdrs.get('x-pulse-auto-apply'), 'skipped')
+        self.assertEqual(u2_hdrs.get('x-hop-auto-apply'), 'skipped')
         self.assertEqual(len(self.fwd.apply_calls), 1)
 
         # 4. Coalescing multiple queued auto-applies for the same route while node is busy
-        with self.pulse.flux_orchestrator.reserve(frozenset({10})):
+        with self.app.forwarder_orchestrator.reserve(frozenset({10})):
             for idx in range(4):
-                self.pulse.flux_orchestrator.enqueue_auto_apply(
+                self.app.forwarder_orchestrator.enqueue_auto_apply(
                     rid, f'合并测试-{idx}', frozenset({10}), session_token='valid_session_tok'
                 )
         # Re-enable first? No, rid is currently disabled in mock, let's test coalescing on an enabled route!
         r_enabled = self.fwd.seed_route('高频编辑链路', [30], entry_port=24000, running=True)
         rid2 = r_enabled['id']
         before_cnt = len([x for x, _ in self.fwd.apply_calls if x == rid2])
-        with self.pulse.flux_orchestrator.reserve(frozenset({30})):
+        with self.app.forwarder_orchestrator.reserve(frozenset({30})):
             for idx in range(5):
-                self.pulse.flux_orchestrator.enqueue_auto_apply(
+                self.app.forwarder_orchestrator.enqueue_auto_apply(
                     rid2, f'高频编辑-{idx}', frozenset({30}), session_token='valid_session_tok'
                 )
-        self._wait_until(lambda: rid2 not in self.pulse.flux_orchestrator.get_state()['syncing_ids'])
+        self._wait_until(lambda: rid2 not in self.app.forwarder_orchestrator.get_state()['syncing_ids'])
         after_cnt = len([x for x, _ in self.fwd.apply_calls if x == rid2])
         self.assertEqual(after_cnt - before_cnt, 1)
 
@@ -828,7 +828,7 @@ class FluxOrchestratorTests(unittest.TestCase):
             'listen_ipv6': False,
         })
         self.assertEqual(c_code, 201)
-        self.assertEqual(c_hdrs.get('x-pulse-auto-apply'), 'queued')
+        self.assertEqual(c_hdrs.get('x-hop-auto-apply'), 'queued')
         rid = created['id']
         self.assertTrue(entered.wait(timeout=2.0))
 
@@ -849,7 +849,7 @@ class FluxOrchestratorTests(unittest.TestCase):
 
         self.assertEqual(manual_res.get('code'), 200, manual_res)
         self.assertEqual(manual_res['body']['route_name'], '并发搭便车测试')
-        self._wait_until(lambda: rid not in self.pulse.flux_orchestrator.get_state()['syncing_ids'])
+        self._wait_until(lambda: rid not in self.app.forwarder_orchestrator.get_state()['syncing_ids'])
         calls_for_rid = [x for x, _ in self.fwd.apply_calls if x == rid]
         self.assertEqual(len(calls_for_rid), 1)
 
@@ -860,22 +860,22 @@ class FluxOrchestratorTests(unittest.TestCase):
         ]
 
         # Verify orchestrator-state authenticates and caches session
-        self.assertEqual(self._req('GET', '/fl/api/pulse-orchestrator-state')[0], 200)
+        self.assertEqual(self._req('GET', '/fl/api/hop-orchestrator-state')[0], 200)
 
         # Hold node 10 reservation so background upstream DELETE cannot start until after
         # the user's session is revoked (eliminating fast loopback auth-before-gate races).
-        with self.pulse.flux_orchestrator.reserve(frozenset({10})):
+        with self.app.forwarder_orchestrator.reserve(frozenset({10})):
             self.assertEqual(self._req('DELETE', f"/fl/api/routes/{r1['id']}")[0], 200)
             with self.fwd.lock:
                 self.fwd.valid_tokens.discard('valid_session_tok')
             self.bridge.revoke_sso('valid_session_tok')
 
             # Revoked session must immediately fail orchestrator-state check (no 5s stale window)
-            self.assertEqual(self._req('GET', '/fl/api/pulse-orchestrator-state')[0], 401)
+            self.assertEqual(self._req('GET', '/fl/api/hop-orchestrator-state')[0], 401)
 
         # Exiting reserve({10}) unblocks background worker: it hits 401 on revoked token,
         # auto-issues temporary SSO, deletes, and immediately revokes the temp SSO.
-        self._wait_until(lambda: not self.pulse.flux_orchestrator.is_deleting(r1['id']))
+        self._wait_until(lambda: not self.app.forwarder_orchestrator.is_deleting(r1['id']))
         self.assertNotIn(r1['id'], self.fwd.routes)
         self.assertGreaterEqual(self.fwd.sso_seq, 1)
         self.assertIn(f'bridge_sso_token_{1:030d}', self.fwd.revoked_tokens)
@@ -884,22 +884,22 @@ class FluxOrchestratorTests(unittest.TestCase):
         with self.fwd.lock:
             self.fwd.valid_tokens.add('fresh_session_tok')
         st_code, _, st_data = self._req(
-            'GET', '/fl/api/pulse-orchestrator-state?since=0', cookie='fluxlite_session=fresh_session_tok'
+            'GET', '/fl/api/hop-orchestrator-state?since=0', cookie='hop_forwarder_session=fresh_session_tok'
         )
         self.assertEqual(st_code, 200)
         leftover_events = [e for e in st_data['events'] if e['kind'] == 'delete_leftovers' and e['route_id'] == r1['id']]
         self.assertEqual(len(leftover_events), 1)
         self.assertIn('HK-Edge', leftover_events[0]['message'])
 
-        with self.pulse.connection() as c:
+        with self.app.connection() as c:
             row = c.execute(
-                "SELECT detail FROM audit_events WHERE action='flux_route_delete_notice'"
+                "SELECT detail FROM audit_events WHERE action='forwarder_route_delete_notice'"
             ).fetchone()
         self.assertIsNotNone(row)
         self.assertIn('HK-Edge', row[0])
 
     def test_companion_port_stripped_prefix_html_injection_and_isolation(self) -> None:
-        comp_port = self.pulse.start_flux_companion('127.0.0.1', 0)
+        comp_port = self.app.start_forwarder_companion('127.0.0.1', 0)
         self.fwd.serve_html_on_root = True
         r1 = self.fwd.seed_route('伴生端口链路', [10], entry_port=28000)
 
@@ -947,14 +947,14 @@ class FluxOrchestratorTests(unittest.TestCase):
         self.assertEqual(code_sub, 200)
         self.assertEqual(sub_body, {'sub': '/sub/tok999'})
 
-        # 4. Internal bridge paths and unrelated Pulse admin paths are strictly 404 on companion port
+        # 4. Internal bridge paths and unrelated Hop admin paths are strictly 404 on companion port
         for blocked in ('/api/internal/nodes', '/fl/api/internal/sso/issue', '/admin', '/api/admin/nodes', '/api/nodes'):
             b_code, _, _ = self._req('GET', blocked, port=comp_port, headers={'X-Forwarded-Prefix': '/fl'} if 'internal' in blocked else {})
             self.assertEqual(b_code, 404, blocked)
 
         # 5. Dual-domain isolation enforced on companion port
-        self.pulse.public_url = 'https://public.example.test'
-        self.pulse._admin_url = 'https://admin.example.test'
+        self.app.public_url = 'https://public.example.test'
+        self.app._admin_url = 'https://admin.example.test'
         pub_code, _, _ = self._req(
             'GET',
             '/api/routes',

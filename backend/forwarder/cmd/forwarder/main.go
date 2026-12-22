@@ -1,4 +1,4 @@
-// Command fluxlited is the fluxlite control plane: an HTTP panel that manages
+// Command hop-forwarder is the hop-forwarder control plane: an HTTP panel that manages
 // multi-hop relay chains across SSH-reachable nodes.
 package main
 
@@ -16,17 +16,17 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/api"
-	"github.com/kukumi1/fluxlite/internal/applier"
-	"github.com/kukumi1/fluxlite/internal/auth"
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/ipgeo"
-	"github.com/kukumi1/fluxlite/internal/service"
-	"github.com/kukumi1/fluxlite/internal/sshx"
-	"github.com/kukumi1/fluxlite/internal/store"
-	"github.com/kukumi1/fluxlite/internal/verifier"
-	"github.com/kukumi1/fluxlite/internal/watcher"
-	"github.com/kukumi1/fluxlite/web"
+	"github.com/moli721/hop/backend/forwarder/internal/api"
+	"github.com/moli721/hop/backend/forwarder/internal/applier"
+	"github.com/moli721/hop/backend/forwarder/internal/auth"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/ipgeo"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/verifier"
+	"github.com/moli721/hop/backend/forwarder/internal/watcher"
+	"github.com/moli721/hop/backend/forwarder/internal/webui"
 )
 
 // version is overridden at build time with -ldflags.
@@ -34,7 +34,7 @@ var version = "dev"
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "fluxlited:", err)
+		fmt.Fprintln(os.Stderr, "hop-forwarder:", err)
 		os.Exit(1)
 	}
 }
@@ -42,7 +42,7 @@ func main() {
 func run() error {
 	var (
 		listen      = flag.String("listen", "127.0.0.1:7800", "address to listen on")
-		dataDir     = flag.String("data", "/var/lib/fluxlite", "data directory")
+		dataDir     = flag.String("data", "/var/lib/hop-forwarder", "data directory")
 		interval    = flag.Duration("reconcile-interval", 5*time.Minute, "how often to reconcile nodes and routes")
 		sample      = flag.Duration("sample-interval", 10*time.Second, "how often to sample node metrics and per-hop liveness")
 		trafficPoll = flag.Duration("traffic-interval", 20*time.Second, "how often to collect per-route byte counters")
@@ -53,7 +53,7 @@ func run() error {
 	flag.Parse()
 
 	if *showVersion {
-		fmt.Println("fluxlite", version)
+		fmt.Println("hop-forwarder", version)
 		return nil
 	}
 	if *genKey {
@@ -87,7 +87,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	st, err := store.Open(ctx, filepath.Join(*dataDir, "fluxlite.db"))
+	st, err := store.Open(ctx, filepath.Join(*dataDir, "forwarder.db"))
 	if err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func run() error {
 	svc.UseIPGeo(geo)
 	authSvc := auth.New(st)
 
-	static, err := web.Handler()
+	static, err := webui.Handler()
 	if err != nil {
 		return fmt.Errorf("prepare frontend: %w", err)
 	}
@@ -121,8 +121,8 @@ func run() error {
 		Logger:        logger,
 		Static:        static,
 		SecureCookies: !*insecure,
-		BridgeSecret:  strings.TrimSpace(os.Getenv("FLUXLITE_BRIDGE_SECRET")),
-		PublicURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("FLUXLITE_PUBLIC_URL")), "/"),
+		BridgeSecret:  strings.TrimSpace(os.Getenv("HOP_FORWARDER_BRIDGE_SECRET")),
+		PublicURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("HOP_FORWARDER_PUBLIC_URL")), "/"),
 	})
 
 	w := watcher.New(watcher.Config{
@@ -150,7 +150,7 @@ func run() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("fluxlite listening", "addr", *listen, "version", version)
+		logger.Info("hop-forwarder listening", "addr", *listen, "version", version)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

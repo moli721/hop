@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
 )
 
 func TestEnrollScriptSSHPort(t *testing.T) {

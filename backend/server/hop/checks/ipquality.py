@@ -1,4 +1,4 @@
-"""Allowlist decoder for Pulse Agent and offline xykt/IPQuality JSON reports."""
+"""Allowlist decoder for Hop Agent and offline xykt/IPQuality JSON reports."""
 import datetime as dt
 import json
 import re
@@ -333,7 +333,7 @@ def normalize_ipquality(report, family):
     asn_raw = str(info.get('ASN', '')).upper().removeprefix('AS').strip()
     asn = int(asn_raw) if re.fullmatch(r'\d{1,10}', asn_raw) and 1 <= int(asn_raw) <= 4294967295 else None
 
-    src_name = 'PulseAgent' if head.get('Source') == 'PulseAgent' else 'IPQuality'
+    src_name = 'HopAgent' if head.get('Source') == 'HopAgent' else 'IPQuality'
 
     local_media = {}
     for k in LOCAL_MEDIA_KEYS:

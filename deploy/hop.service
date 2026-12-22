@@ -1,18 +1,18 @@
 [Unit]
-Description=Pulse node registry and heartbeat receiver
+Description=Hop node registry and heartbeat receiver
 After=network.target
 
 [Service]
 Type=simple
-User=pulse
-Group=pulse
-WorkingDirectory=/opt/pulse-server
-EnvironmentFile=/etc/pulse-server.env
-Environment=PULSE_DB=/var/lib/pulse-server/pulse.sqlite3
-Environment=PULSE_BIND=127.0.0.1
-Environment=PULSE_PORT=8080
-ExecStart=/usr/bin/python3 /opt/pulse-server/server.py
-StateDirectory=pulse-server
+User=hop
+Group=hop
+WorkingDirectory=/opt/hop/backend/server
+EnvironmentFile=/etc/hop.env
+Environment=HOP_DB=/var/lib/hop/hop.sqlite3
+Environment=HOP_BIND=127.0.0.1
+Environment=HOP_PORT=8080
+ExecStart=/usr/bin/python3 -m hop
+StateDirectory=hop
 StateDirectoryMode=0700
 UMask=0077
 Restart=on-failure

@@ -3,13 +3,13 @@ import { isEmbedMode } from "./api";
 import { readPreference, writePreference } from "./lib/preferences";
 
 export type Theme = "light" | "dark";
-const STORAGE_KEY = "fluxlite-theme";
+const STORAGE_KEY = "hop-forwarder-theme";
 
 function storedTheme(): Theme | null {
   if (isEmbedMode()) {
     const requested = new URLSearchParams(window.location.search).get("theme");
     if (requested === "light" || requested === "dark") return requested;
-    const parent = readPreference("pulse.theme");
+    const parent = readPreference("hop.theme");
     if (parent === "light" || parent === "dark") return parent;
     if (parent === "auto") return preferred();
   }
@@ -23,8 +23,8 @@ function preferred(): Theme {
 
 function paintTheme(theme: Theme) {
   const root = document.documentElement;
-  if (isEmbedMode()) root.dataset.pulseEmbed = "1";
-  else delete root.dataset.pulseEmbed;
+  if (isEmbedMode()) root.dataset.hopEmbed = "1";
+  else delete root.dataset.hopEmbed;
   root.classList.toggle("dark", theme === "dark");
 }
 

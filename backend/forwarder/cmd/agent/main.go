@@ -1,4 +1,4 @@
-// Command fluxlite-agent runs on a node and keeps a connection open to the
+// Command hop-forwarder-agent runs on a node and keeps a connection open to the
 // panel that installed it, pushing the node's resource usage every few
 // seconds, answering the traffic audit's reads of the sing-box logs, timing
 // the route probes' TCP connects and listing who is connected to the routes
@@ -26,11 +26,11 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"github.com/kukumi1/fluxlite/internal/agentaudit"
-	"github.com/kukumi1/fluxlite/internal/agentmetrics"
-	"github.com/kukumi1/fluxlite/internal/agentpeers"
-	"github.com/kukumi1/fluxlite/internal/agentprobe"
-	"github.com/kukumi1/fluxlite/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/agentaudit"
+	"github.com/moli721/hop/backend/forwarder/internal/agentmetrics"
+	"github.com/moli721/hop/backend/forwarder/internal/agentpeers"
+	"github.com/moli721/hop/backend/forwarder/internal/agentprobe"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
 )
 
 // version is set at build time and always equals the panel's.
@@ -57,11 +57,11 @@ type config struct {
 var errRejected = errors.New("panel rejected the agent token")
 
 func main() {
-	configPath := flag.String("config", "/etc/fluxlite/agent.json", "agent configuration")
+	configPath := flag.String("config", "/etc/hop-forwarder/agent.json", "agent configuration")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("fluxlite-agent", version)
+		fmt.Println("hop-forwarder-agent", version)
 		return
 	}
 	log.SetFlags(0)

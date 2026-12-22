@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 func routesNamed(names ...string) []*model.Route {

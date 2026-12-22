@@ -7,13 +7,13 @@ import json
 import unittest
 from unittest.mock import patch
 
-from flux_bridge import FluxBridgeClient, FluxBridgeError
+from hop.forwarding.bridge import ForwarderBridgeClient, ForwarderBridgeError
 
 
-class FluxClientTests(unittest.TestCase):
+class ForwarderClientTests(unittest.TestCase):
     def setUp(self) -> None:
         self.origin = 'https://forward.example.test'
-        self.client = FluxBridgeClient('http://localhost', 'test-secret', self.origin)
+        self.client = ForwarderBridgeClient('http://localhost', 'test-secret', self.origin)
 
     def test_wire_contract_and_cache_invalidation(self) -> None:
         payload = {'name': '机器'}
@@ -57,17 +57,17 @@ class FluxClientTests(unittest.TestCase):
             send.side_effect = [io.BytesIO(b'{}'), io.BytesIO(b'[null]'), io.BytesIO(b'[]'),
                                 io.BytesIO(b'{"nodes":[]}'), TimeoutError(), io.BytesIO(b'{"nodes":[]}')]
             for call in (self.client.list_audit, self.client.list_audit, self.client.get_alerts):
-                with self.assertRaises(FluxBridgeError) as error:
+                with self.assertRaises(ForwarderBridgeError) as error:
                     call()
                 self.assertEqual(error.exception.status, 502)
             self.assertTrue(self.client.list_nodes()['online'])
-            with self.assertRaises(FluxBridgeError):
+            with self.assertRaises(ForwarderBridgeError):
                 self.client.probe_node(12)
             self.assertTrue(self.client.list_nodes()['online'])
             self.assertEqual(send.call_count, 6)
 
     def test_no_configured_origin(self) -> None:
-        client = FluxBridgeClient('http://localhost', 'test-secret', '')
+        client = ForwarderBridgeClient('http://localhost', 'test-secret', '')
         with patch.object(client._opener, 'open', return_value=io.BytesIO(b'{}')) as send:
             client.create_auto_enroll_ticket({'name': ''})
             self.assertEqual(json.loads(send.call_args.args[0].data), {'auto_detect': True, 'name': ''})

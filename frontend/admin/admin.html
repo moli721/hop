@@ -92,9 +92,9 @@
             <span class="nav-text">IP 封锁</span>
             <span id="nav-block-badge" class="nav-badge is-danger" hidden>0</span>
           </button>
-          <p class="nav-label nav-label-sep" id="nav-flux-label" hidden>转发与节点</p>
-          <div id="nav-flux-group" class="nav-sublist" hidden></div>
-          <template id="flux-nav-buttons">
+          <p class="nav-label nav-label-sep" id="nav-forwarder-label" hidden>转发与节点</p>
+          <div id="nav-forwarder-group" class="nav-sublist" hidden></div>
+          <template id="forwarder-nav-buttons">
             <button type="button" data-view="fl-routes">
               <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="17" r="3"/><circle cx="19" cy="7" r="3"/><path d="M8 17h9a2.5 2.5 0 0 0 0-5H7a2.5 2.5 0 0 1 0-5h9"/></svg></span>
               <span class="nav-text">转发链路</span>
@@ -510,21 +510,21 @@
           </div>
           <div id="audit-empty" class="empty" hidden></div>
         </section>
-        <section class="panel sys-card panel-collapsible" id="flux-audit-panel" aria-label="转发审计日志" data-collapse-panel="flux_audit" hidden>
+        <section class="panel sys-card panel-collapsible" id="forwarder-audit-panel" aria-label="转发审计日志" data-collapse-panel="forwarder_audit" hidden>
           <div class="panel-head">
-            <div class="panel-head-title" data-panel-toggle="flux_audit">
+            <div class="panel-head-title" data-panel-toggle="forwarder_audit">
               <h2>转发审计日志</h2>
-              <p class="muted" id="flux-audit-caption" role="status">最近 200 条转发操作记录</p>
+              <p class="muted" id="forwarder-audit-caption" role="status">最近 200 条转发操作记录</p>
             </div>
             <div class="head-actions">
-              <button type="button" class="btn panel-toggle-btn" data-panel-toggle="flux_audit" aria-expanded="false" aria-controls="panel-body-flux_audit"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button>
+              <button type="button" class="btn panel-toggle-btn" data-panel-toggle="forwarder_audit" aria-expanded="false" aria-controls="panel-body-forwarder_audit"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button>
             </div>
           </div>
-          <div class="panel-body" id="panel-body-flux_audit" hidden>
+          <div class="panel-body" id="panel-body-forwarder_audit" hidden>
             <div class="filters audit-filters">
-              <label class="field search"><span>搜索</span><input id="flux-audit-search" type="search" placeholder="动作、对象、详情、操作者或 IP" autocomplete="off"></label>
+              <label class="field search"><span>搜索</span><input id="forwarder-audit-search" type="search" placeholder="动作、对象、详情、操作者或 IP" autocomplete="off"></label>
               <label class="field"><span>分类</span>
-                <select id="flux-audit-cat">
+                <select id="forwarder-audit-cat">
                   <option value="all">全部分类</option>
                   <option value="route">转发链路</option>
                   <option value="node">代理节点</option>
@@ -539,10 +539,10 @@
             <div class="table-wrap" tabindex="0" aria-label="转发审计记录">
               <table>
                 <thead><tr><th scope="col">时间</th><th scope="col">动作</th><th scope="col">关联对象</th><th scope="col">详情摘要</th><th scope="col">操作者</th><th scope="col">来源 IP</th></tr></thead>
-                <tbody id="flux-audit-rows"></tbody>
+                <tbody id="forwarder-audit-rows"></tbody>
               </table>
             </div>
-            <div id="flux-audit-empty" class="empty" hidden></div>
+            <div id="forwarder-audit-empty" class="empty" hidden></div>
           </div>
         </section>
       </section>
@@ -687,48 +687,48 @@
           <div id="alert-logs-empty" class="empty" hidden></div>
           </div>
         </section>
-        <section class="panel sys-card panel-collapsible" id="flux-alert-panel" aria-label="转发业务通知" data-collapse-panel="flux_alert" hidden>
+        <section class="panel sys-card panel-collapsible" id="forwarder-alert-panel" aria-label="转发业务通知" data-collapse-panel="forwarder_alert" hidden>
           <div class="panel-head">
-            <div class="panel-head-title" data-panel-toggle="flux_alert">
+            <div class="panel-head-title" data-panel-toggle="forwarder_alert">
               <h2>转发业务通知</h2>
-              <p class="muted" id="flux-alert-status" role="status">正在读取 Telegram 推送通道…</p>
+              <p class="muted" id="forwarder-alert-status" role="status">正在读取 Telegram 推送通道…</p>
             </div>
             <div class="head-actions">
-              <button id="flux-alert-test-btn" class="btn" type="button" disabled>发送测试通知</button>
-              <button id="flux-alert-save-btn" class="btn primary" type="button" disabled>保存转发通知</button>
-              <button type="button" class="btn panel-toggle-btn" data-panel-toggle="flux_alert" aria-expanded="false" aria-controls="panel-body-flux_alert"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button>
+              <button id="forwarder-alert-test-btn" class="btn" type="button" disabled>发送测试通知</button>
+              <button id="forwarder-alert-save-btn" class="btn primary" type="button" disabled>保存转发通知</button>
+              <button type="button" class="btn panel-toggle-btn" data-panel-toggle="forwarder_alert" aria-expanded="false" aria-controls="panel-body-forwarder_alert"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button>
             </div>
           </div>
-          <div class="panel-body" id="panel-body-flux_alert" hidden>
-            <div id="flux-alert-settings" hidden>
+          <div class="panel-body" id="panel-body-forwarder_alert" hidden>
+            <div id="forwarder-alert-settings" hidden>
               <div class="sys-subpanel">
                 <div class="sys-sub-head">
                   <div class="sys-sub-title">
                     <strong>Telegram 推送通道</strong>
-                    <span class="badge neutral" id="flux-alert-binding"></span>
-                    <span class="muted" id="flux-alert-bot"></span>
+                    <span class="badge neutral" id="forwarder-alert-binding"></span>
+                    <span class="muted" id="forwarder-alert-bot"></span>
                   </div>
-                  <button type="button" class="btn" id="flux-alert-sync-btn" hidden>⚡ 一键同步复用上方探针 Telegram 机器人</button>
+                  <button type="button" class="btn" id="forwarder-alert-sync-btn" hidden>⚡ 一键同步复用上方探针 Telegram 机器人</button>
                 </div>
-                <p class="muted" id="flux-alert-sync-hint"></p>
+                <p class="muted" id="forwarder-alert-sync-hint"></p>
               </div>
               <div class="sys-cfg-grid">
                 <div class="sys-subpanel">
                   <strong>链路与代理节点</strong>
-                  <label class="blk-sw"><input type="checkbox" id="flux-alert-route_down"><span>链路失效 / 恢复</span></label>
-                  <label class="blk-sw"><input type="checkbox" id="flux-alert-quota"><span>链路与代理节点流量预警 / 耗尽</span></label>
-                  <label class="blk-sw"><input type="checkbox" id="flux-alert-expiry"><span>代理节点（sing-box）即将到期 / 已过期</span></label>
+                  <label class="blk-sw"><input type="checkbox" id="forwarder-alert-route_down"><span>链路失效 / 恢复</span></label>
+                  <label class="blk-sw"><input type="checkbox" id="forwarder-alert-quota"><span>链路与代理节点流量预警 / 耗尽</span></label>
+                  <label class="blk-sw"><input type="checkbox" id="forwarder-alert-expiry"><span>代理节点（sing-box）即将到期 / 已过期</span></label>
                 </div>
                 <div class="sys-subpanel">
                   <strong>机器状态与日报</strong>
-                  <label class="blk-sw"><input type="checkbox" id="flux-alert-node_offline"><span>转发机器离线 / 恢复</span></label>
-                  <details class="flux-exclusions">
-                    <summary id="flux-alert-exclusion-count">选择免打扰机器</summary>
-                    <div class="sys-rules-checks" id="flux-alert-excluded" role="group" aria-label="免打扰机器"></div>
+                  <label class="blk-sw"><input type="checkbox" id="forwarder-alert-node_offline"><span>转发机器离线 / 恢复</span></label>
+                  <details class="forwarder-exclusions">
+                    <summary id="forwarder-alert-exclusion-count">选择免打扰机器</summary>
+                    <div class="sys-rules-checks" id="forwarder-alert-excluded" role="group" aria-label="免打扰机器"></div>
                   </details>
                   <div class="sys-sub-head">
-                    <label class="blk-sw"><input type="checkbox" id="flux-alert-daily"><span>每日转发汇总日报</span></label>
-                    <label class="field sys-inline-field"><span>发送时间（北京时间）</span><select id="flux-alert-daily-hour"></select></label>
+                    <label class="blk-sw"><input type="checkbox" id="forwarder-alert-daily"><span>每日转发汇总日报</span></label>
+                    <label class="field sys-inline-field"><span>发送时间（北京时间）</span><select id="forwarder-alert-daily-hour"></select></label>
                   </div>
                 </div>
               </div>
@@ -1010,7 +1010,7 @@
               </div>
             </div>
             <div id="acc-mcp-ssh-unavail" class="acc-mcp-note" role="status" hidden>
-              当前实例未启用内置转发子引擎，节点远程 SSH 执行（<code>pulse_ssh_exec</code>）依赖转发引擎加密保存的节点 SSH 凭据；探针监控与智能选机诊断工具仍可正常使用。
+              当前实例未启用内置转发子引擎，节点远程 SSH 执行（<code>hop_ssh_exec</code>）依赖转发引擎加密保存的节点 SSH 凭据；探针监控与智能选机诊断工具仍可正常使用。
             </div>
             <form id="acc-mcp-create-form" class="acc-mcp-create-bar">
               <label class="field acc-mcp-name-field">
@@ -1060,11 +1060,11 @@
               </div>
               <div id="acc-mcp-stdio-bar" class="acc-mcp-stdio-bar" hidden>
                 <div class="acc-mcp-stdio-copy">
-                  <strong>零依赖单文件本地桥接脚本 <code>pulse_mcp_stdio.py</code></strong>
+                  <strong>零依赖单文件本地桥接脚本 <code>hop_mcp_stdio.py</code></strong>
                   <span>仅依赖本机 Python 3 标准库，将标准输入输出 JSON-RPC 无缝桥接至远程加密端点。</span>
                 </div>
                 <div class="acc-mcp-stdio-acts">
-                  <button type="button" id="acc-mcp-dl-stdio" class="btn small">⬇ 下载 pulse_mcp_stdio.py</button>
+                  <button type="button" id="acc-mcp-dl-stdio" class="btn small">⬇ 下载 hop_mcp_stdio.py</button>
                   <button type="button" id="acc-mcp-copy-curl" class="btn small">复制 curl 下载命令</button>
                 </div>
               </div>
@@ -1090,13 +1090,13 @@
           </div>
         </section>
       </section>
-      <section id="view-flux-embed" class="view flux-embed-view" aria-label="转发与节点工作区" hidden>
-        <div class="panel flux-offline" id="flux-offline-box" hidden>
+      <section id="view-forwarder-embed" class="view forwarder-embed-view" aria-label="转发与节点工作区" hidden>
+        <div class="panel forwarder-offline" id="forwarder-offline-box" hidden>
           <h2>转发与节点</h2>
-          <p class="muted" id="flux-offline-text" role="status"></p>
-          <button type="button" id="flux-reconnect" class="btn">重新连接</button>
+          <p class="muted" id="forwarder-offline-text" role="status"></p>
+          <button type="button" id="forwarder-reconnect" class="btn">重新连接</button>
         </div>
-        <iframe id="flux-frame" class="flux-frame" title="转发与节点管理" hidden></iframe>
+        <iframe id="forwarder-frame" class="forwarder-frame" title="转发与节点管理" hidden></iframe>
       </section>
     </main>
   </div>
@@ -1229,16 +1229,16 @@
           </div>
           </div>
           </details>
-          <section id="edit-flux-section" class="field-span flux-form" hidden>
-            <div class="flux-section-head"><h3>转发连接与端口池</h3><span id="edit-flux-status" class="badge neutral"></span></div>
-            <div id="edit-flux-linked-box" hidden>
-              <fieldset id="edit-flux-fields" class="flux-fields" aria-label="编辑转发连接与端口池" disabled>
+          <section id="edit-forwarder-section" class="field-span forwarder-form" hidden>
+            <div class="forwarder-section-head"><h3>转发连接与端口池</h3><span id="edit-forwarder-status" class="badge neutral"></span></div>
+            <div id="edit-forwarder-linked-box" hidden>
+              <fieldset id="edit-forwarder-fields" class="forwarder-fields" aria-label="编辑转发连接与端口池" disabled>
                 <label class="field"><span>IPv6 映射入口（选填，原生 IPv6 留空）</span><input name="ipv6_entry" maxlength="128" autocomplete="off" spellcheck="false"></label>
               </fieldset>
             </div>
-            <div id="edit-flux-unlinked-box" hidden>
+            <div id="edit-forwarder-unlinked-box" hidden>
               <p class="muted">当前机器尚未开启转发连接，开启后即可用于创建转发链路、sing-box 代理节点与 Web SSH 终端。</p>
-              <button id="edit-flux-attach" type="button" class="btn">＋ 立即开启转发</button>
+              <button id="edit-forwarder-attach" type="button" class="btn">＋ 立即开启转发</button>
             </div>
           </section>
         </div>
@@ -1345,26 +1345,26 @@
     <div class="modal-head"><h2 id="confirm-title">确认撤销凭据</h2><button class="icon-btn" type="button" data-close="confirm-dialog" aria-label="关闭">×</button></div>
     <div class="modal-body">
       <p id="confirm-text"></p>
-      <label id="confirm-flux-ssh-wrap" class="enroll-check confirm-opt-check" hidden>
-        <input id="confirm-flux-ssh" type="checkbox">
+      <label id="confirm-forwarder-ssh-wrap" class="enroll-check confirm-opt-check" hidden>
+        <input id="confirm-forwarder-ssh" type="checkbox">
         <span>同时远程卸载转发组件（约 10 秒）</span>
       </label>
       <p id="confirm-error" class="error-note" role="alert" hidden></p>
     </div>
     <div class="modal-foot modal-foot-end"><button class="btn" type="button" data-close="confirm-dialog" autofocus>取消</button><button id="confirm-action" class="btn danger" type="button">撤销凭据</button></div>
   </dialog>
-  <template id="flux-fields">
+  <template id="forwarder-fields">
     <label class="field field-span"><span data-host-label>映射公网 IP 或域名</span><input name="host" pattern="\S+" placeholder="留空自动使用机器公网 IP；NAT 机器必填映射入口" autocomplete="off" spellcheck="false"></label>
     <label class="field"><span data-port-label>SSH 端口</span><input name="ssh_port" type="number" min="1" max="65535" placeholder="留空自动识别 sshd 端口（默认 22）"></label>
     <label class="field"><span>SSH 用户</span><input name="ssh_user" required value="root" autocomplete="off"></label>
-    <div class="flux-pair">
+    <div class="forwarder-pair">
       <label class="field"><span>端口池起始 *</span><input name="port_start" type="number" min="1" max="65535" required value="10000"></label>
       <label class="field"><span>端口池结束 *</span><input name="port_end" type="number" min="1" max="65535" required value="65535"></label>
     </div>
     <label class="field"><span>跳板机</span><select name="via_node_id"></select></label>
     <label class="enroll-check"><input type="checkbox" name="skip_udp_probe"><span>跳过 UDP 检测（NAT 只映射 TCP 时推荐）</span></label>
   </template>
-  <template id="flux-auth-fields">
+  <template id="forwarder-auth-fields">
     <label class="field field-span"><span data-auth-label>认证方式</span><select name="auth_type"><option value="password">密码</option><option value="key">私钥</option></select></label>
     <div class="field field-span" data-auth="password">
       <span>SSH 密码 *</span>
@@ -1378,40 +1378,40 @@
     </div>
     <label class="field field-span" data-auth="key" hidden><span>PEM 私钥 *</span><textarea name="private_key" rows="5" autocomplete="off" spellcheck="false" placeholder="粘贴包含首尾标记的完整 PEM 私钥" disabled></textarea></label>
   </template>
-  <dialog id="flux-attach-dialog" class="modal wide" aria-labelledby="flux-attach-title">
+  <dialog id="forwarder-attach-dialog" class="modal wide" aria-labelledby="forwarder-attach-title">
     <div class="modal-head">
-      <div><h2 id="flux-attach-title">开启转发</h2><p class="muted">保留现有探针、分组与监控历史。</p></div>
-      <button class="icon-btn" type="button" data-close="flux-attach-dialog" aria-label="关闭">×</button>
+      <div><h2 id="forwarder-attach-title">开启转发</h2><p class="muted">保留现有探针、分组与监控历史。</p></div>
+      <button class="icon-btn" type="button" data-close="forwarder-attach-dialog" aria-label="关闭">×</button>
     </div>
     <div class="modal-body">
-      <div id="flux-attach-auto-box" class="flux-auto-attach-banner" role="status" aria-live="polite" hidden>
-        <span id="flux-attach-auto-dot" class="flux-auto-dot" aria-hidden="true"></span>
-        <div class="flux-auto-copy">
-          <strong id="flux-attach-auto-title">正在通过在线探针自动开启转发…</strong>
-          <p id="flux-attach-auto-desc" class="muted">已向该机器在线探针下发转发激活指令，将在后台自动安装免密 SSH 公钥与 Realm 转发内核（无需手动复制命令），完成后自动接入 SSH 终端并关闭窗口。</p>
+      <div id="forwarder-attach-auto-box" class="forwarder-auto-attach-banner" role="status" aria-live="polite" hidden>
+        <span id="forwarder-attach-auto-dot" class="forwarder-auto-dot" aria-hidden="true"></span>
+        <div class="forwarder-auto-copy">
+          <strong id="forwarder-attach-auto-title">正在通过在线探针自动开启转发…</strong>
+          <p id="forwarder-attach-auto-desc" class="muted">已向该机器在线探针下发转发激活指令，将在后台自动安装免密 SSH 公钥与 Realm 转发内核（无需手动复制命令），完成后自动接入 SSH 终端并关闭窗口。</p>
         </div>
       </div>
       <div class="enroll-tabs" role="tablist" aria-label="开启转发方式">
-        <button type="button" class="enroll-tab on" data-attach-tab="command" role="tab" aria-selected="true" aria-controls="flux-attach-pane-command">单行命令激活</button>
-        <button type="button" class="enroll-tab" data-attach-tab="ssh" role="tab" aria-selected="false" aria-controls="flux-attach-pane-ssh">SSH 免登一键激活</button>
+        <button type="button" class="enroll-tab on" data-attach-tab="command" role="tab" aria-selected="true" aria-controls="forwarder-attach-pane-command">单行命令激活</button>
+        <button type="button" class="enroll-tab" data-attach-tab="ssh" role="tab" aria-selected="false" aria-controls="forwarder-attach-pane-ssh">SSH 免登一键激活</button>
       </div>
-      <div id="flux-attach-pane-command" class="enroll-pane" role="tabpanel">
-        <div id="flux-attach-result" class="term-card">
-          <div class="term-head"><span class="term-title">在目标机器执行</span><button id="flux-attach-copy" type="button" class="term-copy" disabled>复制命令</button></div>
-          <div class="term-body"><span class="term-prompt" aria-hidden="true">$</span><pre id="flux-attach-command" class="term-code" tabindex="0"></pre></div>
+      <div id="forwarder-attach-pane-command" class="enroll-pane" role="tabpanel">
+        <div id="forwarder-attach-result" class="term-card">
+          <div class="term-head"><span class="term-title">在目标机器执行</span><button id="forwarder-attach-copy" type="button" class="term-copy" disabled>复制命令</button></div>
+          <div class="term-body"><span class="term-prompt" aria-hidden="true">$</span><pre id="forwarder-attach-command" class="term-code" tabindex="0"></pre></div>
         </div>
-        <p id="flux-attach-status" class="field-hint" role="status"></p>
-        <details id="flux-attach-options" class="enroll-preset">
+        <p id="forwarder-attach-status" class="field-hint" role="status"></p>
+        <details id="forwarder-attach-options" class="enroll-preset">
           <summary>NAT 地址与端口池调整</summary>
-          <form id="flux-attach-form" class="enroll-pane">
-            <div class="flux-fields"></div>
+          <form id="forwarder-attach-form" class="enroll-pane">
+            <div class="forwarder-fields"></div>
             <div class="enroll-preset-foot"><span class="field-hint">调整后请复制新命令。</span><button class="btn" type="submit">刷新命令</button></div>
           </form>
         </details>
       </div>
-      <div id="flux-attach-pane-ssh" class="enroll-pane" role="tabpanel" hidden>
-        <form id="flux-attach-ssh-form" method="dialog" class="flux-form" autocomplete="off">
-          <div class="flux-fields"></div>
+      <div id="forwarder-attach-pane-ssh" class="enroll-pane" role="tabpanel" hidden>
+        <form id="forwarder-attach-ssh-form" method="dialog" class="forwarder-form" autocomplete="off">
+          <div class="forwarder-fields"></div>
           <p class="error-note" role="alert" hidden></p>
           <button class="btn primary" type="submit">⚡ 连接并立即开启</button>
         </form>
@@ -1444,10 +1444,10 @@
             <button id="regen-enrollment" class="btn small" type="button">重新生成</button>
           </div>
         </div>
-        <details id="enroll-flux-box" class="enroll-preset" hidden>
+        <details id="enroll-forwarder-box" class="enroll-preset" hidden>
           <summary>转发 SSH 与端口池（普通公网机器自动识别，NAT / 跳板机展开配置）</summary>
-          <form id="enroll-flux-form" class="enroll-pane">
-            <div class="flux-fields"></div>
+          <form id="enroll-forwarder-form" class="enroll-pane">
+            <div class="forwarder-fields"></div>
             <div class="enroll-preset-foot"><span class="field-hint">修改自动同步到上方命令。</span><button id="enroll-nat-preset" type="button" class="btn small">套用 NAT 机器推荐预设</button></div>
           </form>
         </details>
@@ -1575,12 +1575,12 @@
         <p id="enroll-warning" class="enroll-warning"></p>
       </div>
       <div id="enroll-pane-ssh" class="enroll-pane" role="tabpanel" hidden>
-        <form id="enroll-ssh-form" method="dialog" class="flux-form" autocomplete="off">
+        <form id="enroll-ssh-form" method="dialog" class="forwarder-form" autocomplete="off">
           <div class="edit-grid">
             <label class="field"><span>机器名称</span><input name="name" maxlength="100" placeholder="留空自动取主机名"></label>
             <label class="field"><span>分组（选填）</span><input name="group_name" maxlength="80" list="group-options" placeholder="留空按 IP 自动识别"></label>
           </div>
-          <div class="flux-fields"></div>
+          <div class="forwarder-fields"></div>
           <label class="enroll-check"><input type="checkbox" name="auto_publish" checked><span>接入后自动上线到公开前台</span></label>
           <p class="error-note" role="alert" hidden></p>
           <button class="btn primary" type="submit">⚡ 连接并全自动部署</button>
@@ -1611,7 +1611,7 @@
           </div>
           <p class="muted">旧版用户级 systemd 常驻配置命令：</p>
           <pre id="service-command" class="code"></pre>
-          <a class="link" href="/pulse-agent.service" download="pulse-agent.service">下载旧版 Agent 服务 ↗</a>
+          <a class="link" href="/hop-agent.service" download="hop-agent.service">下载旧版 Agent 服务 ↗</a>
         </details>
       </div>
     </div>
@@ -1824,7 +1824,7 @@
         </div>
         <div class="term-body">
           <span class="term-prompt" aria-hidden="true">$</span>
-          <pre id="forgot-cmd-text" class="term-code" tabindex="0">__PULSE_RESET_CMD__</pre>
+          <pre id="forgot-cmd-text" class="term-code" tabindex="0">__HOP_RESET_CMD__</pre>
         </div>
       </div>
       <p class="fine muted">执行后会立即生成新的 16 位随机密码并打印在终端，同时注销所有历史登录会话。也可追加 <code>--password '你的新密码'</code> 直接指定密码，或 <code>--username admin</code> 重置账号名。</p>

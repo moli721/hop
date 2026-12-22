@@ -9,7 +9,6 @@ import sys
 import tempfile
 import threading
 import time
-import types
 import unittest
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,15 +17,16 @@ from typing import Any, cast
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-import mcp_server
-import server
-from flux_bridge import FluxBridgeClient
+from hop.mcp import server as mcp_server
+from hop.mcp import ssh as mcp_ssh
+from hop import server
+from hop.forwarding.bridge import ForwarderBridgeClient
 
 BRIDGE_SECRET = 'mcp-test-bridge-secret-0123456789abcdef'
 
 
 class McpDummyForwarder(ThreadingHTTPServer):
-    """Stateful loopback FluxLite double for end-to-end MCP orchestration tests."""
+    """Stateful loopback forwarder double for end-to-end MCP orchestration tests."""
 
     daemon_threads = True
 
@@ -115,16 +115,16 @@ class McpDummyForwarderHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _verify_bridge_sig(self, body: bytes) -> bool:
-        ts = self.headers.get('X-Pulse-Bridge-Ts', '')
+        ts = self.headers.get('X-Hop-Bridge-Ts', '')
         canonical = f'{ts}\n{self.command.upper()}\n{self.path}\n{hashlib.sha256(body).hexdigest()}'
         expected = hmac.new(BRIDGE_SECRET.encode(), canonical.encode(), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(expected, self.headers.get('X-Pulse-Bridge-Sig', ''))
+        return hmac.compare_digest(expected, self.headers.get('X-Hop-Bridge-Sig', ''))
 
     def _check_session(self, fwd: McpDummyForwarder) -> bool:
         raw_cookie = self.headers.get('Cookie', '')
         jar = SimpleCookie()
         jar.load(raw_cookie)
-        morsel = jar.get('fluxlite_session')
+        morsel = jar.get('hop_forwarder_session')
         if not morsel:
             return False
         with fwd.lock:
@@ -155,7 +155,7 @@ class McpDummyForwarderHandler(BaseHTTPRequestHandler):
                 return self._json(200, {'ok': True})
             if path == '/api/internal/nodes' and self.command == 'GET':
                 with fwd.lock:
-                    return self._json(200, {'nodes': list(fwd.nodes), 'public_url': 'https://pulse.example.test/fl'})
+                    return self._json(200, {'nodes': list(fwd.nodes), 'public_url': 'https://hop.example.test/fl'})
             if path.startswith('/api/internal/nodes/') and path.endswith('/rename') and self.command == 'POST':
                 return self._json(200, {'ok': True})
             if path.startswith('/api/internal/nodes/') and self.command == 'DELETE':
@@ -164,7 +164,7 @@ class McpDummyForwarderHandler(BaseHTTPRequestHandler):
                 return self._json(200, [{'id': 1, 'ts': int(time.time()), 'actor': 'admin', 'action': 'route.apply', 'target': 'HK-JP', 'detail': '123456:secret_bot_token_0123456789abcdefghij'}])
             return self._json(404, {'error': 'not found'})
 
-        # Public loopback panel APIs require valid fluxlite_session
+        # Public loopback panel APIs require valid hop_forwarder_session
         if not self._check_session(fwd):
             return self._json(401, {'error': 'unauthorized'})
 
@@ -456,34 +456,34 @@ class McpServerTestCase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.db_path = Path(self.tmp.name) / 'pulse.sqlite3'
+        self.db_path = Path(self.tmp.name) / 'hop.sqlite3'
         self.fwd = McpDummyForwarder()
         self.fwd_thread = threading.Thread(target=self.fwd.serve_forever, daemon=True)
         self.fwd_thread.start()
 
-        self.bridge = FluxBridgeClient(
+        self.bridge = ForwarderBridgeClient(
             base_url=f'http://127.0.0.1:{self.fwd.server_port}',
             secret=BRIDGE_SECRET,
-            public_url='https://pulse.example.test/fl',
+            public_url='https://hop.example.test/fl',
         )
         self.admin_password = 'AdminTestPassword123!'
-        self.srv = server.PulseServer(
+        self.srv = server.HopServer(
             ('127.0.0.1', 0),
             self.db_path,
             None,
-            'https://pulse.example.test',
+            'https://hop.example.test',
             admin_url='https://admin.example.test',
             admin_username='admin',
             admin_password=self.admin_password,
             auto_seed_cn=False,
-            flux_bridge=self.bridge,
+            forwarder_bridge=self.bridge,
         )
         self.srv_thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
         self.srv_thread.start()
         self.port = self.srv.server_port
         self.admin_cookie = self._login_admin()
         with self.fwd.lock:
-            self.admin_login_flux_tokens = set(self.fwd.issued_tokens)
+            self.admin_login_forwarder_tokens = set(self.fwd.issued_tokens)
 
     def tearDown(self) -> None:
         self.srv.shutdown()
@@ -540,7 +540,7 @@ class McpServerTestCase(unittest.TestCase):
         self.assertEqual(code, 200, raw.decode('utf-8', errors='replace'))
         jar = SimpleCookie()
         jar.load(hdrs.get('set-cookie', ''))
-        return f"pulse_admin={jar['pulse_admin'].value}"
+        return f"hop_admin={jar['hop_admin'].value}"
 
     def _create_mcp_token(
         self,
@@ -645,7 +645,7 @@ class McpServerTestCase(unittest.TestCase):
             )
             self.assertEqual(code, 200)
             self.assertEqual(rpc['result']['protocolVersion'], exp_ver)
-            self.assertEqual(rpc['result']['serverInfo'], {'name': 'pulse-observatory', 'version': '1.7.2'})
+            self.assertEqual(rpc['result']['serverInfo'], {'name': 'hop', 'version': '1.7.2'})
             self.assertEqual(rpc['result']['capabilities'], {'tools': {'listChanged': False}})
             self.assertTrue(rpc['result']['instructions'])
             sid = hdrs.get('mcp-session-id', '')
@@ -785,7 +785,7 @@ class McpServerTestCase(unittest.TestCase):
                         'Cookie': self.admin_cookie,
                         'Origin': 'https://admin.example.test',
                     },
-                    host='pulse.example.test',
+                    host='hop.example.test',
                 )
                 self.assertEqual(pcode, 404, f'Public host leaked {mth} {pub_path} -> {pcode}')
 
@@ -803,7 +803,7 @@ class McpServerTestCase(unittest.TestCase):
             'GET', '/api/admin/mcp/stdio.py', headers={'Cookie': self.admin_cookie}
         )
         self.assertEqual(dl_cookie_code, 200)
-        self.assertIn('pulse_mcp_stdio.py', dl_hdrs.get('content-disposition', ''))
+        self.assertIn('hop_mcp_stdio.py', dl_hdrs.get('content-disposition', ''))
         self.assertTrue(dl_body.startswith(b'#!/usr/bin/env python3'))
 
         dl_bearer_code, _, _ = self._raw_request(
@@ -893,37 +893,37 @@ class McpServerTestCase(unittest.TestCase):
 
         ro_tools = listed_names(tok_ro)
         self.assertEqual(len(ro_tools), 11)
-        self.assertNotIn('pulse_node_manage', ro_tools)
-        self.assertNotIn('pulse_ssh_exec', ro_tools)
+        self.assertNotIn('hop_node_manage', ro_tools)
+        self.assertNotIn('hop_ssh_exec', ro_tools)
 
         ro_ssh_tools = listed_names(tok_ro_ssh)
         self.assertEqual(len(ro_ssh_tools), 12)
-        self.assertIn('pulse_ssh_exec', ro_ssh_tools)
-        self.assertNotIn('pulse_node_manage', ro_ssh_tools)
+        self.assertIn('hop_ssh_exec', ro_ssh_tools)
+        self.assertNotIn('hop_node_manage', ro_ssh_tools)
 
         rw_nossh_tools = listed_names(tok_rw_nossh)
         self.assertEqual(len(rw_nossh_tools), 17)
-        self.assertIn('pulse_node_manage', rw_nossh_tools)
-        self.assertNotIn('pulse_ssh_exec', rw_nossh_tools)
+        self.assertIn('hop_node_manage', rw_nossh_tools)
+        self.assertNotIn('hop_ssh_exec', rw_nossh_tools)
 
         self.assertEqual(len(listed_names(tok_full)), 18)
 
         # Hard secondary blocking on tools/call even if client guesses hidden tool names
-        err_w = self._call_tool(tok_ro, 'pulse_node_manage', {'action': 'create', 'name': 'X'}, expect_error=True)
+        err_w = self._call_tool(tok_ro, 'hop_node_manage', {'action': 'create', 'name': 'X'}, expect_error=True)
         self.assertEqual(err_w['code'], 'permission_denied')
 
-        err_ssh1 = self._call_tool(tok_ro, 'pulse_ssh_exec', {'flux_node_id': 101, 'command': 'id'}, expect_error=True)
+        err_ssh1 = self._call_tool(tok_ro, 'hop_ssh_exec', {'forwarder_node_id': 101, 'command': 'id'}, expect_error=True)
         self.assertEqual(err_ssh1['code'], 'ssh_permission_denied')
 
-        err_ssh2 = self._call_tool(tok_rw_nossh, 'pulse_ssh_exec', {'flux_node_id': 101, 'command': 'id'}, expect_error=True)
+        err_ssh2 = self._call_tool(tok_rw_nossh, 'hop_ssh_exec', {'forwarder_node_id': 101, 'command': 'id'}, expect_error=True)
         self.assertEqual(err_ssh2['code'], 'ssh_permission_denied')
 
         # Usage counters increment accurately
-        self._call_tool(tok_full, 'pulse_cluster_overview', {})
+        self._call_tool(tok_full, 'hop_cluster_overview', {})
         with self.srv.connection() as c:
             trow = c.execute('SELECT call_count, last_tool, last_used_at FROM mcp_tokens WHERE id=?', (tid_full,)).fetchone()
         self.assertEqual(trow['call_count'], 1)
-        self.assertEqual(trow['last_tool'], 'pulse_cluster_overview')
+        self.assertEqual(trow['last_tool'], 'hop_cluster_overview')
         self.assertIsNotNone(trow['last_used_at'])
 
     # ------------------------------------------------------------------
@@ -934,8 +934,8 @@ class McpServerTestCase(unittest.TestCase):
         _, tok, _ = self._create_mcp_token('FullOps', scope='write', allow_ssh=True)
         now = int(time.time())
 
-        # Tool 12: pulse_node_manage (create 2 nodes, update, batch_group, set_published, upgrade_agent, delete)
-        created_hk = self._call_tool(tok, 'pulse_node_manage', {
+        # Tool 12: hop_node_manage (create 2 nodes, update, batch_group, set_published, upgrade_agent, delete)
+        created_hk = self._call_tool(tok, 'hop_node_manage', {
             'action': 'create',
             'name': 'HK-Premium-01',
             'provider': 'ExampleCloud',
@@ -949,7 +949,7 @@ class McpServerTestCase(unittest.TestCase):
         })
         nid_hk = int(created_hk['node_id'])
 
-        created_jp = self._call_tool(tok, 'pulse_node_manage', {
+        created_jp = self._call_tool(tok, 'hop_node_manage', {
             'action': 'create',
             'name': 'JP-Tokyo-02',
             'provider': 'TokyoHost',
@@ -958,10 +958,10 @@ class McpServerTestCase(unittest.TestCase):
         })
         nid_jp = int(created_jp['node_id'])
 
-        created_temp = self._call_tool(tok, 'pulse_node_manage', {'action': 'create', 'name': 'Temp-Delete-Me'})
+        created_temp = self._call_tool(tok, 'hop_node_manage', {'action': 'create', 'name': 'Temp-Delete-Me'})
         nid_temp = int(created_temp['node_id'])
 
-        # Seed realistic online agent telemetry, latency, routes, speed, ipquality, bgp, block, traffic & flux links
+        # Seed realistic online agent telemetry, latency, routes, speed, ipquality, bgp, block, traffic & forwarder links
         with self.srv.connection() as c:
             c.execute('BEGIN IMMEDIATE')
             for nid, ip4, ver in ((nid_hk, '203.0.113.11', '2.10.0'), (nid_jp, '203.0.113.22', '2.11.0')):
@@ -987,8 +987,8 @@ class McpServerTestCase(unittest.TestCase):
                         nid,
                     ),
                 )
-            server.link_flux_node(c, nid_hk, 101)
-            server.link_flux_node(c, nid_jp, 102)
+            server.link_forwarder_node(c, nid_hk, 101)
+            server.link_forwarder_node(c, nid_jp, 102)
 
             # Seed CN target, latency sample, route trace, speed sample, ipquality, bgp, block_checks, daily traffic
             c.execute(
@@ -1051,18 +1051,18 @@ class McpServerTestCase(unittest.TestCase):
             )
 
         # Tool 12 continued: update, batch_group, set_published, upgrade_agent, delete (requiring confirm=True)
-        self._call_tool(tok, 'pulse_node_manage', {'action': 'update', 'node_id': nid_hk, 'specs': '4C4G NVMe'})
-        self._call_tool(tok, 'pulse_node_manage', {'action': 'batch_group', 'node_ids': [nid_hk, nid_jp], 'group_name': '核心集群'})
-        self._call_tool(tok, 'pulse_node_manage', {'action': 'set_published', 'node_id': nid_hk, 'published': True})
-        upg = self._call_tool(tok, 'pulse_node_manage', {'action': 'upgrade_agent', 'node_ids': [nid_hk]})
+        self._call_tool(tok, 'hop_node_manage', {'action': 'update', 'node_id': nid_hk, 'specs': '4C4G NVMe'})
+        self._call_tool(tok, 'hop_node_manage', {'action': 'batch_group', 'node_ids': [nid_hk, nid_jp], 'group_name': '核心集群'})
+        self._call_tool(tok, 'hop_node_manage', {'action': 'set_published', 'node_id': nid_hk, 'published': True})
+        upg = self._call_tool(tok, 'hop_node_manage', {'action': 'upgrade_agent', 'node_ids': [nid_hk]})
         self.assertIn(nid_hk, upg['queued_ids'] + upg['already_latest_ids'])
 
-        del_err = self._call_tool(tok, 'pulse_node_manage', {'action': 'delete', 'node_id': nid_temp}, expect_error=True)
+        del_err = self._call_tool(tok, 'hop_node_manage', {'action': 'delete', 'node_id': nid_temp}, expect_error=True)
         self.assertEqual(del_err['code'], 'confirm_required')
-        self._call_tool(tok, 'pulse_node_manage', {'action': 'delete', 'node_id': nid_temp, 'confirm': True})
+        self._call_tool(tok, 'hop_node_manage', {'action': 'delete', 'node_id': nid_temp, 'confirm': True})
 
-        # Tool 13: pulse_traffic_calibrate
-        cal = self._call_tool(tok, 'pulse_traffic_calibrate', {
+        # Tool 13: hop_traffic_calibrate
+        cal = self._call_tool(tok, 'hop_traffic_calibrate', {
             'node_id': nid_hk,
             'limit_gb': 500,
             'mode': 'sum',
@@ -1072,109 +1072,109 @@ class McpServerTestCase(unittest.TestCase):
             'set_used_gb': 50,
         })
         self.assertAlmostEqual(cal['traffic_quota']['usage_pct'], 10.0, places=1)
-        cal_reset = self._call_tool(tok, 'pulse_traffic_calibrate', {'node_id': nid_hk, 'reset_cycle_now': True})
+        cal_reset = self._call_tool(tok, 'hop_traffic_calibrate', {'node_id': nid_hk, 'reset_cycle_now': True})
         self.assertEqual(cal_reset['traffic_quota']['used_bytes'], 0)
 
-        # Tool 1: pulse_cluster_overview (verify no credential hash leakage)
-        ov = self._call_tool(tok, 'pulse_cluster_overview', {'group': '核心集群'})
+        # Tool 1: hop_cluster_overview (verify no credential hash leakage)
+        ov = self._call_tool(tok, 'hop_cluster_overview', {'group': '核心集群'})
         self.assertEqual(ov['matched_count'], 2)
         raw_ov_str = json.dumps(ov)
         self.assertNotIn('agent_hash', raw_ov_str)
         self.assertNotIn('enroll_hash', raw_ov_str)
-        self.assertEqual(ov['flux']['linked_count'], 2)
+        self.assertEqual(ov['forwarder']['linked_count'], 2)
 
-        # Tool 2: pulse_node_detail (resolve by partial name)
-        nd = self._call_tool(tok, 'pulse_node_detail', {'name': 'HK-Premium'})
+        # Tool 2: hop_node_detail (resolve by partial name)
+        nd = self._call_tool(tok, 'hop_node_detail', {'name': 'HK-Premium'})
         self.assertEqual(nd['node']['id'], nid_hk)
         self.assertEqual(nd['node']['specs'], '4C4G NVMe')
         self.assertIn('ipquality', nd['reports'])
 
-        # Tool 3: pulse_latency_query (single without points, compare, matrix)
-        lat_s = self._call_tool(tok, 'pulse_latency_query', {'node_id': nid_hk, 'region': '广东'})
+        # Tool 3: hop_latency_query (single without points, compare, matrix)
+        lat_s = self._call_tool(tok, 'hop_latency_query', {'node_id': nid_hk, 'region': '广东'})
         self.assertEqual(lat_s['province_map']['广东']['电信']['median_ms'], 14.2)
         self.assertNotIn('points', lat_s['cn_targets'][0])
-        lat_cmp = self._call_tool(tok, 'pulse_latency_query', {'mode': 'compare', 'node_ids': [nid_hk, nid_jp], 'region': '广东'})
+        lat_cmp = self._call_tool(tok, 'hop_latency_query', {'mode': 'compare', 'node_ids': [nid_hk, nid_jp], 'region': '广东'})
         self.assertIn(str(nid_hk), lat_cmp['nodes'])
-        lat_mat = self._call_tool(tok, 'pulse_latency_query', {'mode': 'matrix'})
+        lat_mat = self._call_tool(tok, 'hop_latency_query', {'mode': 'matrix'})
         self.assertIn('广东', lat_mat['origin_to_node'])
 
-        # Tool 4: pulse_speed_route_query
-        sr = self._call_tool(tok, 'pulse_speed_route_query', {'node_id': nid_hk, 'family': 'ipv4'})
+        # Tool 4: hop_speed_route_query
+        sr = self._call_tool(tok, 'hop_speed_route_query', {'node_id': nid_hk, 'family': 'ipv4'})
         self.assertEqual(sr['routes'][0]['route_label'], 'CN2 GIA')
         self.assertEqual(sr['speedtests']['ipv4']['return'][0]['max_mbps'], 620.0)
 
-        # Tool 5: pulse_ip_health_query (single & cluster abnormal filter)
-        iph_s = self._call_tool(tok, 'pulse_ip_health_query', {'node_id': nid_hk})
+        # Tool 5: hop_ip_health_query (single & cluster abnormal filter)
+        iph_s = self._call_tool(tok, 'hop_ip_health_query', {'node_id': nid_hk})
         self.assertEqual(iph_s['bgp']['ipv4']['rpki']['state'], 'valid')
-        iph_abn = self._call_tool(tok, 'pulse_ip_health_query', {'only_abnormal': True})
+        iph_abn = self._call_tool(tok, 'hop_ip_health_query', {'only_abnormal': True})
         self.assertEqual(iph_abn['abnormal_nodes'], 1)
         self.assertEqual(iph_abn['items'][0]['node_id'], nid_jp)
 
-        # Tool 6: pulse_traffic_quota_report
-        tqr = self._call_tool(tok, 'pulse_traffic_quota_report', {'days': 30})
+        # Tool 6: hop_traffic_quota_report
+        tqr = self._call_tool(tok, 'hop_traffic_quota_report', {'days': 30})
         self.assertEqual(len(tqr['quota_ranking']), 1)
         self.assertTrue(tqr['estimated_monthly_cost_cny'] > 0)
 
-        # Tool 7: pulse_recommend_nodes (HK passes unlock+normal block; JP disqualified due to tcp_blocked)
-        rec = self._call_tool(tok, 'pulse_recommend_nodes', {
+        # Tool 7: hop_recommend_nodes (HK passes unlock+normal block; JP disqualified due to tcp_blocked)
+        rec = self._call_tool(tok, 'hop_recommend_nodes', {
             'scenario': 'streaming_ai',
             'target_province': '广东',
             'require_unlock': ['Netflix', 'ChatGPT'],
-            'require_flux_ready': True,
+            'require_forwarder_ready': True,
         })
         self.assertEqual(len(rec['recommended']), 1)
         self.assertEqual(rec['recommended'][0]['node_id'], nid_hk)
         self.assertTrue(any(d['node_id'] == nid_jp for d in rec['disqualified']))
 
-        # Tool 14: pulse_probe_trigger (trigger_now + quota exhaustion guard + peer_probe + schedule + custom target CRUD)
-        trig = self._call_tool(tok, 'pulse_probe_trigger', {'action': 'trigger_now', 'kind': 'speedtest', 'node_ids': [nid_hk]})
+        # Tool 14: hop_probe_trigger (trigger_now + quota exhaustion guard + peer_probe + schedule + custom target CRUD)
+        trig = self._call_tool(tok, 'hop_probe_trigger', {'action': 'trigger_now', 'kind': 'speedtest', 'node_ids': [nid_hk]})
         self.assertEqual(trig['node_ids'], [nid_hk])
 
         # Exhaust quota on JP and verify trigger_now enforces stop-probe protection
-        self._call_tool(tok, 'pulse_traffic_calibrate', {'node_id': nid_jp, 'limit_gb': 10, 'set_used_gb': 12})
-        q_err = self._call_tool(tok, 'pulse_probe_trigger', {'action': 'trigger_now', 'kind': 'speedtest', 'node_ids': [nid_jp]}, expect_error=True)
+        self._call_tool(tok, 'hop_traffic_calibrate', {'node_id': nid_jp, 'limit_gb': 10, 'set_used_gb': 12})
+        q_err = self._call_tool(tok, 'hop_probe_trigger', {'action': 'trigger_now', 'kind': 'speedtest', 'node_ids': [nid_jp]}, expect_error=True)
         self.assertIn('停测保护', q_err['error'])
 
-        pp = self._call_tool(tok, 'pulse_probe_trigger', {
+        pp = self._call_tool(tok, 'hop_probe_trigger', {
             'action': 'peer_probe',
             'pairs': [{'src_id': nid_hk, 'dst_id': nid_jp, 'family': 'ipv4'}],
         })
         self.assertIn(f'{nid_hk}->{nid_jp}:ipv4', pp['results'])
 
-        sch = self._call_tool(tok, 'pulse_probe_trigger', {
+        sch = self._call_tool(tok, 'hop_probe_trigger', {
             'action': 'schedule',
             'kind': 'route',
             'node_ids': [nid_hk],
             'run_at': now + 3600,
         })
         task_id = sch['task_ids'][0]
-        self._call_tool(tok, 'pulse_probe_trigger', {'action': 'cancel_schedule', 'task_id': task_id})
+        self._call_tool(tok, 'hop_probe_trigger', {'action': 'cancel_schedule', 'task_id': task_id})
 
         # Reserved/private target IP is rejected by SSRF validation
-        ssrf_err = self._call_tool(tok, 'pulse_probe_trigger', {
+        ssrf_err = self._call_tool(tok, 'hop_probe_trigger', {
             'action': 'create_custom_target',
             'target_config': {'name': '保留地址测试', 'protocol': 'tcp', 'target': '203.0.113.88:443'},
         }, expect_error=True)
         self.assertEqual(ssrf_err['code'], 'validation_error')
 
-        ct = self._call_tool(tok, 'pulse_probe_trigger', {
+        ct = self._call_tool(tok, 'hop_probe_trigger', {
             'action': 'create_custom_target',
             'target_config': {'name': '深圳BGP网关', 'protocol': 'tcp', 'target': 'gateway.example.com:443', 'interval_sec': 30, 'node_ids': [nid_hk]},
         })
         ct_id = int(ct['target_id'])
-        self._call_tool(tok, 'pulse_probe_trigger', {
+        self._call_tool(tok, 'hop_probe_trigger', {
             'action': 'update_custom_target',
             'target_id': ct_id,
             'target_config': {'interval_sec': 15},
         })
-        self._call_tool(tok, 'pulse_probe_trigger', {'action': 'delete_custom_target', 'target_id': ct_id})
+        self._call_tool(tok, 'hop_probe_trigger', {'action': 'delete_custom_target', 'target_id': ct_id})
 
-        # Tool 15 & Tool 8: pulse_flux_route_manage + pulse_flux_routes_query
-        # Verify pulse_node_ids -> flux_node_ids translation AND wait_apply=True non-deadlock!
-        rt_created = self._call_tool(tok, 'pulse_flux_route_manage', {
+        # Tool 15 & Tool 8: hop_forwarder_route_manage + hop_forwarder_routes_query
+        # Verify monitor_node_ids -> forwarder_node_ids translation AND wait_apply=True non-deadlock!
+        rt_created = self._call_tool(tok, 'hop_forwarder_route_manage', {
             'action': 'create',
             'name': 'HK-to-JP-Cascade',
-            'pulse_node_ids': [nid_hk, nid_jp],
+            'monitor_node_ids': [nid_hk, nid_jp],
             'target': '198.51.100.250:443',
             'protocol': 'tcp+udp',
             'wait_apply': True,
@@ -1185,27 +1185,27 @@ class McpServerTestCase(unittest.TestCase):
         self.assertIn(rid, self.fwd.apply_calls)
         self.assertTrue(all(h['running'] for h in rt_created['route']['hops']))
 
-        rq = self._call_tool(tok, 'pulse_flux_routes_query', {'include_online_ips': True})
+        rq = self._call_tool(tok, 'hop_forwarder_routes_query', {'include_online_ips': True})
         self.assertEqual(rq['count'], 1)
-        self.assertEqual(rq['routes'][0]['hops'][0]['pulse_node_id'], nid_hk)
+        self.assertEqual(rq['routes'][0]['hops'][0]['monitor_node_id'], nid_hk)
 
-        self._call_tool(tok, 'pulse_flux_route_manage', {'action': 'update', 'route_id': rid, 'target': '198.51.100.251:8443', 'wait_apply': True})
-        self._call_tool(tok, 'pulse_flux_route_manage', {'action': 'verify', 'route_id': rid})
-        self._call_tool(tok, 'pulse_flux_route_manage', {'action': 'stop', 'route_id': rid})
-        self._call_tool(tok, 'pulse_flux_route_manage', {'action': 'start', 'route_id': rid})
+        self._call_tool(tok, 'hop_forwarder_route_manage', {'action': 'update', 'route_id': rid, 'target': '198.51.100.251:8443', 'wait_apply': True})
+        self._call_tool(tok, 'hop_forwarder_route_manage', {'action': 'verify', 'route_id': rid})
+        self._call_tool(tok, 'hop_forwarder_route_manage', {'action': 'stop', 'route_id': rid})
+        self._call_tool(tok, 'hop_forwarder_route_manage', {'action': 'start', 'route_id': rid})
 
-        # Async tombstone delete immediately hides the route from pulse_flux_routes_query
-        self._call_tool(tok, 'pulse_flux_route_manage', {'action': 'delete', 'route_id': rid, 'confirm': True})
-        rq_after = self._call_tool(tok, 'pulse_flux_routes_query', {})
+        # Async tombstone delete immediately hides the route from hop_forwarder_routes_query
+        self._call_tool(tok, 'hop_forwarder_route_manage', {'action': 'delete', 'route_id': rid, 'confirm': True})
+        rq_after = self._call_tool(tok, 'hop_forwarder_routes_query', {})
         self.assertEqual(rq_after['count'], 0)
         for _ in range(30):
-            if rid in self.fwd.deleted_routes and not self.srv.flux_orchestrator.deleting_ids():
+            if rid in self.fwd.deleted_routes and not self.srv.forwarder_orchestrator.deleting_ids():
                 break
             time.sleep(0.05)
         self.assertIn(rid, self.fwd.deleted_routes)
 
-        # Tool 16 & Tool 9: pulse_flux_singbox_manage + pulse_flux_singbox_query
-        sb_c = self._call_tool(tok, 'pulse_flux_singbox_manage', {
+        # Tool 16 & Tool 9: hop_forwarder_singbox_manage + hop_forwarder_singbox_query
+        sb_c = self._call_tool(tok, 'hop_forwarder_singbox_manage', {
             'action': 'create',
             'node_id': nid_hk,
             'name': 'HK-VLESS-01',
@@ -1213,7 +1213,7 @@ class McpServerTestCase(unittest.TestCase):
             'quota_gb': 100,
         })
         uid = int(sb_c['user']['id'])
-        sb_q = self._call_tool(tok, 'pulse_flux_singbox_query', {
+        sb_q = self._call_tool(tok, 'hop_forwarder_singbox_query', {
             'node_id': nid_hk,
             'include_export': True,
             'scan_unmanaged': True,
@@ -1223,24 +1223,24 @@ class McpServerTestCase(unittest.TestCase):
         self.assertNotIn('qr_data_url', sb_q['users'][0]['export'])
         self.assertEqual(len(sb_q['scanned_external']), 1)
 
-        self._call_tool(tok, 'pulse_flux_singbox_manage', {'action': 'update', 'user_id': uid, 'name': 'HK-VLESS-Pro'})
-        self._call_tool(tok, 'pulse_flux_singbox_manage', {'action': 'change_port', 'user_id': uid, 'port': 34443})
-        self._call_tool(tok, 'pulse_flux_singbox_manage', {'action': 'top_up', 'user_id': uid, 'quota_gb': 20})
-        self._call_tool(tok, 'pulse_flux_singbox_manage', {'action': 'reset_traffic', 'user_id': uid})
-        self._call_tool(tok, 'pulse_flux_singbox_manage', {'action': 'set_expiry', 'user_id': uid, 'expires_at': '2027-12-31T00:00:00Z'})
-        self._call_tool(tok, 'pulse_flux_singbox_manage', {'action': 'stop', 'user_id': uid})
-        self._call_tool(tok, 'pulse_flux_singbox_manage', {'action': 'start', 'user_id': uid})
+        self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'update', 'user_id': uid, 'name': 'HK-VLESS-Pro'})
+        self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'change_port', 'user_id': uid, 'port': 34443})
+        self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'top_up', 'user_id': uid, 'quota_gb': 20})
+        self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'reset_traffic', 'user_id': uid})
+        self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'set_expiry', 'user_id': uid, 'expires_at': '2027-12-31T00:00:00Z'})
+        self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'stop', 'user_id': uid})
+        self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'start', 'user_id': uid})
 
-        # Tool 17 & Tool 10: pulse_flux_subscription_manage + pulse_flux_subscriptions_query
-        sub_c = self._call_tool(tok, 'pulse_flux_subscription_manage', {
+        # Tool 17 & Tool 10: hop_forwarder_subscription_manage + hop_forwarder_subscriptions_query
+        sub_c = self._call_tool(tok, 'hop_forwarder_subscription_manage', {
             'action': 'create',
             'name': '主力订阅',
             'user_ids': [uid],
         })
         sub_id = int(sub_c['subscription']['id'])
-        self.assertTrue(sub_c['subscription_url'].startswith('https://pulse.example.test/sub/'))
+        self.assertTrue(sub_c['subscription_url'].startswith('https://hop.example.test/sub/'))
 
-        sub_q = self._call_tool(tok, 'pulse_flux_subscriptions_query', {
+        sub_q = self._call_tool(tok, 'hop_forwarder_subscriptions_query', {
             'subscription_id': sub_id,
             'include_candidates': True,
             'preview_format': 'clash',
@@ -1249,25 +1249,24 @@ class McpServerTestCase(unittest.TestCase):
         self.assertIn('proxies:', sub_q['subscriptions'][0]['preview']['content'])
         self.assertEqual(len(sub_q['candidates']), 1)
 
-        self._call_tool(tok, 'pulse_flux_subscription_manage', {'action': 'update', 'subscription_id': sub_id, 'name': 'VIP 订阅'})
-        rot = self._call_tool(tok, 'pulse_flux_subscription_manage', {'action': 'reset_token', 'subscription_id': sub_id})
+        self._call_tool(tok, 'hop_forwarder_subscription_manage', {'action': 'update', 'subscription_id': sub_id, 'name': 'VIP 订阅'})
+        rot = self._call_tool(tok, 'hop_forwarder_subscription_manage', {'action': 'reset_token', 'subscription_id': sub_id})
         self.assertIn('rotated999', rot['subscription_url'])
-        self._call_tool(tok, 'pulse_flux_subscription_manage', {'action': 'delete', 'subscription_id': sub_id, 'confirm': True})
-        self._call_tool(tok, 'pulse_flux_singbox_manage', {'action': 'delete', 'user_id': uid, 'confirm': True})
+        self._call_tool(tok, 'hop_forwarder_subscription_manage', {'action': 'delete', 'subscription_id': sub_id, 'confirm': True})
+        self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'delete', 'user_id': uid, 'confirm': True})
 
         # Verify every temporary SSO token issued during MCP tool runs was properly revoked in finally!
         with self.fwd.lock:
-            mcp_issued = self.fwd.issued_tokens - self.admin_login_flux_tokens
+            mcp_issued = self.fwd.issued_tokens - self.admin_login_forwarder_tokens
             self.assertTrue(len(mcp_issued) >= 8)
             self.assertEqual(mcp_issued, self.fwd.revoked_tokens)
 
-        # Tool 18: pulse_ssh_exec (test linked node, unlinked standalone flux node -> node_id=None, and guardrail block)
-        fake_mcp_ssh = types.ModuleType('mcp_ssh')
+        # Tool 18: hop_ssh_exec (test linked node, unlinked standalone forwarder node -> node_id=None, and guardrail block)
 
         def fake_execute_node_ssh(
             _srv: Any,
             *,
-            flux_node_id: int,
+            forwarder_node_id: int,
             node_label: str = '',
             command: str,
             timeout_sec: int = 30,
@@ -1288,37 +1287,36 @@ class McpServerTestCase(unittest.TestCase):
                 'blocked': False,
                 'error': '',
                 'exit_code': 0,
-                'output': f'uid=0(root) node={flux_node_id} label={node_label}\n',
+                'output': f'uid=0(root) node={forwarder_node_id} label={node_label}\n',
                 'truncated': False,
                 'duration_ms': 42,
             }
 
-        fake_mcp_ssh.execute_node_ssh = fake_execute_node_ssh  # type: ignore[attr-defined]
-        with mock.patch.dict(sys.modules, {'mcp_ssh': fake_mcp_ssh}):
-            # 1) Linked Pulse node -> audit_events.node_id == nid_hk
-            ssh_ok = self._call_tool(tok, 'pulse_ssh_exec', {'node_id': nid_hk, 'command': 'id'})
+        with mock.patch.object(mcp_ssh, 'execute_node_ssh', fake_execute_node_ssh):
+            # 1) Linked Hop node -> audit_events.node_id == nid_hk
+            ssh_ok = self._call_tool(tok, 'hop_ssh_exec', {'node_id': nid_hk, 'command': 'id'})
             self.assertEqual(ssh_ok['exit_code'], 0)
-            self.assertEqual(ssh_ok['flux_node_id'], 101)
+            self.assertEqual(ssh_ok['forwarder_node_id'], 101)
             self.assertIn('uid=0(root)', ssh_ok['output'])
 
-            # 2) Unlinked standalone Flux node (flux_node_id=199) -> audit_events.node_id MUST BE None!
-            ssh_unlinked = self._call_tool(tok, 'pulse_ssh_exec', {'node_name': 'Standalone-SG', 'command': 'uptime'})
-            self.assertEqual(ssh_unlinked['flux_node_id'], 199)
+            # 2) Unlinked standalone Forwarder node (forwarder_node_id=199) -> audit_events.node_id MUST BE None!
+            ssh_unlinked = self._call_tool(tok, 'hop_ssh_exec', {'node_name': 'Standalone-SG', 'command': 'uptime'})
+            self.assertEqual(ssh_unlinked['forwarder_node_id'], 199)
             self.assertIsNone(ssh_unlinked['node_id'])
 
             # 3) Blocked destructive command -> isError=True & mcp_ssh_blocked audit
             ssh_blk = self._call_tool(
-                tok, 'pulse_ssh_exec', {'node_id': nid_hk, 'command': 'rm -rf /'}, expect_error=True
+                tok, 'hop_ssh_exec', {'node_id': nid_hk, 'command': 'rm -rf /'}, expect_error=True
             )
             self.assertIs(ssh_blk['blocked'], True)
 
-        # Tool 11: pulse_audit_alerts_query (verify audit trail, redaction, and node_id=None invariant)
-        aud = self._call_tool(tok, 'pulse_audit_alerts_query', {
+        # Tool 11: hop_audit_alerts_query (verify audit trail, redaction, and node_id=None invariant)
+        aud = self._call_tool(tok, 'hop_audit_alerts_query', {
             'action_filter': 'mcp_',
-            'include_flux_audit': True,
+            'include_forwarder_audit': True,
             'include_traffic_audit': True,
         })
-        self.assertIn('[已隐藏]', json.dumps(aud['flux_audit'], ensure_ascii=False))
+        self.assertIn('[已隐藏]', json.dumps(aud['forwarder_audit'], ensure_ascii=False))
         events_by_action: dict[str, list[dict[str, Any]]] = {}
         for ev in aud['audit_events']:
             events_by_action.setdefault(ev['action'], []).append(ev)
@@ -1337,20 +1335,17 @@ class McpServerTestCase(unittest.TestCase):
         self.assertEqual(hk_audits[0]['node_id'], nid_hk)
 
     def test_real_stdio_bridge_and_mcp_ssh_guardrail_integration(self) -> None:
-        """Verify real pulse_mcp_stdio.py subprocess <-> PulseServer /api/admin/mcp <-> real mcp_ssh.py."""
+        """Verify real hop_mcp_stdio.py subprocess <-> HopServer /api/admin/mcp <-> real mcp_ssh.py."""
         import subprocess
 
-        stdio_script = Path(__file__).resolve().parent / 'pulse_mcp_stdio.py'
-        ssh_module_file = Path(__file__).resolve().parent / 'mcp_ssh.py'
-        if not stdio_script.is_file() or not ssh_module_file.is_file():
-            self.skipTest('Companion stdio/ssh modules not present')
+        stdio_script = Path(mcp_server.__file__).with_name('stdio.py')
 
         _tid, plain_tok, _ = self._create_mcp_token('StdioSubprocessE2E', scope='write', allow_ssh=True)
-        created = self._call_tool(plain_tok, 'pulse_node_manage', {'action': 'create', 'name': 'HK-Stdio-Node'})
+        created = self._call_tool(plain_tok, 'hop_node_manage', {'action': 'create', 'name': 'HK-Stdio-Node'})
         nid = int(created['node_id'])
         with self.srv.connection() as c:
             c.execute('BEGIN IMMEDIATE')
-            server.link_flux_node(c, nid, 101)
+            server.link_forwarder_node(c, nid, 101)
 
         # Download stdio.py from /api/admin/mcp/stdio.py and verify byte identity with on-disk script
         dl_code, _dl_hdrs, dl_bytes = self._raw_request(
@@ -1368,7 +1363,7 @@ class McpServerTestCase(unittest.TestCase):
                 'jsonrpc': '2.0',
                 'id': 3,
                 'method': 'tools/call',
-                'params': {'name': 'pulse_ssh_exec', 'arguments': {'node_id': nid, 'command': 'sudo rm -rf /'}},
+                'params': {'name': 'hop_ssh_exec', 'arguments': {'node_id': nid, 'command': 'sudo rm -rf /'}},
             }),
         ]) + '\n'
 

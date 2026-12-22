@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { api, notifyPulse, type NodeBatchAction, type SingBoxUser } from "../api";
+import { api, notifyAdmin, type NodeBatchAction, type SingBoxUser } from "../api";
 import { toDateTimeLocal } from "../pages/SingBoxCreate";
 import { DateField } from "./DateField";
 import { Banner, Modal } from "./Modal";
@@ -28,7 +28,7 @@ async function runBatch(ids: number[], action: NodeBatchAction, verb: string) {
   const parts = [`成功 ${result.succeeded_count} 个`];
   if (result.skipped_count > 0) parts.push(`跳过 ${result.skipped_count} 个${reason(result.skipped[0]?.reason)}`);
   if (result.failed_count > 0) parts.push(`失败 ${result.failed_count} 个${reason(result.failed[0]?.error)}`);
-  notifyPulse(result.failed_count > 0 ? "warn" : "info", `${verb}完成：${parts.join("，")}。`);
+  notifyAdmin(result.failed_count > 0 ? "warn" : "info", `${verb}完成：${parts.join("，")}。`);
 }
 
 interface BarProps {
@@ -54,7 +54,7 @@ export function NodeBatchBar({ selected, visibleIds, onSelect, onExit, onDelete,
       await runBatch(ids, action, verb);
       await onDone();
     } catch (err) {
-      notifyPulse("error", err instanceof Error ? err.message : String(err));
+      notifyAdmin("error", err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }

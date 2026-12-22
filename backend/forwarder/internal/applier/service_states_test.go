@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // 同一轮里同一台机器上的多条链路只查一次；查失败不缓存；面板重启或停掉服务后
@@ -20,11 +20,11 @@ func TestServiceStatesListOncePerRound(t *testing.T) {
 	calls := 0
 	fetch := func(context.Context) (map[string]bool, error) {
 		calls++
-		return map[string]bool{"fluxlite-relay@a": true}, nil
+		return map[string]bool{"hop-forwarder-relay@a": true}, nil
 	}
 	for range 3 {
 		active, err := s.lookup(context.Background(), 1, fetch)
-		if err != nil || !active["fluxlite-relay@a"] {
+		if err != nil || !active["hop-forwarder-relay@a"] {
 			t.Fatalf("%v %v", active, err)
 		}
 	}
@@ -58,10 +58,10 @@ func TestSystemdListingMatchesIsActive(t *testing.T) {
 	dir := t.TempDir()
 	fake := `#!/bin/sh
 cat <<'OUT'
-fluxlite-relay@up.service       loaded active   running fluxlite relay up
-fluxlite-relay@down.service     loaded inactive dead    fluxlite relay down
-● fluxlite-relay@crash.service  loaded failed   failed  fluxlite relay crash
-fluxlite-relay@start.service    loaded activating start fluxlite relay start
+hop-forwarder-relay@up.service       loaded active   running hop-forwarder relay up
+hop-forwarder-relay@down.service     loaded inactive dead    hop-forwarder relay down
+● hop-forwarder-relay@crash.service  loaded failed   failed  hop-forwarder relay crash
+hop-forwarder-relay@start.service    loaded activating start hop-forwarder relay start
 OUT
 `
 	writeExec(t, filepath.Join(dir, "systemctl"), fake)
@@ -93,7 +93,7 @@ func TestCountersReadOneFamilyWithoutTheOther(t *testing.T) {
 	sh := lookShell(t)
 	dir := t.TempDir()
 	writeExec(t, filepath.Join(dir, "ip6tables"), `#!/bin/sh
-echo "      7      700 ACCEPT tcp -- * * ::/0 ::/0 tcp dpt:443 /* fluxlite:r6:in */"
+echo "      7      700 ACCEPT tcp -- * * ::/0 ::/0 tcp dpt:443 /* hop-forwarder:r6:in */"
 `)
 	out := runWithPath(t, sh, dir, readCountersCommand())
 	found := false

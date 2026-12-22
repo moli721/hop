@@ -21,7 +21,7 @@ func TestMigrationsCoverProductionSchemaVersion(t *testing.T) {
 // 新增迁移必须真的在一个停在 62 的库上执行，这正是撤回审计后差点丢掉的路径。
 func TestMigrationAfterRetiredSlotsRunsOnProductionVersion(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "fluxlite.db")
+	path := filepath.Join(t.TempDir(), "forwarder.db")
 
 	st, err := Open(ctx, path)
 	if err != nil {
@@ -53,7 +53,7 @@ func TestMigrationAfterRetiredSlotsRunsOnProductionVersion(t *testing.T) {
 // 否则会静默跳过之后所有新迁移。
 func TestMigrateRefusesDatabaseAheadOfBuild(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "fluxlite.db")
+	path := filepath.Join(t.TempDir(), "forwarder.db")
 
 	st, err := Open(ctx, path)
 	if err != nil {

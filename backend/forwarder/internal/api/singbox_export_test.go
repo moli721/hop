@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/auth"
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/service"
-	"github.com/kukumi1/fluxlite/internal/singbox"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/auth"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/singbox"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
 func exportHTTPFixture(t *testing.T, passwords ...string) (http.Handler, int64, string) {
@@ -62,7 +62,7 @@ func exportHTTPFixture(t *testing.T, passwords ...string) (http.Handler, int64, 
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	u := &model.SingBoxUser{NodeID: node.ID, Name: "adopted-test", Protocol: model.SingBoxAnyTLS, Port: 21200, Source: model.SingBoxManaged, Enabled: true, ConfigBlob: blob, ServiceName: "fluxlite-singbox-test", ConfigPath: "/server/config.json", PeriodDays: 30, PeriodStartedAt: now, PeriodEndsAt: now.Add(30 * 24 * time.Hour)}
+	u := &model.SingBoxUser{NodeID: node.ID, Name: "adopted-test", Protocol: model.SingBoxAnyTLS, Port: 21200, Source: model.SingBoxManaged, Enabled: true, ConfigBlob: blob, ServiceName: "hop-forwarder-singbox-test", ConfigPath: "/server/config.json", PeriodDays: 30, PeriodStartedAt: now, PeriodEndsAt: now.Add(30 * 24 * time.Hour)}
 	if err := st.CreateSingBoxUser(ctx, u); err != nil {
 		t.Fatal(err)
 	}

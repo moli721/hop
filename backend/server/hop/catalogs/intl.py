@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 
-from observations import MAX_TARGETS, validate_target
+from hop.monitoring.observations import MAX_TARGETS, validate_target
 
 CONTINENT_ORDER: tuple[str, ...] = (
     '亚洲',

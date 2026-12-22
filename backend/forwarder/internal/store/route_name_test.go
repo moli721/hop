@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 func routeNamed(nodeID int64, name, slug string, port int, v6 bool) *model.Route {
@@ -72,7 +72,7 @@ func TestRouteNameIsUniquePerFamily(t *testing.T) {
 // 累计流量却没了。所以要用升级前就有数据的库来验证。
 func TestRebuildingRoutesKeepsHopsAndTraffic(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "fluxlite.db")
+	path := filepath.Join(t.TempDir(), "forwarder.db")
 
 	full := migrations
 	t.Cleanup(func() { migrations = full })

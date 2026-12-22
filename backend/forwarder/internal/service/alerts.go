@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // routeAlertHold is how long a route has to stay failed, or stay recovered,

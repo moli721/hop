@@ -16,8 +16,8 @@ import (
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 
-	"github.com/kukumi1/fluxlite/internal/cryptox"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
 const (
@@ -31,7 +31,7 @@ const (
 	// LockDuration is how long an account stays locked.
 	LockDuration = 15 * time.Minute
 
-	issuer = "fluxlite"
+	issuer = "hop-forwarder"
 )
 
 var (

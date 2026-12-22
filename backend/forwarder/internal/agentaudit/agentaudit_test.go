@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
 )
 
 // 面板让截断的文件只要不在节点日志目录下，agent 就不动它：面板被误配或被冒充

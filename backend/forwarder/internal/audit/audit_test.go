@@ -12,7 +12,7 @@ const (
 	journalTo   = "2026-10-22T05:56:40.235374+00:00 ECS290 sing-box[602]: INFO[397435] [3116717352 0ms] inbound/shadowsocks[ss2022-DATA-TW]: inbound connection to www.gstatic.com:443"
 	journalOut  = "2026-10-22T05:56:40.235374+00:00 ECS290 sing-box[602]: INFO[397435] [3116717352 0ms] outbound/direct[0]: outbound connection to www.gstatic.com:443"
 	// sing-box 自己写文件、开了 timestamp 时的格式，带用户名。
-	fileTo = "+0800 2026-10-22 14:02:11 INFO [42 3ms] inbound/vless[fluxlite-dmit]: [DMIT-JP-szhhaoo] inbound connection to claude.ai:443"
+	fileTo = "+0800 2026-10-22 14:02:11 INFO [42 3ms] inbound/vless[hop-forwarder-dmit]: [DMIT-JP-szhhaoo] inbound connection to claude.ai:443"
 )
 
 func TestParseJournalLines(t *testing.T) {

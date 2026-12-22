@@ -661,7 +661,7 @@ func init() {
 		`ALTER TABLE probe_clients ADD COLUMN node_manual INTEGER NOT NULL DEFAULT 0`)
 
 	// Probe, line-quality and speed-test responsibilities moved to the
-	// standalone PULSE observatory. Historical slots above stay intact so
+	// standalone monitoring service. Historical slots above stay intact so
 	// schema_version on existing databases lines up; this appended step drops
 	// the retired tables and settings keys cleanly.
 	migrations = append(migrations,
@@ -692,7 +692,7 @@ func init() {
 
 	// Hop's own: a node can be in several collections, so membership is keyed
 	// by both. Databases in use have counted this slot; migrations taken from
-	// a later FluxLite go after it.
+	// a later forwarder go after it.
 	migrations = append(migrations,
 		`BEGIN IMMEDIATE;
 		CREATE TABLE subscription_members_v2 (

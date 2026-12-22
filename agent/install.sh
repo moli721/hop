@@ -1,5 +1,5 @@
 #!/bin/sh
-# Pulse Agent installer — user-initiated, monitoring only.
+# Hop Agent installer — user-initiated, monitoring only.
 # Supports systemd (Debian/Ubuntu/RHEL/KVM/LXC) and OpenRC (Alpine Linux / LXC / NAT).
 # Short form:  curl -fsSL https://host/enroll.sh | sh -s -- https://host <TOKEN> [--reinstall]
 # Legacy form: sh install-agent.sh --url https://host [--reinstall] < token
@@ -181,7 +181,7 @@ extract_alpine_apk_data() {
 
 repair_alpine_apk_pkg() {
     pkg_name="$1"
-    td=/var/tmp/pulse-apk.$$
+    td=/var/tmp/hop-apk.$$
     rm -rf -- "$td"
     mkdir -p "$td/ext" || return 1
     if apk fetch --no-cache -o "$td" "$pkg_name" >/dev/null 2>&1; then
@@ -202,7 +202,7 @@ repair_alpine_apk_pkg() {
                 find usr -type d | while read -r d; do mkdir -p "/$d"; done
                 find usr -type l | while read -r l; do rm -f "/$l"; cp -P "$l" "/$l"; done
                 find usr -type f | while read -r f; do
-                    tmp_f="/$f.pulse-tmp.$$"
+                    tmp_f="/$f.hop-tmp.$$"
                     rm -f -- "$tmp_f"
                     cp -f "$f" "$tmp_f"
                     if command -v fsync >/dev/null 2>&1; then
@@ -330,10 +330,10 @@ print('https://' + u.netloc)
 PY
 )
 
-app=/opt/pulse-agent
-state=/var/lib/pulse-agent
-systemd_unit=/etc/systemd/system/pulse-agent.service
-openrc_unit=/etc/init.d/pulse-agent
+app=/opt/hop-agent
+state=/var/lib/hop-agent
+systemd_unit=/etc/systemd/system/hop-agent.service
+openrc_unit=/etc/init.d/hop-agent
 
 if [ "$reinstall" -eq 0 ]; then
     for p in "$app" "$state" "$systemd_unit" "$openrc_unit"; do
@@ -344,9 +344,9 @@ if [ "$reinstall" -eq 0 ]; then
     done
 else
     if [ "$init_sys" = "systemd" ]; then
-        systemctl stop pulse-agent >/dev/null 2>&1 || true
+        systemctl stop hop-agent >/dev/null 2>&1 || true
     else
-        rc-service pulse-agent stop >/dev/null 2>&1 || true
+        rc-service hop-agent stop >/dev/null 2>&1 || true
     fi
 fi
 
@@ -356,11 +356,11 @@ import grp, pwd, sys
 user = None
 group = None
 try:
-    user = pwd.getpwnam('pulseagent')
+    user = pwd.getpwnam('hopagent')
 except KeyError:
     pass
 try:
-    group = grp.getgrnam('pulseagent')
+    group = grp.getgrnam('hopagent')
 except KeyError:
     pass
 if user is None and group is None:
@@ -372,7 +372,7 @@ elif (
     and user.pw_gid == group.gr_gid
     and user.pw_dir == sys.argv[1]
     and user.pw_shell in ('/usr/sbin/nologin', '/sbin/nologin', '/bin/false')
-    and set(group.gr_mem) <= {'pulseagent'}
+    and set(group.gr_mem) <= {'hopagent'}
 ):
     print('reuse')
 else:
@@ -383,7 +383,7 @@ case "$acct_state" in
     reuse) reuse_user=1 ;;
     missing) reuse_user=0 ;;
     *)
-        echo 'The existing pulseagent account does not match the dedicated service account.' >&2
+        echo 'The existing hopagent account does not match the dedicated service account.' >&2
         exit 1
         ;;
 esac
@@ -415,10 +415,10 @@ if [ "$reuse_user" -eq 0 ]; then
     [ -x "$nologin_shell" ] || nologin_shell=/sbin/nologin
     [ -x "$nologin_shell" ] || nologin_shell=/bin/false
     if command -v useradd >/dev/null 2>&1; then
-        useradd --system --user-group --home-dir "$state" --shell "$nologin_shell" pulseagent
+        useradd --system --user-group --home-dir "$state" --shell "$nologin_shell" hopagent
     elif command -v addgroup >/dev/null 2>&1 && command -v adduser >/dev/null 2>&1; then
-        addgroup -S pulseagent 2>/dev/null || true
-        adduser -S -D -H -h "$state" -s "$nologin_shell" -G pulseagent pulseagent
+        addgroup -S hopagent 2>/dev/null || true
+        adduser -S -D -H -h "$state" -s "$nologin_shell" -G hopagent hopagent
     else
         echo 'Missing prerequisite: useradd or adduser/addgroup' >&2
         exit 1
@@ -448,15 +448,15 @@ PY
 )
 has_cap_raw=${cap_info%:*}
 use_ping_gid0=${cap_info#*:}
-svc_group=pulseagent
+svc_group=hopagent
 if [ "$has_cap_raw" = "0" ] && [ "$use_ping_gid0" = "1" ]; then
     svc_group=root
 fi
 
-install -d -m 0755 -o pulseagent -g pulseagent "$app"
-install -d -m 0700 -o pulseagent -g pulseagent "$state"
-install -m 0644 -o pulseagent -g pulseagent "$work/agent.py" "$app/agent.py"
-install -m 0600 -o pulseagent -g pulseagent "$work/agent.json" "$state/agent.json"
+install -d -m 0755 -o hopagent -g hopagent "$app"
+install -d -m 0700 -o hopagent -g hopagent "$state"
+install -m 0644 -o hopagent -g hopagent "$work/agent.py" "$app/agent.py"
+install -m 0600 -o hopagent -g hopagent "$work/agent.json" "$state/agent.json"
 sync
 host_mem_mb=$(detect_mem_limit_mb)
 if [ "$has_cap_raw" = "1" ]; then
@@ -470,9 +470,9 @@ fi
 
 run_agent_once() {
     if command -v runuser >/dev/null 2>&1; then
-        runuser -u pulseagent -- "$py_bin" -B /opt/pulse-agent/agent.py run --state /var/lib/pulse-agent/agent.json --once
+        runuser -u hopagent -- "$py_bin" -B /opt/hop-agent/agent.py run --state /var/lib/hop-agent/agent.json --once
     else
-        su -s /bin/sh pulseagent -c "\"$py_bin\" -B /opt/pulse-agent/agent.py run --state /var/lib/pulse-agent/agent.json --once"
+        su -s /bin/sh hopagent -c "\"$py_bin\" -B /opt/hop-agent/agent.py run --state /var/lib/hop-agent/agent.json --once"
     fi
 }
 
@@ -489,16 +489,16 @@ if [ "$init_sys" = "systemd" ]; then
     {
         cat <<EOF
 [Unit]
-Description=Pulse VPS heartbeat and hardware inventory
+Description=Hop VPS heartbeat and hardware inventory
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-User=pulseagent
+User=hopagent
 Group=${svc_group}
-ExecStart=${py_bin} -B /opt/pulse-agent/agent.py run --state /var/lib/pulse-agent/agent.json
+ExecStart=${py_bin} -B /opt/hop-agent/agent.py run --state /var/lib/hop-agent/agent.json
 UMask=0077
 Restart=always
 RestartSec=5
@@ -514,7 +514,7 @@ EOF
             cat <<'EOF'
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/opt/pulse-agent /var/lib/pulse-agent
+ReadWritePaths=/opt/hop-agent /var/lib/hop-agent
 ProtectHome=yes
 EOF
         fi
@@ -526,21 +526,21 @@ EOF
     } > "$systemd_unit"
     chmod 0644 "$systemd_unit"
     systemctl daemon-reload
-    systemctl enable --now pulse-agent
+    systemctl enable --now hop-agent
     run_agent_once
-    systemctl is-active pulse-agent
+    systemctl is-active hop-agent
 else
     {
         cat <<EOF
 #!/sbin/openrc-run
-# Pulse Agent OpenRC service
+# Hop Agent OpenRC service
 
-name="pulse-agent"
-description="Pulse VPS heartbeat and hardware inventory"
+name="hop-agent"
+description="Hop VPS heartbeat and hardware inventory"
 supervisor=supervise-daemon
 command="${py_bin}"
-command_args="-B /opt/pulse-agent/agent.py run --state /var/lib/pulse-agent/agent.json"
-command_user="pulseagent:${svc_group}"
+command_args="-B /opt/hop-agent/agent.py run --state /var/lib/hop-agent/agent.json"
+command_user="hopagent:${svc_group}"
 EOF
         if [ "$has_cap_raw" = "1" ]; then
             cat <<'EOF'
@@ -559,11 +559,11 @@ depend() {
 EOF
     } > "$openrc_unit"
     chmod 0755 "$openrc_unit"
-    rm -f -- /run/pulse-agent.pid 2>/dev/null || true
-    rc-update add pulse-agent default >/dev/null
-    rc-service pulse-agent restart
+    rm -f -- /run/hop-agent.pid 2>/dev/null || true
+    rc-update add hop-agent default >/dev/null
+    rc-service hop-agent restart
     run_agent_once
-    rc-service pulse-agent status >/dev/null
+    rc-service hop-agent status >/dev/null
 fi
 
-printf '%s\n' 'Pulse Agent is running and online. Check your dashboard.'
+printf '%s\n' 'Hop Agent is running and online. Check your dashboard.'

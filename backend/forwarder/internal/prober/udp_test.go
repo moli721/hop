@@ -8,7 +8,7 @@ import (
 
 // listenerCmdline is the text every listener carries on its command line: the
 // log path it was told to write to. It is what the kill pattern hunts for.
-const listenerCmdline = "/tmp/.fluxlite-udp-probe"
+const listenerCmdline = "/tmp/.hop-forwarder-udp-probe"
 
 // killPattern pulls the regex out of the kill command, so the tests below check
 // the pattern that actually ships rather than a copy of it.

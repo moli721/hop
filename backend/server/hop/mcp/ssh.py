@@ -1,4 +1,4 @@
-"""Controlled non-interactive node SSH execution over loopback FluxLite WebSSH."""
+"""Controlled non-interactive node SSH execution over loopback forwarder WebSSH."""
 from __future__ import annotations
 
 import base64
@@ -19,8 +19,8 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
-from backups import forwarder_db_for
-from flux_bridge import FluxBridgeError
+from hop.backups import forwarder_db_for
+from hop.forwarding.bridge import ForwarderBridgeError
 
 MAX_COMMAND_BYTES = 16384
 MIN_TIMEOUT_SEC = 3
@@ -102,17 +102,17 @@ _PROTECTED_SERVICES = frozenset({
     'ssh', 'sshd', 'ssh.service', 'sshd.service', 'ssh.socket', 'sshd.socket',
     'networking', 'networking.service', 'systemd-networkd', 'systemd-networkd.service',
     'networkmanager', 'networkmanager.service',
-    'pulse-agent', 'pulse-agent.service',
-    'fluxlite-agent', 'fluxlite-agent.service',
+    'hop-agent', 'hop-agent.service',
+    'hop-forwarder-agent', 'hop-forwarder-agent.service',
 })
 _SHELL_NAMES = frozenset({'sh', 'bash', 'dash', 'ash', 'zsh', 'ksh'})
 _ENV_ASSIGN_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=.*$')
 
 
-def _get_node_semaphore(flux_node_id: int) -> threading.BoundedSemaphore:
+def _get_node_semaphore(forwarder_node_id: int) -> threading.BoundedSemaphore:
     """Return or create the per-node concurrency limiter (capacity 2)."""
     with _NODE_SEM_LOCK:
-        sem = _NODE_SSH_SEMS.get(flux_node_id)
+        sem = _NODE_SSH_SEMS.get(forwarder_node_id)
         if sem is None:
             if len(_NODE_SSH_SEMS) > 2048:
                 # Evict idle entries if node IDs churn heavily over months.
@@ -120,7 +120,7 @@ def _get_node_semaphore(flux_node_id: int) -> threading.BoundedSemaphore:
                 for k in idle_keys[:512]:
                     _NODE_SSH_SEMS.pop(k, None)
             sem = threading.BoundedSemaphore(2)
-            _NODE_SSH_SEMS[flux_node_id] = sem
+            _NODE_SSH_SEMS[forwarder_node_id] = sem
         return sem
 
 
@@ -501,7 +501,7 @@ def _check_guardrail_inner(command: str, depth: int) -> str | None:
                 if t in _CRITICAL_RM_PATHS or t in ('.', '..', './*', '../*'):
                     if t in ('/', '/*') or t in _CRITICAL_RM_PATHS:
                         return f'高危命令拦截：禁止删除根目录或系统核心路径（{t}）'
-                if t.startswith(('/var/lib/pulse', '/etc/pulse-observatory', '/etc/fluxlite')):
+                if t.startswith(('/var/lib/hop', '/etc/hop', '/etc/hop-forwarder')):
                     return f'高危命令拦截：禁止删除监控或转发核心数据目录（{t}）'
 
         if prog == 'find':
@@ -584,7 +584,7 @@ def _check_guardrail_inner(command: str, depth: int) -> str | None:
 
         if prog in ('pkill', 'killall'):
             lowered = [a.lower() for a in args if not a.startswith('-')]
-            for critical_proc in ('sshd', 'systemd', 'init', 'pulse-agent', 'fluxlite-agent'):
+            for critical_proc in ('sshd', 'systemd', 'init', 'hop-agent', 'hop-forwarder-agent'):
                 if critical_proc in lowered:
                     return f'高危命令拦截：禁止批量终止关键守护进程（{critical_proc}）'
 
@@ -670,7 +670,7 @@ class _WebSocketHandshakeError(Exception):
 
 
 class _LoopbackWebSocket:
-    """Minimal pure-stdlib RFC 6455 client for FluxLite's loopback WebSSH endpoint."""
+    """Minimal pure-stdlib RFC 6455 client for the forwarder's loopback WebSSH endpoint."""
 
     def __init__(self, sock: socket.socket, initial_rx: bytes = b'') -> None:
         self._sock = sock
@@ -732,7 +732,7 @@ class _LoopbackWebSocket:
             f'Sec-WebSocket-Key: {ws_key}',
         ]
         if session_token:
-            req_lines.append(f'Cookie: fluxlite_session={session_token}')
+            req_lines.append(f'Cookie: hop_forwarder_session={session_token}')
         raw_req = ('\r\n'.join(req_lines) + '\r\n\r\n').encode('latin-1')
 
         try:
@@ -926,9 +926,9 @@ def _build_pty_wrapper_script(cmd_bytes: bytes, nonce: str) -> bytes:
         f'{eof_tag}\n'
         '); __b64_rc=$?\n'
         '{ '
-        f"printf '\\n__PULSE_%s_%s__\\n' B {nonce}; "
+        f"printf '\\n__HOP_%s_%s__\\n' B {nonce}; "
         'if [ "$__b64_rc" -ne 0 ]; then '
-        "printf 'pulse_ssh_exec: base64 decode failed (rc=%s)\\n' \"$__b64_rc\"; "
+        "printf 'hop_ssh_exec: base64 decode failed (rc=%s)\\n' \"$__b64_rc\"; "
         '__rc=127; '
         'else '
         '__sh=sh; command -v bash >/dev/null 2>&1 && __sh=bash; '
@@ -936,7 +936,7 @@ def _build_pty_wrapper_script(cmd_bytes: bytes, nonce: str) -> bytes:
         '"$__sh" -c "$__c" </dev/null 2>&1; '
         '__rc=$?; '
         'fi; '
-        f"printf '\\n__PULSE_%s_%s:%d__\\n' E {nonce} \"$__rc\"; "
+        f"printf '\\n__HOP_%s_%s:%d__\\n' E {nonce} \"$__rc\"; "
         'exit 0; }\n'
     )
     return script.encode('ascii')
@@ -951,14 +951,14 @@ def _clean_terminal_output(raw_bytes: bytes) -> str:
 
 
 def _unlock_forwarder_console_session(server: Any, token: str) -> tuple[bool, str | None]:
-    """Mark the temporary SSO token as console-unlocked in local fluxlite.db with explicit commit.
+    """Mark the temporary SSO token as console-unlocked in local forwarder.db with explicit commit.
 
-    Returns ``(unlocked_in_db, error_message)``. When no local ``fluxlite.db``
-    file exists and ``PULSE_FORWARDER_DB`` was not explicitly set (e.g. unit
+    Returns ``(unlocked_in_db, error_message)``. When no local ``forwarder.db``
+    file exists and ``HOP_FORWARDER_DB`` was not explicitly set (e.g. unit
     tests driving an in-memory mock WebSocket server), returns ``(False, None)``
     so the caller can attempt the WebSocket handshake and diagnose any 403.
     """
-    explicit_override = os.environ.get('PULSE_FORWARDER_DB', '').strip()
+    explicit_override = os.environ.get('HOP_FORWARDER_DB', '').strip()
     fwd_db: Path | None = None
     override_attr = getattr(server, 'forwarder_db', None)
     if override_attr:
@@ -976,8 +976,8 @@ def _unlock_forwarder_console_session(server: Any, token: str) -> tuple[bool, st
         if explicit_override:
             return (
                 False,
-                f'未找到 PULSE_FORWARDER_DB 指定的转发引擎数据库（{explicit_override}），'
-                '请检查环境变量路径与 pulse 进程读写权限',
+                f'未找到 HOP_FORWARDER_DB 指定的转发引擎数据库（{explicit_override}），'
+                '请检查环境变量路径与 hop 进程读写权限',
             )
         return False, None
 
@@ -993,13 +993,13 @@ def _unlock_forwarder_console_session(server: Any, token: str) -> tuple[bool, st
                 return (
                     False,
                     f'转发引擎数据库（{fwd_db}）中未找到刚签发的临时会话，'
-                    '请确认 PULSE_FORWARDER_DB 与当前运行的 pulse-forwarder 实例一致',
+                    '请确认 HOP_FORWARDER_DB 与当前运行的 hop-forwarder 实例一致',
                 )
         return True, None
     except sqlite3.Error as exc:
         return (
             False,
-            f'解锁转发引擎终端会话失败（请检查 PULSE_FORWARDER_DB={fwd_db} 及其目录写权限）：{exc}',
+            f'解锁转发引擎终端会话失败（请检查 HOP_FORWARDER_DB={fwd_db} 及其目录写权限）：{exc}',
         )
 
 
@@ -1027,17 +1027,17 @@ def _make_result(
 def execute_node_ssh(
     server: Any,
     *,
-    flux_node_id: int,
+    forwarder_node_id: int,
     node_label: str = '',
     command: str,
     timeout_sec: int = 30,
     max_output_bytes: int = 65536,
 ) -> dict[str, Any]:
-    """执行高危护栏检查 + 临时 SSO 会话 + fluxlite.db console_unlocked_at 显式提交解锁 + 回环 RFC 6455 WebSSH WS 非交互命令执行 + finally revoke_sso。"""
+    """执行高危护栏检查 + 临时 SSO 会话 + forwarder.db console_unlocked_at 显式提交解锁 + 回环 RFC 6455 WebSSH WS 非交互命令执行 + finally revoke_sso。"""
     t0 = time.monotonic()
 
-    if type(flux_node_id) is not int or flux_node_id <= 0:
-        return _make_result(ok=False, error='无效的转发引擎节点 ID（flux_node_id）', t0=t0)
+    if type(forwarder_node_id) is not int or forwarder_node_id <= 0:
+        return _make_result(ok=False, error='无效的转发引擎节点 ID（forwarder_node_id）', t0=t0)
 
     if not isinstance(command, str) or not command.strip():
         return _make_result(ok=False, error='SSH 命令不能为空', t0=t0)
@@ -1058,7 +1058,7 @@ def execute_node_ssh(
     if guard_reason is not None:
         return _make_result(ok=False, blocked=True, error=guard_reason, t0=t0)
 
-    bridge = getattr(server, 'flux_bridge', None)
+    bridge = getattr(server, 'forwarder_bridge', None)
     if bridge is None or not getattr(bridge, 'enabled', False):
         return _make_result(
             ok=False,
@@ -1078,7 +1078,7 @@ def execute_node_ssh(
         cap_bytes = 65536
     cap_bytes = max(MIN_OUTPUT_BYTES, min(MAX_OUTPUT_BYTES, cap_bytes))
 
-    label_prefix = f'节点「{node_label}」' if node_label else f'节点 #{flux_node_id}'
+    label_prefix = f'节点「{node_label}」' if node_label else f'节点 #{forwarder_node_id}'
 
     if not _GLOBAL_SSH_SEM.acquire(timeout=SEM_ACQUIRE_TIMEOUT):
         return _make_result(
@@ -1087,7 +1087,7 @@ def execute_node_ssh(
             t0=t0,
         )
     try:
-        node_sem = _get_node_semaphore(flux_node_id)
+        node_sem = _get_node_semaphore(forwarder_node_id)
         if not node_sem.acquire(timeout=SEM_ACQUIRE_TIMEOUT):
             return _make_result(
                 ok=False,
@@ -1098,7 +1098,7 @@ def execute_node_ssh(
             return _execute_node_ssh_locked(
                 server=server,
                 bridge=bridge,
-                flux_node_id=flux_node_id,
+                forwarder_node_id=forwarder_node_id,
                 label_prefix=label_prefix,
                 cmd_bytes=cmd_bytes,
                 timeout_val=timeout_val,
@@ -1115,7 +1115,7 @@ def _execute_node_ssh_locked(
     *,
     server: Any,
     bridge: Any,
-    flux_node_id: int,
+    forwarder_node_id: int,
     label_prefix: str,
     cmd_bytes: bytes,
     timeout_val: float,
@@ -1129,7 +1129,7 @@ def _execute_node_ssh_locked(
     try:
         try:
             sso = bridge.issue_sso()
-        except FluxBridgeError as exc:
+        except ForwarderBridgeError as exc:
             return _make_result(
                 ok=False,
                 error=f'签发转发引擎临时会话失败：{exc}',
@@ -1147,7 +1147,7 @@ def _execute_node_ssh_locked(
         try:
             ws = _LoopbackWebSocket.connect(
                 bridge.base_url,
-                f'/api/nodes/{flux_node_id}/console',
+                f'/api/nodes/{forwarder_node_id}/console',
                 session_token=sso_token,
                 deadline=deadline,
             )
@@ -1157,7 +1157,7 @@ def _execute_node_ssh_locked(
                     ok=False,
                     error=(
                         '转发引擎拒绝终端连接（HTTP 403 终端未解锁）：'
-                        '未能定位本地 fluxlite.db 自动解锁会话，请检查 PULSE_FORWARDER_DB 路径与写权限'
+                        '未能定位本地 forwarder.db 自动解锁会话，请检查 HOP_FORWARDER_DB 路径与写权限'
                     ),
                     t0=t0,
                 )
@@ -1183,8 +1183,8 @@ def _execute_node_ssh_locked(
 
         nonce = secrets.token_hex(8)
         nonce_b = nonce.encode('ascii')
-        begin_re = re.compile(rb'__PULSE_B_' + nonce_b + rb'__\r?\n')
-        end_re = re.compile(rb'\r?\n__PULSE_E_' + nonce_b + rb':(-?\d+)__')
+        begin_re = re.compile(rb'__HOP_B_' + nonce_b + rb'__\r?\n')
+        end_re = re.compile(rb'\r?\n__HOP_E_' + nonce_b + rb':(-?\d+)__')
 
         # 1. Expand virtual terminal dimensions & send base64-wrapped composite block.
         # Ignore transient write reset if peer already queued a closeWithReason Text frame.
@@ -1276,7 +1276,7 @@ def _execute_node_ssh_locked(
 
             opcode, data = msg
             if opcode == 0x1:
-                # FluxLite's closeWithReason sends a Text frame explaining why SSH failed.
+                # the forwarder's closeWithReason sends a Text frame explaining why SSH failed.
                 reason = data.decode('utf-8', errors='replace').strip()
                 return _make_result(
                     ok=False,

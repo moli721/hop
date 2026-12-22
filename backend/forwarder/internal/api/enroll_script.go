@@ -7,7 +7,7 @@ package api
 // (curl or wget, awk, grep) exists on a minimal install of every supported
 // distribution.
 const enrollScript = `#!/bin/sh
-# fluxlite node enrollment
+# hop-forwarder node enrollment
 set -eu
 
 PANEL="${1-}"
@@ -23,7 +23,7 @@ die()  { printf '  \033[31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 [ "$(id -u)" = "0" ] || die "需要 root 权限执行"
 
 say ""
-say "fluxlite 节点注册"
+say "hop-forwarder 节点注册"
 say "面板: $PANEL"
 say ""
 
@@ -142,7 +142,7 @@ else
     ok "realm $REALM_VER 已安装"
 fi
 
-mkdir -p /etc/fluxlite/realm /var/log/fluxlite
+mkdir -p /etc/hop-forwarder/realm /var/log/hop-forwarder
 ok "工作目录就绪"
 
 # ---------- 安装辅助工具 ----------
@@ -196,7 +196,7 @@ have_tool() {
     command -v "$1" >/dev/null 2>&1 || [ -x "/usr/sbin/$1" ] || [ -x "/sbin/$1" ]
 }
 
-TOOL_LOG=/tmp/.fluxlite-tools.log
+TOOL_LOG=/tmp/.hop-forwarder-tools.log
 TOOL_FAILED=0
 
 ensure_tool() {

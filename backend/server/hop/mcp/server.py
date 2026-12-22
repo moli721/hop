@@ -18,11 +18,11 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 from urllib.parse import quote as url_quote, urlsplit
 
-from alerts import query_alert_logs
-from bench_source import query_node_benchmarks
-from block_source import query_block_summaries
-from flux_bridge import FluxBridgeError
-from flux_orchestrator import (
+from hop.monitoring.alerts import query_alert_logs
+from hop.checks.benchmark import query_node_benchmarks
+from hop.checks.block import query_block_summaries
+from hop.forwarding.bridge import ForwarderBridgeError
+from hop.forwarding.orchestrator import (
     RESERVATION_WAIT_TIMEOUT,
     ReservationTimeoutError,
     extract_input_nodes,
@@ -32,9 +32,9 @@ from flux_orchestrator import (
     is_old_route_unhealthy,
     sanitize_read_payload,
 )
-from flux_proxy import is_public_only_host
-from latency_rollup import enqueue_latency_purge
-from observations import (
+from hop.forwarding.proxy import is_public_only_host
+from hop.monitoring.latency_rollup import enqueue_latency_purge
+from hop.monitoring.observations import (
     CN_CARRIERS,
     MAX_TARGETS,
     RANGE_WINDOWS,
@@ -45,8 +45,8 @@ from observations import (
     infer_custom_target_family,
     validate_target,
 )
-from speed_catalog import build_node_speedtests, load_speed_config
-from traffic_ledger import (
+from hop.catalogs.speed import build_node_speedtests, load_speed_config
+from hop.monitoring.traffic_ledger import (
     BEIJING_TZ,
     CN_PROVINCE_SET,
     apply_cycle_reset_offset,
@@ -62,14 +62,12 @@ from traffic_ledger import (
     validate_traffic_config,
 )
 
-ROOT = Path(__file__).resolve().parent
-
 SUPPORTED_MCP_VERSIONS: tuple[str, ...] = ('2025-06-18', '2025-03-26', '2024-11-05')
 DEFAULT_MCP_VERSION = '2025-06-18'
-MCP_SERVER_NAME = 'pulse-observatory'
+MCP_SERVER_NAME = 'hop'
 MCP_SERVER_VERSION = '1.7.2'
 MCP_INSTRUCTIONS = (
-    '心率跳动（Pulse Observatory）原生运维与网络观测 MCP 服务。'
+    'Hop 原生运维与网络观测 MCP 服务。'
     '提供集群与单机实时遥测、国内三网分时/晚高峰延迟、单线程测速、去回程路由追踪、'
     '流媒体/AI 解锁与封锁检测、流量账本与智能选机推荐，以及转发链路/代理节点/订阅编排与受控节点 SSH 诊断。'
 )
@@ -115,14 +113,6 @@ CREATE TABLE IF NOT EXISTS mcp_tokens(
 )
 """
 MCP_INDEX_SQL = 'CREATE INDEX IF NOT EXISTS mcp_tokens_enabled_idx ON mcp_tokens(enabled)'
-
-_FALLBACK_STDIO_SCRIPT = (
-    '#!/usr/bin/env python3\n'
-    '"""Pulse Observatory MCP stdio bridge fallback."""\n'
-    'import sys\n'
-    'sys.stderr.write("pulse_mcp_stdio.py is missing from installation directory.\\n")\n'
-    'sys.exit(1)\n'
-).encode('utf-8')
 
 
 def ensure_mcp_schema(c: sqlite3.Connection) -> None:
@@ -430,8 +420,8 @@ def _read_bounded_http_body(handler: Any, max_bytes: int = MAX_MCP_BODY_BYTES) -
 class McpRuntime:
     """Stateful/stateless Streamable HTTP MCP endpoint + multi-key manager + 18 tools."""
 
-    def __init__(self, pulse_server: Any) -> None:
-        self.server = pulse_server
+    def __init__(self, hop_server: Any) -> None:
+        self.server = hop_server
         self.rate_limiter = McpAuthRateLimiter()
         self.session_store = McpSessionStore()
         self._tools: tuple[dict[str, Any], ...] = self._build_tool_registry()
@@ -503,7 +493,7 @@ class McpRuntime:
             return None, 429, {'Retry-After': str(wait_sec)}, limit_msg
 
         auth_headers = handler.headers.get_all('Authorization', [])
-        www_hdr = {'WWW-Authenticate': 'Bearer realm="pulse-mcp"'}
+        www_hdr = {'WWW-Authenticate': 'Bearer realm="hop-mcp"'}
         if not auth_headers:
             return None, 401, www_hdr, '缺少 Authorization: Bearer pmcp_... 凭据'
 
@@ -536,7 +526,7 @@ class McpRuntime:
     def _record_auth_failure_side_effects(
         self, ip: str, ip_cnt: int, g_cnt: int, should_alert: bool
     ) -> None:
-        import server as srv
+        from hop import server as srv
 
         if ip_cnt in (1, 5, MCP_RATE_IP_MAX):
             try:
@@ -572,7 +562,7 @@ class McpRuntime:
 
     def handle_http(self, handler: Any) -> None:
         """Handle /api/admin/mcp and /api/mcp according to MCP Streamable HTTP specification."""
-        import server as srv
+        from hop import server as srv
 
         if is_public_only_host(handler):
             raise srv.Problem(404, '页面或接口不存在')
@@ -770,8 +760,8 @@ class McpRuntime:
         )
 
     def handle_stdio_download(self, handler: Any) -> None:
-        """Serve pulse_mcp_stdio.py via either admin session cookie or rate-limited MCP Bearer token."""
-        import server as srv
+        """Serve hop_mcp_stdio.py via either admin session cookie or rate-limited MCP Bearer token."""
+        from hop import server as srv
 
         if is_public_only_host(handler):
             raise srv.Problem(404, '页面或接口不存在')
@@ -815,17 +805,16 @@ class McpRuntime:
                     handler,
                     401,
                     {'error': '请先登录管理台或提供有效的 Bearer pmcp_... 密钥'},
-                    extra_headers={'WWW-Authenticate': 'Bearer realm="pulse-mcp"'},
+                    extra_headers={'WWW-Authenticate': 'Bearer realm="hop-mcp"'},
                 )
                 return
 
-        stdio_file = ROOT / 'pulse_mcp_stdio.py'
-        blob = stdio_file.read_bytes() if stdio_file.is_file() else _FALLBACK_STDIO_SCRIPT
+        blob = Path(__file__).with_name('stdio.py').read_bytes()
         handler.send_response(200)
         for hk, hv in {
             'Content-Type': 'text/x-python; charset=utf-8',
             'Content-Length': str(len(blob)),
-            'Content-Disposition': 'attachment; filename="pulse_mcp_stdio.py"',
+            'Content-Disposition': 'attachment; filename="hop_mcp_stdio.py"',
             'Cache-Control': 'no-store',
             'X-Content-Type-Options': 'nosniff',
             'Referrer-Policy': 'no-referrer',
@@ -838,7 +827,7 @@ class McpRuntime:
 
     def handle_admin_tokens(self, handler: Any, path: str, method: str) -> None:
         """Handle /api/admin/mcp/tokens* CRUD endpoints inside authenticated admin scope."""
-        import server as srv
+        from hop import server as srv
 
         if is_public_only_host(handler):
             raise srv.Problem(404, '页面或接口不存在')
@@ -864,7 +853,7 @@ class McpRuntime:
                         'total_calls': sum(int(x['call_count']) for x in items),
                         'last_used_at': max(used_ts) if used_ts else None,
                     },
-                    'ssh_available': bool(self.server.flux_bridge.enabled),
+                    'ssh_available': bool(self.server.forwarder_bridge.enabled),
                     'tokens': items,
                 },
             )
@@ -1176,7 +1165,7 @@ class McpRuntime:
         token_row: dict[str, Any],
         client_ip: str,
     ) -> dict[str, Any]:
-        import server as srv
+        from hop import server as srv
 
         tool_name = tool_def['name']
         tier = tool_def['tier']
@@ -1232,12 +1221,12 @@ class McpRuntime:
                 {'ok': False, 'code': f'http_{exc.code}', 'error': exc.message},
                 is_error=True,
             )
-        except FluxBridgeError as exc:
+        except ForwarderBridgeError as exc:
             return self._wrap_tool_output(
                 {
                     'ok': False,
-                    'code': exc.code or f'flux_{exc.status}',
-                    'error': srv.redact_flux_text(str(exc)),
+                    'code': exc.code or f'forwarder_{exc.status}',
+                    'error': srv.redact_forwarder_text(str(exc)),
                 },
                 is_error=True,
             )
@@ -1256,7 +1245,7 @@ class McpRuntime:
     # Shared Internal Helpers for the 18 Golden Tools
     # ------------------------------------------------------------------
 
-    def _resolve_pulse_node(
+    def _resolve_monitor_node(
         self,
         c: sqlite3.Connection,
         *,
@@ -1291,39 +1280,39 @@ class McpRuntime:
             raise _ToolError('请提供 node_id 或 name 以指定目标机器', code='invalid_params')
         return None
 
-    def _flux_inventory_maps(
+    def _forwarder_inventory_maps(
         self, c: sqlite3.Connection
     ) -> tuple[dict[str, Any], dict[int, int], dict[int, int], dict[int, dict[str, Any]]]:
-        """Return (flux_snapshot, pulse_to_flux, flux_to_pulse, sanitized_flux_by_id)."""
-        import server as srv
+        """Return (forwarder_snapshot, monitor_to_forwarder, forwarder_to_monitor, sanitized_forwarder_by_id)."""
+        from hop import server as srv
 
-        bridge = self.server.flux_bridge
+        bridge = self.server.forwarder_bridge
         if not bridge.enabled:
             return {'online': False, 'nodes': [], 'public_url': ''}, {}, {}, {}
         snap = bridge.list_nodes()
-        adj_nodes = self.server.flux_orchestrator.adjust_node_route_counts(snap.get('nodes') or [])
+        adj_nodes = self.server.forwarder_orchestrator.adjust_node_route_counts(snap.get('nodes') or [])
         by_fid = {
-            int(n['id']): srv.flux_admin_data(n)
+            int(n['id']): srv.forwarder_admin_data(n)
             for n in adj_nodes
             if isinstance(n, dict) and type(n.get('id')) is int
         }
         p2f: dict[int, int] = {
-            int(r['pulse_node_id']): int(r['flux_node_id'])
-            for r in c.execute('SELECT pulse_node_id, flux_node_id FROM flux_node_links').fetchall()
+            int(r['monitor_node_id']): int(r['forwarder_node_id'])
+            for r in c.execute('SELECT monitor_node_id, forwarder_node_id FROM forwarder_node_links').fetchall()
         }
         f2p: dict[int, int] = {fid: pid for pid, fid in p2f.items()}
         return {**snap, 'nodes': adj_nodes}, p2f, f2p, by_fid
 
     @contextmanager
-    def _flux_session(self) -> Iterator[str]:
-        """Issue one temporary FluxLite SSO token reused across all loopback calls in a single tool run."""
-        bridge = self.server.flux_bridge
+    def _forwarder_session(self) -> Iterator[str]:
+        """Issue one temporary forwarder SSO token reused across all loopback calls in a single tool run."""
+        bridge = self.server.forwarder_bridge
         if not bridge.enabled:
-            raise _ToolError('内置转发引擎桥接未启用（PULSE_FLUX_BRIDGE_SECRET 未配置）', code='flux_disabled')
+            raise _ToolError('内置转发引擎桥接未启用（HOP_FORWARDER_BRIDGE_SECRET 未配置）', code='forwarder_disabled')
         sso = bridge.issue_sso()
         tok = str(sso.get('token') or '')
         if not tok:
-            raise _ToolError('转发引擎未能签发内部会话令牌', code='flux_sso_failed')
+            raise _ToolError('转发引擎未能签发内部会话令牌', code='forwarder_sso_failed')
         try:
             yield tok
         finally:
@@ -1332,7 +1321,7 @@ class McpRuntime:
             except Exception:
                 pass
 
-    def _flux_loopback(
+    def _forwarder_loopback(
         self,
         method: str,
         path: str,
@@ -1341,11 +1330,11 @@ class McpRuntime:
         session_token: str,
         timeout: float = 15.0,
     ) -> tuple[int, Any]:
-        return self.server.flux_orchestrator.loopback_json(
+        return self.server.forwarder_orchestrator.loopback_json(
             method, path, payload, session_token=session_token, timeout=timeout
         )
 
-    def _flux_expect_ok(
+    def _forwarder_expect_ok(
         self,
         status: int,
         data: Any,
@@ -1353,22 +1342,22 @@ class McpRuntime:
         ok_codes: tuple[int, ...] = (200, 201),
         action_label: str = '转发引擎请求',
     ) -> Any:
-        import server as srv
+        from hop import server as srv
 
         if status in ok_codes:
             return data
         err_msg = ''
         if isinstance(data, dict):
             err_msg = str(data.get('error') or data.get('message') or '')
-        err_msg = srv.redact_flux_text(err_msg.strip()) or f'HTTP {status}'
-        raise _ToolError(f'{action_label}失败：{err_msg}', code=f'flux_http_{status}')
+        err_msg = srv.redact_forwarder_text(err_msg.strip()) or f'HTTP {status}'
+        raise _ToolError(f'{action_label}失败：{err_msg}', code=f'forwarder_http_{status}')
 
     def _subscription_base_url(self) -> str:
-        pub_flux = (self.server.flux_bridge.public_url or '').strip().rstrip('/')
-        if pub_flux.endswith('/fl'):
-            pub_flux = pub_flux[:-3].rstrip('/')
-        if pub_flux:
-            return pub_flux
+        pub_forwarder = (self.server.forwarder_bridge.public_url or '').strip().rstrip('/')
+        if pub_forwarder.endswith('/fl'):
+            pub_forwarder = pub_forwarder[:-3].rstrip('/')
+        if pub_forwarder:
+            return pub_forwarder
         return self.server.public_url.rstrip('/')
 
     def _record_write_audit(
@@ -1381,7 +1370,7 @@ class McpRuntime:
         target_name: str,
         detail: str,
     ) -> None:
-        import server as srv
+        from hop import server as srv
 
         prefix = f"[{token_row.get('name', 'MCP')}] {tool_name}"
         full_detail = f'{prefix} · {detail}' if detail else prefix
@@ -1392,13 +1381,13 @@ class McpRuntime:
     # ------------------------------------------------------------------
 
     def _tool_cluster_overview(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
-        import server as srv
+        from hop import server as srv
 
         grp_filter = (args.get('group') or '').strip().lower()
         status_filter = args.get('status') or 'all'
         published_only = bool(args.get('published_only', False))
         keyword = (args.get('keyword') or '').strip().lower()
-        include_flux = bool(args.get('include_flux', True))
+        include_forwarder = bool(args.get('include_forwarder', True))
 
         with self.server.connection() as c:
             rows, sort_cfg, traffic, quotas, _ = self.server._node_snapshot(c, admin=True, ordered=True)
@@ -1412,13 +1401,13 @@ class McpRuntime:
                 else {}
             )
             net_summaries = self.server.get_network_summaries(c, all_ids) if all_ids else {}
-            fb_snap, p2f, _f2p, flux_by_id = (
-                self._flux_inventory_maps(c)
-                if (include_flux and self.server.flux_bridge.enabled)
+            fb_snap, p2f, _f2p, forwarder_by_id = (
+                self._forwarder_inventory_maps(c)
+                if (include_forwarder and self.server.forwarder_bridge.enabled)
                 else ({'online': False, 'nodes': []}, {}, {}, {})
             )
 
-        flux_enabled = bool(self.server.flux_bridge.enabled)
+        forwarder_enabled = bool(self.server.forwarder_bridge.enabled)
         kpi = {
             'total_nodes': len(rows),
             'online_nodes': 0,
@@ -1440,7 +1429,7 @@ class McpRuntime:
             nid = int(row['id'])
             fid = p2f.get(nid)
             f_info = (
-                {**flux_by_id.get(fid, {}), 'linked': True, 'flux_node_id': fid}
+                {**forwarder_by_id.get(fid, {}), 'linked': True, 'forwarder_node_id': fid}
                 if fid is not None
                 else {'linked': False}
             )
@@ -1451,7 +1440,7 @@ class McpRuntime:
                 block_summary=blocks.get(nid),
                 latest_agent_version=self.server.latest_agent_version,
                 traffic_quota=quotas.get(nid),
-                flux_info=f_info if (include_flux and flux_enabled) else None,
+                forwarder_info=f_info if (include_forwarder and forwarder_enabled) else None,
             )
             if nid in rep_summaries:
                 item['reports_summary'] = rep_summaries[nid]
@@ -1513,24 +1502,24 @@ class McpRuntime:
             'matched_count': len(nodes_out),
             'nodes': nodes_out,
         }
-        if include_flux:
-            out['flux'] = {
-                'enabled': flux_enabled,
+        if include_forwarder:
+            out['forwarder'] = {
+                'enabled': forwarder_enabled,
                 'online': bool(fb_snap.get('online')),
                 'linked_count': len(p2f),
-                'unlinked_flux_nodes': [n for fid, n in flux_by_id.items() if fid not in linked_fids],
+                'unlinked_forwarder_nodes': [n for fid, n in forwarder_by_id.items() if fid not in linked_fids],
             }
         return out
 
     def _tool_node_detail(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
-        import server as srv
+        from hop import server as srv
 
         history_hours = int(args.get('history_hours', 6))
         now = int(time.time())
         cutoff = now - history_hours * 3600
 
         with self.server.connection() as c:
-            row = self._resolve_pulse_node(c, node_id=args.get('node_id'), name=args.get('name'))
+            row = self._resolve_monitor_node(c, node_id=args.get('node_id'), name=args.get('name'))
             assert row is not None
             nid = int(row['id'])
             with self.server.live_lock:
@@ -1544,7 +1533,7 @@ class McpRuntime:
             quotas = evaluate_quotas_batch(c, [row], now_ts=now, pending_traffic=pending)
             blocks = query_block_summaries(c, [nid], public=False)
             net_sum = self.server.get_network_summaries(c, [nid])
-            _fb, p2f, _f2p, flux_by_id = self._flux_inventory_maps(c)
+            _fb, p2f, _f2p, forwarder_by_id = self._forwarder_inventory_maps(c)
 
             rep_rows = c.execute(
                 'SELECT kind, family, collected_at, payload FROM node_reports WHERE node_id=? ORDER BY kind, family',
@@ -1577,8 +1566,8 @@ class McpRuntime:
             ).fetchall()
 
         fid = p2f.get(nid)
-        flux_info = (
-            {**flux_by_id.get(fid, {}), 'linked': True, 'flux_node_id': fid}
+        forwarder_info = (
+            {**forwarder_by_id.get(fid, {}), 'linked': True, 'forwarder_node_id': fid}
             if fid is not None
             else {'linked': False}
         )
@@ -1589,7 +1578,7 @@ class McpRuntime:
             block_summary=blocks.get(nid),
             latest_agent_version=self.server.latest_agent_version,
             traffic_quota=quotas.get(nid),
-            flux_info=flux_info if self.server.flux_bridge.enabled else None,
+            forwarder_info=forwarder_info if self.server.forwarder_bridge.enabled else None,
         )
         node_obj['network_summary'] = net_sum.get(nid)
 
@@ -1669,7 +1658,7 @@ class McpRuntime:
                     detail['nodes'] = filtered_nodes
                 return {'ok': True, 'mode': 'compare', **detail}
 
-            row = self._resolve_pulse_node(c, node_id=args.get('node_id'), name=args.get('name'))
+            row = self._resolve_monitor_node(c, node_id=args.get('node_id'), name=args.get('name'))
             assert row is not None
             nid = int(row['id'])
             detail = build_node_latency_detail(
@@ -1724,7 +1713,7 @@ class McpRuntime:
         families = ('ipv4', 'ipv6') if family == 'all' else (family,)
 
         with self.server.connection() as c:
-            row = self._resolve_pulse_node(c, node_id=args.get('node_id'), name=args.get('name'))
+            row = self._resolve_monitor_node(c, node_id=args.get('node_id'), name=args.get('name'))
             assert row is not None
             nid = int(row['id'])
 
@@ -1797,7 +1786,7 @@ class McpRuntime:
 
         with self.server.connection() as c:
             if has_single:
-                row = self._resolve_pulse_node(c, node_id=args.get('node_id'), name=args.get('name'))
+                row = self._resolve_monitor_node(c, node_id=args.get('node_id'), name=args.get('name'))
                 assert row is not None
                 nid = int(row['id'])
                 rep_rows = c.execute(
@@ -1941,7 +1930,7 @@ class McpRuntime:
         }
 
     def _tool_traffic_quota_report(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
-        import server as srv
+        from hop import server as srv
 
         days = int(args.get('days', 30))
         single_nid = args.get('node_id')
@@ -1951,7 +1940,7 @@ class McpRuntime:
 
         with self.server.connection() as c:
             if single_nid is not None:
-                self._resolve_pulse_node(c, node_id=int(single_nid))
+                self._resolve_monitor_node(c, node_id=int(single_nid))
             ledger = query_daily_traffic_ledger(c, days=days, node_id=single_nid, now_ts=now)
             rows = c.execute(
                 'SELECT id, name, provider, location, group_name, price, expires_at, auto_renew, renew_cycle, traffic_config_json '
@@ -2030,7 +2019,7 @@ class McpRuntime:
         }
 
     def _tool_recommend_nodes(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
-        import server as srv
+        from hop import server as srv
 
         scenario = args.get('scenario') or 'cn_relay'
         target_prov = (args.get('target_province') or '').strip()
@@ -2038,7 +2027,7 @@ class McpRuntime:
         family = args.get('family') or 'ipv4'
         req_unlock = [str(u).strip().lower() for u in (args.get('require_unlock') or ()) if str(u).strip()]
         min_rem_gb = float(args.get('min_remaining_gb', 0.0))
-        require_flux = bool(args.get('require_flux_ready', False))
+        require_forwarder = bool(args.get('require_forwarder_ready', False))
         top_k = int(args.get('top_k', 5))
 
         if target_prov and target_prov not in CN_PROVINCE_SET:
@@ -2054,7 +2043,7 @@ class McpRuntime:
             all_ids = [int(r['id']) for r in rows]
             quotas = evaluate_quotas_batch(c, rows, now_ts=now)
             blocks = query_block_summaries(c, all_ids, public=False) if all_ids else {}
-            _fb, p2f, _f2p, flux_by_id = self._flux_inventory_maps(c)
+            _fb, p2f, _f2p, forwarder_by_id = self._forwarder_inventory_maps(c)
 
             rep_rows = c.execute(
                 'SELECT node_id, kind, family, payload FROM node_reports WHERE family=?',
@@ -2103,15 +2092,15 @@ class McpRuntime:
             name = str(r['name'])
             probe_online = bool(r['agent_hash'] and r['last_seen'] and (now - int(r['last_seen'])) < srv.ONLINE_SECONDS)
             fid = p2f.get(nid)
-            fnode = flux_by_id.get(fid) if fid is not None else None
-            flux_online = bool(
+            fnode = forwarder_by_id.get(fid) if fid is not None else None
+            forwarder_online = bool(
                 fnode and (fnode.get('online') is True or fnode.get('status') in ('online', 'ready', 'ok'))
             )
 
-            if not probe_online and not flux_online:
+            if not probe_online and not forwarder_online:
                 disqualified.append({'node_id': nid, 'name': name, 'reason': '机器当前离线'})
                 continue
-            if require_flux and (fid is None or not flux_online):
+            if require_forwarder and (fid is None or not forwarder_online):
                 disqualified.append({'node_id': nid, 'name': name, 'reason': '未绑定在线的转发引擎节点'})
                 continue
             if family == 'ipv6' and not r['public_ipv6'] and not (fnode and fnode.get('ipv6_capable')):
@@ -2247,20 +2236,20 @@ class McpRuntime:
             if scenario == 'streaming_ai':
                 raw_total = unlock_score * 0.50 + lat_score * 0.25 + speed_score * 0.15 + cost_score * 0.10 + route_bonus * 0.3
             elif scenario == 'transit_entry':
-                flux_bonus = 12.0 if (fid is not None and flux_online) else 0.0
-                raw_total = lat_score * 0.50 + speed_score * 0.25 + cost_score * 0.15 + route_bonus * 0.6 + flux_bonus
+                forwarder_bonus = 12.0 if (fid is not None and forwarder_online) else 0.0
+                raw_total = lat_score * 0.50 + speed_score * 0.25 + cost_score * 0.15 + route_bonus * 0.6 + forwarder_bonus
             elif scenario == 'cost_effective':
                 raw_total = cost_score * 0.45 + lat_score * 0.30 + speed_score * 0.15 + unlock_score * 0.10 + route_bonus * 0.3
             else:  # cn_relay
                 raw_total = lat_score * 0.50 + speed_score * 0.20 + unlock_score * 0.15 + cost_score * 0.15 + route_bonus * 0.7
 
             final_score = round(max(1.0, min(100.0, raw_total - load_penalty)), 1)
-            if fid is not None and flux_online:
-                reasons.append(f'转发引擎已就绪（flux_node_id={fid}）')
+            if fid is not None and forwarder_online:
+                reasons.append(f'转发引擎已就绪（forwarder_node_id={fid}）')
 
             candidates.append({
                 'node_id': nid,
-                'flux_node_id': fid,
+                'forwarder_node_id': fid,
                 'name': name,
                 'location': str(r['location'] or ''),
                 'group_name': str(r['group_name'] or ''),
@@ -2290,33 +2279,33 @@ class McpRuntime:
             'disqualified': disqualified[:20],
         }
 
-    def _tool_flux_routes_query(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
+    def _tool_forwarder_routes_query(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
         route_id = args.get('route_id')
         keyword = (args.get('keyword') or '').strip().lower()
         enabled_only = bool(args.get('enabled_only', False))
         include_traffic = bool(args.get('include_traffic', True))
         include_online_ips = bool(args.get('include_online_ips', False))
 
-        orch = self.server.flux_orchestrator
+        orch = self.server.forwarder_orchestrator
         with self.server.connection() as c:
-            _fb, _p2f, f2p, flux_by_id = self._flux_inventory_maps(c)
+            _fb, _p2f, f2p, forwarder_by_id = self._forwarder_inventory_maps(c)
 
         # Snapshot tombstones BEFORE and AFTER loopback reads to close the TOCTOU window
         # where an async delete finishes between GET /api/routes and post-read sanitization.
         pre_del_ids, pre_sync_ids = orch.filter_snapshots()
-        with self._flux_session() as tok:
-            st_r, raw_routes = self._flux_loopback('GET', '/api/routes', session_token=tok)
-            self._flux_expect_ok(st_r, raw_routes, ok_codes=(200,), action_label='查询转发链路')
-            st_s, raw_status = self._flux_loopback('GET', '/api/status', session_token=tok)
-            st_q, raw_quotas = self._flux_loopback('GET', '/api/quotas', session_token=tok)
+        with self._forwarder_session() as tok:
+            st_r, raw_routes = self._forwarder_loopback('GET', '/api/routes', session_token=tok)
+            self._forwarder_expect_ok(st_r, raw_routes, ok_codes=(200,), action_label='查询转发链路')
+            st_s, raw_status = self._forwarder_loopback('GET', '/api/status', session_token=tok)
+            st_q, raw_quotas = self._forwarder_loopback('GET', '/api/quotas', session_token=tok)
             raw_traffic = {}
             if include_traffic:
-                st_t, td = self._flux_loopback('GET', '/api/traffic', session_token=tok)
+                st_t, td = self._forwarder_loopback('GET', '/api/traffic', session_token=tok)
                 if st_t == 200 and isinstance(td, dict):
                     raw_traffic = td
             raw_ips = {}
             if include_online_ips:
-                st_ip, ipd = self._flux_loopback('GET', '/api/online-ips', session_token=tok)
+                st_ip, ipd = self._forwarder_loopback('GET', '/api/online-ips', session_token=tok)
                 if st_ip == 200 and isinstance(ipd, dict):
                     raw_ips = ipd
 
@@ -2356,13 +2345,13 @@ class McpRuntime:
                 if not isinstance(h, dict):
                     continue
                 fnid = h.get('node_id')
-                fn_meta = flux_by_id.get(int(fnid)) if type(fnid) is int else None
+                fn_meta = forwarder_by_id.get(int(fnid)) if type(fnid) is int else None
                 nname = str((fn_meta or {}).get('name') or h.get('node_name') or f'#{fnid}')
                 hop_names.append(nname)
                 hops_enriched.append({
                     **h,
                     'node_name': nname,
-                    'pulse_node_id': f2p.get(int(fnid)) if type(fnid) is int else None,
+                    'monitor_node_id': f2p.get(int(fnid)) if type(fnid) is int else None,
                 })
             if keyword:
                 hay = ' '.join([str(rt.get('name') or ''), str(rt.get('target') or ''), *hop_names]).lower()
@@ -2396,24 +2385,24 @@ class McpRuntime:
             'routes': items,
         }
 
-    def _tool_flux_singbox_query(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
+    def _tool_forwarder_singbox_query(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
         user_id = args.get('user_id')
-        pulse_nid = args.get('node_id')
-        flux_nid = args.get('flux_node_id')
+        monitor_nid = args.get('node_id')
+        forwarder_nid = args.get('forwarder_node_id')
         include_export = bool(args.get('include_export', False))
         export_family = args.get('address_family') or 'ipv4'
         scan_unmanaged = bool(args.get('scan_unmanaged', False))
 
         with self.server.connection() as c:
-            _fb, p2f, f2p, _by_id = self._flux_inventory_maps(c)
-            if pulse_nid is not None and flux_nid is None:
-                flux_nid = p2f.get(int(pulse_nid))
-                if flux_nid is None:
-                    raise _ToolError(f'探针机器 #{pulse_nid} 尚未绑定转发引擎节点', code='flux_unlinked')
+            _fb, p2f, f2p, _by_id = self._forwarder_inventory_maps(c)
+            if monitor_nid is not None and forwarder_nid is None:
+                forwarder_nid = p2f.get(int(monitor_nid))
+                if forwarder_nid is None:
+                    raise _ToolError(f'探针机器 #{monitor_nid} 尚未绑定转发引擎节点', code='forwarder_unlinked')
 
-        with self._flux_session() as tok:
-            st, raw_users = self._flux_loopback('GET', '/api/singbox/users', session_token=tok)
-            self._flux_expect_ok(st, raw_users, ok_codes=(200,), action_label='查询 sing-box 代理节点')
+        with self._forwarder_session() as tok:
+            st, raw_users = self._forwarder_loopback('GET', '/api/singbox/users', session_token=tok)
+            self._forwarder_expect_ok(st, raw_users, ok_codes=(200,), action_label='查询 sing-box 代理节点')
             users_list = raw_users if isinstance(raw_users, list) else []
 
             matched: list[dict[str, Any]] = []
@@ -2424,14 +2413,14 @@ class McpRuntime:
                 if user_id is not None and uid != int(user_id):
                     continue
                 fnid = u.get('node_id')
-                if flux_nid is not None and fnid != int(flux_nid):
+                if forwarder_nid is not None and fnid != int(forwarder_nid):
                     continue
                 item = {
                     **u,
-                    'pulse_node_id': f2p.get(int(fnid)) if type(fnid) is int else None,
+                    'monitor_node_id': f2p.get(int(fnid)) if type(fnid) is int else None,
                 }
                 if include_export or user_id is not None:
-                    est, exp_data = self._flux_loopback(
+                    est, exp_data = self._forwarder_loopback(
                         'GET',
                         f'/api/singbox/users/{uid}/export?address_family={url_quote(export_family)}',
                         session_token=tok,
@@ -2448,12 +2437,12 @@ class McpRuntime:
 
             scanned = None
             if scan_unmanaged:
-                if flux_nid is None:
-                    raise _ToolError('扫描外部未纳管 sing-box 实例需指定 node_id 或 flux_node_id', code='invalid_params')
-                sst, sdata = self._flux_loopback(
-                    'GET', f'/api/nodes/{int(flux_nid)}/singbox/scan', session_token=tok, timeout=30.0
+                if forwarder_nid is None:
+                    raise _ToolError('扫描外部未纳管 sing-box 实例需指定 node_id 或 forwarder_node_id', code='invalid_params')
+                sst, sdata = self._forwarder_loopback(
+                    'GET', f'/api/nodes/{int(forwarder_nid)}/singbox/scan', session_token=tok, timeout=30.0
                 )
-                self._flux_expect_ok(sst, sdata, ok_codes=(200,), action_label='扫描节点 sing-box 实例')
+                self._forwarder_expect_ok(sst, sdata, ok_codes=(200,), action_label='扫描节点 sing-box 实例')
                 scanned = sdata if isinstance(sdata, list) else []
 
         out: dict[str, Any] = {'ok': True, 'count': len(matched), 'users': matched}
@@ -2461,7 +2450,7 @@ class McpRuntime:
             out['scanned_external'] = scanned
         return out
 
-    def _tool_flux_subscriptions_query(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
+    def _tool_forwarder_subscriptions_query(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
         sub_id = args.get('subscription_id')
         include_candidates = bool(args.get('include_candidates', False))
         include_links = bool(args.get('include_links', True))
@@ -2469,9 +2458,9 @@ class McpRuntime:
 
         sub_origin = self._subscription_base_url()
 
-        with self._flux_session() as tok:
-            st, raw_subs = self._flux_loopback('GET', '/api/subscriptions', session_token=tok)
-            self._flux_expect_ok(st, raw_subs, ok_codes=(200,), action_label='查询客户端订阅')
+        with self._forwarder_session() as tok:
+            st, raw_subs = self._forwarder_loopback('GET', '/api/subscriptions', session_token=tok)
+            self._forwarder_expect_ok(st, raw_subs, ok_codes=(200,), action_label='查询客户端订阅')
             subs_list = (raw_subs.get('subscriptions') if isinstance(raw_subs, dict) else None) or []
 
             items: list[dict[str, Any]] = []
@@ -2483,12 +2472,12 @@ class McpRuntime:
                     continue
                 entry = dict(s)
                 if include_links and s.get('link_available'):
-                    lst, ldata = self._flux_loopback('GET', f'/api/subscriptions/{sid}/link', session_token=tok)
+                    lst, ldata = self._forwarder_loopback('GET', f'/api/subscriptions/{sid}/link', session_token=tok)
                     if lst == 200 and isinstance(ldata, dict) and ldata.get('token'):
                         stok = str(ldata['token'])
                         entry['subscription_url'] = f'{sub_origin}/sub/{stok}'
                 if preview_fmt != 'none' and (sub_id is not None or len(subs_list) <= 3):
-                    pst, pdata = self._flux_loopback(
+                    pst, pdata = self._forwarder_loopback(
                         'GET',
                         f'/api/subscriptions/{sid}/preview?format={url_quote(preview_fmt)}',
                         session_token=tok,
@@ -2505,7 +2494,7 @@ class McpRuntime:
 
             candidates = None
             if include_candidates:
-                cst, cdata = self._flux_loopback('GET', '/api/subscriptions/candidates', session_token=tok)
+                cst, cdata = self._forwarder_loopback('GET', '/api/subscriptions/candidates', session_token=tok)
                 if cst == 200 and isinstance(cdata, dict):
                     candidates = cdata.get('nodes') or []
 
@@ -2515,12 +2504,12 @@ class McpRuntime:
         return out
 
     def _tool_audit_alerts_query(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
-        import server as srv
+        from hop import server as srv
 
         include_audit = bool(args.get('include_audit', True))
         include_alerts = bool(args.get('include_alerts', True))
         include_sched = bool(args.get('include_scheduled_tasks', True))
-        include_flux_audit = bool(args.get('include_flux_audit', False))
+        include_forwarder_audit = bool(args.get('include_forwarder_audit', False))
         include_traffic_audit = bool(args.get('include_traffic_audit', False))
         action_filter = (args.get('action_filter') or '').strip()
         node_id = args.get('node_id')
@@ -2575,13 +2564,13 @@ class McpRuntime:
                     ).fetchall()
                 out['scheduled_tasks'] = [srv.serialize_scheduled_task(r, now) for r in srows]
 
-        if include_flux_audit and self.server.flux_bridge.enabled:
-            raw_fa = self.server.flux_bridge.list_audit(limit=limit)
-            out['flux_audit'] = [srv.flux_admin_data(row) for row in raw_fa[:limit]]
+        if include_forwarder_audit and self.server.forwarder_bridge.enabled:
+            raw_fa = self.server.forwarder_bridge.list_audit(limit=limit)
+            out['forwarder_audit'] = [srv.forwarder_admin_data(row) for row in raw_fa[:limit]]
 
-        if include_traffic_audit and self.server.flux_bridge.enabled:
-            with self._flux_session() as tok:
-                tst, tdata = self._flux_loopback('GET', '/api/traffic-audit?page=1', session_token=tok)
+        if include_traffic_audit and self.server.forwarder_bridge.enabled:
+            with self._forwarder_session() as tok:
+                tst, tdata = self._forwarder_loopback('GET', '/api/traffic-audit?page=1', session_token=tok)
                 if tst == 200 and isinstance(tdata, dict):
                     items = (tdata.get('items') or [])[:limit]
                     out['traffic_audit'] = {**tdata, 'items': items}
@@ -2593,7 +2582,7 @@ class McpRuntime:
     # ------------------------------------------------------------------
 
     def _tool_node_manage(self, args: dict[str, Any], token_row: dict[str, Any]) -> dict[str, Any]:
-        import server as srv
+        from hop import server as srv
 
         action = args['action']
 
@@ -2636,7 +2625,7 @@ class McpRuntime:
                 det = ' · '.join(x for x in (fields[1], fields[2], fields[4]) if x)
                 srv.audit(c, 'create', nid, target_name=fields[0], detail=det)
                 self._record_write_audit(
-                    c, token_row=token_row, tool_name='pulse_node_manage',
+                    c, token_row=token_row, tool_name='hop_node_manage',
                     node_id=nid, target_name=fields[0], detail='创建机器档案',
                 )
             self.server.admin_event('node_changed', nid)
@@ -2647,7 +2636,7 @@ class McpRuntime:
             if type(nid_arg) is not int:
                 raise _ToolError('update 操作需提供整数 node_id', code='invalid_params')
             nid = int(nid_arg)
-            bridge = self.server.flux_bridge
+            bridge = self.server.forwarder_bridge
             link = None
             with self.server.node_mutation() as (c, prepare):
                 prepare(nid)
@@ -2670,7 +2659,7 @@ class McpRuntime:
                 nf = srv.node_fields(merged_body)
                 if bridge.enabled:
                     link = c.execute(
-                        'SELECT flux_node_id, sync_name FROM flux_node_links WHERE pulse_node_id=?', (nid,)
+                        'SELECT forwarder_node_id, sync_name FROM forwarder_node_links WHERE monitor_node_id=?', (nid,)
                     ).fetchone()
                 exp_val = srv.validate_expires_at(args['expires_at']) if 'expires_at' in args else row['expires_at']
                 ar_val = srv.validate_auto_renew(args['auto_renew']) if 'auto_renew' in args else bool(row['auto_renew'])
@@ -2704,20 +2693,20 @@ class McpRuntime:
                 snap_det = ' · '.join(x for x in (nf[1], nf[2], nf[4], exp_val) if x)
                 srv.audit(c, 'edit', nid, target_name=nf[0], detail=snap_det)
                 self._record_write_audit(
-                    c, token_row=token_row, tool_name='pulse_node_manage',
+                    c, token_row=token_row, tool_name='hop_node_manage',
                     node_id=nid, target_name=nf[0], detail=f'更新机器配置（{snap_det or "常规字段"}）',
                 )
             self.server.invalidate_public_nodes()
-            flux_warning = ''
+            forwarder_warning = ''
             if link and link['sync_name'] and nf[0] != row['name']:
                 try:
-                    bridge.rename_node(int(link['flux_node_id']), nf[0])
-                except FluxBridgeError as exc:
-                    flux_warning = srv.redact_flux_text(str(exc))
+                    bridge.rename_node(int(link['forwarder_node_id']), nf[0])
+                except ForwarderBridgeError as exc:
+                    forwarder_warning = srv.redact_forwarder_text(str(exc))
             self.server.node_changed(nid)
             res: dict[str, Any] = {'ok': True, 'action': 'update', 'node_id': nid, 'name': nf[0]}
-            if flux_warning:
-                res['flux_warning'] = flux_warning
+            if forwarder_warning:
+                res['forwarder_warning'] = forwarder_warning
             return res
 
         if action == 'set_published':
@@ -2753,7 +2742,7 @@ class McpRuntime:
                 single_id = nids[0] if len(nids) == 1 else None
                 tname = str(found[single_id]['name']) if single_id in found else f'{updated} 台机器'
                 self._record_write_audit(
-                    c, token_row=token_row, tool_name='pulse_node_manage',
+                    c, token_row=token_row, tool_name='hop_node_manage',
                     node_id=single_id, target_name=tname, detail=f'{act_lbl}（成功 {updated} 台，跳过 {skipped} 台）',
                 )
             self.server.bump_obs_version(invalidate=True)
@@ -2790,7 +2779,7 @@ class McpRuntime:
                     updated += 1
                 g_lbl = f'归入分组「{grp}」' if grp else '恢复按地区自动归组'
                 self._record_write_audit(
-                    c, token_row=token_row, tool_name='pulse_node_manage',
+                    c, token_row=token_row, tool_name='hop_node_manage',
                     node_id=None, target_name=f'{updated} 台机器', detail=g_lbl,
                 )
             self.server.bump_obs_version(invalidate=True)
@@ -2832,7 +2821,7 @@ class McpRuntime:
                             (str(now_ts),),
                         )
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_node_manage',
+                        c, token_row=token_row, tool_name='hop_node_manage',
                         node_id=(queued_ids[0] if len(queued_ids) == 1 else None),
                         target_name=f'{len(queued_ids)} 台机器',
                         detail=f'触发远程 OTA 升级 → v{latest_ver}',
@@ -2857,25 +2846,25 @@ class McpRuntime:
             if type(nid_arg) is not int:
                 raise _ToolError('delete 操作需提供整数 node_id', code='invalid_params')
             nid = int(nid_arg)
-            also_del_flux = bool(args.get('also_delete_flux', True))
-            force_flux = bool(args.get('force_flux', False))
-            bridge = self.server.flux_bridge
+            also_del_forwarder = bool(args.get('also_delete_forwarder', True))
+            force_forwarder = bool(args.get('force_forwarder', False))
+            bridge = self.server.forwarder_bridge
 
-            with self.server.flux_link_lock:
-                if bridge.enabled and also_del_flux:
+            with self.server.forwarder_link_lock:
+                if bridge.enabled and also_del_forwarder:
                     with self.server.connection() as c:
                         link = c.execute(
-                            'SELECT flux_node_id FROM flux_node_links JOIN nodes ON id=pulse_node_id WHERE pulse_node_id=?',
+                            'SELECT forwarder_node_id FROM forwarder_node_links JOIN nodes ON id=monitor_node_id WHERE monitor_node_id=?',
                             (nid,),
                         ).fetchone()
                     if link is not None:
                         fid = int(link[0])
-                        self.server.flux_orchestrator.wait_for_nodes(frozenset({fid}), timeout=35.0)
+                        self.server.forwarder_orchestrator.wait_for_nodes(frozenset({fid}), timeout=35.0)
                         try:
-                            del_res = bridge.delete_node(fid, force=force_flux, auto_force_unreachable=True)
+                            del_res = bridge.delete_node(fid, force=force_forwarder, auto_force_unreachable=True)
                             if del_res.get('ok') is not True:
-                                raise _ToolError('转发引擎未确认删除，已保留本地机器', code='flux_delete_failed')
-                        except FluxBridgeError as exc:
+                                raise _ToolError('转发引擎未确认删除，已保留本地机器', code='forwarder_delete_failed')
+                        except ForwarderBridgeError as exc:
                             if not (exc.status == 404 and exc.code == 'node_not_found'):
                                 if exc.status == 409 or exc.code in ('node_in_use', 'subscription_policy'):
                                     raise _ToolError(
@@ -2914,10 +2903,10 @@ class McpRuntime:
                         c.execute(f'DELETE FROM observation_targets WHERE id IN ({peer_ph})', (*peer_tids,))
                         for ptid in peer_tids:
                             srv.prune_overview_latency_for_target(c, ptid, keep_node_ids=set())
-                    c.execute('DELETE FROM flux_node_links WHERE pulse_node_id=?', (nid,))
-                    c.execute('DELETE FROM flux_manual_unlinks WHERE pulse_node_id=?', (nid,))
-                    c.execute('DELETE FROM flux_pending_tickets WHERE pulse_node_id=?', (nid,))
-                    c.execute('DELETE FROM flux_ssh_deployments WHERE pulse_node_id=?', (nid,))
+                    c.execute('DELETE FROM forwarder_node_links WHERE monitor_node_id=?', (nid,))
+                    c.execute('DELETE FROM forwarder_manual_unlinks WHERE monitor_node_id=?', (nid,))
+                    c.execute('DELETE FROM forwarder_pending_tickets WHERE monitor_node_id=?', (nid,))
+                    c.execute('DELETE FROM forwarder_ssh_deployments WHERE monitor_node_id=?', (nid,))
                     c.execute('DELETE FROM nodes WHERE id=?', (nid,))
                     with self.server.live_lock:
                         for attr in (
@@ -2932,7 +2921,7 @@ class McpRuntime:
                     self.server.clear_node_task_runs(nid)
                     srv.audit(c, 'delete', nid, target_name=snap_name)
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_node_manage',
+                        c, token_row=token_row, tool_name='hop_node_manage',
                         node_id=nid, target_name=snap_name, detail='永久删除机器档案',
                     )
             self.server.wake_latency_purge()
@@ -2945,7 +2934,7 @@ class McpRuntime:
     def _tool_traffic_calibrate(self, args: dict[str, Any], token_row: dict[str, Any]) -> dict[str, Any]:
         now = int(time.time())
         with self.server.connection() as c:
-            pre_row = self._resolve_pulse_node(c, node_id=args.get('node_id'), name=args.get('name'))
+            pre_row = self._resolve_monitor_node(c, node_id=args.get('node_id'), name=args.get('name'))
             assert pre_row is not None
             nid = int(pre_row['id'])
 
@@ -2982,7 +2971,7 @@ class McpRuntime:
             quota_after = evaluate_quotas_batch(c, [updated_row], now_ts=now).get(nid)
             lim_txt = format_bytes_human(int(next_cfg['limit_bytes'])) if int(next_cfg['limit_bytes']) > 0 else '不限额'
             self._record_write_audit(
-                c, token_row=token_row, tool_name='pulse_traffic_calibrate',
+                c, token_row=token_row, tool_name='hop_traffic_calibrate',
                 node_id=nid, target_name=str(row['name']),
                 detail=f'配额 {lim_txt} · 模式 {next_cfg["mode"]}',
             )
@@ -2998,7 +2987,7 @@ class McpRuntime:
         }
 
     def _tool_probe_trigger(self, args: dict[str, Any], token_row: dict[str, Any]) -> dict[str, Any]:
-        import server as srv
+        from hop import server as srv
 
         action = args['action']
         now = int(time.time())
@@ -3017,7 +3006,7 @@ class McpRuntime:
                 for nid in valid_ids:
                     srv.audit(c, f'{kind}_trigger', nid)
                 self._record_write_audit(
-                    c, token_row=token_row, tool_name='pulse_probe_trigger',
+                    c, token_row=token_row, tool_name='hop_probe_trigger',
                     node_id=(valid_ids[0] if len(valid_ids) == 1 else None),
                     target_name=f'{len(valid_ids)} 台机器',
                     detail=f'即时触发 {kind} 检测',
@@ -3074,7 +3063,7 @@ class McpRuntime:
                     ).lastrowid)
                     task_ids.append(tid)
                 self._record_write_audit(
-                    c, token_row=token_row, tool_name='pulse_probe_trigger',
+                    c, token_row=token_row, tool_name='hop_probe_trigger',
                     node_id=(valid_ids[0] if len(valid_ids) == 1 else None),
                     target_name=f'{len(valid_ids)} 台机器',
                     detail=f'预约 {kind} 检测 @ {run_at}',
@@ -3094,7 +3083,7 @@ class McpRuntime:
                     raise _ToolError('该预约任务已执行或已取消', code='conflict')
                 c.execute("UPDATE scheduled_tasks SET status='cancelled' WHERE id=?", (tid,))
                 self._record_write_audit(
-                    c, token_row=token_row, tool_name='pulse_probe_trigger',
+                    c, token_row=token_row, tool_name='hop_probe_trigger',
                     node_id=int(row['node_id']), target_name=f'预约任务 #{tid}', detail='取消定时预约',
                 )
             return {'ok': True, 'action': 'cancel_schedule', 'task_id': tid}
@@ -3133,7 +3122,7 @@ class McpRuntime:
                     if tcfg_raw.get('set_as_overview') is True:
                         srv.apply_target_to_nodes_overview(c, tid, bind_ids)
                 self._record_write_audit(
-                    c, token_row=token_row, tool_name='pulse_probe_trigger',
+                    c, token_row=token_row, tool_name='hop_probe_trigger',
                     node_id=None, target_name=f"端点「{cfg['name']}」",
                     detail=f"创建自定义探测 {cfg['protocol'].upper()} {cfg['host']}:{cfg['port']}",
                 )
@@ -3183,7 +3172,7 @@ class McpRuntime:
                     (cfg['name'], cfg['host'], cfg['port'], cfg['enabled'], cfg['protocol'], cfg['interval_sec'], cfg['sort_order'], tid),
                 )
                 self._record_write_audit(
-                    c, token_row=token_row, tool_name='pulse_probe_trigger',
+                    c, token_row=token_row, tool_name='hop_probe_trigger',
                     node_id=None, target_name=f"端点「{cfg['name']}」", detail='更新自定义探测配置',
                 )
             self.server.targets_changed()
@@ -3207,7 +3196,7 @@ class McpRuntime:
                 c.execute('DELETE FROM observation_targets WHERE id=?', (tid,))
                 srv.prune_overview_latency_for_target(c, tid, keep_node_ids=set())
                 self._record_write_audit(
-                    c, token_row=token_row, tool_name='pulse_probe_trigger',
+                    c, token_row=token_row, tool_name='hop_probe_trigger',
                     node_id=None, target_name=f"端点「{existing['name']}」", detail='删除自定义探测任务',
                 )
             self.server.wake_latency_purge()
@@ -3216,35 +3205,35 @@ class McpRuntime:
 
         raise _ToolError(f'不支持的操作：{action}', code='invalid_params')
 
-    def _resolve_flux_hop_ids(
+    def _resolve_forwarder_hop_ids(
         self,
         c: sqlite3.Connection,
         *,
-        flux_node_ids: list[int] | None,
-        pulse_node_ids: list[int] | None,
+        forwarder_node_ids: list[int] | None,
+        monitor_node_ids: list[int] | None,
     ) -> list[int] | None:
-        if flux_node_ids is not None:
-            if not flux_node_ids:
-                raise _ToolError('flux_node_ids 不能为空列表', code='invalid_params')
-            return [int(x) for x in flux_node_ids]
-        if pulse_node_ids is not None:
-            if not pulse_node_ids:
-                raise _ToolError('pulse_node_ids 不能为空列表', code='invalid_params')
-            _fb, p2f, _f2p, _by_id = self._flux_inventory_maps(c)
+        if forwarder_node_ids is not None:
+            if not forwarder_node_ids:
+                raise _ToolError('forwarder_node_ids 不能为空列表', code='invalid_params')
+            return [int(x) for x in forwarder_node_ids]
+        if monitor_node_ids is not None:
+            if not monitor_node_ids:
+                raise _ToolError('monitor_node_ids 不能为空列表', code='invalid_params')
+            _fb, p2f, _f2p, _by_id = self._forwarder_inventory_maps(c)
             resolved: list[int] = []
-            for pid in pulse_node_ids:
+            for pid in monitor_node_ids:
                 fid = p2f.get(int(pid))
                 if fid is None:
                     nrow = c.execute('SELECT name FROM nodes WHERE id=?', (int(pid),)).fetchone()
                     lbl = f"「{nrow['name']}」(#{pid})" if nrow else f'#{pid}'
-                    raise _ToolError(f'探针机器 {lbl} 尚未绑定转发引擎，无法作为转发跳点', code='flux_unlinked')
+                    raise _ToolError(f'探针机器 {lbl} 尚未绑定转发引擎，无法作为转发跳点', code='forwarder_unlinked')
                 resolved.append(fid)
             return resolved
         return None
 
     def _wait_orchestrator_apply_outside_lock(self, route_id: int, timeout_sec: float = 30.0) -> dict[str, Any]:
         """Poll orchestrator state OUTSIDE any reserve() context until route_id finishes syncing."""
-        orch = self.server.flux_orchestrator
+        orch = self.server.forwarder_orchestrator
         deadline = time.monotonic() + max(0.5, timeout_sec)
         while time.monotonic() < deadline:
             st = orch.get_state()
@@ -3260,25 +3249,25 @@ class McpRuntime:
             'apply_error': (st.get('route_errors') or {}).get(str(route_id), ''),
         }
 
-    def _tool_flux_route_manage(self, args: dict[str, Any], token_row: dict[str, Any]) -> dict[str, Any]:
+    def _tool_forwarder_route_manage(self, args: dict[str, Any], token_row: dict[str, Any]) -> dict[str, Any]:
         action = args['action']
-        orch = self.server.flux_orchestrator
+        orch = self.server.forwarder_orchestrator
         wait_apply = bool(args.get('wait_apply', True))
 
         with self.server.connection() as c:
-            hop_fids = self._resolve_flux_hop_ids(
+            hop_fids = self._resolve_forwarder_hop_ids(
                 c,
-                flux_node_ids=args.get('flux_node_ids'),
-                pulse_node_ids=args.get('pulse_node_ids'),
+                forwarder_node_ids=args.get('forwarder_node_ids'),
+                monitor_node_ids=args.get('monitor_node_ids'),
             )
 
-        with self._flux_session() as tok:
+        with self._forwarder_session() as tok:
             if action == 'create':
                 name = (args.get('name') or '').strip()
                 target = (args.get('target') or '').strip()
                 if not name or not target or not hop_fids:
                     raise _ToolError(
-                        '创建转发链路需提供 name、target（如 host:port）以及 pulse_node_ids 或 flux_node_ids',
+                        '创建转发链路需提供 name、target（如 host:port）以及 monitor_node_ids 或 forwarder_node_ids',
                         code='invalid_params',
                     )
                 quota_bytes: int | None = None
@@ -3306,10 +3295,10 @@ class McpRuntime:
                 queued_apply = False
 
                 with orch.reserve(req_nodes, name_key=req_name_key):
-                    st, created = self._flux_loopback('POST', '/api/routes', route_input, session_token=tok)
-                    self._flux_expect_ok(st, created, ok_codes=(200, 201), action_label='创建转发链路')
+                    st, created = self._forwarder_loopback('POST', '/api/routes', route_input, session_token=tok)
+                    self._forwarder_expect_ok(st, created, ok_codes=(200, 201), action_label='创建转发链路')
                     if not isinstance(created, dict) or type(created.get('id')) is not int:
-                        raise _ToolError('转发引擎返回链路格式异常', code='flux_bad_response')
+                        raise _ToolError('转发引擎返回链路格式异常', code='forwarder_bad_response')
                     rid = int(created['id'])
                     if created.get('enabled') is True:
                         actual_nodes = extract_route_nodes(created) or req_nodes
@@ -3321,14 +3310,14 @@ class McpRuntime:
                 latest_route = created
                 if queued_apply and wait_apply:
                     apply_meta.update(self._wait_orchestrator_apply_outside_lock(rid, timeout_sec=30.0))
-                    gst, gdata = self._flux_loopback('GET', f'/api/routes/{rid}', session_token=tok)
+                    gst, gdata = self._forwarder_loopback('GET', f'/api/routes/{rid}', session_token=tok)
                     if gst == 200 and isinstance(gdata, dict):
                         latest_route = gdata
 
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_route_manage',
+                        c, token_row=token_row, tool_name='hop_forwarder_route_manage',
                         node_id=None, target_name=name,
                         detail=f'创建转发链路 #{rid} → {target}（{len(hop_fids)} 跳）',
                     )
@@ -3341,8 +3330,8 @@ class McpRuntime:
             if orch.is_deleting(rid):
                 raise _ToolError(f'链路 #{rid} 正在异步删除中', code='route_not_found')
 
-            pre_st, old_route = self._flux_loopback('GET', f'/api/routes/{rid}', session_token=tok)
-            self._flux_expect_ok(pre_st, old_route, ok_codes=(200,), action_label='读取转发链路')
+            pre_st, old_route = self._forwarder_loopback('GET', f'/api/routes/{rid}', session_token=tok)
+            self._forwarder_expect_ok(pre_st, old_route, ok_codes=(200,), action_label='读取转发链路')
             assert isinstance(old_route, dict)
             old_name = str(old_route.get('name') or f'#{rid}')
 
@@ -3390,8 +3379,8 @@ class McpRuntime:
                 with orch.reserve(lock_nodes, name_key=req_name_key):
                     if orch.is_deleting(rid):
                         raise _ToolError(f'链路 #{rid} 已删除', code='route_not_found')
-                    ust, updated = self._flux_loopback('PUT', f'/api/routes/{rid}', route_input, session_token=tok)
-                    self._flux_expect_ok(ust, updated, ok_codes=(200,), action_label='修改转发链路')
+                    ust, updated = self._forwarder_loopback('PUT', f'/api/routes/{rid}', route_input, session_token=tok)
+                    self._forwarder_expect_ok(ust, updated, ok_codes=(200,), action_label='修改转发链路')
                     assert isinstance(updated, dict)
                     if updated.get('enabled') is True:
                         if is_deployable_changed(old_route, updated) or is_old_route_unhealthy(old_route):
@@ -3408,14 +3397,14 @@ class McpRuntime:
                 latest_route = updated
                 if queued_apply and wait_apply:
                     apply_meta.update(self._wait_orchestrator_apply_outside_lock(rid, timeout_sec=30.0))
-                    gst, gdata = self._flux_loopback('GET', f'/api/routes/{rid}', session_token=tok)
+                    gst, gdata = self._forwarder_loopback('GET', f'/api/routes/{rid}', session_token=tok)
                     if gst == 200 and isinstance(gdata, dict):
                         latest_route = gdata
 
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_route_manage',
+                        c, token_row=token_row, tool_name='hop_forwarder_route_manage',
                         node_id=None, target_name=str(route_input['name']),
                         detail=f"更新转发链路 #{rid} → {route_input['target']}",
                     )
@@ -3428,7 +3417,7 @@ class McpRuntime:
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_route_manage',
+                        c, token_row=token_row, tool_name='hop_forwarder_route_manage',
                         node_id=None, target_name=old_name, detail=f'异步秒删转发链路 #{rid}',
                     )
                 return {'ok': True, 'action': 'delete', 'deleted_route_id': rid, 'async_scheduled': True}
@@ -3439,7 +3428,7 @@ class McpRuntime:
                     if piggyback is not None:
                         if not piggyback.done.wait(timeout=RESERVATION_WAIT_TIMEOUT):
                             raise ReservationTimeoutError('同节点前序转发任务仍在执行中，请稍后重试')
-                        self._flux_expect_ok(
+                        self._forwarder_expect_ok(
                             piggyback.status, piggyback.payload, ok_codes=(200, 207), action_label='下发转发链路'
                         )
                         return {'ok': True, 'action': 'apply', 'status': piggyback.status, 'result': piggyback.payload}
@@ -3450,40 +3439,40 @@ class McpRuntime:
                 with orch.reserve(node_ids, all_nodes=not bool(node_ids)):
                     if orch.is_deleting(rid):
                         raise _ToolError(f'链路 #{rid} 已删除', code='route_not_found')
-                    ast_code, a_data = self._flux_loopback(
+                    ast_code, a_data = self._forwarder_loopback(
                         'POST', f'/api/routes/{rid}/{action}', {}, session_token=tok, timeout=90.0
                     )
                     if action in ('apply', 'start') and ast_code in (200, 207):
                         orch.record_manual_apply_outcome(rid, ast_code, a_data)
                     elif action == 'stop' and ast_code == 200:
                         orch.cancel_pending_apply(rid, clear_error=True)
-                    self._flux_expect_ok(ast_code, a_data, ok_codes=(200, 207), action_label=f'链路 {action}')
+                    self._forwarder_expect_ok(ast_code, a_data, ok_codes=(200, 207), action_label=f'链路 {action}')
 
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_route_manage',
+                        c, token_row=token_row, tool_name='hop_forwarder_route_manage',
                         node_id=None, target_name=old_name, detail=f'执行链路动作 {action} (#{rid})',
                     )
                 return {'ok': True, 'action': action, 'route_id': rid, 'status': ast_code, 'result': a_data}
 
         raise _ToolError(f'不支持的操作：{action}', code='invalid_params')
 
-    def _tool_flux_singbox_manage(self, args: dict[str, Any], token_row: dict[str, Any]) -> dict[str, Any]:
+    def _tool_forwarder_singbox_manage(self, args: dict[str, Any], token_row: dict[str, Any]) -> dict[str, Any]:
         action = args['action']
 
         with self.server.connection() as c:
-            _fb, p2f, _f2p, _by_id = self._flux_inventory_maps(c)
+            _fb, p2f, _f2p, _by_id = self._forwarder_inventory_maps(c)
 
-        with self._flux_session() as tok:
+        with self._forwarder_session() as tok:
             if action == 'create':
-                flux_nid = args.get('flux_node_id')
-                if flux_nid is None and args.get('node_id') is not None:
-                    flux_nid = p2f.get(int(args['node_id']))
-                    if flux_nid is None:
-                        raise _ToolError(f"探针机器 #{args['node_id']} 尚未绑定转发引擎节点", code='flux_unlinked')
-                if type(flux_nid) is not int:
-                    raise _ToolError('create 需提供 node_id 或 flux_node_id', code='invalid_params')
+                forwarder_nid = args.get('forwarder_node_id')
+                if forwarder_nid is None and args.get('node_id') is not None:
+                    forwarder_nid = p2f.get(int(args['node_id']))
+                    if forwarder_nid is None:
+                        raise _ToolError(f"探针机器 #{args['node_id']} 尚未绑定转发引擎节点", code='forwarder_unlinked')
+                if type(forwarder_nid) is not int:
+                    raise _ToolError('create 需提供 node_id 或 forwarder_node_id', code='invalid_params')
                 name = (args.get('name') or '').strip()
                 protocol = (args.get('protocol') or '').strip()
                 if not name or not protocol:
@@ -3494,7 +3483,7 @@ class McpRuntime:
                     else int(args.get('quota_bytes', 0))
                 )
                 payload = {
-                    'node_id': int(flux_nid),
+                    'node_id': int(forwarder_nid),
                     'name': name,
                     'protocol': protocol,
                     'port': int(args.get('port', 0)),
@@ -3505,13 +3494,13 @@ class McpRuntime:
                     'upload_limit_mbps': int(args.get('upload_limit_mbps', 0)),
                     'download_limit_mbps': int(args.get('download_limit_mbps', 0)),
                 }
-                st, created = self._flux_loopback('POST', '/api/singbox/users', payload, session_token=tok, timeout=60.0)
-                self._flux_expect_ok(st, created, ok_codes=(200, 201), action_label='创建 sing-box 代理节点')
+                st, created = self._forwarder_loopback('POST', '/api/singbox/users', payload, session_token=tok, timeout=60.0)
+                self._forwarder_expect_ok(st, created, ok_codes=(200, 201), action_label='创建 sing-box 代理节点')
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_singbox_manage',
-                        node_id=None, target_name=name, detail=f'部署 {protocol} 代理节点（机器 #{flux_nid}）',
+                        c, token_row=token_row, tool_name='hop_forwarder_singbox_manage',
+                        node_id=None, target_name=name, detail=f'部署 {protocol} 代理节点（机器 #{forwarder_nid}）',
                     )
                 return {'ok': True, 'action': 'create', 'user': created}
 
@@ -3523,19 +3512,19 @@ class McpRuntime:
             if action == 'delete':
                 if args.get('confirm') is not True:
                     raise _ToolError('删除 sing-box 代理节点必须显式传入 confirm=true', code='confirm_required')
-                st, res = self._flux_loopback('DELETE', f'/api/singbox/users/{uid}', session_token=tok, timeout=45.0)
-                self._flux_expect_ok(st, res, ok_codes=(200, 204), action_label='删除代理节点')
+                st, res = self._forwarder_loopback('DELETE', f'/api/singbox/users/{uid}', session_token=tok, timeout=45.0)
+                self._forwarder_expect_ok(st, res, ok_codes=(200, 204), action_label='删除代理节点')
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_singbox_manage',
+                        c, token_row=token_row, tool_name='hop_forwarder_singbox_manage',
                         node_id=None, target_name=f'代理节点 #{uid}', detail='删除 sing-box 节点',
                     )
                 return {'ok': True, 'action': 'delete', 'deleted_user_id': uid}
 
             if action == 'update':
-                lst, raw_users = self._flux_loopback('GET', '/api/singbox/users', session_token=tok)
-                self._flux_expect_ok(lst, raw_users, ok_codes=(200,), action_label='读取代理节点列表')
+                lst, raw_users = self._forwarder_loopback('GET', '/api/singbox/users', session_token=tok)
+                self._forwarder_expect_ok(lst, raw_users, ok_codes=(200,), action_label='读取代理节点列表')
                 old_u = next(
                     (u for u in (raw_users or ()) if isinstance(u, dict) and u.get('id') == uid),
                     None,
@@ -3559,12 +3548,12 @@ class McpRuntime:
                     'upload_limit_mbps': int(args.get('upload_limit_mbps', old_up_mbps)),
                     'download_limit_mbps': int(args.get('download_limit_mbps', old_down_mbps)),
                 }
-                st, res = self._flux_loopback('PUT', f'/api/singbox/users/{uid}', upd_payload, session_token=tok, timeout=45.0)
-                self._flux_expect_ok(st, res, ok_codes=(200,), action_label='更新代理节点')
+                st, res = self._forwarder_loopback('PUT', f'/api/singbox/users/{uid}', upd_payload, session_token=tok, timeout=45.0)
+                self._forwarder_expect_ok(st, res, ok_codes=(200,), action_label='更新代理节点')
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_singbox_manage',
+                        c, token_row=token_row, tool_name='hop_forwarder_singbox_manage',
                         node_id=None, target_name=str(upd_payload['name']), detail=f'修改代理节点 #{uid}',
                     )
                 return {'ok': True, 'action': 'update', 'user_id': uid, 'result': res}
@@ -3573,28 +3562,28 @@ class McpRuntime:
                 port = args.get('port')
                 if type(port) is not int or not (1 <= port <= 65535):
                     raise _ToolError('change_port 需提供 1–65535 的整数 port', code='invalid_params')
-                st, res = self._flux_loopback(
+                st, res = self._forwarder_loopback(
                     'PUT', f'/api/singbox/users/{uid}/port', {'port': port}, session_token=tok, timeout=45.0
                 )
-                self._flux_expect_ok(st, res, ok_codes=(200,), action_label='更换代理节点端口')
+                self._forwarder_expect_ok(st, res, ok_codes=(200,), action_label='更换代理节点端口')
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_singbox_manage',
+                        c, token_row=token_row, tool_name='hop_forwarder_singbox_manage',
                         node_id=None, target_name=f'代理节点 #{uid}', detail=f'更换监听端口 → {port}',
                     )
                 return {'ok': True, 'action': 'change_port', 'user_id': uid, 'result': res}
 
             if action in ('start', 'stop', 'reset_traffic'):
                 ep = 'reset' if action == 'reset_traffic' else action
-                st, res = self._flux_loopback(
+                st, res = self._forwarder_loopback(
                     'POST', f'/api/singbox/users/{uid}/{ep}', {}, session_token=tok, timeout=45.0
                 )
-                self._flux_expect_ok(st, res, ok_codes=(200,), action_label=f'代理节点 {action}')
+                self._forwarder_expect_ok(st, res, ok_codes=(200,), action_label=f'代理节点 {action}')
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_singbox_manage',
+                        c, token_row=token_row, tool_name='hop_forwarder_singbox_manage',
                         node_id=None, target_name=f'代理节点 #{uid}', detail=f'执行 {action}',
                     )
                 return {'ok': True, 'action': action, 'user_id': uid, 'result': res}
@@ -3607,14 +3596,14 @@ class McpRuntime:
                 )
                 if add_bytes <= 0:
                     raise _ToolError('top_up 需通过 quota_gb 或 quota_bytes 指定大于 0 的流量包大小', code='invalid_params')
-                st, res = self._flux_loopback(
+                st, res = self._forwarder_loopback(
                     'POST', f'/api/singbox/users/{uid}/top-up', {'bytes': add_bytes}, session_token=tok
                 )
-                self._flux_expect_ok(st, res, ok_codes=(200,), action_label='代理节点流量加包')
+                self._forwarder_expect_ok(st, res, ok_codes=(200,), action_label='代理节点流量加包')
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_singbox_manage',
+                        c, token_row=token_row, tool_name='hop_forwarder_singbox_manage',
                         node_id=None, target_name=f'代理节点 #{uid}',
                         detail=f'流量加包 +{format_bytes_human(add_bytes)}',
                     )
@@ -3624,40 +3613,40 @@ class McpRuntime:
                 exp = args.get('expires_at')
                 if not isinstance(exp, str):
                     raise _ToolError('set_expiry 需提供 expires_at（RFC3339 时间字符串或空串清除）', code='invalid_params')
-                st, res = self._flux_loopback(
+                st, res = self._forwarder_loopback(
                     'POST', f'/api/singbox/users/{uid}/expiry', {'expires_at': exp}, session_token=tok
                 )
-                self._flux_expect_ok(st, res, ok_codes=(200,), action_label='设置代理节点到期时间')
+                self._forwarder_expect_ok(st, res, ok_codes=(200,), action_label='设置代理节点到期时间')
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_singbox_manage',
+                        c, token_row=token_row, tool_name='hop_forwarder_singbox_manage',
                         node_id=None, target_name=f'代理节点 #{uid}', detail=f'设置到期时间 {exp or "不过期"}',
                     )
                 return {'ok': True, 'action': 'set_expiry', 'user_id': uid, 'expires_at': exp}
 
         raise _ToolError(f'不支持的操作：{action}', code='invalid_params')
 
-    def _tool_flux_subscription_manage(self, args: dict[str, Any], token_row: dict[str, Any]) -> dict[str, Any]:
+    def _tool_forwarder_subscription_manage(self, args: dict[str, Any], token_row: dict[str, Any]) -> dict[str, Any]:
         action = args['action']
         sub_origin = self._subscription_base_url()
 
-        with self._flux_session() as tok:
+        with self._forwarder_session() as tok:
             if action == 'create':
                 name = (args.get('name') or '').strip()
                 user_ids = args.get('user_ids')
                 if not name or not isinstance(user_ids, list) or not user_ids:
                     raise _ToolError('创建订阅需提供 name 与非空 user_ids 数组', code='invalid_params')
-                st, data = self._flux_loopback(
+                st, data = self._forwarder_loopback(
                     'POST', '/api/subscriptions', {'name': name, 'user_ids': user_ids}, session_token=tok
                 )
-                self._flux_expect_ok(st, data, ok_codes=(200, 201), action_label='创建客户端订阅')
+                self._forwarder_expect_ok(st, data, ok_codes=(200, 201), action_label='创建客户端订阅')
                 stok = str(data.get('token') or '') if isinstance(data, dict) else ''
                 sub_url = f'{sub_origin}/sub/{stok}' if stok else ''
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_subscription_manage',
+                        c, token_row=token_row, tool_name='hop_forwarder_subscription_manage',
                         node_id=None, target_name=name, detail=f'创建订阅（含 {len(user_ids)} 个节点）',
                     )
                 return {
@@ -3682,28 +3671,28 @@ class McpRuntime:
                     patch['info_nodes'] = bool(args['info_nodes'])
                 if not patch:
                     raise _ToolError('update 至少需提供 name、user_ids 或 info_nodes 之一', code='invalid_params')
-                st, data = self._flux_loopback('PATCH', f'/api/subscriptions/{sid}', patch, session_token=tok)
-                self._flux_expect_ok(st, data, ok_codes=(200,), action_label='更新订阅')
+                st, data = self._forwarder_loopback('PATCH', f'/api/subscriptions/{sid}', patch, session_token=tok)
+                self._forwarder_expect_ok(st, data, ok_codes=(200,), action_label='更新订阅')
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_subscription_manage',
+                        c, token_row=token_row, tool_name='hop_forwarder_subscription_manage',
                         node_id=None, target_name=str(patch.get('name') or f'订阅 #{sid}'),
                         detail=f'更新订阅 #{sid}',
                     )
                 return {'ok': True, 'action': 'update', 'subscription': data}
 
             if action == 'reset_token':
-                st, data = self._flux_loopback(
+                st, data = self._forwarder_loopback(
                     'POST', f'/api/subscriptions/{sid}/reset-token', {}, session_token=tok
                 )
-                self._flux_expect_ok(st, data, ok_codes=(200,), action_label='重置订阅链接令牌')
+                self._forwarder_expect_ok(st, data, ok_codes=(200,), action_label='重置订阅链接令牌')
                 stok = str(data.get('token') or '') if isinstance(data, dict) else ''
                 sub_url = f'{sub_origin}/sub/{stok}' if stok else ''
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_subscription_manage',
+                        c, token_row=token_row, tool_name='hop_forwarder_subscription_manage',
                         node_id=None, target_name=f'订阅 #{sid}', detail='重置订阅分享短链 Token',
                     )
                 return {'ok': True, 'action': 'reset_token', 'subscription_id': sid, 'subscription_url': sub_url}
@@ -3711,12 +3700,12 @@ class McpRuntime:
             if action == 'delete':
                 if args.get('confirm') is not True:
                     raise _ToolError('删除订阅必须显式传入 confirm=true', code='confirm_required')
-                st, data = self._flux_loopback('DELETE', f'/api/subscriptions/{sid}', session_token=tok)
-                self._flux_expect_ok(st, data, ok_codes=(200, 204), action_label='删除客户端订阅')
+                st, data = self._forwarder_loopback('DELETE', f'/api/subscriptions/{sid}', session_token=tok)
+                self._forwarder_expect_ok(st, data, ok_codes=(200, 204), action_label='删除客户端订阅')
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     self._record_write_audit(
-                        c, token_row=token_row, tool_name='pulse_flux_subscription_manage',
+                        c, token_row=token_row, tool_name='hop_forwarder_subscription_manage',
                         node_id=None, target_name=f'订阅 #{sid}', detail='删除订阅',
                     )
                 return {'ok': True, 'action': 'delete', 'deleted_subscription_id': sid}
@@ -3730,20 +3719,20 @@ class McpRuntime:
     def _resolve_ssh_target(
         self, args: dict[str, Any]
     ) -> tuple[int, int | None, str]:
-        """Resolve (flux_node_id, pulse_node_id_or_None, display_label) for pulse_ssh_exec."""
-        if not self.server.flux_bridge.enabled:
-            raise _ToolError('内置转发引擎未启用，无法使用节点 SSH 远程执行功能', code='flux_disabled')
+        """Resolve (forwarder_node_id, monitor_node_id_or_None, display_label) for hop_ssh_exec."""
+        if not self.server.forwarder_bridge.enabled:
+            raise _ToolError('内置转发引擎未启用，无法使用节点 SSH 远程执行功能', code='forwarder_disabled')
 
-        req_fid = args.get('flux_node_id')
+        req_fid = args.get('forwarder_node_id')
         req_pid = args.get('node_id')
         req_name = (args.get('node_name') or '').strip()
 
         with self.server.connection() as c:
-            _fb, p2f, f2p, flux_by_id = self._flux_inventory_maps(c)
+            _fb, p2f, f2p, forwarder_by_id = self._forwarder_inventory_maps(c)
             if req_fid is not None:
                 fid = int(req_fid)
                 pid = f2p.get(fid)
-                fmeta = flux_by_id.get(fid)
+                fmeta = forwarder_by_id.get(fid)
                 label = str((fmeta or {}).get('name') or '')
                 if not label and pid is not None:
                     prow = c.execute('SELECT name FROM nodes WHERE id=?', (pid,)).fetchone()
@@ -3752,32 +3741,32 @@ class McpRuntime:
                 return fid, pid, (label or f'转发节点 #{fid}')
 
             if req_pid is not None:
-                prow = self._resolve_pulse_node(c, node_id=int(req_pid))
+                prow = self._resolve_monitor_node(c, node_id=int(req_pid))
                 assert prow is not None
                 pid = int(prow['id'])
                 fid_hit = p2f.get(pid)
                 if fid_hit is None:
                     raise _ToolError(
                         f"节点「{prow['name']}」(#{pid}) 尚未绑定转发引擎 SSH 凭据，无法执行远程命令",
-                        code='flux_unlinked',
+                        code='forwarder_unlinked',
                     )
                 return fid_hit, pid, str(prow['name'])
 
             if req_name:
-                prow = self._resolve_pulse_node(c, name=req_name, required=False)
+                prow = self._resolve_monitor_node(c, name=req_name, required=False)
                 if prow is not None:
                     pid = int(prow['id'])
                     fid_hit = p2f.get(pid)
                     if fid_hit is None:
                         raise _ToolError(
                             f"节点「{prow['name']}」(#{pid}) 尚未绑定转发引擎 SSH 凭据，无法执行远程命令",
-                            code='flux_unlinked',
+                            code='forwarder_unlinked',
                         )
                     return fid_hit, pid, str(prow['name'])
                 q = req_name.lower()
                 exact_f = [
                     (fid_k, fn)
-                    for fid_k, fn in flux_by_id.items()
+                    for fid_k, fn in forwarder_by_id.items()
                     if str(fn.get('name') or '').strip().lower() == q
                 ]
                 if len(exact_f) == 1:
@@ -3785,22 +3774,22 @@ class McpRuntime:
                     return fid_k, f2p.get(fid_k), str(fn.get('name') or f'#{fid_k}')
                 part_f = [
                     (fid_k, fn)
-                    for fid_k, fn in flux_by_id.items()
+                    for fid_k, fn in forwarder_by_id.items()
                     if q in str(fn.get('name') or '').strip().lower()
                 ]
                 if len(part_f) == 1:
                     fid_k, fn = part_f[0]
                     return fid_k, f2p.get(fid_k), str(fn.get('name') or f'#{fid_k}')
                 if len(part_f) > 1:
-                    cands = '、'.join(f"flux#{k} {v.get('name')}" for k, v in part_f[:6])
+                    cands = '、'.join(f"forwarder#{k} {v.get('name')}" for k, v in part_f[:6])
                     raise _ToolError(f'名称「{req_name}」匹配到多台转发节点（{cands}），请指定精确 ID', code='ambiguous_node')
                 raise _ToolError(f'未找到名称匹配「{req_name}」的节点', code='node_not_found')
 
-        raise _ToolError('请提供 node_id、flux_node_id 或 node_name 以指定 SSH 目标机器', code='invalid_params')
+        raise _ToolError('请提供 node_id、forwarder_node_id 或 node_name 以指定 SSH 目标机器', code='invalid_params')
 
     def _tool_ssh_exec(self, args: dict[str, Any], token_row: dict[str, Any]) -> dict[str, Any]:
-        import mcp_ssh
-        import server as srv
+        from hop.mcp import ssh as mcp_ssh
+        from hop import server as srv
 
         command = args.get('command')
         if not isinstance(command, str) or not command.strip():
@@ -3808,19 +3797,19 @@ class McpRuntime:
         timeout_sec = int(args.get('timeout_sec', 30))
         max_output_bytes = int(args.get('max_output_bytes', 65536))
 
-        flux_nid, pulse_nid, node_label = self._resolve_ssh_target(args)
+        forwarder_nid, monitor_nid, node_label = self._resolve_ssh_target(args)
         ssh_res = mcp_ssh.execute_node_ssh(
             self.server,
-            flux_node_id=flux_nid,
+            forwarder_node_id=forwarder_nid,
             node_label=node_label,
             command=command,
             timeout_sec=timeout_sec,
             max_output_bytes=max_output_bytes,
         )
 
-        # Audit rule: pass pulse_nid ONLY when linked to a Pulse node; otherwise strictly None!
-        audit_nid: int | None = int(pulse_nid) if pulse_nid is not None else None
-        cmd_preview = srv.redact_flux_text(' '.join(command.strip().split())[:120])
+        # Audit rule: pass monitor_nid ONLY when linked to a Hop node; otherwise strictly None!
+        audit_nid: int | None = int(monitor_nid) if monitor_nid is not None else None
+        cmd_preview = srv.redact_forwarder_text(' '.join(command.strip().split())[:120])
         tok_name = str(token_row.get('name') or 'MCP')
         blocked = bool(ssh_res.get('blocked'))
         ok = bool(ssh_res.get('ok'))
@@ -3854,8 +3843,8 @@ class McpRuntime:
 
         payload: dict[str, Any] = {
             **ssh_res,
-            'node_id': pulse_nid,
-            'flux_node_id': flux_nid,
+            'node_id': monitor_nid,
+            'forwarder_node_id': forwarder_nid,
             'node_name': node_label,
         }
         if not ok:
@@ -3873,7 +3862,7 @@ class McpRuntime:
 
         return (
             {
-                'name': 'pulse_cluster_overview',
+                'name': 'hop_cluster_overview',
                 'tier': 'read',
                 'description': '获取全集群机器健康总览、全局带宽/流量 KPI、配额告警状态及转发引擎绑定清单（支持按分组、在线状态、关键词筛选）。',
                 'annotations': ro_ann,
@@ -3889,13 +3878,13 @@ class McpRuntime:
                         },
                         'published_only': {'type': 'boolean', 'description': '是否仅返回前台已公开机器，默认 false'},
                         'keyword': {'type': 'string', 'description': '按名称、服务商、地区、主机名或 IP 模糊搜索'},
-                        'include_flux': {'type': 'boolean', 'description': '是否附带内置转发引擎节点状态，默认 true'},
+                        'include_forwarder': {'type': 'boolean', 'description': '是否附带内置转发引擎节点状态，默认 true'},
                     },
                     'additionalProperties': False,
                 },
             },
             {
-                'name': 'pulse_node_detail',
+                'name': 'hop_node_detail',
                 'tier': 'read',
                 'description': '查询单台机器的完整详情：硬件规格、系统负载、历史遥测曲线、流量计费配额、IP 质量/BGP/封锁/跑分摘要及转发绑定信息。',
                 'annotations': ro_ann,
@@ -3916,7 +3905,7 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_latency_query',
+                'name': 'hop_latency_query',
                 'tier': 'read',
                 'description': '查询单机国内三网/国际/自定义探测的分时与晚高峰（20:00–01:00）延迟丢包统计、多机同省份横向对比或全网节点互测矩阵。',
                 'annotations': ro_ann,
@@ -3963,7 +3952,7 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_speed_route_query',
+                'name': 'hop_speed_route_query',
                 'tier': 'read',
                 'description': '查询单机国内三网单线程上下行测速结果、去程/回程路由线路识别（如 CN2 GIA / AS9929 / CMIN2）及历史路由跳变记录。',
                 'annotations': ro_ann,
@@ -3995,7 +3984,7 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_ip_health_query',
+                'name': 'hop_ip_health_query',
                 'tier': 'read',
                 'description': '查询单机或全集群 IP 健康状态：流媒体与 AI 服务（Netflix/Disney+/ChatGPT/Claude 等）解锁情况、欺诈风险分、BGP RPKI 状态及 6 级封锁检测。',
                 'annotations': ro_ann,
@@ -4015,7 +4004,7 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_traffic_quota_report',
+                'name': 'hop_traffic_quota_report',
                 'tier': 'read',
                 'description': '生成永久每日流量账本报表、各机器计费周期流量配额消耗排行、即将到期续费提醒及全集群折算月均成本（CNY）。',
                 'annotations': ro_ann,
@@ -4036,7 +4025,7 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_recommend_nodes',
+                'name': 'hop_recommend_nodes',
                 'tier': 'read',
                 'description': '基于实时三网/晚高峰延迟、丢包率、精品回程线路、单线程测速、流媒体/AI 解锁、封锁状态与剩余流量智能评分并推荐最优机器。',
                 'annotations': ro_ann,
@@ -4063,7 +4052,7 @@ class McpRuntime:
                             'description': '必须支持解锁的流媒体或 AI 名称关键词列表（如 ["Netflix", "ChatGPT"]）',
                         },
                         'min_remaining_gb': {'type': 'number', 'minimum': 0, 'description': '最低剩余配额流量（GiB）'},
-                        'require_flux_ready': {
+                        'require_forwarder_ready': {
                             'type': 'boolean',
                             'description': '是否仅推荐已接入且在线的转发引擎机器，默认 false',
                         },
@@ -4073,11 +4062,11 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_flux_routes_query',
+                'name': 'hop_forwarder_routes_query',
                 'tier': 'read',
                 'description': '查询内置转发引擎的所有单跳/多跳 Realm 转发链路、各跳端口运行状态、链路流量消耗、在线活跃客户端及异步编排器状态。',
                 'annotations': ro_ann,
-                'handler': self._tool_flux_routes_query,
+                'handler': self._tool_forwarder_routes_query,
                 'inputSchema': {
                     'type': 'object',
                     'properties': {
@@ -4091,17 +4080,17 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_flux_singbox_query',
+                'name': 'hop_forwarder_singbox_query',
                 'tier': 'read',
                 'description': '查询受控机器上的 sing-box 代理节点（VLESS-Reality/Hysteria2/SS2022/AnyTLS/TUIC 等）、流量配额、分享链接及扫描外部实例。',
                 'annotations': ro_ann,
-                'handler': self._tool_flux_singbox_query,
+                'handler': self._tool_forwarder_singbox_query,
                 'inputSchema': {
                     'type': 'object',
                     'properties': {
                         'user_id': {'type': 'integer', 'minimum': 1, 'description': '可选指定单个代理节点 ID'},
                         'node_id': {'type': 'integer', 'minimum': 1, 'description': '按探针机器 ID 过滤'},
-                        'flux_node_id': {'type': 'integer', 'minimum': 1, 'description': '按转发引擎节点 ID 过滤'},
+                        'forwarder_node_id': {'type': 'integer', 'minimum': 1, 'description': '按转发引擎节点 ID 过滤'},
                         'include_export': {
                             'type': 'boolean',
                             'description': '是否导出节点连接 URI 与客户端配置（自动剥离二维码图片），默认 false',
@@ -4120,11 +4109,11 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_flux_subscriptions_query',
+                'name': 'hop_forwarder_subscriptions_query',
                 'tier': 'read',
                 'description': '查询客户端聚合订阅列表、公开订阅分享短链（/sub/<token>）、可编排候选代理节点池及 Clash/Sing-box/Base64 配置预览。',
                 'annotations': ro_ann,
-                'handler': self._tool_flux_subscriptions_query,
+                'handler': self._tool_forwarder_subscriptions_query,
                 'inputSchema': {
                     'type': 'object',
                     'properties': {
@@ -4141,7 +4130,7 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_audit_alerts_query',
+                'name': 'hop_audit_alerts_query',
                 'tier': 'read',
                 'description': '查询管理后台安全与运维审计日志、告警通知投递历史、待执行定时检测任务，以及转发引擎操作与流量审计记录。',
                 'annotations': ro_ann,
@@ -4152,7 +4141,7 @@ class McpRuntime:
                         'include_audit': {'type': 'boolean', 'description': '包含探针后台审计日志，默认 true'},
                         'include_alerts': {'type': 'boolean', 'description': '包含告警通知投递记录，默认 true'},
                         'include_scheduled_tasks': {'type': 'boolean', 'description': '包含定时检测预约任务，默认 true'},
-                        'include_flux_audit': {'type': 'boolean', 'description': '包含转发引擎审计日志，默认 false'},
+                        'include_forwarder_audit': {'type': 'boolean', 'description': '包含转发引擎审计日志，默认 false'},
                         'include_traffic_audit': {'type': 'boolean', 'description': '包含转发连接审计明细，默认 false'},
                         'action_filter': {'type': 'string', 'description': '按审计动作名或前缀筛选（如 mcp_）'},
                         'node_id': {'type': 'integer', 'minimum': 1, 'description': '按机器 ID 过滤'},
@@ -4162,7 +4151,7 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_node_manage',
+                'name': 'hop_node_manage',
                 'tier': 'write',
                 'description': '管理探针机器档案：新增机器、修改元数据/到期自动续费/检测模块与高频探测配置、上下架展示、批量分组、远程升级 Agent 或删除机器。',
                 'annotations': del_ann,
@@ -4200,15 +4189,15 @@ class McpRuntime:
                             'type': 'object',
                             'description': '单机探针检测开关配置（ipquality IP 质量、bgp BGP/RPKI、block 封锁检测、benchmark 性能跑分；延迟、测速与去回程路由追踪统一由延迟任务与质量检测配置）',
                         },
-                        'also_delete_flux': {'type': 'boolean', 'description': '删除机器时是否同步从转发引擎移除，默认 true'},
-                        'force_flux': {'type': 'boolean', 'description': '远端不可达时是否强制移除转发节点，默认 false'},
+                        'also_delete_forwarder': {'type': 'boolean', 'description': '删除机器时是否同步从转发引擎移除，默认 true'},
+                        'force_forwarder': {'type': 'boolean', 'description': '远端不可达时是否强制移除转发节点，默认 false'},
                         'confirm': {'type': 'boolean', 'description': 'action=delete 时必须显式传 true 确认删除'},
                     },
                     'additionalProperties': False,
                 },
             },
             {
-                'name': 'pulse_traffic_calibrate',
+                'name': 'hop_traffic_calibrate',
                 'tier': 'write',
                 'description': '设置或校准单机流量配额与计费策略：调整月流量限额（GiB）、单双向计费模式、月度重置日、预警阈值、校准当前已用流量或立即重置周期。',
                 'annotations': rw_ann,
@@ -4239,7 +4228,7 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_probe_trigger',
+                'name': 'hop_probe_trigger',
                 'tier': 'write',
                 'description': '即时触发单机或批量检测（测速/路由追踪/IP 质量/BGP/封锁/性能基准）、发起节点间实时互测、预约定时检测任务或增删改自定义 TCP/ICMP 监测目标。',
                 'annotations': rw_ann,
@@ -4296,11 +4285,11 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_flux_route_manage',
+                'name': 'hop_forwarder_route_manage',
                 'tier': 'write',
-                'description': '编排单跳或多跳级联 Realm 转发链路：创建/修改链路并自动串行下发远端、启停、手动重下发、末跳抓包验证或毫秒级异步秒删（支持直接传探针 pulse_node_ids）。',
+                'description': '编排单跳或多跳级联 Realm 转发链路：创建/修改链路并自动串行下发远端、启停、手动重下发、末跳抓包验证或毫秒级异步秒删（支持直接传探针 monitor_node_ids）。',
                 'annotations': del_ann,
-                'handler': self._tool_flux_route_manage,
+                'handler': self._tool_forwarder_route_manage,
                 'inputSchema': {
                     'type': 'object',
                     'required': ['action'],
@@ -4312,17 +4301,17 @@ class McpRuntime:
                         },
                         'route_id': {'type': 'integer', 'minimum': 1, 'description': '目标链路 ID（除 create 外必填）'},
                         'name': {'type': 'string', 'maxLength': 100, 'description': '转发链路名称'},
-                        'pulse_node_ids': {
+                        'monitor_node_ids': {
                             'type': 'array',
                             'items': {'type': 'integer', 'minimum': 1},
                             'maxItems': 16,
                             'description': '按顺序排列的探针机器 ID 列表 [入口, 中转..., 出口]（自动映射为转发节点 ID）',
                         },
-                        'flux_node_ids': {
+                        'forwarder_node_ids': {
                             'type': 'array',
                             'items': {'type': 'integer', 'minimum': 1},
                             'maxItems': 16,
-                            'description': '按顺序排列的转发引擎节点 ID 列表（与 pulse_node_ids 二选一）',
+                            'description': '按顺序排列的转发引擎节点 ID 列表（与 monitor_node_ids 二选一）',
                         },
                         'target': {'type': 'string', 'maxLength': 256, 'description': '最终落地目标地址 host:port 或 [ipv6]:port'},
                         'protocol': {'type': 'string', 'enum': ['tcp+udp', 'tcp'], 'description': '转发协议，默认 tcp+udp'},
@@ -4347,11 +4336,11 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_flux_singbox_manage',
+                'name': 'hop_forwarder_singbox_manage',
                 'tier': 'write',
                 'description': '在受控节点上部署与管理 sing-box 代理实例（VLESS-Reality/Hysteria2/SS2022/AnyTLS/TUIC/Trojan 等）：创建、限速/配额更新、换端口、启停、流量加包、重置流量或卸载。',
                 'annotations': del_ann,
-                'handler': self._tool_flux_singbox_manage,
+                'handler': self._tool_forwarder_singbox_manage,
                 'inputSchema': {
                     'type': 'object',
                     'required': ['action'],
@@ -4373,7 +4362,7 @@ class McpRuntime:
                         },
                         'user_id': {'type': 'integer', 'minimum': 1, 'description': '代理节点 ID（除 create 外必填）'},
                         'node_id': {'type': 'integer', 'minimum': 1, 'description': 'create 时指定探针机器 ID'},
-                        'flux_node_id': {'type': 'integer', 'minimum': 1, 'description': 'create 时指定转发引擎节点 ID'},
+                        'forwarder_node_id': {'type': 'integer', 'minimum': 1, 'description': 'create 时指定转发引擎节点 ID'},
                         'name': {'type': 'string', 'maxLength': 100, 'description': '代理节点名称'},
                         'protocol': {
                             'type': 'string',
@@ -4396,11 +4385,11 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_flux_subscription_manage',
+                'name': 'hop_forwarder_subscription_manage',
                 'tier': 'write',
                 'description': '创建、更新、重置短链令牌或删除客户端聚合订阅组（支持一键生成 Clash / Sing-box / Surge / Shadowrocket 通用 /sub/<token> 订阅地址）。',
                 'annotations': del_ann,
-                'handler': self._tool_flux_subscription_manage,
+                'handler': self._tool_forwarder_subscription_manage,
                 'inputSchema': {
                     'type': 'object',
                     'required': ['action'],
@@ -4425,7 +4414,7 @@ class McpRuntime:
                 },
             },
             {
-                'name': 'pulse_ssh_exec',
+                'name': 'hop_ssh_exec',
                 'tier': 'ssh',
                 'description': '在受控节点上执行非交互式 SSH 诊断或运维命令（如 systemctl status、journalctl、ss、ip、mtr、curl、docker ps 等）。受独立「允许节点 SSH」开关、高危毁灭性命令护栏与全量审计日志保护。',
                 'annotations': {
@@ -4439,8 +4428,8 @@ class McpRuntime:
                     'type': 'object',
                     'required': ['command'],
                     'properties': {
-                        'node_id': {'type': 'integer', 'minimum': 1, 'description': '探针机器 ID（与 flux_node_id / node_name 三选一）'},
-                        'flux_node_id': {'type': 'integer', 'minimum': 1, 'description': '转发引擎节点 ID'},
+                        'node_id': {'type': 'integer', 'minimum': 1, 'description': '探针机器 ID（与 forwarder_node_id / node_name 三选一）'},
+                        'forwarder_node_id': {'type': 'integer', 'minimum': 1, 'description': '转发引擎节点 ID'},
                         'node_name': {'type': 'string', 'description': '机器名称精确或子串匹配'},
                         'command': {'type': 'string', 'maxLength': 16384, 'description': '要执行的非交互式 Shell 命令'},
                         'timeout_sec': {

@@ -1,6 +1,7 @@
 """Unit and integration tests for observation targets, latency stats, routes and mesh matrix."""
 from __future__ import annotations
 
+import sys
 import json
 import os
 import secrets
@@ -15,10 +16,13 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
+from hop.paths import AGENT_DIR
+
+sys.path.insert(0, str(AGENT_DIR))
 import agent
-import observations
-from latency_rollup import WM_1H_KEY, WM_5M_KEY
-from server import PulseServer
+from hop.monitoring import observations
+from hop.monitoring.latency_rollup import WM_1H_KEY, WM_5M_KEY
+from hop.server import HopServer
 
 
 class ObservationUnitTests(unittest.TestCase):
@@ -127,7 +131,7 @@ class ObservationUnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / 'obs.sqlite3'
             admin = secrets.token_urlsafe(32)
-            with PulseServer(('127.0.0.1', 0), db, admin, 'http://127.0.0.1') as srv:
+            with HopServer(('127.0.0.1', 0), db, admin, 'http://127.0.0.1') as srv:
                 url = f'http://127.0.0.1:{srv.server_port}'
                 srv.public_url = url
                 th = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -250,7 +254,7 @@ class ObservationUnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / 'peer.sqlite3'
             admin = secrets.token_urlsafe(32)
-            with PulseServer(('127.0.0.1', 0), db, admin, 'http://127.0.0.1') as srv:
+            with HopServer(('127.0.0.1', 0), db, admin, 'http://127.0.0.1') as srv:
                 url = f'http://127.0.0.1:{srv.server_port}'
                 srv.public_url = url
                 th = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -372,8 +376,8 @@ class ObservationUnitTests(unittest.TestCase):
 
                         ath = threading.Thread(target=accept_loop, daemon=True)
                         ath.start()
-                        old_env = os.environ.get('PULSE_TEST_FORCE_TCP_FALLBACK')
-                        os.environ['PULSE_TEST_FORCE_TCP_FALLBACK'] = '1'
+                        old_env = os.environ.get('HOP_TEST_FORCE_TCP_FALLBACK')
+                        os.environ['HOP_TEST_FORCE_TCP_FALLBACK'] = '1'
                         try:
                             tcp_res = agent.measure_peer_probe(
                                 '127.0.0.1', 'ipv4', tcp_ports=(lport,), allow_loopback=True,
@@ -385,9 +389,9 @@ class ObservationUnitTests(unittest.TestCase):
                             stop_ev.set()
                             ath.join(2)
                             if old_env is None:
-                                os.environ.pop('PULSE_TEST_FORCE_TCP_FALLBACK', None)
+                                os.environ.pop('HOP_TEST_FORCE_TCP_FALLBACK', None)
                             else:
-                                os.environ['PULSE_TEST_FORCE_TCP_FALLBACK'] = old_env
+                                os.environ['HOP_TEST_FORCE_TCP_FALLBACK'] = old_env
                 finally:
                     srv.shutdown()
                     th.join(5)
@@ -399,7 +403,7 @@ class ObservationUnitTests(unittest.TestCase):
             pub.mkdir()
             (pub / 'index.html').write_text('<a class="live-admin" data-live-admin href="/admin">管理后台</a>', encoding='utf-8')
             for admin_url, shown in ((None, True), ('https://kx.example.com:8443', False)):
-                with mock.patch.dict(os.environ, {'PULSE_SERVE_PUBLIC_DIR': str(pub)}), PulseServer(
+                with mock.patch.dict(os.environ, {'HOP_SERVE_PUBLIC_DIR': str(pub)}), HopServer(
                     ('127.0.0.1', 0), Path(tmp) / f'front-{shown}.sqlite3', secrets.token_urlsafe(32),
                     'https://kx.example.com', auto_seed_cn=False, admin_url=admin_url,
                 ) as srv:
@@ -410,7 +414,7 @@ class ObservationUnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / 'split.sqlite3'
             admin_key = secrets.token_urlsafe(32)
-            with PulseServer(
+            with HopServer(
                 ('127.0.0.1', 0), db, admin_key,
                 'https://kx.example.com',
                 auto_seed_cn=False,
@@ -446,7 +450,7 @@ class ObservationUnitTests(unittest.TestCase):
                     with urllib.request.urlopen(ok_req, timeout=5) as resp:
                         self.assertEqual(resp.status, 200)
                         cookie = resp.headers.get('Set-Cookie', '')
-                        self.assertIn('pulse_admin=', cookie)
+                        self.assertIn('hop_admin=', cookie)
                         self.assertIn('Secure', cookie)
                 finally:
                     srv.shutdown()
@@ -454,7 +458,7 @@ class ObservationUnitTests(unittest.TestCase):
 
     def test_custom_latency_tasks_e2e_and_privacy(self):
         """Custom TCP/ICMP latency tasks dispatch only to selected nodes and hide target addresses publicly."""
-        from observations import parse_target_spec
+        from hop.monitoring.observations import parse_target_spec
         self.assertEqual(parse_target_spec('1.1.1.1:22022', 'tcp'), ('1.1.1.1', 22022))
         self.assertEqual(parse_target_spec('example.com', 'tcp'), ('example.com', 80))
         self.assertEqual(parse_target_spec('[2404:3881:100:1::1]:443', 'tcp'), ('2404:3881:100:1::1', 443))
@@ -467,7 +471,7 @@ class ObservationUnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / 'custom.sqlite3'
             admin = secrets.token_urlsafe(32)
-            with PulseServer(('127.0.0.1', 0), db, admin, 'http://127.0.0.1', auto_seed_cn=False) as srv:
+            with HopServer(('127.0.0.1', 0), db, admin, 'http://127.0.0.1', auto_seed_cn=False) as srv:
                 url = f'http://127.0.0.1:{srv.server_port}'
                 srv.public_url = url
                 th = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -615,7 +619,7 @@ class ObservationUnitTests(unittest.TestCase):
                     th.join(5)
 
     def test_block_check_verdicts_api_and_privacy(self):
-        """Verify 6-level fluxlite block verdicts, config API, agent probe, and public IP masking."""
+        """Verify 6-level hop-forwarder block verdicts, config API, agent probe, and public IP masking."""
         import socket as sock_mod
         import tempfile
         import threading
@@ -623,52 +627,52 @@ class ObservationUnitTests(unittest.TestCase):
         import urllib.error
         import urllib.request
         from pathlib import Path
-        import agent as pulse_agent
-        import block_source
-        import server
+        import agent as hop_agent
+        from hop.checks import block
+        from hop import server
 
         # 1. Verify all 6 verdict branches of judge_block_family
-        v_ok = block_source.judge_block_family(4, [
+        v_ok = block.judge_block_family(4, [
             {'name': '成都电信', 'icmp_loss': 0, 'tcp_ok': 4, 'tcp_total': 4},
             {'name': '成都联通', 'icmp_loss': 100, 'tcp_ok': 4, 'tcp_total': 4},
         ])
-        self.assertEqual(v_ok['kind'], block_source.BLOCK_NONE)
+        self.assertEqual(v_ok['kind'], block.BLOCK_NONE)
         self.assertEqual(v_ok['note'], '')
 
-        v_ok_noping = block_source.judge_block_family(4, [
+        v_ok_noping = block.judge_block_family(4, [
             {'name': '成都电信', 'icmp_loss': 100, 'tcp_ok': 4, 'tcp_total': 4},
         ])
-        self.assertEqual(v_ok_noping['kind'], block_source.BLOCK_NONE)
+        self.assertEqual(v_ok_noping['kind'], block.BLOCK_NONE)
         self.assertIn('不影响结论', v_ok_noping['note'])
 
-        v_partial = block_source.judge_block_family(4, [
+        v_partial = block.judge_block_family(4, [
             {'name': '成都电信', 'icmp_loss': 0, 'tcp_ok': 4, 'tcp_total': 4},
             {'name': '成都联通', 'icmp_loss': 0, 'tcp_ok': 0, 'tcp_total': 4},
         ])
-        self.assertEqual(v_partial['kind'], block_source.BLOCK_PARTIAL)
+        self.assertEqual(v_partial['kind'], block.BLOCK_PARTIAL)
         self.assertIn('成都联通', v_partial['note'])
 
-        v_tcp_blk = block_source.judge_block_family(4, [
+        v_tcp_blk = block.judge_block_family(4, [
             {'name': '成都电信', 'icmp_loss': 0, 'tcp_ok': 0, 'tcp_total': 4},
             {'name': '成都联通', 'icmp_loss': 100, 'tcp_ok': 0, 'tcp_total': 4},
         ])
-        self.assertEqual(v_tcp_blk['kind'], block_source.BLOCK_TCP)
+        self.assertEqual(v_tcp_blk['kind'], block.BLOCK_TCP)
 
-        v_ip_blk = block_source.judge_block_family(4, [
+        v_ip_blk = block.judge_block_family(4, [
             {'name': '成都电信', 'icmp_loss': 100, 'tcp_ok': 0, 'tcp_total': 4},
             {'name': '成都联通', 'icmp_loss': 100, 'tcp_ok': 0, 'tcp_total': 4},
         ])
-        self.assertEqual(v_ip_blk['kind'], block_source.BLOCK_IP)
+        self.assertEqual(v_ip_blk['kind'], block.BLOCK_IP)
 
-        v_tcp_down = block_source.judge_block_family(4, [
+        v_tcp_down = block.judge_block_family(4, [
             {'name': '成都电信', 'icmp_loss': None, 'tcp_ok': 0, 'tcp_total': 4},
         ])
-        self.assertEqual(v_tcp_down['kind'], block_source.BLOCK_TCP_UNKNOWN)
+        self.assertEqual(v_tcp_down['kind'], block.BLOCK_TCP_UNKNOWN)
 
-        v_no_tool = block_source.judge_block_family(4, [
+        v_no_tool = block.judge_block_family(4, [
             {'name': '成都电信', 'icmp_loss': None, 'tcp_ok': 0, 'tcp_total': 0},
         ])
-        self.assertEqual(v_no_tool['kind'], block_source.BLOCK_NO_TOOL)
+        self.assertEqual(v_no_tool['kind'], block.BLOCK_NO_TOOL)
 
         # 2. Verify config validation constraints
         too_many = [
@@ -676,15 +680,15 @@ class ObservationUnitTests(unittest.TestCase):
             for i in range(13)
         ]
         with self.assertRaises(ValueError):
-            block_source.validate_block_config({'interval': 21600, 'targets': too_many})
+            block.validate_block_config({'interval': 21600, 'targets': too_many})
         with self.assertRaises(ValueError):
-            block_source.validate_block_config({'interval': 12345})
+            block.validate_block_config({'interval': 12345})
 
         # 3. Full server + Agent API + privacy & scheduled-task integration
         with tempfile.TemporaryDirectory() as td:
-            db = Path(td) / 'pulse.sqlite3'
+            db = Path(td) / 'hop.sqlite3'
             admin = 'block-test-admin-key-9876543210abcdef123456'
-            with server.PulseServer(('127.0.0.1', 0), db, admin, 'http://127.0.0.1:18082') as srv:
+            with server.HopServer(('127.0.0.1', 0), db, admin, 'http://127.0.0.1:18082') as srv:
                 port = srv.server_address[1]
                 srv.public_url = f'http://127.0.0.1:{port}'
                 th = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -719,7 +723,7 @@ class ObservationUnitTests(unittest.TestCase):
                     self.assertEqual(len(bcfg['targets_v6']), 3)
 
                     # Admin saves custom target & triggers immediately
-                    custom_list = block_source.block_presets() + [{
+                    custom_list = block.block_presets() + [{
                         'name': '杭州电信自定义', 'host': '127.0.0.1', 'host_v6': '',
                         'port': port, 'enabled': True, 'enabled_v6': False, 'preset': False,
                     }]
@@ -733,11 +737,11 @@ class ObservationUnitTests(unittest.TestCase):
                     self.assertTrue(any(t['name'] == '杭州电信自定义' for t in hb2['block_config']['targets_v4']))
 
                     # Live local loopback probe via agent helper
-                    live_res = pulse_agent._probe_block_point(
+                    live_res = hop_agent._probe_block_point(
                         'LocalTCP', '127.0.0.1', port, 4, allow_loopback=True,
                     )
-                    self.assertEqual(live_res['tcp_total'], pulse_agent.BLOCK_PROBES)
-                    self.assertEqual(live_res['tcp_ok'], pulse_agent.BLOCK_PROBES)
+                    self.assertEqual(live_res['tcp_total'], hop_agent.BLOCK_PROBES)
+                    self.assertEqual(live_res['tcp_ok'], hop_agent.BLOCK_PROBES)
                     self.assertEqual(live_res['ip'], '127.0.0.1')
 
                     # Agent reports dual-stack block check (v4 tcp_blocked + v6 ok)
@@ -788,7 +792,7 @@ class ObservationUnitTests(unittest.TestCase):
                     th.join(5)
 
     def test_public_monitor_fields_redaction_and_pulses_endpoint(self):
-        from server import PulseServer, public_os_label
+        from hop.server import HopServer, public_os_label
         self.assertEqual(public_os_label('Debian 13 (6.12.113+deb13-amd64)'), 'Debian 13')
         self.assertEqual(public_os_label('Ubuntu 24.04.1 LTS (6.8.0-45-generic)'), 'Ubuntu 24.04')
         self.assertEqual(public_os_label('Alpine 3.24 (7.0.14-26-pve)'), 'Alpine 3.24')
@@ -798,7 +802,7 @@ class ObservationUnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / 'monitor.sqlite3'
             admin = secrets.token_urlsafe(32)
-            with PulseServer(('127.0.0.1', 0), db_path, admin, 'http://127.0.0.1', auto_seed_cn=False) as srv:
+            with HopServer(('127.0.0.1', 0), db_path, admin, 'http://127.0.0.1', auto_seed_cn=False) as srv:
                 port = srv.server_port
                 srv.public_url = f'http://127.0.0.1:{port}'
                 th = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -929,7 +933,7 @@ class CustomTargetOrderTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.admin = secrets.token_urlsafe(32)
-        self.srv = PulseServer(('127.0.0.1', 0), Path(tmp.name) / 'order.sqlite3',
+        self.srv = HopServer(('127.0.0.1', 0), Path(tmp.name) / 'order.sqlite3',
                                self.admin, auto_seed_cn=False)
         self.addCleanup(self.srv.server_close)
         self.srv.public_url = f'http://127.0.0.1:{self.srv.server_port}'
@@ -1114,7 +1118,7 @@ class CompareLatencyTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.srv = PulseServer(('127.0.0.1', 0), Path(tmp.name) / 'compare.sqlite3',
+        self.srv = HopServer(('127.0.0.1', 0), Path(tmp.name) / 'compare.sqlite3',
                                secrets.token_urlsafe(32), auto_seed_cn=False)
         self.addCleanup(self.srv.server_close)
         self.srv.public_url = f'http://127.0.0.1:{self.srv.server_port}'

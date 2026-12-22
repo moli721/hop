@@ -163,7 +163,7 @@ export function Nodes({ onOpenConsole, telegram = false, initialCreateInput, onC
   const [removed, setRemoved] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<Record<string, NodeMetrics>>({});
   const [agents, setAgents] = useState<Record<string, NodeAgent>>({});
-  const [view, chooseView] = useLayoutView("fluxlite-nodes-view", "list");
+  const [view, chooseView] = useLayoutView("hop-forwarder-nodes-view", "list");
   const [confirm, confirmDialog] = useConfirm();
 
   const order = useManualOrder({
@@ -534,7 +534,7 @@ export function Nodes({ onOpenConsole, telegram = false, initialCreateInput, onC
             <CopyButton text={uninstallCommand()} label="复制卸载命令" />
           </div>
           <p className="hint">
-            脚本只删除注释以 <code>fluxlite-</code> 开头的公钥，你自己的密钥不受影响。
+            脚本只删除注释以 <code>hop-forwarder-</code> 开头的公钥，你自己的密钥不受影响。
             转发内核 realm 如果还被别的服务引用会被保留，加 <code>--purge-realm</code> 可强制删除。
           </p>
         </Modal>

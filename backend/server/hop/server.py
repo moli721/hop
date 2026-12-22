@@ -8,24 +8,25 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 from shlex import quote
 from typing import cast
-from flux_bridge import (
-    FluxBridgeClient, FluxBridgeError, build_unified_install_command,
-    ensure_flux_bridge_schema, reconcile_flux_links,
+from hop.paths import AGENT_SCRIPT, DATA_DIR, RESET_PASSWORD_COMMAND, STATIC_FILES
+from hop.forwarding.bridge import (
+    ForwarderBridgeClient, ForwarderBridgeError, build_unified_install_command,
+    ensure_forwarder_bridge_schema, reconcile_forwarder_links,
 )
-from flux_singbox import ensure_singbox_profile_schema
-from flux_orchestrator import FluxRouteOrchestrator, ReservationTimeoutError
-from flux_proxy import (
-    FluxCompanionServer, FluxTunnelTracker, handle_flux_proxy,
-    is_internal_bridge_path, is_public_only_host, resolve_flux_proxy_route,
+from hop.forwarding.singbox import ensure_singbox_profile_schema
+from hop.forwarding.orchestrator import ForwarderRouteOrchestrator, ReservationTimeoutError
+from hop.forwarding.proxy import (
+    ForwarderCompanionServer, ForwarderTunnelTracker, handle_forwarder_proxy,
+    is_internal_bridge_path, is_public_only_host, resolve_forwarder_proxy_route,
 )
-from mcp_server import MCP_NON_NODE_AUDIT_ACTIONS, McpRuntime, ensure_mcp_schema
-from alerts import (
+from hop.mcp.server import MCP_NON_NODE_AUDIT_ACTIONS, McpRuntime, ensure_mcp_schema
+from hop.monitoring.alerts import (
     AlertDispatcher, TELEGRAM_API_BASE, TG_TOKEN_RE, evaluate_block_alerts,
     evaluate_periodic_alerts, evaluate_route_alerts, load_alert_config,
     query_alert_logs, redact_alert_config, save_alert_config,
     validate_alert_config,
 )
-from backups import (
+from hop.backups import (
     backups_dir_for, create_local_backup, create_temp_snapshot,
     export_config_bundle, list_local_backups, load_backup_config,
     maybe_run_scheduled_backup, resolve_backup_file, save_backup_config,
@@ -93,7 +94,7 @@ def _default_geo_country_lookup(ip_str: str) -> str:
     ):
         req = urllib.request.Request(
             url,
-            headers={'User-Agent': 'PulseObservatory/1.2', 'Accept': 'application/json'},
+            headers={'User-Agent': 'HopObservatory/1.2', 'Accept': 'application/json'},
         )
         try:
             with urllib.request.urlopen(req, timeout=2.5) as resp:
@@ -187,43 +188,43 @@ def save_site_branding(c: sqlite3.Connection, cfg: dict[str, object]) -> None:
         "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         (json.dumps(cfg, ensure_ascii=False, separators=(',', ':')),),
     )
-from bgp_source import collect_bgp, normalize_bgp_report, public_address
-from ipquality_source import (
+from hop.checks.bgp import collect_bgp, normalize_bgp_report, public_address
+from hop.checks.ipquality import (
     load_ipq_config, mask_ipq_config, normalize_ipquality,
     save_ipq_config, validate_and_merge_ipq_config,
 )
-from bench_source import (
+from hop.checks.benchmark import (
     normalize_benchmark_payload, query_node_benchmarks, record_benchmark_sample,
 )
-from block_source import (
+from hop.checks.block import (
     BLOCK_DEFAULT_INTERVAL, block_presets, block_targets_for_agent,
     load_block_config, query_block_summaries, replace_node_block_checks,
     save_block_config, validate_block_config, validate_block_report,
 )
-from observations import (
+from hop.monitoring.observations import (
     MAX_TARGETS, RANGE_WINDOWS, build_compare_latency, build_network_matrix, build_network_summaries,
     build_node_latency_detail, build_node_route_changes, build_node_routes,
     build_region_pulses, custom_carrier_rank, custom_target_sort_key, infer_custom_target_family,
     normalize_trace_payload, record_route_trace,
     validate_observation_batch, validate_target,
 )
-from zstatic_catalog import (
+from hop.catalogs.zstatic import (
     ZSTATIC_BUILTIN_UPDATED_AT, builtin_zstatic_targets,
     fetch_zstatic_catalog, sync_zstatic_targets,
 )
-from intl_catalog import builtin_intl_targets, sync_intl_targets
-from latency_rollup import (
+from hop.catalogs.intl import builtin_intl_targets, sync_intl_targets
+from hop.monitoring.latency_rollup import (
     delete_node_samples, delete_target_samples, drain_latency_purge_queue,
     enqueue_latency_purge, ensure_rollup_schema, recent_sample_counts,
     run_latency_maintenance,
 )
-from speed_catalog import (
+from hop.catalogs.speed import (
     MAX_SELECTED_SPEED_TARGETS, SPEED_CARRIERS, SPEED_CONFIG_SETTING_KEY,
     SPEED_DURATION, SPEED_PROVINCES, build_node_speedtests, load_speed_config,
     prune_speed_rounds, save_speed_config, speed_targets_payload,
     validate_speed_batch, validate_speed_config,
 )
-from traffic_ledger import (
+from hop.monitoring.traffic_ledger import (
     CN_INTERVAL_CHOICES, CN_PROVINCES, MAX_FAST_CN_PROVINCES, TRAFFIC_LEDGER_SCHEMA,
     apply_cycle_reset_offset, apply_cycle_used_target, build_agent_observation_targets,
     build_ledger_traffic_summaries, ensure_traffic_columns_and_backfill,
@@ -240,7 +241,6 @@ from collections.abc import Iterator
 from statistics import median
 from threading import BoundedSemaphore, Event, Lock, RLock, Thread, stack_size as thread_stack_size
 
-ROOT = Path(__file__).resolve().parent
 TOKEN_RE = re.compile(r'[A-Za-z0-9_-]{43}\Z')
 ADMIN_USER_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{2,31}\Z')
 
@@ -656,7 +656,7 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
-DUMMY_PASSWORD_HASH = hash_password('pulse-dummy-password-timing-guard')
+DUMMY_PASSWORD_HASH = hash_password('hop-dummy-password-timing-guard')
 
 
 def validate_admin_username(raw: object) -> str:
@@ -780,21 +780,20 @@ def reset_admin_password_in_db(
 
 
 def _resolve_cli_db(explicit_db: str | None) -> Path:
-    """Resolve the SQLite path for CLI commands (flag -> PULSE_DB -> systemd default -> local)."""
+    """Resolve the SQLite path for CLI commands (flag -> HOP_DB -> systemd default -> local)."""
     if explicit_db:
         return Path(explicit_db)
-    env_db = os.environ.get('PULSE_DB', '').strip()
+    env_db = os.environ.get('HOP_DB', '').strip()
     if env_db:
         return Path(env_db)
-    systemd_db = Path('/var/lib/pulse-server/pulse.sqlite3')
+    systemd_db = Path('/var/lib/hop/hop.sqlite3')
     if systemd_db.exists():
         return systemd_db
-    return ROOT / 'data' / 'pulse.sqlite3'
+    return DATA_DIR / 'hop.sqlite3'
 
 
 def _print_credentials_box(title: str, username: str, password: str, admin_url: str | None = None) -> None:
     """Print clearly formatted admin login credentials to stdout."""
-    reset_cmd = f'python3 {ROOT / "server.py"} reset-password'
     lines = [
         f'  {title}',
         '  ' + '-' * 54,
@@ -804,7 +803,7 @@ def _print_credentials_box(title: str, username: str, password: str, admin_url: 
     if admin_url:
         lines.append(f'  后台地址 : {admin_url}')
     lines.extend([
-        f'  重置命令 : {reset_cmd}',
+        f'  重置命令 : {RESET_PASSWORD_COMMAND}',
         '  ' + '-' * 54,
         '  提示：请妥善保存密码，登录后可在「个人中心」随时修改。',
     ])
@@ -961,7 +960,7 @@ class SseBroadcaster:
         self._stopping = False
         self._dirty = set()
         self._events = deque()
-        self._thread = Thread(target=self._run, name='pulse-sse', daemon=True)
+        self._thread = Thread(target=self._run, name='hop-sse', daemon=True)
         self._thread.start()
 
     def attach(self, handler, channel):
@@ -1097,29 +1096,29 @@ class SseBroadcaster:
             self._wake.wait(max(0.0, deadline - time.monotonic()))
 
 
-class PulseServer(ThreadingHTTPServer):
+class HopServer(ThreadingHTTPServer):
     daemon_threads = True
     bgp_slot = BoundedSemaphore(1)
     @property
     def admin_url(self):
         return self._admin_url or self.public_url
-    def __init__(self, address, db, admin=None, public_url='http://127.0.0.1:8080', *, fast_lane: bool | None = None, auto_seed_cn=None, admin_url=None, admin_username='admin', admin_password=None, telegram_api_base=TELEGRAM_API_BASE, flux_bridge: FluxBridgeClient | None = None, geo_lookup_fn=None, flux_proxy_bind: str | None = None, flux_proxy_port: int | None = None):
+    def __init__(self, address, db, admin=None, public_url='http://127.0.0.1:8080', *, fast_lane: bool | None = None, auto_seed_cn=None, admin_url=None, admin_username='admin', admin_password=None, telegram_api_base=TELEGRAM_API_BASE, forwarder_bridge: ForwarderBridgeClient | None = None, geo_lookup_fn=None, forwarder_proxy_bind: str | None = None, forwarder_proxy_port: int | None = None):
         self.db = str(db)
-        self.flux_bridge = FluxBridgeClient() if flux_bridge is None else flux_bridge
-        self.flux_tunnels = FluxTunnelTracker(self)
-        self.flux_orchestrator = FluxRouteOrchestrator(
-            self.flux_bridge,
-            audit_callback=self._record_flux_async_audit,
+        self.forwarder_bridge = ForwarderBridgeClient() if forwarder_bridge is None else forwarder_bridge
+        self.forwarder_tunnels = ForwarderTunnelTracker(self)
+        self.forwarder_orchestrator = ForwarderRouteOrchestrator(
+            self.forwarder_bridge,
+            audit_callback=self._record_forwarder_async_audit,
         )
-        self.flux_bridge.on_session_revoked = self.flux_orchestrator.invalidate_session
-        self.flux_companion: FluxCompanionServer | None = None
-        self._flux_companion_thread: Thread | None = None
-        self.flux_link_lock = Lock()
+        self.forwarder_bridge.on_session_revoked = self.forwarder_orchestrator.invalidate_session
+        self.forwarder_companion: ForwarderCompanionServer | None = None
+        self._forwarder_companion_thread: Thread | None = None
+        self.forwarder_link_lock = Lock()
         self.geo_lookup_fn = _default_geo_country_lookup if geo_lookup_fn is None else geo_lookup_fn
         self.target_geo_cache: dict[str, tuple[str, float]] = {}
         high_memory = _high_memory_host()
-        self._mmap_size = _sqlite_setting('PULSE_SQLITE_MMAP_MB', 2048 if high_memory else 0) * 1024**2
-        self._cache_kb = _sqlite_setting('PULSE_SQLITE_CACHE_KB', 131072 if high_memory else 8000)
+        self._mmap_size = _sqlite_setting('HOP_SQLITE_MMAP_MB', 2048 if high_memory else 0) * 1024**2
+        self._cache_kb = _sqlite_setting('HOP_SQLITE_CACHE_KB', 131072 if high_memory else 8000)
         self._journal_limit = (64 if high_memory else 16) * 1024**2
         self.fast_lane = public_url.startswith('https://') if fast_lane is None else fast_lane
         self.settings_version = 1
@@ -1131,14 +1130,14 @@ class PulseServer(ThreadingHTTPServer):
         self._heartbeat_lock = RLock()
         self._flush_thread = None
         self.started_at = time.time()
-        self.latest_agent_version = read_latest_agent_version(ROOT / 'agent.py')
+        self.latest_agent_version = read_latest_agent_version(AGENT_SCRIPT)
         self.admin_digest = digest(admin) if (isinstance(admin, str) and admin) else None
         self.public_url = public_url.rstrip('/')
         self._admin_url = admin_url.rstrip('/') if admin_url else None
-        if self.flux_bridge.enabled:
-            fb_pub = (self.flux_bridge.public_url or '').strip().rstrip('/')
+        if self.forwarder_bridge.enabled:
+            fb_pub = (self.forwarder_bridge.public_url or '').strip().rstrip('/')
             if not fb_pub:
-                self.flux_bridge.public_url = f'{self.admin_url}/fl'
+                self.forwarder_bridge.public_url = f'{self.admin_url}/fl'
             else:
                 fb_sp = urlsplit(fb_pub)
                 fb_origin = f'{fb_sp.scheme.lower()}://{fb_sp.netloc.lower()}'
@@ -1147,7 +1146,7 @@ class PulseServer(ThreadingHTTPServer):
                     for u in (self.admin_url, self.public_url) if u
                 }
                 if fb_origin in known_origins and not fb_sp.path.rstrip('/'):
-                    self.flux_bridge.public_url = f'{self.admin_url}/fl'
+                    self.forwarder_bridge.public_url = f'{self.admin_url}/fl'
         self.initial_credentials: tuple[str, str] | None = None
         self.login_failures: dict[str, list[float]] = {}
         self.global_login_failures: list[float] = []
@@ -1188,7 +1187,7 @@ class PulseServer(ThreadingHTTPServer):
         self._matrix_build_lock = Lock()
         self._http_inflight = 0
         self._http_inflight_lock = Lock()
-        self._http_pool = ThreadPoolExecutor(max_workers=MAX_HTTP_WORKERS, thread_name_prefix='pulse-http')
+        self._http_pool = ThreadPoolExecutor(max_workers=MAX_HTTP_WORKERS, thread_name_prefix='hop-http')
         self.obs_version = 0
         self.peer_probe_queue = {}
         self.peer_probe_results = {}
@@ -1209,16 +1208,16 @@ class PulseServer(ThreadingHTTPServer):
         )
         self.mcp_runtime = McpRuntime(self)
         if auto_seed_cn is None:
-            env_seed = os.environ.get('PULSE_AUTO_SEED_CN', '').strip().lower()
+            env_seed = os.environ.get('HOP_AUTO_SEED_CN', '').strip().lower()
             if env_seed in ('1', 'true', 'yes', 'on'):
                 auto_seed_cn = True
             elif env_seed in ('0', 'false', 'no', 'off'):
                 auto_seed_cn = False
             else:
                 auto_seed_cn = public_url.startswith('https://')
-        self.assets = {url: (ROOT / file).read_bytes() for url,file in {'/':'dashboard.html','/admin':'admin.html','/admin.js':'admin.js','/admin.css':'admin.css','/ui.js':'ui.js','/ui.css':'ui.css','/favicon.svg':'favicon.svg','/favicon.ico':'favicon.ico','/agent.py':'agent.py','/install-agent.sh':'install-agent.sh','/enroll.sh':'install-agent.sh','/uninstall-agent.sh':'uninstall-agent.sh','/update-agent.sh':'update-agent.sh','/pulse-agent.service':'pulse-agent.service'}.items()}
+        self.assets = {url: file.read_bytes() for url, file in STATIC_FILES.items()}
         self.public_bundle_assets: dict[str, tuple[bytes, str]] = {}
-        pub_dir_env = os.environ.get('PULSE_SERVE_PUBLIC_DIR', '').strip()
+        pub_dir_env = os.environ.get('HOP_SERVE_PUBLIC_DIR', '').strip()
         if pub_dir_env:
             pub_dir = Path(pub_dir_env)
             if (pub_dir / 'index.html').is_file():
@@ -1243,15 +1242,14 @@ class PulseServer(ThreadingHTTPServer):
             self.assets['/admin'] = self.assets['/admin'].replace(b'data-public-front href="/"', front_attr)
             # A separate admin address stays private: the public page drops its way into the admin.
             self.assets['/'] = self.assets['/'].replace(b'data-live-admin href="/admin"', b'data-live-admin hidden')
-        self.reset_cli_cmd = f'python3 {ROOT / "server.py"} reset-password'
         self.assets['/admin'] = self.assets['/admin'].replace(
-            b'__PULSE_RESET_CMD__', self.reset_cli_cmd.encode('utf-8')
+            b'__HOP_RESET_CMD__', RESET_PASSWORD_COMMAND.encode('utf-8')
         )
         with self.connection() as c:
             c.execute('PRAGMA journal_mode=WAL')
             c.executescript(SCHEMA+ADMIN_SCHEMA+TRAFFIC_LEDGER_SCHEMA)
             c.execute('BEGIN IMMEDIATE')
-            ensure_flux_bridge_schema(c)
+            ensure_forwarder_bridge_schema(c)
             ensure_mcp_schema(c)
             _ensure_audit_columns(c)
             sess_cols={r['name'] for r in c.execute('PRAGMA table_info(admin_sessions)')}
@@ -1401,30 +1399,30 @@ class PulseServer(ThreadingHTTPServer):
                         self.last_task_runs[kind_key][int(nr[0])] = int(nr[1])
         super().__init__(address, Handler)
         comp_bind = (
-            (os.environ.get('PULSE_FLUX_PROXY_BIND', '127.0.0.1').strip() or '127.0.0.1')
-            if flux_proxy_bind is None
-            else flux_proxy_bind
+            (os.environ.get('HOP_FORWARDER_PROXY_BIND', '127.0.0.1').strip() or '127.0.0.1')
+            if forwarder_proxy_bind is None
+            else forwarder_proxy_bind
         )
-        if flux_proxy_port is None:
-            raw_comp_port = os.environ.get('PULSE_FLUX_PROXY_PORT', '0').strip()
+        if forwarder_proxy_port is None:
+            raw_comp_port = os.environ.get('HOP_FORWARDER_PROXY_PORT', '0').strip()
             comp_port = int(raw_comp_port) if raw_comp_port.isdigit() else 0
         else:
-            comp_port = int(flux_proxy_port)
-        if comp_port > 0 and self.flux_bridge.enabled:
+            comp_port = int(forwarder_proxy_port)
+        if comp_port > 0 and self.forwarder_bridge.enabled:
             try:
-                self.start_flux_companion(comp_bind, comp_port)
+                self.start_forwarder_companion(comp_bind, comp_port)
             except Exception:
                 super().server_close()
                 raise
         self.alert_dispatcher.start()
         self.sse = SseBroadcaster(self)
         if self.fast_lane:
-            self._flush_thread = Thread(target=self._flush_loop, name='pulse-hb-flush', daemon=True)
+            self._flush_thread = Thread(target=self._flush_loop, name='hop-hb-flush', daemon=True)
             self._flush_thread.start()
         if has_pending_purge:
             self.wake_latency_purge()
 
-    def _record_flux_async_audit(self, action: str, target_name: str, detail: str) -> None:
+    def _record_forwarder_async_audit(self, action: str, target_name: str, detail: str) -> None:
         """Persist non-blocking async route deletion or leftover warnings to audit_events."""
         if self._closing:
             return
@@ -1435,19 +1433,19 @@ class PulseServer(ThreadingHTTPServer):
         except sqlite3.Error:
             pass
 
-    def start_flux_companion(self, bind: str = '127.0.0.1', port: int = 0) -> int:
+    def start_forwarder_companion(self, bind: str = '127.0.0.1', port: int = 0) -> int:
         """Start the optional companion forwarder proxy listener and return its bound port."""
-        if self.flux_companion is not None:
-            return int(self.flux_companion.server_port)
-        companion = FluxCompanionServer((bind, port), self)
+        if self.forwarder_companion is not None:
+            return int(self.forwarder_companion.server_port)
+        companion = ForwarderCompanionServer((bind, port), self)
         th = Thread(
             target=companion.serve_forever,
             args=(0.05,),
-            name='pulse-flux-companion',
+            name='hop-forwarder-companion',
             daemon=True,
         )
-        self.flux_companion = companion
-        self._flux_companion_thread = th
+        self.forwarder_companion = companion
+        self._forwarder_companion_thread = th
         th.start()
         return int(companion.server_port)
 
@@ -2080,23 +2078,23 @@ class PulseServer(ThreadingHTTPServer):
     def start_warmup(self) -> None:
         """Start one-shot background cache warmup and forwarder account bootstrap."""
         if self.public_url.startswith('https://') and self._warmup_thread is None:
-            th = Thread(target=self._warmup_caches, name='pulse-cache-warmup', daemon=True)
+            th = Thread(target=self._warmup_caches, name='hop-cache-warmup', daemon=True)
             self._warmup_thread = th
             th.start()
-        if self.flux_bridge.enabled and self.initial_credentials:
+        if self.forwarder_bridge.enabled and self.initial_credentials:
             init_u, init_p = self.initial_credentials
             def _bootstrap_forwarder() -> None:
                 for _ in range(25):
                     if self._closing:
                         return
                     try:
-                        if self.flux_bridge.ensure_initialized(init_u, init_p):
+                        if self.forwarder_bridge.ensure_initialized(init_u, init_p):
                             return
-                    except FluxBridgeError:
+                    except ForwarderBridgeError:
                         pass
                     if self._maint_stop.wait(0.4):
                         return
-            Thread(target=_bootstrap_forwarder, name='pulse-flux-bootstrap', daemon=True).start()
+            Thread(target=_bootstrap_forwarder, name='hop-forwarder-bootstrap', daemon=True).start()
     def wake_latency_purge(self) -> None:
         """Signal the background micro-batch reaper to drain deleted node/target latency samples."""
         if self._closing:
@@ -2104,7 +2102,7 @@ class PulseServer(ThreadingHTTPServer):
         self._purge_wake.set()
         with self.live_lock:
             if self._purge_thread is None or not self._purge_thread.is_alive():
-                th = Thread(target=self._purge_worker_loop, name='pulse-latency-purge', daemon=True)
+                th = Thread(target=self._purge_worker_loop, name='hop-latency-purge', daemon=True)
                 self._purge_thread = th
                 th.start()
 
@@ -2149,7 +2147,7 @@ class PulseServer(ThreadingHTTPServer):
         """Start the background latency rollup / retention / cache keep-warm loop."""
         if self._maint_thread is not None:
             return
-        th = Thread(target=self._maintenance_loop, args=(interval, initial_delay), name='pulse-latency-maint', daemon=True)
+        th = Thread(target=self._maintenance_loop, args=(interval, initial_delay), name='hop-latency-maint', daemon=True)
         self._maint_thread = th
         th.start()
     def _maintenance_loop(self, interval: float, initial_delay: float) -> None:
@@ -2197,7 +2195,7 @@ class PulseServer(ThreadingHTTPServer):
                 maybe_run_scheduled_backup(Path(self.db), self.connection)
             except Exception:
                 logging.warning('Scheduled SQLite backup failed', exc_info=True)
-        th = Thread(target=runner, name='pulse-auto-backup', daemon=True)
+        th = Thread(target=runner, name='hop-auto-backup', daemon=True)
         self._backup_thread = th
         th.start()
     def _keep_caches_warm(self) -> None:
@@ -2229,39 +2227,39 @@ class PulseServer(ThreadingHTTPServer):
             self.target_counts_cache = (time.monotonic(), counts)
         return counts
     def shutdown(self):
-        if getattr(self, 'flux_companion', None) is not None:
+        if getattr(self, 'forwarder_companion', None) is not None:
             try:
-                self.flux_companion.shutdown()
+                self.forwarder_companion.shutdown()
             except Exception:
                 pass
         self.sse.stop()
-        self.flux_tunnels.stop()
-        if hasattr(self, 'flux_orchestrator'):
-            self.flux_orchestrator.stop()
+        self.forwarder_tunnels.stop()
+        if hasattr(self, 'forwarder_orchestrator'):
+            self.forwarder_orchestrator.stop()
         super().shutdown()
 
     def server_close(self):
         self._closing = True
         self._maint_stop.set()
         self._purge_wake.set()
-        if getattr(self, 'flux_companion', None) is not None:
+        if getattr(self, 'forwarder_companion', None) is not None:
             try:
-                self.flux_companion.shutdown()
+                self.forwarder_companion.shutdown()
             except Exception:
                 pass
-            if self._flux_companion_thread is not None and self._flux_companion_thread.is_alive():
-                self._flux_companion_thread.join(timeout=1.5)
+            if self._forwarder_companion_thread is not None and self._forwarder_companion_thread.is_alive():
+                self._forwarder_companion_thread.join(timeout=1.5)
             try:
-                self.flux_companion.server_close()
+                self.forwarder_companion.server_close()
             except Exception:
                 pass
-            self.flux_companion = None
+            self.forwarder_companion = None
         if hasattr(self, 'sse'):
             self.sse.stop()
-        if hasattr(self, 'flux_tunnels'):
-            self.flux_tunnels.stop()
-        if hasattr(self, 'flux_orchestrator'):
-            self.flux_orchestrator.stop()
+        if hasattr(self, 'forwarder_tunnels'):
+            self.forwarder_tunnels.stop()
+        if hasattr(self, 'forwarder_orchestrator'):
+            self.forwarder_orchestrator.stop()
         self._http_pool.shutdown(wait=True)
         if self._flush_thread is not None:
             self._flush_thread.join()
@@ -2419,7 +2417,7 @@ class PulseServer(ThreadingHTTPServer):
                         return cached[3]
                     if not self._net_summary_refreshing:
                         self._net_summary_refreshing = True
-                        Thread(target=self._refresh_summary_async, args=(list(pub_ids),), name='pulse-net-summary', daemon=True).start()
+                        Thread(target=self._refresh_summary_async, args=(list(pub_ids),), name='hop-net-summary', daemon=True).start()
                     return cached[3]
         with self._summary_build_lock:
             now_mono = time.monotonic()
@@ -2457,7 +2455,7 @@ class PulseServer(ThreadingHTTPServer):
                     else:
                         if not self._net_matrix_refreshing:
                             self._net_matrix_refreshing = True
-                            Thread(target=self._refresh_matrix_async, args=(list(pub_ids),), name='pulse-net-matrix', daemon=True).start()
+                            Thread(target=self._refresh_matrix_async, args=(list(pub_ids),), name='hop-net-matrix', daemon=True).start()
                         base = cached[3]
         if base is None:
             with self._matrix_build_lock:
@@ -2868,7 +2866,7 @@ def parse_target_node_ids(value: object, *, limit: int = 256) -> list[int]:
     return out
 
 
-def trigger_map_for_kind(server: PulseServer, kind: str) -> dict[int, int]:
+def trigger_map_for_kind(server: HopServer, kind: str) -> dict[int, int]:
     """Return the in-memory trigger timestamp dictionary for a task kind."""
     if kind == 'ipquality':
         return server.ipquality_triggers
@@ -3730,7 +3728,7 @@ def _resolve_ipv6_egress(row) -> bool | None:
     return None
 
 
-def node_json(row, admin=False, report_summary=None, network_summary=None, traffic_summary=None, block_summary=None, latest_agent_version='', traffic_quota=None, flux_info=None, *, cn_enabled=False, cn_probe_interval=60, intl_enabled=False):
+def node_json(row, admin=False, report_summary=None, network_summary=None, traffic_summary=None, block_summary=None, latest_agent_version='', traffic_quota=None, forwarder_info=None, *, cn_enabled=False, cn_probe_interval=60, intl_enabled=False):
     keys = ['id','name','provider','location','specs','price','last_seen','ipv6_configured']
     obj = {k:row[k] for k in keys}
     row_keys = row.keys()
@@ -3766,8 +3764,8 @@ def node_json(row, admin=False, report_summary=None, network_summary=None, traff
     if traffic_summary: obj['traffic_summary']=traffic_summary
     if block_summary: obj['block_summary']=block_summary
     if admin:
-        if flux_info is not None:
-            obj['flux'] = flux_info
+        if forwarder_info is not None:
+            obj['forwarder'] = forwarder_info
             obj.update(public_ipv4=row['public_ipv4'], public_ipv6=row['public_ipv6'])
         rc = (row['renew_cycle'] or '') if 'renew_cycle' in row_keys else ''
         ar = bool(row['auto_renew']) if 'auto_renew' in row_keys else False
@@ -3805,7 +3803,7 @@ def node_fields(body):
     return [text(body,k,length,required) for k,length,required in [('name',100,True),('provider',100,False),('location',100,False),('specs',180,False),('price',70,False),('group_name',80,False)]]
 
 
-def validate_flux_enroll_config(config: object, *, allow_auto: bool = False) -> dict:
+def validate_forwarder_enroll_config(config: object, *, allow_auto: bool = False) -> dict:
     """Whitelist the Go enrollment fields. Only server configuration may set base_url."""
     if config is None:
         config = {}
@@ -3837,11 +3835,11 @@ def validate_flux_enroll_config(config: object, *, allow_auto: bool = False) -> 
     return result
 
 
-def validate_flux_node_update(config: object) -> dict:
+def validate_forwarder_node_update(config: object) -> dict:
     """An empty secret preserves the existing credential on edit."""
     if not isinstance(config, dict):
         raise Problem(400, '转发配置格式错误')
-    result = validate_flux_enroll_config(config)
+    result = validate_forwarder_enroll_config(config)
     del result['install_agent']
     auth = config.get('auth_type', 'key')
     credential = config.get('secret', '')
@@ -3851,32 +3849,32 @@ def validate_flux_node_update(config: object) -> dict:
             'ipv6_entry': text(config, 'ipv6_entry', 128)}
 
 
-def redact_flux_text(value: str) -> str:
+def redact_forwarder_text(value: str) -> str:
     return re.sub(r'[0-9]{5,16}:[A-Za-z0-9_-]{20,80}', '[已隐藏]', value)
 
 
-def flux_admin_data(data: dict) -> dict:
+def forwarder_admin_data(data: dict) -> dict:
     """Avoid echoing credentials from nested bridge responses or audit details."""
     def clean(value):
         if isinstance(value, dict):
-            return flux_admin_data(value)
+            return forwarder_admin_data(value)
         if isinstance(value, list):
             return [clean(item) for item in value]
         if isinstance(value, str):
-            return redact_flux_text(value)
+            return redact_forwarder_text(value)
         return value
 
     return {key: clean(value) for key, value in data.items()
-            if key.lower() not in ('bot_token', 'token', 'secret', 'password', 'private_key', 'pulse_command')}
+            if key.lower() not in ('bot_token', 'token', 'secret', 'password', 'private_key', 'monitor_command')}
 
 
-def link_flux_node(c: sqlite3.Connection, nid: int, fid: int) -> None:
+def link_forwarder_node(c: sqlite3.Connection, nid: int, fid: int) -> None:
     """A confirmed issuance supersedes address guesses and previous manual unlinks."""
-    c.execute('INSERT OR REPLACE INTO flux_node_links(pulse_node_id,flux_node_id,linked_at) '
+    c.execute('INSERT OR REPLACE INTO forwarder_node_links(monitor_node_id,forwarder_node_id,linked_at) '
               'VALUES (?,?,?)', (nid, fid, int(time.time())))
-    c.execute('DELETE FROM flux_manual_unlinks WHERE pulse_node_id=?', (nid,))
-    c.execute('DELETE FROM flux_pending_tickets WHERE pulse_node_id=?', (nid,))
-    c.execute('DELETE FROM flux_ssh_deployments WHERE pulse_node_id=?', (nid,))
+    c.execute('DELETE FROM forwarder_manual_unlinks WHERE monitor_node_id=?', (nid,))
+    c.execute('DELETE FROM forwarder_pending_tickets WHERE monitor_node_id=?', (nid,))
+    c.execute('DELETE FROM forwarder_ssh_deployments WHERE monitor_node_id=?', (nid,))
 
 
 def enrollment_preset(ebody: dict) -> dict:
@@ -3921,13 +3919,13 @@ def store_enrollment(c: sqlite3.Connection, token: str, now: int, deadline: int,
     audit(c, 'enrollment', detail=detail)
 
 
-def build_pulse_install_shell(origin: str, token: str) -> str:
+def build_monitor_install_shell(origin: str, token: str) -> str:
     """Mirror admin.js installCommand for a fresh POSIX probe installation."""
     return f"curl -fsSL {quote(origin + '/enroll.sh')} | sh -s -- {quote(origin)} {quote(token)}"
 
 
-def create_flux_asset(c: sqlite3.Connection, preset: dict) -> int:
-    """Create an unpublished asset without issuing a Pulse credential."""
+def create_forwarder_asset(c: sqlite3.Connection, preset: dict) -> int:
+    """Create an unpublished asset without issuing a Hop credential."""
     nid = next_node_id(c)
     group = preset.get('group_name', '')
     c.execute(
@@ -4052,12 +4050,12 @@ def telemetry_value(body):
     return m,p
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = 'Pulse/2'
+    server_version = 'Hop/2'
 
     @property
-    def pulse(self) -> PulseServer:
+    def app(self) -> HopServer:
         """Return the application server behind the standard library request handler."""
-        return cast(PulseServer, self.server)
+        return cast(HopServer, self.server)
 
     def log_message(self, format, *args):
         # No URLs, request headers, bodies or credentials in application logs.
@@ -4279,34 +4277,34 @@ class Handler(BaseHTTPRequestHandler):
         c=SimpleCookie()
         try: c.load(self.headers.get('Cookie',''))
         except CookieError: return None
-        v=c.get('pulse_admin')
+        v=c.get('hop_admin')
         return digest(v.value) if v and TOKEN_RE.fullmatch(v.value) else None
     def session_cookie(self, token='', age=0):
         secure='; Secure' if self.server.admin_url.startswith('https://') else ''
-        return f'pulse_admin={token}; Path=/api/admin/; Max-Age={age}; HttpOnly; SameSite=Strict{secure}'
+        return f'hop_admin={token}; Path=/api/admin/; Max-Age={age}; HttpOnly; SameSite=Strict{secure}'
 
-    def flux_session_cookie(self, token: str = '', age: int = 0) -> str:
+    def forwarder_session_cookie(self, token: str = '', age: int = 0) -> str:
         """Scope the HttpOnly panel session to both /fl/ and admin logout."""
-        secure = '; Secure' if self.pulse.admin_url.startswith('https://') else ''
-        return f'fluxlite_session={token}; Path=/; Max-Age={int(age) if token else 0}; HttpOnly; SameSite=Strict{secure}'
+        secure = '; Secure' if self.app.admin_url.startswith('https://') else ''
+        return f'hop_forwarder_session={token}; Path=/; Max-Age={int(age) if token else 0}; HttpOnly; SameSite=Strict{secure}'
 
-    def flux_cookie_token(self) -> str:
+    def forwarder_cookie_token(self) -> str:
         """Read a single URL-safe session token from the current request."""
         cookies = SimpleCookie()
         try:
             cookies.load(self.headers.get('Cookie', ''))
         except CookieError:
             return ''
-        item = cookies.get('fluxlite_session')
+        item = cookies.get('hop_forwarder_session')
         return item.value if item and re.fullmatch(r'[A-Za-z0-9_-]{1,256}', item.value) else ''
 
-    def _issue_flux_session(
+    def _issue_forwarder_session(
         self,
         fallback_username: str = 'admin',
         fallback_password: str | None = None,
     ) -> tuple[dict, str]:
         """Validate bridge output before using any of it in an HTTP header."""
-        sso = self.pulse.flux_bridge.issue_sso(
+        sso = self.app.forwarder_bridge.issue_sso(
             fallback_username=fallback_username,
             fallback_password=fallback_password,
         )
@@ -4314,12 +4312,12 @@ class Handler(BaseHTTPRequestHandler):
         age = sso.get('max_age') or SESSION_SECONDS
         if (not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,256}', token)
                 or type(age) is not int or age <= 0):
-            raise FluxBridgeError(502, '转发引擎会话格式错误')
-        return sso, self.flux_session_cookie(token, age)
+            raise ForwarderBridgeError(502, '转发引擎会话格式错误')
+        return sso, self.forwarder_session_cookie(token, age)
 
-    def flux_sso(self) -> None:
+    def forwarder_sso(self) -> None:
         """Refresh only the embedded session, keeping the token out of JSON."""
-        if not self.pulse.flux_bridge.enabled:
+        if not self.app.forwarder_bridge.enabled:
             return self.reply(200, {'ok': False, 'enabled': False})
         uname = 'admin'
         with self.server.connection() as c:
@@ -4327,14 +4325,14 @@ class Handler(BaseHTTPRequestHandler):
             if row and row['username']:
                 uname = row['username']
         try:
-            sso, cookie = self._issue_flux_session(fallback_username=uname)
-        except FluxBridgeError as exc:
+            sso, cookie = self._issue_forwarder_session(fallback_username=uname)
+        except ForwarderBridgeError as exc:
             return self.reply(200, {'ok': False, 'enabled': True, 'error': str(exc)})
         return self.reply(200, {'ok': True, 'enabled': True, 'username': sso.get('username', ''),
                                 'expires_at': sso.get('expires_at')}, cookie)
 
     def _resolve_admin_targets(self, body: object) -> None:
-        """Resolve landing target hosts against all Pulse nodes (including unlinked) and cached GeoIP."""
+        """Resolve landing target hosts against all Hop nodes (including unlinked) and cached GeoIP."""
         if not isinstance(body, dict) or not isinstance(body.get('hosts'), list):
             raise Problem(400, 'hosts 须为数组')
         raw_hosts = [h for h in body['hosts'][:64] if isinstance(h, str) and h.strip()]
@@ -4347,9 +4345,9 @@ class Handler(BaseHTTPRequestHandler):
                 'SELECT id, name, location, group_name, geo_json, public_ipv4, public_ipv6 FROM nodes'
             ).fetchall()
             links = (
-                {int(r['flux_node_id']): int(r['pulse_node_id'])
-                 for r in c.execute('SELECT pulse_node_id, flux_node_id FROM flux_node_links').fetchall()}
-                if self.pulse.flux_bridge.enabled else {}
+                {int(r['forwarder_node_id']): int(r['monitor_node_id'])
+                 for r in c.execute('SELECT monitor_node_id, forwarder_node_id FROM forwarder_node_links').fetchall()}
+                if self.app.forwarder_bridge.enabled else {}
             )
 
         by_nid: dict[int, dict[str, object]] = {}
@@ -4375,11 +4373,11 @@ class Handler(BaseHTTPRequestHandler):
                 if k and k not in local_map:
                     local_map[k] = meta
 
-        if links and self.pulse.flux_bridge.enabled:
+        if links and self.app.forwarder_bridge.enabled:
             try:
-                snap = self.pulse.flux_bridge.list_nodes()
+                snap = self.app.forwarder_bridge.list_nodes()
                 fnodes = snap.get('nodes') if isinstance(snap, dict) else []
-            except FluxBridgeError:
+            except ForwarderBridgeError:
                 fnodes = []
             for fn in (fnodes or ()):
                 if not isinstance(fn, dict):
@@ -4408,8 +4406,8 @@ class Handler(BaseHTTPRequestHandler):
                 out[orig_k] = local_map[canon_k]
                 out[canon_k] = local_map[canon_k]
                 continue
-            with self.pulse.live_lock:
-                cached = self.pulse.target_geo_cache.get(canon_k)
+            with self.app.live_lock:
+                cached = self.app.target_geo_cache.get(canon_k)
             if cached is not None:
                 c_cc, c_at = cached
                 ttl = 7 * 86400.0 if c_cc else 600.0
@@ -4427,7 +4425,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not ip_s:
                     return ck, ''
                 try:
-                    res_cc = str(self.pulse.geo_lookup_fn(ip_s) or '').strip().upper()
+                    res_cc = str(self.app.geo_lookup_fn(ip_s) or '').strip().upper()
                 except Exception:
                     res_cc = ''
                 return ck, (res_cc if re.fullmatch(r'[A-Z]{2}', res_cc) else '')
@@ -4436,13 +4434,13 @@ class Handler(BaseHTTPRequestHandler):
                 fetched = list(pool.map(_lookup_host, to_lookup))
 
             fetched_map: dict[str, str] = {}
-            with self.pulse.live_lock:
-                if len(self.pulse.target_geo_cache) > 1024:
-                    oldest = sorted(self.pulse.target_geo_cache.items(), key=lambda kv: kv[1][1])[:128]
+            with self.app.live_lock:
+                if len(self.app.target_geo_cache) > 1024:
+                    oldest = sorted(self.app.target_geo_cache.items(), key=lambda kv: kv[1][1])[:128]
                     for ok, _ in oldest:
-                        self.pulse.target_geo_cache.pop(ok, None)
+                        self.app.target_geo_cache.pop(ok, None)
                 for ck, c_cc in fetched:
-                    self.pulse.target_geo_cache[ck] = (c_cc, now)
+                    self.app.target_geo_cache[ck] = (c_cc, now)
                     fetched_map[ck] = c_cc
 
             for orig_k, canon_k in req_pairs:
@@ -4498,31 +4496,31 @@ class Handler(BaseHTTPRequestHandler):
                 summary = self._account_summary(c)
             cookies = [self.session_cookie(token, SESSION_SECONDS)]
             result = {'ok': True, 'account': summary}
-            if self.pulse.flux_bridge.enabled:
-                result['flux_enabled'] = True
+            if self.app.forwarder_bridge.enabled:
+                result['forwarder_enabled'] = True
                 try:
-                    cookies.append(self._issue_flux_session(uname, raw_pass)[1])
-                except FluxBridgeError as exc:
-                    logging.warning('FluxLite login unavailable (HTTP %s)', exc.status)
+                    cookies.append(self._issue_forwarder_session(uname, raw_pass)[1])
+                except ForwarderBridgeError as exc:
+                    logging.warning('forwarder login unavailable (HTTP %s)', exc.status)
             return self.reply(200, result, cookies)
         if self.command=='GET' and path=='/api/admin/session':
             self.admin_auth()
             with self.server.connection() as c:
                 summary = self._account_summary(c)
-            return self.reply(200, {'ok': True, 'account': summary, 'flux_enabled': self.pulse.flux_bridge.enabled})
+            return self.reply(200, {'ok': True, 'account': summary, 'forwarder_enabled': self.app.forwarder_bridge.enabled})
         if self.command=='POST' and path=='/api/admin/session/logout':
             self.check_origin(); self.body(); token=self.session_hash()
             with self.server.connection() as c:
                 if token and c.execute('DELETE FROM admin_sessions WHERE hash=?',(token,)).rowcount: audit(c,'logout')
             cookies = [self.session_cookie()]
-            if self.pulse.flux_bridge.enabled:
-                cookies.append(self.flux_session_cookie())
-                flux_tok = self.flux_cookie_token()
-                if flux_tok:
+            if self.app.forwarder_bridge.enabled:
+                cookies.append(self.forwarder_session_cookie())
+                forwarder_tok = self.forwarder_cookie_token()
+                if forwarder_tok:
                     try:
-                        self.pulse.flux_bridge.revoke_sso(flux_tok)
-                    except FluxBridgeError as exc:
-                        logging.warning('FluxLite logout unavailable (HTTP %s)', exc.status)
+                        self.app.forwarder_bridge.revoke_sso(forwarder_tok)
+                    except ForwarderBridgeError as exc:
+                        logging.warning('forwarder logout unavailable (HTTP %s)', exc.status)
             return self.reply(200, {'ok': True}, cookies)
         raise Problem(404,'页面或接口不存在')
     def compare_latency(self):
@@ -4575,12 +4573,12 @@ class Handler(BaseHTTPRequestHandler):
                 cache[key] = (time.monotonic() + 5, raw, gz, etag)
         return self.send_blob(200, raw, 'application/json; charset=utf-8', precompressed_gzip=gz, etag=etag)
 
-    def _flux_ticket(self, name: str, cfg: dict, *, auto: bool = True) -> dict:
-        bridge = self.pulse.flux_bridge
+    def _forwarder_ticket(self, name: str, cfg: dict, *, auto: bool = True) -> dict:
+        bridge = self.app.forwarder_bridge
         issue = bridge.create_auto_enroll_ticket if auto else bridge.create_enroll_ticket
         try:
             ticket = issue({'name': name, **cfg})
-        except FluxBridgeError as exc:
+        except ForwarderBridgeError as exc:
             if exc.status in (400, 409):
                 reason = ('该机器名称已在转发引擎中使用' if 'already exists' in exc.message
                           else f'转发接入参数无效：{exc.message}')
@@ -4600,27 +4598,27 @@ class Handler(BaseHTTPRequestHandler):
         ).fetchone()
         if row is None:
             raise Problem(404, '机器不存在')
-        if c.execute('SELECT 1 FROM flux_node_links WHERE pulse_node_id=?', (nid,)).fetchone():
+        if c.execute('SELECT 1 FROM forwarder_node_links WHERE monitor_node_id=?', (nid,)).fetchone():
             raise Problem(409, '该机器已接入转发引擎')
         return row
 
-    def _flux_attach(self, nid: int, body: dict) -> None:
-        """Issue a forwarding ticket and auto-dispatch to the online Pulse Agent when available."""
-        with self.pulse.connection() as c:
+    def _forwarder_attach(self, nid: int, body: dict) -> None:
+        """Issue a forwarding ticket and auto-dispatch to the online Hop Agent when available."""
+        with self.app.connection() as c:
             row = self._unlinked_node(c, nid)
-        config = body.get('flux_config') or {}
+        config = body.get('forwarder_config') or {}
         if not isinstance(config, dict):
             raise Problem(400, '转发配置格式错误')
         if config.get('host') in (None, ''):
             config = {**config, 'host': row['public_ipv4'] or row['public_ipv6'] or ''}
-        cfg = validate_flux_enroll_config(config, allow_auto=True)
-        ticket = self._flux_ticket(text(body, 'name', 100) or row['name'], cfg)
+        cfg = validate_forwarder_enroll_config(config, allow_auto=True)
+        ticket = self._forwarder_ticket(text(body, 'name', 100) or row['name'], cfg)
         now = int(time.time())
-        with self.pulse.flux_link_lock, self.pulse.connection() as c:
+        with self.app.forwarder_link_lock, self.app.connection() as c:
             c.execute('BEGIN IMMEDIATE')
             row = self._unlinked_node(c, nid)
-            c.execute('DELETE FROM flux_pending_tickets WHERE pulse_node_id=?', (nid,))
-            c.execute('INSERT INTO flux_pending_tickets(ticket_key,flux_token,pulse_node_id,created_at) '
+            c.execute('DELETE FROM forwarder_pending_tickets WHERE monitor_node_id=?', (nid,))
+            c.execute('INSERT INTO forwarder_pending_tickets(ticket_key,forwarder_token,monitor_node_id,created_at) '
                       'VALUES (?,?,?,?)', (f"attach:{nid}:{ticket['token'][:16]}", ticket['token'], nid, now))
         auto_agent = body.get('auto_agent', True) is not False
         agent_online = bool(
@@ -4628,21 +4626,21 @@ class Handler(BaseHTTPRequestHandler):
         )
         auto_dispatched = False
         upgrading_agent = False
-        panel_url = (self.pulse.flux_bridge.public_url or '').strip().rstrip('/')
+        panel_url = (self.app.forwarder_bridge.public_url or '').strip().rstrip('/')
         if auto_agent and agent_online and panel_url:
             rep_ver = row['agent_version'] or ''
-            is_https = self.pulse.public_url.startswith('https://')
+            is_https = self.app.public_url.startswith('https://')
             needs_ota = bool(
                 is_https
-                and self.pulse.latest_agent_version
+                and self.app.latest_agent_version
                 and (not rep_ver or _parse_semver(rep_ver) < (2, 13, 0))
             )
-            with self.pulse.live_lock:
+            with self.app.live_lock:
                 if needs_ota:
-                    bump_node_trigger(self.pulse.agent_upgrade_triggers, nid, now)
+                    bump_node_trigger(self.app.agent_upgrade_triggers, nid, now)
                     upgrading_agent = True
-                trig_ts = max(now, int((self.pulse.forward_enroll_tasks.get(nid) or {}).get('trigger_at', 0)) + 1)
-                self.pulse.forward_enroll_tasks[nid] = {
+                trig_ts = max(now, int((self.app.forward_enroll_tasks.get(nid) or {}).get('trigger_at', 0)) + 1)
+                self.app.forward_enroll_tasks[nid] = {
                     'panel_url': panel_url,
                     'token': ticket['token'],
                     'trigger_at': trig_ts,
@@ -4652,120 +4650,120 @@ class Handler(BaseHTTPRequestHandler):
                     'upgrading_agent': upgrading_agent,
                 }
                 auto_dispatched = True
-            self.pulse.settings_changed()
+            self.app.settings_changed()
         return self.reply(200, {
             'ok': True,
-            'flux_ticket': ticket,
+            'forwarder_ticket': ticket,
             'command': ticket['command'],
             'agent_online': agent_online,
             'auto_dispatched': auto_dispatched,
             'upgrading_agent': upgrading_agent,
         })
 
-    def _flux_ssh_deploy(self, body: dict) -> None:
+    def _forwarder_ssh_deploy(self, body: dict) -> None:
         """Join the SSH result to the exact probe callback, never to a hostname or IP."""
-        bridge = self.pulse.flux_bridge
+        bridge = self.app.forwarder_bridge
         nid = body.get('node_id')
-        cfg = body.get('flux_config', body)
+        cfg = body.get('forwarder_config', body)
         attach = 'node_id' in body
         preset = {} if attach else enrollment_preset(body)
         if attach:
             if type(nid) is not int or not 0 < nid < 2**63:
                 raise Problem(400, '机器编号无效')
-            with self.pulse.connection() as c:
+            with self.app.connection() as c:
                 row = self._unlinked_node(c, nid)
             name = row['name']
             if isinstance(cfg, dict) and cfg.get('host') in (None, ''):
                 cfg = {**cfg, 'host': row['public_ipv4'] or row['public_ipv6'] or ''}
         else:
             name = preset['name']
-        ssh = validate_flux_node_update(cfg)
+        ssh = validate_forwarder_node_update(cfg)
         if not ssh['secret'].strip():
             raise Problem(400, '请填写 SSH 密码或私钥')
         now = int(time.time())
         token = secret()
         key = digest(token)
-        with self.pulse.connection() as c:
+        with self.app.connection() as c:
             c.execute('BEGIN IMMEDIATE')
             if nid is not None:
                 self._unlinked_node(c, nid)
-                if c.execute('SELECT 1 FROM flux_ssh_deployments WHERE pulse_node_id=?', (nid,)).fetchone():
+                if c.execute('SELECT 1 FROM forwarder_ssh_deployments WHERE monitor_node_id=?', (nid,)).fetchone():
                     raise Problem(409, '该机器正在部署转发')
             else:
                 store_enrollment(c, token, now, now + REGISTER_SECONDS, bool(body.get('auto_publish', True)), preset)
-            c.execute('INSERT INTO flux_ssh_deployments(ticket_key,pulse_node_id,created_at) VALUES (?,?,?)',
+            c.execute('INSERT INTO forwarder_ssh_deployments(ticket_key,monitor_node_id,created_at) VALUES (?,?,?)',
                       (key, nid, now))
         try:
             res = bridge.create_node_ssh({
                 'name': name or ssh['host'], **ssh, 'install_agent': bool(body.get('install_agent', True)),
-                'pulse_command': '' if attach else build_pulse_install_shell(self.pulse.public_url, token),
+                'monitor_command': '' if attach else build_monitor_install_shell(self.app.public_url, token),
             })
             node = res.get('node')
             if not isinstance(node, dict):
-                raise FluxBridgeError(502, '转发引擎未返回机器资料')
+                raise ForwarderBridgeError(502, '转发引擎未返回机器资料')
             fid = node.get('id')
             if type(fid) is not int or not 0 < fid < 2**63:
-                raise FluxBridgeError(502, '转发引擎未返回有效的机器编号')
-        except FluxBridgeError as exc:
-            with self.pulse.connection() as c:
-                c.execute('DELETE FROM flux_ssh_deployments WHERE ticket_key=?', (key,))
+                raise ForwarderBridgeError(502, '转发引擎未返回有效的机器编号')
+        except ForwarderBridgeError as exc:
+            with self.app.connection() as c:
+                c.execute('DELETE FROM forwarder_ssh_deployments WHERE ticket_key=?', (key,))
                 c.execute('DELETE FROM quick_enrollments WHERE hash=?', (key,))
             raise Problem(exc.status if exc.status in (400, 404, 409) else 502,
                           'SSH 部署失败：' + str(exc).replace(ssh['secret'], '[已隐藏]')) from exc
 
-        with self.pulse.flux_link_lock, self.pulse.connection() as c:
+        with self.app.forwarder_link_lock, self.app.connection() as c:
             c.execute('BEGIN IMMEDIATE')
-            pending = c.execute('SELECT pulse_node_id FROM flux_ssh_deployments WHERE ticket_key=?', (key,)).fetchone()
+            pending = c.execute('SELECT monitor_node_id FROM forwarder_ssh_deployments WHERE ticket_key=?', (key,)).fetchone()
             if not pending:
                 raise Problem(409, '部署期间机器已删除或绑定已改变，请刷新机器列表')
             nid = pending[0]
             if nid is not None:
                 self._unlinked_node(c, nid)
-                link_flux_node(c, nid, fid)
+                link_forwarder_node(c, nid, fid)
                 name = c.execute('SELECT name FROM nodes WHERE id=?', (nid,)).fetchone()[0]
             else:
-                c.execute('UPDATE flux_ssh_deployments SET flux_node_id=? WHERE ticket_key=?', (fid, key))
+                c.execute('UPDATE forwarder_ssh_deployments SET forwarder_node_id=? WHERE ticket_key=?', (fid, key))
                 probe = res.get('probe')
                 facts = probe.get('facts') if isinstance(probe, dict) else None
                 if not name and isinstance(facts, dict) and isinstance(facts.get('Hostname'), str):
                     name = facts['Hostname'].strip()[:100]
-            audit(c, 'flux_ssh_attach' if attach else 'flux_ssh_deploy', nid, target_name=name or ssh['host'])
+            audit(c, 'forwarder_ssh_attach' if attach else 'forwarder_ssh_deploy', nid, target_name=name or ssh['host'])
         if not attach and name and name != node.get('name', preset['name'] or ssh['host']):
-            self._sync_flux_name(fid, name)
-        result = {'ok': True, 'node_id': nid, 'flux_node': flux_admin_data(node)}
+            self._sync_forwarder_name(fid, name)
+        result = {'ok': True, 'node_id': nid, 'forwarder_node': forwarder_admin_data(node)}
         if not attach:
-            result['pulse_installed'] = bool(nid or res.get('pulse_installed'))
-            if not result['pulse_installed']:
-                result['flux_warning'] = '转发已部署，探针尚未安装成功，请检查机器状态。'
-        self.pulse.node_changed(nid)
+            result['monitor_installed'] = bool(nid or res.get('monitor_installed'))
+            if not result['monitor_installed']:
+                result['forwarder_warning'] = '转发已部署，探针尚未安装成功，请检查机器状态。'
+        self.app.node_changed(nid)
         return self.reply(200, result)
 
-    def _flux_maintenance(self, nid: int, action: str) -> None:
-        with self.pulse.connection() as c:
-            link = c.execute('SELECT flux_node_id FROM flux_node_links WHERE pulse_node_id=?', (nid,)).fetchone()
+    def _forwarder_maintenance(self, nid: int, action: str) -> None:
+        with self.app.connection() as c:
+            link = c.execute('SELECT forwarder_node_id FROM forwarder_node_links WHERE monitor_node_id=?', (nid,)).fetchone()
         if not link:
             raise Problem(404, '该机器尚未开启转发')
-        bridge = self.pulse.flux_bridge
+        bridge = self.app.forwarder_bridge
         if action == 'probe':
             result = bridge.probe_node(link[0])
         else:
             result = {'realm': bridge.install_realm(link[0]), 'agent': bridge.install_agent(link[0])}
-        with self.pulse.connection() as c:
-            audit(c, 'flux_' + action, nid)
-        return self.reply(200, {'ok': True, **flux_admin_data(result)})
+        with self.app.connection() as c:
+            audit(c, 'forwarder_' + action, nid)
+        return self.reply(200, {'ok': True, **forwarder_admin_data(result)})
 
-    def _flux_notifications(self, method: str, path: str) -> None:
-        bridge = self.pulse.flux_bridge
+    def _forwarder_notifications(self, method: str, path: str) -> None:
+        bridge = self.app.forwarder_bridge
         if method == 'GET' and path == 'audit':
-            return self.reply(200, {'entries': [flux_admin_data(entry) for entry in bridge.list_audit(200)]})
+            return self.reply(200, {'entries': [forwarder_admin_data(entry) for entry in bridge.list_audit(200)]})
         if method == 'POST' and path == 'alerts/test':
             bridge.test_alert()
             return self.reply(200, {'ok': True})
         if method == 'POST' and path == 'alerts':
             result = bridge.save_alerts(self.body(65536))
-            action = 'flux_alert_config_save'
+            action = 'forwarder_alert_config_save'
         elif (method, path) in (('GET', 'alerts'), ('POST', 'alerts/sync-telegram')):
-            with self.pulse.connection() as c:
+            with self.app.connection() as c:
                 tg = load_alert_config(c)['telegram']
             if not isinstance(tg, dict):
                 raise Problem(500, '告警配置读取失败，请在「系统设置」重新保存一次')
@@ -4773,30 +4771,30 @@ class Handler(BaseHTTPRequestHandler):
             ready = bool(TG_TOKEN_RE.fullmatch(token) and re.fullmatch(r'-?[0-9]{1,19}', chat)
                          and 0 < abs(int(chat)) < 2**63)
             if method == 'GET':
-                return self.reply(200, {**flux_admin_data(bridge.get_alerts()),
-                                        'pulse_telegram_ready': ready, 'pulse_chat_id': chat})
+                return self.reply(200, {**forwarder_admin_data(bridge.get_alerts()),
+                                        'monitor_telegram_ready': ready, 'monitor_chat_id': chat})
             if not ready:
                 raise Problem(400, '请先在上方探针被动告警中保存 Bot Token 与纯数字 Chat ID')
             result = bridge.sync_telegram(token, int(chat))
-            action = 'flux_telegram_sync'
+            action = 'forwarder_telegram_sync'
         else:
             raise Problem(404, '页面或接口不存在')
-        with self.pulse.connection() as c:
+        with self.app.connection() as c:
             audit(c, action)
-        return self.reply(200, flux_admin_data(result))
+        return self.reply(200, forwarder_admin_data(result))
 
-    def _flux_pending(self) -> tuple[list, list]:
+    def _forwarder_pending(self) -> tuple[list, list]:
         """Look up tickets before taking either the link lock or a SQLite write lock."""
-        with self.pulse.connection() as c:
-            pending = c.execute('SELECT ticket_key,flux_token,pulse_node_id FROM flux_pending_tickets '
-                                'WHERE created_at>=? AND pulse_node_id IS NOT NULL AND pulse_node_id '
-                                'NOT IN (SELECT pulse_node_id FROM flux_node_links)',
+        with self.app.connection() as c:
+            pending = c.execute('SELECT ticket_key,forwarder_token,monitor_node_id FROM forwarder_pending_tickets '
+                                'WHERE created_at>=? AND monitor_node_id IS NOT NULL AND monitor_node_id '
+                                'NOT IN (SELECT monitor_node_id FROM forwarder_node_links)',
                                 (int(time.time()) - 86400,)).fetchall()
         used, expired = [], []
         for key, token, nid in pending:
             try:
-                status = self.pulse.flux_bridge.get_enroll_ticket(token)
-            except FluxBridgeError:
+                status = self.app.forwarder_bridge.get_enroll_ticket(token)
+            except ForwarderBridgeError:
                 # A transient failure must not release this node to IP-based matching.
                 continue
             fid = status.get('node_id')
@@ -4806,32 +4804,32 @@ class Handler(BaseHTTPRequestHandler):
                 expired.append((key, token))
         return used, expired
 
-    def _sync_flux_name(self, fid: int, name: str) -> None:
+    def _sync_forwarder_name(self, fid: int, name: str) -> None:
         try:
-            self.pulse.flux_bridge.rename_node(fid, name)
-        except FluxBridgeError as exc:
-            logging.warning('FluxLite name sync failed for node %s (HTTP %s)', fid, exc.status)
+            self.app.forwarder_bridge.rename_node(fid, name)
+        except ForwarderBridgeError as exc:
+            logging.warning('forwarder name sync failed for node %s (HTTP %s)', fid, exc.status)
 
-    def _flux_inventory(self, *, manual: bool = False, pairs: list[tuple[int, int]] | None = None,
+    def _forwarder_inventory(self, *, manual: bool = False, pairs: list[tuple[int, int]] | None = None,
                         import_unlinked: bool = False) -> tuple[dict, dict[int, int], list[int]]:
         """Fetch before opening a write transaction and serialize link changes with deletes."""
-        bridge = self.pulse.flux_bridge
+        bridge = self.app.forwarder_bridge
         if not bridge.enabled:
             return {'online': False, 'nodes': [], 'public_url': ''}, {}, []
         imported, renames = [], []
-        used, expired = self._flux_pending()
-        with self.pulse.flux_link_lock:
+        used, expired = self._forwarder_pending()
+        with self.app.forwarder_link_lock:
             fb = bridge.list_nodes(force_refresh=manual or bool(used))
             if manual and not fb['online']:
                 raise Problem(502, '转发引擎暂不可用，无法同步机器')
-            with self.pulse.connection() as c:
+            with self.app.connection() as c:
                 c.execute('BEGIN IMMEDIATE')
                 cutoff = int(time.time()) - 86400
-                c.execute('DELETE FROM flux_pending_tickets WHERE created_at<?', (cutoff,))
-                c.execute('DELETE FROM flux_ssh_deployments WHERE created_at<?', (cutoff,))
-                c.executemany('DELETE FROM flux_pending_tickets WHERE ticket_key=? AND flux_token=?', expired)
+                c.execute('DELETE FROM forwarder_pending_tickets WHERE created_at<?', (cutoff,))
+                c.execute('DELETE FROM forwarder_ssh_deployments WHERE created_at<?', (cutoff,))
+                c.executemany('DELETE FROM forwarder_pending_tickets WHERE ticket_key=? AND forwarder_token=?', expired)
                 try:
-                    links = reconcile_flux_links(c, fb['nodes'], explicit_pairs=pairs, online=fb['online'])
+                    links = reconcile_forwarder_links(c, fb['nodes'], explicit_pairs=pairs, online=fb['online'])
                 except ValueError as exc:
                     raise Problem(400, str(exc)) from exc
 
@@ -4843,36 +4841,36 @@ class Handler(BaseHTTPRequestHandler):
                     if nid in links or fid in manual_ids:
                         continue
                     # Recheck the token in case a refresh replaced it during the lookup.
-                    row = c.execute('SELECT name FROM nodes JOIN flux_pending_tickets ON nodes.id=pulse_node_id '
-                                    'WHERE ticket_key=? AND flux_token=? AND nodes.id=?', (key, token, nid)).fetchone()
+                    row = c.execute('SELECT name FROM nodes JOIN forwarder_pending_tickets ON nodes.id=monitor_node_id '
+                                    'WHERE ticket_key=? AND forwarder_token=? AND nodes.id=?', (key, token, nid)).fetchone()
                     if not row:
                         continue
-                    link_flux_node(c, nid, fid)
+                    link_forwarder_node(c, nid, fid)
                     if fid in names and names[fid] != row[0]:
                         renames.append((fid, row[0]))
                 if used:
-                    links = dict(c.execute('SELECT pulse_node_id,flux_node_id FROM flux_node_links'))
+                    links = dict(c.execute('SELECT monitor_node_id,forwarder_node_id FROM forwarder_node_links'))
                 if import_unlinked:
                     linked = set(links.values())
-                    linked.update(row[0] for row in c.execute('SELECT flux_node_id FROM flux_ssh_deployments'))
+                    linked.update(row[0] for row in c.execute('SELECT forwarder_node_id FROM forwarder_ssh_deployments'))
                     for node in fb['nodes']:
                         if node['id'] in linked:
                             continue
-                        nid = create_flux_asset(c, {'name': text(node, 'name', 100, True)})
-                        c.execute('INSERT INTO flux_node_links(pulse_node_id,flux_node_id,linked_at) '
+                        nid = create_forwarder_asset(c, {'name': text(node, 'name', 100, True)})
+                        c.execute('INSERT INTO forwarder_node_links(monitor_node_id,forwarder_node_id,linked_at) '
                                   'VALUES (?,?,?)', (nid, node['id'], int(time.time())))
                         links[nid] = node['id']
                         imported.append(nid)
                 if manual:
-                    audit(c, 'flux_reconcile', detail=f'显式绑定 {len(pairs or [])} 台，导入 {len(imported)} 台')
+                    audit(c, 'forwarder_reconcile', detail=f'显式绑定 {len(pairs or [])} 台，导入 {len(imported)} 台')
         if any(fid not in names for _, _, _, fid in used):
             # A cached pre-registration snapshot would immediately prune the new link.
             bridge.invalidate_cache()
         for fid, name in renames:
-            self._sync_flux_name(fid, name)
+            self._sync_forwarder_name(fid, name)
         return fb, links, imported
 
-    def _flux_reconcile(self, body: dict) -> None:
+    def _forwarder_reconcile(self, body: dict) -> None:
         """Apply administrator pairings atomically, then optionally import leftover machines."""
         raw = body.get('explicit_pairs', [])
         do_import = body.get('import_unlinked', False)
@@ -4881,56 +4879,56 @@ class Handler(BaseHTTPRequestHandler):
         pairs = []
         for item in raw:
             if not isinstance(item, dict) or any(type(item.get(key)) is not int or item[key] <= 0
-                                                 for key in ('pulse_node_id', 'flux_node_id')):
+                                                 for key in ('monitor_node_id', 'forwarder_node_id')):
                 raise Problem(400, '请指定有效的探针和转发机器编号')
-            pairs.append((item['pulse_node_id'], item['flux_node_id']))
-        _, links, imported = self._flux_inventory(manual=True, pairs=pairs, import_unlinked=do_import)
-        self.pulse.node_changed()
+            pairs.append((item['monitor_node_id'], item['forwarder_node_id']))
+        _, links, imported = self._forwarder_inventory(manual=True, pairs=pairs, import_unlinked=do_import)
+        self.app.node_changed()
         return self.reply(200, {'ok': True, 'linked': len(links), 'imported': len(imported),
                                 'imported_node_ids': imported})
 
-    def _flux_link(self, nid: int, body: dict) -> None:
+    def _forwarder_link(self, nid: int, body: dict) -> None:
         """Bind explicitly or remember the rejected pair across automatic refreshes."""
-        fid = body.get('flux_node_id', False)
+        fid = body.get('forwarder_node_id', False)
         if fid is None:
-            with self.pulse.flux_link_lock, self.pulse.connection() as c:
+            with self.app.forwarder_link_lock, self.app.connection() as c:
                 c.execute('BEGIN IMMEDIATE')
                 if not c.execute('SELECT 1 FROM nodes WHERE id=?', (nid,)).fetchone():
                     raise Problem(404, '机器不存在')
-                c.execute('INSERT OR REPLACE INTO flux_manual_unlinks(pulse_node_id,flux_node_id) '
-                          'SELECT pulse_node_id,flux_node_id FROM flux_node_links WHERE pulse_node_id=?', (nid,))
-                c.execute('DELETE FROM flux_node_links WHERE pulse_node_id=?', (nid,))
-                c.execute('DELETE FROM flux_pending_tickets WHERE pulse_node_id=?', (nid,))
-                audit(c, 'flux_unlink', nid)
+                c.execute('INSERT OR REPLACE INTO forwarder_manual_unlinks(monitor_node_id,forwarder_node_id) '
+                          'SELECT monitor_node_id,forwarder_node_id FROM forwarder_node_links WHERE monitor_node_id=?', (nid,))
+                c.execute('DELETE FROM forwarder_node_links WHERE monitor_node_id=?', (nid,))
+                c.execute('DELETE FROM forwarder_pending_tickets WHERE monitor_node_id=?', (nid,))
+                audit(c, 'forwarder_unlink', nid)
         elif type(fid) is int and fid > 0:
-            self._flux_inventory(manual=True, pairs=[(nid, fid)])
+            self._forwarder_inventory(manual=True, pairs=[(nid, fid)])
         else:
             raise Problem(400, '转发机器编号无效')
-        self.pulse.node_changed(nid)
-        return self.reply(200, {'ok': True, 'flux_node_id': fid})
+        self.app.node_changed(nid)
+        return self.reply(200, {'ok': True, 'forwarder_node_id': fid})
 
     def _admin_nodes(self) -> None:
-        """Join FluxLite only to the admin projection, outside the public snapshot cache."""
-        fb, links, _ = self._flux_inventory()
-        adj_flux_nodes = self.pulse.flux_orchestrator.adjust_node_route_counts(fb['nodes'])
-        enabled = self.pulse.flux_bridge.enabled
-        by_id = {n['id']: flux_admin_data(n) for n in adj_flux_nodes}
+        """Join forwarder only to the admin projection, outside the public snapshot cache."""
+        fb, links, _ = self._forwarder_inventory()
+        adj_forwarder_nodes = self.app.forwarder_orchestrator.adjust_node_route_counts(fb['nodes'])
+        enabled = self.app.forwarder_bridge.enabled
+        by_id = {n['id']: forwarder_admin_data(n) for n in adj_forwarder_nodes}
         linked_ids = set(links.values())
-        with self.pulse.connection() as c:
-            rows, sort_cfg, traffic, quotas, _ = self.pulse._node_snapshot(c, admin=True, ordered=True)
+        with self.app.connection() as c:
+            rows, sort_cfg, traffic, quotas, _ = self.app._node_snapshot(c, admin=True, ordered=True)
             blocks = query_block_summaries(c, [r['id'] for r in rows], public=False) if rows else {}
         nodes = []
         for row in rows:
             nid = row['id']
             fid = links.get(nid)
             if fid:
-                with self.pulse.live_lock:
-                    self.pulse.forward_enroll_tasks.pop(nid, None)
-                info = {**by_id.get(fid, {}), 'linked': True, 'flux_node_id': fid}
+                with self.app.live_lock:
+                    self.app.forward_enroll_tasks.pop(nid, None)
+                info = {**by_id.get(fid, {}), 'linked': True, 'forwarder_node_id': fid}
             else:
                 info = {'linked': False}
-                with self.pulse.live_lock:
-                    ft = self.pulse.forward_enroll_tasks.get(nid)
+                with self.app.live_lock:
+                    ft = self.app.forward_enroll_tasks.get(nid)
                     if ft:
                         info['auto_attach'] = {
                             'status': ft.get('status', ''),
@@ -4939,45 +4937,45 @@ class Handler(BaseHTTPRequestHandler):
                             'upgrading_agent': bool(ft.get('upgrading_agent')),
                         }
             nodes.append(node_json(row, True, traffic_summary=traffic.get(nid), block_summary=blocks.get(nid),
-                                   latest_agent_version=self.pulse.latest_agent_version,
-                                   traffic_quota=quotas.get(nid), flux_info=info if enabled else None))
+                                   latest_agent_version=self.app.latest_agent_version,
+                                   traffic_quota=quotas.get(nid), forwarder_info=info if enabled else None))
         return self.reply(200, {
-            'nodes': nodes, 'node_sort': sort_cfg, 'public_url': self.pulse.public_url,
-            'latest_agent_version': self.pulse.latest_agent_version, 'flux_enabled': enabled,
-            'flux_online': fb['online'], 'flux_public_url': fb.get('public_url', ''),
-            'flux_nodes': [{'id': n['id'], 'name': n['name'], 'status': n.get('status', '')}
-                           for n in adj_flux_nodes],
-            'flux_unlinked_nodes': [n for fid, n in by_id.items() if fid not in linked_ids],
+            'nodes': nodes, 'node_sort': sort_cfg, 'public_url': self.app.public_url,
+            'latest_agent_version': self.app.latest_agent_version, 'forwarder_enabled': enabled,
+            'forwarder_online': fb['online'], 'forwarder_public_url': fb.get('public_url', ''),
+            'forwarder_nodes': [{'id': n['id'], 'name': n['name'], 'status': n.get('status', '')}
+                           for n in adj_forwarder_nodes],
+            'forwarder_unlinked_nodes': [n for fid, n in by_id.items() if fid not in linked_ids],
         })
 
     @contextmanager
-    def _flux_delete_guard(self, nid: int, body: dict) -> Iterator[None]:
+    def _forwarder_delete_guard(self, nid: int, body: dict) -> Iterator[None]:
         """Exclude automatic and manual rebinding until the local delete is committed."""
-        with self.pulse.flux_link_lock:
-            self._delete_flux_first(nid, body)
+        with self.app.forwarder_link_lock:
+            self._delete_forwarder_first(nid, body)
             yield
 
-    def _delete_flux_first(self, nid: int, body: dict) -> None:
+    def _delete_forwarder_first(self, nid: int, body: dict) -> None:
         """Hold the link lock, never the heartbeat or SQLite writer lock, during remote deletion."""
         if body.get('confirm') is not True:
             raise Problem(400, '需要确认删除')
-        if body.get('also_delete_flux', True) is False:
+        if body.get('also_delete_forwarder', True) is False:
             return
-        with self.pulse.connection() as c:
-            link = c.execute('SELECT flux_node_id FROM flux_node_links JOIN nodes ON id=pulse_node_id '
-                             'WHERE pulse_node_id=?', (nid,)).fetchone()
+        with self.app.connection() as c:
+            link = c.execute('SELECT forwarder_node_id FROM forwarder_node_links JOIN nodes ON id=monitor_node_id '
+                             'WHERE monitor_node_id=?', (nid,)).fetchone()
         if link is None:
             return
         try:
-            self.pulse.flux_orchestrator.wait_for_nodes(frozenset({int(link[0])}), timeout=35.0)
+            self.app.forwarder_orchestrator.wait_for_nodes(frozenset({int(link[0])}), timeout=35.0)
         except ReservationTimeoutError as exc:
             raise Problem(504, str(exc)) from exc
         try:
-            result = self.pulse.flux_bridge.delete_node(link[0], force=bool(body.get('force_flux')),
+            result = self.app.forwarder_bridge.delete_node(link[0], force=bool(body.get('force_forwarder')),
                                                          auto_force_unreachable=True)
             if result.get('ok') is not True:
                 raise Problem(502, '转发引擎未确认删除，已保留本地机器')
-        except FluxBridgeError as exc:
+        except ForwarderBridgeError as exc:
             if exc.status == 404 and exc.code == 'node_not_found':
                 return
             if exc.status == 409 or exc.code in ('node_in_use', 'subscription_policy'):
@@ -4989,21 +4987,21 @@ class Handler(BaseHTTPRequestHandler):
         method=self.command
         if is_internal_bridge_path(path):
             raise Problem(404,'页面或接口不存在')
-        if self.pulse.flux_bridge.enabled:
-            flux_route = resolve_flux_proxy_route(
+        if self.app.forwarder_bridge.enabled:
+            forwarder_route = resolve_forwarder_proxy_route(
                 path,
                 has_public_asset=(path in self.server.public_bundle_assets),
                 headers=self.headers,
             )
-            if flux_route is not None:
-                return handle_flux_proxy(self, flux_route)
+            if forwarder_route is not None:
+                return handle_forwarder_proxy(self, forwarder_route)
         if method in ('GET','HEAD') and path in self.server.public_bundle_assets:
             blob, mime = self.server.public_bundle_assets[path]
             return self.send_blob(200, blob, f'{mime}; charset=utf-8', cache='public, max-age=31536000, immutable')
         if method in ('GET','HEAD') and path in self.server.assets:
             if path=='/favicon.ico':
                 return self.send_blob(200,self.server.assets[path],'image/x-icon')
-            kind={'/ui.js':'text/javascript','/ui.css':'text/css','/admin.js':'text/javascript','/admin.css':'text/css','/favicon.svg':'image/svg+xml','/agent.py':'text/plain','/install-agent.sh':'text/plain','/enroll.sh':'text/plain','/uninstall-agent.sh':'text/plain','/update-agent.sh':'text/plain','/pulse-agent.service':'text/plain'}.get(path,'text/html')
+            kind={'/ui.js':'text/javascript','/ui.css':'text/css','/admin.js':'text/javascript','/admin.css':'text/css','/favicon.svg':'image/svg+xml','/agent.py':'text/plain','/install-agent.sh':'text/plain','/enroll.sh':'text/plain','/uninstall-agent.sh':'text/plain','/update-agent.sh':'text/plain','/hop-agent.service':'text/plain'}.get(path,'text/html')
             cache='no-store'
             ver=self.server.asset_versions.get(path)
             if ver and parse_qs(urlsplit(self.path).query).get('v',[''])[0]==ver:
@@ -5293,12 +5291,12 @@ class Handler(BaseHTTPRequestHandler):
                         (node_id, p_name or hostname[:100] or '新接入节点', p_provider, p_location, p_price, p_expires, 1 if p_auto_renew else 0, p_renew_cycle, p_group, 1 if p_group else 0, 1 if qrow['auto_publish'] else 0, digest(new), hostname or None, next_ord, serialize_traffic_config(p_tr_cfg), serialize_tests_config(p_ts_cfg))
                     )
                     key = digest(token)
-                    c.execute('UPDATE flux_pending_tickets SET pulse_node_id=? WHERE ticket_key=?', (node_id, key))
-                    c.execute('UPDATE flux_ssh_deployments SET pulse_node_id=? WHERE ticket_key=?', (node_id, key))
-                    deployment = c.execute('SELECT flux_node_id FROM flux_ssh_deployments WHERE ticket_key=?',
+                    c.execute('UPDATE forwarder_pending_tickets SET monitor_node_id=? WHERE ticket_key=?', (node_id, key))
+                    c.execute('UPDATE forwarder_ssh_deployments SET monitor_node_id=? WHERE ticket_key=?', (node_id, key))
+                    deployment = c.execute('SELECT forwarder_node_id FROM forwarder_ssh_deployments WHERE ticket_key=?',
                                            (key,)).fetchone()
                     if deployment and deployment[0]:
-                        link_flux_node(c, node_id, deployment[0])
+                        link_forwarder_node(c, node_id, deployment[0])
                 if old:
                     c.execute('DELETE FROM telemetry_history WHERE node_id=?',(node_id,))
                     c.execute('DELETE FROM node_reports WHERE node_id=?',(node_id,))
@@ -5375,15 +5373,15 @@ class Handler(BaseHTTPRequestHandler):
                         cur_ft['detail'] = raw_detail or f'转发安装脚本返回退出码 {exit_code}'
             self.server.settings_changed()
             linked_now = False
-            if ok_flag and self.server.flux_bridge.enabled:
-                _, links_after, _ = self._flux_inventory()
+            if ok_flag and self.server.forwarder_bridge.enabled:
+                _, links_after, _ = self._forwarder_inventory()
                 linked_now = nid in links_after
                 if linked_now:
                     with self.server.live_lock:
                         self.server.forward_enroll_tasks.pop(nid, None)
                 self.server.node_changed(nid)
             else:
-                self.server.admin_event('flux_attach_failed', nid)
+                self.server.admin_event('forwarder_attach_failed', nid)
             return self.reply(200,{'ok':True,'linked':linked_now})
         if method=='POST' and path=='/api/agent/peer-probe':
             agent=self.bearer(); body=self.body(32768)
@@ -5663,40 +5661,40 @@ class Handler(BaseHTTPRequestHandler):
         if path in ('/api/admin/mcp', '/api/mcp'):
             if is_public_only_host(self):
                 raise Problem(404, '页面或接口不存在')
-            return self.pulse.mcp_runtime.handle_http(self)
+            return self.app.mcp_runtime.handle_http(self)
         if path == '/api/admin/mcp/stdio.py':
             if is_public_only_host(self):
                 raise Problem(404, '页面或接口不存在')
-            return self.pulse.mcp_runtime.handle_stdio_download(self)
+            return self.app.mcp_runtime.handle_stdio_download(self)
         if path in ('/api/admin/session','/api/admin/session/logout'): return self.sessions(path)
         if path.startswith('/api/admin/'):
             if path == '/api/admin/mcp/tokens' or path.startswith('/api/admin/mcp/tokens/'):
                 if is_public_only_host(self):
                     raise Problem(404, '页面或接口不存在')
                 self.admin_auth()
-                return self.pulse.mcp_runtime.handle_admin_tokens(self, path, method)
+                return self.app.mcp_runtime.handle_admin_tokens(self, path, method)
             self.admin_auth()
-            if method == 'POST' and path == '/api/admin/flux/sso':
-                return self.flux_sso()
+            if method == 'POST' and path == '/api/admin/forwarder/sso':
+                return self.forwarder_sso()
             if method == 'POST' and path == '/api/admin/resolve-targets':
                 return self._resolve_admin_targets(self.body(16384))
-            flux_action = re.fullmatch(r'/api/admin/nodes/([1-9]\d{0,14})/flux-(enroll|link|probe|repair)', path)
-            if path.startswith('/api/admin/flux/') or (method == 'POST' and (
-                    flux_action or path == '/api/admin/nodes/ssh-deploy')):
-                if not self.pulse.flux_bridge.enabled:
+            forwarder_action = re.fullmatch(r'/api/admin/nodes/([1-9]\d{0,14})/forwarder-(enroll|link|probe|repair)', path)
+            if path.startswith('/api/admin/forwarder/') or (method == 'POST' and (
+                    forwarder_action or path == '/api/admin/nodes/ssh-deploy')):
+                if not self.app.forwarder_bridge.enabled:
                     raise Problem(400, '转发引擎桥接未启用')
-                if method == 'POST' and path == '/api/admin/flux/reconcile':
-                    return self._flux_reconcile(self.body(65536))
-                if path.startswith('/api/admin/flux/'):
-                    return self._flux_notifications(method, path.removeprefix('/api/admin/flux/'))
-                if not flux_action:
-                    return self._flux_ssh_deploy(self.body(65536))
-                nid = int(flux_action[1])
-                if flux_action[2] == 'enroll':
-                    return self._flux_attach(nid, self.body())
-                if flux_action[2] == 'link':
-                    return self._flux_link(nid, self.body())
-                return self._flux_maintenance(nid, flux_action[2])
+                if method == 'POST' and path == '/api/admin/forwarder/reconcile':
+                    return self._forwarder_reconcile(self.body(65536))
+                if path.startswith('/api/admin/forwarder/'):
+                    return self._forwarder_notifications(method, path.removeprefix('/api/admin/forwarder/'))
+                if not forwarder_action:
+                    return self._forwarder_ssh_deploy(self.body(65536))
+                nid = int(forwarder_action[1])
+                if forwarder_action[2] == 'enroll':
+                    return self._forwarder_attach(nid, self.body())
+                if forwarder_action[2] == 'link':
+                    return self._forwarder_link(nid, self.body())
+                return self._forwarder_maintenance(nid, forwarder_action[2])
             reports=re.fullmatch(r'/api/admin/nodes/([1-9]\d{0,14})/(reports|bgp|ipquality|trace)',path)
             if reports and reports[2]=='reports' and method=='GET': return self.node_reports(int(reports[1]),public=False)
             if reports and reports[2] in ('bgp','ipquality') and method=='POST': return self.collect_report(int(reports[1]),reports[2])
@@ -6352,11 +6350,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200,{'ok':True,'overview_latency':cfg})
             if method=='POST' and path=='/api/admin/enrollments':
                 ebody=self.body(); now=int(time.time()); token=secret(); deadline=now+REGISTER_SECONDS
-                bridge = self.pulse.flux_bridge
+                bridge = self.app.forwarder_bridge
                 mode = ebody.get('access_mode') or ('full' if bridge.enabled else 'probe_only')
                 if mode not in ('probe_only', 'full', 'forward_only'):
                     raise Problem(400, '无效的接入模式')
-                if mode != 'probe_only' and not self.pulse.flux_bridge.enabled:
+                if mode != 'probe_only' and not self.app.forwarder_bridge.enabled:
                     raise Problem(400, '转发引擎桥接未启用')
                 auto_pub=ebody.get('auto_publish', True)
                 if type(auto_pub) is not bool: raise Problem(400,'auto_publish 格式错误')
@@ -6365,39 +6363,39 @@ class Handler(BaseHTTPRequestHandler):
                 if mode == 'forward_only':
                     if not preset['name']:
                         raise Problem(400, '请填写机器名称')
-                    cfg = validate_flux_enroll_config(ebody.get('flux_config'))
-                    ticket = self._flux_ticket(preset['name'], cfg, auto=False)
+                    cfg = validate_forwarder_enroll_config(ebody.get('forwarder_config'))
+                    ticket = self._forwarder_ticket(preset['name'], cfg, auto=False)
                     with self.server.connection() as c:
-                        nid = create_flux_asset(c, preset)
+                        nid = create_forwarder_asset(c, preset)
                     self.server.node_changed()
-                    return self.reply(200, {'access_mode': mode, 'node_id': nid, 'flux_ticket': ticket,
+                    return self.reply(200, {'access_mode': mode, 'node_id': nid, 'forwarder_ticket': ticket,
                                             'combined_command': ticket['command'], 'expires_at': deadline,
                                             'public_url': self.server.public_url})
                 if mode == 'full':
                     with self.server.connection() as c:
                         if c.execute('SELECT count(*) FROM quick_enrollments WHERE expires>?', (now,)).fetchone()[0] >= 256:
                             raise Problem(429, '未使用的接入命令已达上限，旧命令 15 分钟后自动失效，请稍后再生成')
-                    cfg = validate_flux_enroll_config(ebody.get('flux_config'), allow_auto=True)
+                    cfg = validate_forwarder_enroll_config(ebody.get('forwarder_config'), allow_auto=True)
                     try:
-                        ticket = self._flux_ticket(preset['name'], cfg)
-                    except FluxBridgeError as exc:
-                        if exc.status != 502 or cfg != validate_flux_enroll_config({}, allow_auto=True):
+                        ticket = self._forwarder_ticket(preset['name'], cfg)
+                    except ForwarderBridgeError as exc:
+                        if exc.status != 502 or cfg != validate_forwarder_enroll_config({}, allow_auto=True):
                             raise
                         warning = str(exc)
                 with self.server.connection() as c:
                     c.execute('BEGIN IMMEDIATE')
                     store_enrollment(c, token, now, deadline, auto_pub, preset)
                     if ticket:
-                        c.execute('INSERT INTO flux_pending_tickets(ticket_key,flux_token,pulse_node_id,created_at) '
+                        c.execute('INSERT INTO forwarder_pending_tickets(ticket_key,forwarder_token,monitor_node_id,created_at) '
                                   'VALUES (?,?,NULL,?)', (digest(token), ticket['token'], now))
                 result = {'token': token, 'expires_at': deadline, 'public_url': self.server.public_url,
                           'auto_publish': auto_pub, 'preset': preset}
                 if warning:
-                    result.update(access_mode='probe_only', flux_warning=warning)
+                    result.update(access_mode='probe_only', forwarder_warning=warning)
                 if ticket is not None:
-                    pulse_cmd = build_pulse_install_shell(self.server.public_url, token)
-                    result.update(access_mode=mode, flux_ticket=ticket,
-                                  combined_command=build_unified_install_command(ticket['command'], pulse_cmd))
+                    monitor_cmd = build_monitor_install_shell(self.server.public_url, token)
+                    result.update(access_mode=mode, forwarder_ticket=ticket,
+                                  combined_command=build_unified_install_command(ticket['command'], monitor_cmd))
                 return self.reply(200, result)
             if method=='POST' and path=='/api/admin/enrollments/preset':
                 ebody=self.body(); now=int(time.time()); token=ebody.get('token')
@@ -6410,15 +6408,15 @@ class Handler(BaseHTTPRequestHandler):
                     c.execute('BEGIN IMMEDIATE')
                     cur=c.execute('UPDATE quick_enrollments SET auto_publish=?, preset_json=? WHERE hash=? AND expires>?',(1 if auto_pub else 0,preset_blob,digest(token),now))
                     if cur.rowcount==0: raise Problem(404,'接入令牌已使用或已过期，请重新生成命令')
-                    pending = c.execute('SELECT flux_token FROM flux_pending_tickets WHERE ticket_key=?',
+                    pending = c.execute('SELECT forwarder_token FROM forwarder_pending_tickets WHERE ticket_key=?',
                                         (digest(token),)).fetchone()
-                    bridge = self.pulse.flux_bridge
+                    bridge = self.app.forwarder_bridge
                     if pending and bridge.enabled:
-                        cfg = validate_flux_enroll_config(ebody.get('flux_config'), allow_auto=True)
+                        cfg = validate_forwarder_enroll_config(ebody.get('forwarder_config'), allow_auto=True)
                 if pending and bridge.enabled:
                     try:
                         bridge.update_enroll_ticket(pending[0], {'name': preset['name'], **cfg})
-                    except FluxBridgeError as exc:
+                    except ForwarderBridgeError as exc:
                         if exc.status != 404:
                             raise
                 return self.reply(200,{'ok':True,'auto_publish':auto_pub,'preset':preset})
@@ -6427,7 +6425,7 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.connection() as c:
                     summary=self._account_summary(c)
                     sessions=self._list_sessions(c,cur_hash)
-                return self.reply(200,{'account':summary,'sessions':sessions,'reset_command':self.server.reset_cli_cmd})
+                return self.reply(200,{'account':summary,'sessions':sessions,'reset_command':RESET_PASSWORD_COMMAND})
             if method=='POST' and path=='/api/admin/account/profile':
                 payload=self.body()
                 now=int(time.time())
@@ -6470,12 +6468,12 @@ class Handler(BaseHTTPRequestHandler):
                         c.execute('DELETE FROM admin_sessions')
                     audit(c,'admin_password_change')
                     summary=self._account_summary(c)
-                if self.pulse.flux_bridge.enabled:
-                    self.pulse.flux_bridge.sync_password(
+                if self.app.forwarder_bridge.enabled:
+                    self.app.forwarder_bridge.sync_password(
                         str(summary.get('username') or 'admin'),
                         cur_pw,
                         new_pw,
-                        session_token=self.flux_cookie_token(),
+                        session_token=self.forwarder_cookie_token(),
                     )
                 return self.reply(200,{'ok':True,'account':summary},cookie)
             if method=='POST' and path=='/api/admin/account/reset-password':
@@ -6640,7 +6638,7 @@ class Handler(BaseHTTPRequestHandler):
                 tmp_dir=Path(backups_dir_for(Path(self.server.db))).parent / f'.cfg-{secrets.token_hex(4)}'
                 tmp_dir.mkdir(parents=True, exist_ok=True)
                 try:
-                    out_file=tmp_dir / f'pulse-config-{stamp}.json'
+                    out_file=tmp_dir / f'hop-config-{stamp}.json'
                     out_file.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding='utf-8')
                     return self.send_file_download(out_file, out_file.name, 'application/json; charset=utf-8')
                 finally:
@@ -6779,17 +6777,17 @@ class Handler(BaseHTTPRequestHandler):
                         final_order=[int(r['id']) for r in sort_node_rows(all_rows, cfg)]
                     save_node_sort_config(c, cfg)
                     audit(c, 'node_sort')
-                    flux_ids = []
-                    if self.pulse.flux_bridge.enabled:
-                        links = dict(c.execute('SELECT pulse_node_id,flux_node_id FROM flux_node_links'))
-                        flux_ids = [links[nid] for nid in final_order if nid in links]
+                    forwarder_ids = []
+                    if self.app.forwarder_bridge.enabled:
+                        links = dict(c.execute('SELECT monitor_node_id,forwarder_node_id FROM forwarder_node_links'))
+                        forwarder_ids = [links[nid] for nid in final_order if nid in links]
                 self.server.invalidate_public_nodes()
                 self.server.node_changed()
-                if flux_ids:
+                if forwarder_ids:
                     try:
-                        self.pulse.flux_bridge.reorder_nodes(flux_ids)
-                    except FluxBridgeError as exc:
-                        logging.warning('FluxLite reorder unavailable (HTTP %s)', exc.status)
+                        self.app.forwarder_bridge.reorder_nodes(forwarder_ids)
+                    except ForwarderBridgeError as exc:
+                        logging.warning('forwarder reorder unavailable (HTTP %s)', exc.status)
                 return self.reply(200, {'ok': True, 'node_sort': cfg, 'order': final_order})
             if path=='/api/admin/nodes/upgrade-agent' and method=='POST':
                 body=self.body(32768) if int(self.headers.get('Content-Length') or '0')>0 else {}
@@ -6930,9 +6928,9 @@ class Handler(BaseHTTPRequestHandler):
             if match and method=='POST':
                 i, action=int(match[1]),match[2]; body=self.body(65536 if match[2] == 'edit' else 8192)
                 result={'ok':True}
-                bridge = self.pulse.flux_bridge
-                link = validated_flux = None
-                guard = self._flux_delete_guard(i, body) if action == 'delete' and bridge.enabled else nullcontext()
+                bridge = self.app.forwarder_bridge
+                link = validated_forwarder = None
+                guard = self._forwarder_delete_guard(i, body) if action == 'delete' and bridge.enabled else nullcontext()
                 with guard, self.server.node_mutation() as (c, prepare):
                     prepare(i)
                     row=c.execute('SELECT * FROM nodes WHERE id=?',(i,)).fetchone()
@@ -6945,10 +6943,10 @@ class Handler(BaseHTTPRequestHandler):
                             manual_flag=1 if text(body,'group_name',80) else 0
                         nf=node_fields(body)
                         if bridge.enabled:
-                            link = c.execute('SELECT flux_node_id,sync_name FROM flux_node_links '
-                                             'WHERE pulse_node_id=?', (i,)).fetchone()
-                            if link and 'flux_config' in body:
-                                validated_flux = validate_flux_node_update(body['flux_config'])
+                            link = c.execute('SELECT forwarder_node_id,sync_name FROM forwarder_node_links '
+                                             'WHERE monitor_node_id=?', (i,)).fetchone()
+                            if link and 'forwarder_config' in body:
+                                validated_forwarder = validate_forwarder_node_update(body['forwarder_config'])
                         exp_val=validate_expires_at(body.get('expires_at')) if 'expires_at' in body else row['expires_at']
                         ar_val=validate_auto_renew(body.get('auto_renew')) if 'auto_renew' in body else bool(row['auto_renew'])
                         rc_val=validate_renew_cycle(body.get('renew_cycle')) if 'renew_cycle' in body else (row['renew_cycle'] or '')
@@ -6994,7 +6992,7 @@ class Handler(BaseHTTPRequestHandler):
                         c.execute('UPDATE nodes SET enroll_hash=?,enroll_expires=? WHERE id=?',(digest(token),deadline,i))
                         result.update(token=token,expires_at=deadline,public_url=self.server.public_url)
                         if bridge.enabled:
-                            link = c.execute('SELECT flux_node_id FROM flux_node_links WHERE pulse_node_id=?',
+                            link = c.execute('SELECT forwarder_node_id FROM forwarder_node_links WHERE monitor_node_id=?',
                                              (i,)).fetchone()
                     elif action=='revoke':
                         c.execute('UPDATE nodes SET agent_hash=NULL,enroll_hash=NULL,enroll_expires=NULL WHERE id=?',(i,))
@@ -7024,10 +7022,10 @@ class Handler(BaseHTTPRequestHandler):
                             c.execute(f'DELETE FROM observation_targets WHERE id IN ({peer_ph})',(*peer_tids,))
                             for ptid in peer_tids:
                                 prune_overview_latency_for_target(c, ptid, keep_node_ids=set())
-                        c.execute('DELETE FROM flux_node_links WHERE pulse_node_id=?', (i,))
-                        c.execute('DELETE FROM flux_manual_unlinks WHERE pulse_node_id=?', (i,))
-                        c.execute('DELETE FROM flux_pending_tickets WHERE pulse_node_id=?', (i,))
-                        c.execute('DELETE FROM flux_ssh_deployments WHERE pulse_node_id=?', (i,))
+                        c.execute('DELETE FROM forwarder_node_links WHERE monitor_node_id=?', (i,))
+                        c.execute('DELETE FROM forwarder_manual_unlinks WHERE monitor_node_id=?', (i,))
+                        c.execute('DELETE FROM forwarder_pending_tickets WHERE monitor_node_id=?', (i,))
+                        c.execute('DELETE FROM forwarder_ssh_deployments WHERE monitor_node_id=?', (i,))
                         cn_cur = load_cn_latency_display(c)
                         rt_cur = load_route_config(c)
                         c.execute('DELETE FROM nodes WHERE id=?',(i,))
@@ -7068,25 +7066,25 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.invalidate_public_nodes()
                     if link:
                         try:
-                            if validated_flux:
-                                bridge.update_node(link[0], {'name': nf[0], **validated_flux})
+                            if validated_forwarder:
+                                bridge.update_node(link[0], {'name': nf[0], **validated_forwarder})
                             elif link['sync_name'] and nf[0] != row['name']:
                                 bridge.rename_node(link[0], nf[0])
-                        except FluxBridgeError as exc:
+                        except ForwarderBridgeError as exc:
                             warning = str(exc)
-                            if validated_flux and validated_flux['secret']:
-                                warning = warning.replace(validated_flux['secret'], '[已隐藏]')
-                            result['flux_warning'] = warning
+                            if validated_forwarder and validated_forwarder['secret']:
+                                warning = warning.replace(validated_forwarder['secret'], '[已隐藏]')
+                            result['forwarder_warning'] = warning
                 elif action == 'enrollment' and link:
                     try:
                         ft = bridge.create_reenroll_ticket(link[0])
                         command = ft.get('command')
                         if not isinstance(command, str) or not command.strip() or len(command.splitlines()) != 1:
-                            raise FluxBridgeError(502, '转发引擎未返回有效的重装命令')
-                        pulse_cmd = build_pulse_install_shell(self.server.public_url, token) + ' --reinstall'
-                        result.update(flux_ticket=ft, combined_command=build_unified_install_command(command, pulse_cmd))
-                    except FluxBridgeError as exc:
-                        result['flux_warning'] = str(exc)
+                            raise ForwarderBridgeError(502, '转发引擎未返回有效的重装命令')
+                        monitor_cmd = build_monitor_install_shell(self.server.public_url, token) + ' --reinstall'
+                        result.update(forwarder_ticket=ft, combined_command=build_unified_install_command(command, monitor_cmd))
+                    except ForwarderBridgeError as exc:
+                        result['forwarder_warning'] = str(exc)
                 if action != 'enrollment':
                     self.server.node_changed(i)
                 return self.reply(200,result)
@@ -7152,9 +7150,9 @@ class Handler(BaseHTTPRequestHandler):
             self.dispatch()
         except Problem as e:
             self.reply(e.code,{'error':e.message})
-        except FluxBridgeError as exc:
+        except ForwarderBridgeError as exc:
             status = exc.status if exc.status in (400, 404, 409, 429) else 502
-            self.reply(status, {'error': redact_flux_text(str(exc))})
+            self.reply(status, {'error': redact_forwarder_text(str(exc))})
         except (TimeoutError,ConnectionError):
             return
         except Exception:
@@ -7179,11 +7177,11 @@ def _validate_origin_url(url: str, env_name: str) -> str:
         raise SystemExit(f'{env_name} must be an HTTPS origin (HTTP loopback for local tests).')
     return cleaned
 
-def _parse_flux_pair(value: str) -> tuple[int, int]:
+def _parse_forwarder_pair(value: str) -> tuple[int, int]:
     if not re.fullmatch(r'[1-9][0-9]*:[1-9][0-9]*', value):
-        raise argparse.ArgumentTypeError('请使用 PULSE_ID:FLUX_ID 格式的正整数')
-    pulse_id, flux_id = value.split(':')
-    return int(pulse_id), int(flux_id)
+        raise argparse.ArgumentTypeError('请使用 MONITOR_ID:FORWARDER_ID 格式的正整数')
+    monitor_id, forwarder_id = value.split(':')
+    return int(monitor_id), int(forwarder_id)
 
 
 @contextmanager
@@ -7196,7 +7194,7 @@ def _cli_transaction(db: Path):
 
 
 def _issue_enrollment(ns: argparse.Namespace) -> dict:
-    pub_url = _validate_origin_url(ns.public_url, 'PULSE_PUBLIC_URL')
+    pub_url = _validate_origin_url(ns.public_url, 'HOP_PUBLIC_URL')
     disabled = {key.strip(): False for key in ns.disable_tests.split(',') if key.strip()}
     preset = enrollment_preset({'name': ns.name, 'provider': ns.provider, 'group_name': ns.group,
                                 'tests_config': disabled})
@@ -7207,24 +7205,24 @@ def _issue_enrollment(ns: argparse.Namespace) -> dict:
         token = secret()
         store_enrollment(c, token, now, deadline, auto_pub, preset, detail='CLI 签发接入令牌')
     return {'ok': True, 'expires_at': deadline, 'auto_publish': auto_pub,
-            'command': build_pulse_install_shell(pub_url, token)}
+            'command': build_monitor_install_shell(pub_url, token)}
 
 
-def _flux_reconcile(ns: argparse.Namespace) -> dict:
-    bridge = FluxBridgeClient()
+def _forwarder_reconcile(ns: argparse.Namespace) -> dict:
+    bridge = ForwarderBridgeClient()
     if not bridge.enabled:
         raise SystemExit('转发引擎桥接未启用')
     fb = bridge.list_nodes(force_refresh=True)
     if not fb['online']:
         raise SystemExit('转发引擎离线，未变更绑定')
     with _cli_transaction(_resolve_cli_db(ns.db)) as c:
-        ensure_flux_bridge_schema(c)
-        links = reconcile_flux_links(c, fb['nodes'], explicit_pairs=ns.pair, online=True)
-        audit(c, 'flux_reconcile', detail=f'CLI 对齐 {len(links)} 台机器')
+        ensure_forwarder_bridge_schema(c)
+        links = reconcile_forwarder_links(c, fb['nodes'], explicit_pairs=ns.pair, online=True)
+        audit(c, 'forwarder_reconcile', detail=f'CLI 对齐 {len(links)} 台机器')
     linked = set(links.values())
-    return {'ok': True, 'flux_total': len(fb['nodes']), 'linked_count': len(links),
-            'unlinked_flux_ids': [n['id'] for n in fb['nodes'] if n['id'] not in linked],
-            'links': [{'pulse_id': k, 'flux_id': v} for k, v in sorted(links.items())]}
+    return {'ok': True, 'forwarder_total': len(fb['nodes']), 'linked_count': len(links),
+            'unlinked_forwarder_ids': [n['id'] for n in fb['nodes'] if n['id'] not in linked],
+            'links': [{'hop_id': k, 'forwarder_id': v} for k, v in sorted(links.items())]}
 
 
 def main(argv: list[str] | None = None):
@@ -7233,8 +7231,8 @@ def main(argv: list[str] | None = None):
     cmd = args_list[0] if args_list and not args_list[0].startswith('-') else 'serve'
     rest = args_list[1:] if args_list and args_list[0] == cmd else args_list
     if cmd in ('reset-password', 'init-admin'):
-        parser = argparse.ArgumentParser(prog=f'server.py {cmd}')
-        parser.add_argument('--db', help='SQLite 数据库路径（默认读 PULSE_DB 或 /var/lib/pulse-server/pulse.sqlite3）')
+        parser = argparse.ArgumentParser(prog=f'python3 -m hop {cmd}')
+        parser.add_argument('--db', help='SQLite 数据库路径（默认读 HOP_DB 或 /var/lib/hop/hop.sqlite3）')
         parser.add_argument('--username', help='管理员账号（默认 admin 或保持当前账号）')
         parser.add_argument('--password', help='指定新密码（留空则自动生成 16 位随机密码）')
         parser.add_argument('--json', action='store_true', dest='as_json', help='以 JSON 格式输出')
@@ -7261,7 +7259,7 @@ def main(argv: list[str] | None = None):
             elif plain is not None:
                 _print_credentials_box('Hop · 首次安装已自动创建管理员账号', uname, plain)
             else:
-                print(f'管理员账号已存在（{uname}），未修改密码。如需重置请运行：python3 {ROOT / "server.py"} reset-password')
+                print(f'管理员账号已存在（{uname}），未修改密码。如需重置请运行：{RESET_PASSWORD_COMMAND}')
             return
         try:
             uname, plain, created = reset_admin_password_in_db(db, username=ns.username, password=ns.password, must_change=False)
@@ -7273,22 +7271,22 @@ def main(argv: list[str] | None = None):
             title = 'Hop · 已创建管理员账号' if created else 'Hop · 管理员密码已重置（所有旧会话已注销）'
             _print_credentials_box(title, uname, plain)
         return
-    if cmd in ('issue-enrollment', 'flux-reconcile'):
-        parser = argparse.ArgumentParser(prog=f'server.py {cmd}')
-        parser.add_argument('--db', help='SQLite 数据库路径（默认读 PULSE_DB）')
+    if cmd in ('issue-enrollment', 'forwarder-reconcile'):
+        parser = argparse.ArgumentParser(prog=f'python3 -m hop {cmd}')
+        parser.add_argument('--db', help='SQLite 数据库路径（默认读 HOP_DB）')
         if cmd == 'issue-enrollment':
-            parser.add_argument('--public-url', default=os.environ.get('PULSE_PUBLIC_URL', ''))
+            parser.add_argument('--public-url', default=os.environ.get('HOP_PUBLIC_URL', ''))
             parser.add_argument('--name', default='')
             parser.add_argument('--provider', default='')
             parser.add_argument('--group', default='')
             parser.add_argument('--no-auto-publish', action='store_true', help='接入后保持隐藏')
             parser.add_argument('--disable-tests', default='', help='以逗号分隔的测试开关名称')
         else:
-            parser.add_argument('--pair', action='append', default=[], type=_parse_flux_pair,
-                                metavar='PULSE_ID:FLUX_ID', help='指定一对绑定，可重复传入')
+            parser.add_argument('--pair', action='append', default=[], type=_parse_forwarder_pair,
+                                metavar='MONITOR_ID:FORWARDER_ID', help='指定一对绑定，可重复传入')
         ns = parser.parse_args(rest)
         try:
-            result = _issue_enrollment(ns) if cmd == 'issue-enrollment' else _flux_reconcile(ns)
+            result = _issue_enrollment(ns) if cmd == 'issue-enrollment' else _forwarder_reconcile(ns)
         except Problem as exc:
             raise SystemExit(exc.message) from None
         except (ValueError, sqlite3.Error) as exc:
@@ -7296,11 +7294,11 @@ def main(argv: list[str] | None = None):
         print(json.dumps(result, ensure_ascii=False))
         return
     if cmd == 'upgrade-agents':
-        parser = argparse.ArgumentParser(prog='server.py upgrade-agents')
-        parser.add_argument('--db', help='SQLite 数据库路径（默认读 PULSE_DB 或 /var/lib/pulse-server/pulse.sqlite3）')
+        parser = argparse.ArgumentParser(prog='python3 -m hop upgrade-agents')
+        parser.add_argument('--db', help='SQLite 数据库路径（默认读 HOP_DB 或 /var/lib/hop/hop.sqlite3）')
         ns = parser.parse_args(rest)
         db = _resolve_cli_db(ns.db)
-        latest_ver = read_latest_agent_version(ROOT / 'agent.py')
+        latest_ver = read_latest_agent_version(AGENT_SCRIPT)
         latest_tup = _parse_semver(latest_ver) if latest_ver else (0, 0, 0)
         if latest_tup <= (0, 0, 0):
             raise SystemExit('无法解析内置 agent.py 版本号')
@@ -7324,25 +7322,25 @@ def main(argv: list[str] | None = None):
         print(json.dumps({'ok': True, 'latest_agent_version': latest_ver, 'queued_count': len(outdated), 'trigger_at': now_ts}, ensure_ascii=False))
         return
     if cmd != 'serve':
-        raise SystemExit(f'Unknown command: {cmd}. Supported commands: serve, init-admin, reset-password, upgrade-agents, issue-enrollment, flux-reconcile')
-    url=_validate_origin_url(os.environ.get('PULSE_PUBLIC_URL','http://127.0.0.1:8080'),'PULSE_PUBLIC_URL')
-    raw_admin_url=os.environ.get('PULSE_ADMIN_URL','').strip()
-    admin_url=_validate_origin_url(raw_admin_url,'PULSE_ADMIN_URL') if raw_admin_url else None
-    db=Path(os.environ.get('PULSE_DB',ROOT/'data'/'pulse.sqlite3')); db.parent.mkdir(parents=True,exist_ok=True)
-    host=os.environ.get('PULSE_BIND','127.0.0.1'); port=int(os.environ.get('PULSE_PORT','8080'))
-    init_user=os.environ.get('PULSE_ADMIN_USER','admin').strip() or 'admin'
-    init_pass=os.environ.get('PULSE_ADMIN_PASSWORD','').strip() or None
+        raise SystemExit(f'Unknown command: {cmd}. Supported commands: serve, init-admin, reset-password, upgrade-agents, issue-enrollment, forwarder-reconcile')
+    url=_validate_origin_url(os.environ.get('HOP_PUBLIC_URL','http://127.0.0.1:8080'),'HOP_PUBLIC_URL')
+    raw_admin_url=os.environ.get('HOP_ADMIN_URL','').strip()
+    admin_url=_validate_origin_url(raw_admin_url,'HOP_ADMIN_URL') if raw_admin_url else None
+    db=Path(os.environ.get('HOP_DB',DATA_DIR / 'hop.sqlite3')); db.parent.mkdir(parents=True,exist_ok=True)
+    host=os.environ.get('HOP_BIND','127.0.0.1'); port=int(os.environ.get('HOP_PORT','8080'))
+    init_user=os.environ.get('HOP_ADMIN_USER','admin').strip() or 'admin'
+    init_pass=os.environ.get('HOP_ADMIN_PASSWORD','').strip() or None
     try:
         thread_stack_size(524288)
     except (ValueError, RuntimeError):
         pass
-    with PulseServer((host,port), db, None, url, admin_url=admin_url, admin_username=init_user, admin_password=init_pass) as server:
+    with HopServer((host,port), db, None, url, admin_url=admin_url, admin_username=init_user, admin_password=init_pass) as server:
         if server.initial_credentials:
             u, p = server.initial_credentials
             _print_credentials_box('Hop · 首次启动已自动生成管理员账号', u, p, server.admin_url + ('/' if server._admin_url else '/admin'))
         server.start_warmup()
         server.start_maintenance()
-        print(f'Pulse listening on {host}:{server.server_port}',flush=True)
+        print(f'Hop listening on {host}:{server.server_port}',flush=True)
         # Let the context manager drain buffered heartbeats on a normal service restart.
         def terminate(signum, frame):
             raise SystemExit(0)
@@ -7350,4 +7348,3 @@ def main(argv: list[str] | None = None):
         signal.signal(signal.SIGTERM, terminate)
         server.serve_forever()
 
-if __name__=='__main__': main()

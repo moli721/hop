@@ -1,8 +1,8 @@
 'use strict';
 
-// ── 外观主题（右上角一个按钮切换浅色 / 深色；切到与系统一致时记为跟随系统；与前台共用 pulse.theme 键） ─────────
-const PulseTheme = (() => {
-  const KEY = 'pulse.theme';
+// ── 外观主题（右上角一个按钮切换浅色 / 深色；切到与系统一致时记为跟随系统；与前台共用 hop.theme 键） ─────────
+const HopTheme = (() => {
+  const KEY = 'hop.theme';
   const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const read = () => { try { const v = localStorage.getItem(KEY); return v === 'light' || v === 'dark' || v === 'auto' ? v : 'auto'; } catch { return 'auto'; } };
   const resolve = pref => pref === 'auto' ? (mq && mq.matches ? 'dark' : 'light') : pref;
@@ -17,8 +17,8 @@ const PulseTheme = (() => {
     document.documentElement.dataset.themePref = pref;
     document.documentElement.dataset.theme = resolve(pref);
     syncButtons();
-    const frame = document.getElementById('flux-frame');
-    if (frame?.hasAttribute('src')) frame.contentWindow.postMessage({ type: 'pulse:theme', theme: document.documentElement.dataset.theme }, window.location.origin);
+    const frame = document.getElementById('forwarder-frame');
+    if (frame?.hasAttribute('src')) frame.contentWindow.postMessage({ type: 'hop:theme', theme: document.documentElement.dataset.theme }, window.location.origin);
   }
   apply(pref, false);
   if (mq) {
@@ -37,8 +37,8 @@ const PulseTheme = (() => {
 
 const $ = id => document.getElementById(id);
 const ui = {
-  fluxEnabled: false, fluxOnline: null, fluxNodes: [],
-  fluxAlertRun: 0, fluxAlertSettings: null, fluxTelegramBound: false, fluxAuditRun: 0, fluxAuditEntries: [],
+  forwarderEnabled: false, forwarderOnline: null, forwarderNodes: [],
+  forwarderAlertRun: 0, forwarderAlertSettings: null, forwarderTelegramBound: false, forwarderAuditRun: 0, forwarderAuditEntries: [],
   authenticated: false, sseConnected: false, revision: 0, view: 'overview', nodes: [], targets: [], nodeEndpoints: [],
   scheduledTasks: [], pendingCounts: { ipquality: 0, speedtest: 0, route: 0, block: 0 },
   editingTarget: null, editingCustomTask: null, customTaskView: 'by-task', customTaskSelectedNodes: new Set(), ctNodesTouched: false, ctNodeQuery: '', ctNodeFilter: 'all', ctNodeExpanded: null,
@@ -904,7 +904,7 @@ function syncTrafficComboState(prefix) {
     dayEl.hidden = !isDay;
     dayEl.disabled = !(active && isDay);
   }
-  window.PulseSelect?.refresh();
+  window.HopSelect?.refresh();
 }
 function readTrafficCombo(prefix) {
   const raw = text($(prefix + '-traffic-limit')?.value || '');
@@ -1126,8 +1126,8 @@ function showLogin(message = '') {
   ui.revision++;
   ui.historyRun++;
   ui.authenticated = false;
-  setFluxEnabled(false);
-  close('flux-attach-dialog');
+  setForwarderEnabled(false);
+  close('forwarder-attach-dialog');
   stopAdminStream();
   clearPendingRefresh();
   stopOverviewPolling();
@@ -1195,7 +1195,7 @@ const empty = (el, value) => { el.textContent = value; el.hidden = !value; };
 const option = (value, label) => { const o = make('option', label); o.value = value; return o; };
 
 // ── 后台本地快照：刷新后先秒显上次数据，再静默拉取最新 ──
-const ADMIN_SNAP_KEY = 'pulse.admin.snap.v1';
+const ADMIN_SNAP_KEY = 'hop.admin.snap.v1';
 const ADMIN_SNAP_MAX_AGE = 6 * 3600 * 1000;
 function readAdminSnap() {
   try {
@@ -1207,7 +1207,7 @@ function writeAdminSnap(part, data) {
   try {
     const cur = readAdminSnap();
     // Keep SSH connection details out of persistent browser storage.
-    if (part === 'nodes') data = data.map(({ flux, ...node }) => node);
+    if (part === 'nodes') data = data.map(({ forwarder, ...node }) => node);
     cur[part] = { at: Date.now(), data };
     localStorage.setItem(ADMIN_SNAP_KEY, JSON.stringify(cur));
   } catch { /* 快照写入失败不影响使用 */ }
@@ -2228,7 +2228,7 @@ function scheduleAdminRefresh(load, delay, view) {
   }, delay));
 }
 function handleAdminEvent({ kind }) {
-  if (['agent_enrolled', 'node_changed', 'ota_updated', 'flux_attach_failed'].includes(kind)) scheduleAdminRefresh(loadNodes, 250);
+  if (['agent_enrolled', 'node_changed', 'ota_updated', 'forwarder_attach_failed'].includes(kind)) scheduleAdminRefresh(loadNodes, 250);
   else if (kind === 'block_done') scheduleAdminRefresh(loadBlockOverview, 300, 'block');
   else if (kind === 'targets_changed' || kind === 'observations_done') scheduleAdminRefresh(loadLatencyTargets, 2000, 'latency');
   else if (['speedtest_done', 'ipquality_done', 'route_done'].includes(kind)) scheduleAdminRefresh(loadTargets, 1000, 'targets');
@@ -2306,11 +2306,11 @@ function renderFilters() {
   const origin = ui.origin;
   $('service-command').textContent = origin ? [
     'install -d -m 0700 "$HOME/.config/systemd/user"',
-    `curl -fsS ${quote(origin + '/pulse-agent.service')} -o "$HOME/.config/systemd/user/pulse-agent.service" &&`,
+    `curl -fsS ${quote(origin + '/hop-agent.service')} -o "$HOME/.config/systemd/user/hop-agent.service" &&`,
     '  systemctl --user daemon-reload &&',
-    '  systemctl --user enable --now pulse-agent',
+    '  systemctl --user enable --now hop-agent',
     'sudo loginctl enable-linger "$USER"',
-    'systemctl --user status pulse-agent --no-pager'
+    'systemctl --user status hop-agent --no-pager'
   ].join('\n') : '等待服务端返回 HTTPS 地址。';
 }
 const NODE_SORT_MODES = new Set(['auto', 'manual']);
@@ -2721,15 +2721,15 @@ function renderNodes() {
       metaRow.append(expEl);
     }
     patchNodeQuota(metaRow, n);
-    if (ui.fluxEnabled && n.flux?.linked) {
-      const f = n.flux;
+    if (ui.forwarderEnabled && n.forwarder?.linked) {
+      const f = n.forwarder;
       const label = f.route_count > 0 || f.singbox_count > 0
         ? `转发 · ${f.route_count || 0}链路/${f.singbox_count || 0}节点` : '转发已接入';
-      const tag = make('span', label, 'badge flux-badge');
-      tag.title = ui.fluxOnline ? `SSH ${f.ssh_port} · 端口池 ${f.port_start}–${f.port_end} · Realm ${f.realm_version || '未知'}` : '转发引擎暂时离线';
+      const tag = make('span', label, 'badge forwarder-badge');
+      tag.title = ui.forwarderOnline ? `SSH ${f.ssh_port} · 端口池 ${f.port_start}–${f.port_end} · Realm ${f.realm_version || '未知'}` : '转发引擎暂时离线';
       metaRow.append(tag);
-    } else if (ui.fluxEnabled && n.flux) {
-      metaRow.append(control('＋ 开启转发', 'btn small flux-open-attach-btn', 'flux-attach', n.id));
+    } else if (ui.forwarderEnabled && n.forwarder) {
+      metaRow.append(control('＋ 开启转发', 'btn small forwarder-open-attach-btn', 'forwarder-attach', n.id));
     }
     if (n.tests_config && typeof n.tests_config === 'object') {
       const enCnt = ALL_TEST_KEYS.filter(k => n.tests_config[k] !== false).length;
@@ -2782,7 +2782,7 @@ function renderNodes() {
     moreBtn.setAttribute('aria-haspopup', 'menu');
     moreBtn.setAttribute('aria-expanded', 'false');
     moreBtn.append(make('span', '更多'), make('i', '', 'act-more-caret'));
-    if (ui.fluxEnabled && n.flux?.linked) buttons.append(control('终端', 'btn small', 'flux-console', n.id));
+    if (ui.forwarderEnabled && n.forwarder?.linked) buttons.append(control('终端', 'btn small', 'forwarder-console', n.id));
     buttons.append(control('编辑', 'btn small', 'edit', n.id), publish, moreBtn);
     tools.append(buttons);
 
@@ -2796,12 +2796,12 @@ async function loadNodes() {
   const data = await api('/api/admin/nodes');
   if (run !== ui.listRun) return;
   if (!Array.isArray(data.nodes)) throw new ApiError('节点清单格式有误。');
-  const wasOnline = ui.fluxOnline;
-  setFluxEnabled(!!data.flux_enabled);
-  ui.fluxOnline = !!data.flux_online;
-  ui.fluxNodes = Array.isArray(data.flux_nodes) ? data.flux_nodes : [];
-  if (ui.view === 'system' && ui.fluxAlertSettings) renderFluxExclusions();
-  if (ui.view.startsWith('fl-') && wasOnline !== ui.fluxOnline) showFluxView();
+  const wasOnline = ui.forwarderOnline;
+  setForwarderEnabled(!!data.forwarder_enabled);
+  ui.forwarderOnline = !!data.forwarder_online;
+  ui.forwarderNodes = Array.isArray(data.forwarder_nodes) ? data.forwarder_nodes : [];
+  if (ui.view === 'system' && ui.forwarderAlertSettings) renderForwarderExclusions();
+  if (ui.view.startsWith('fl-') && wasOnline !== ui.forwarderOnline) showForwarderView();
   if (data.node_sort) ui.nodeSort = normalizeNodeSort(data.node_sort);
   if (data.latest_agent_version !== undefined) ui.latestAgentVersion = text(data.latest_agent_version);
   ui.nodes = data.nodes.filter(n => n && integer(n.id));
@@ -2817,7 +2817,7 @@ async function loadNodes() {
   renderFilters(); overview(); renderNodes();
   if (ui.view === 'latency') { renderCnDisplayGrid(); renderIntlLatencyPanel(); }
   if (ui.view === 'targets') renderRouteCfgPanel();
-  syncOpenFluxAttachDialog();
+  syncOpenForwarderAttachDialog();
   if ($('agent-upgrade-dialog')?.open && ui.upgradeNodeIds.length) renderUpgradeDialog();
   if (ui.view === 'block') renderBlockPage();
   schedulePendingRefresh();
@@ -2918,7 +2918,7 @@ function renderAudit() {
   );
 }
 function loadAuditView() {
-  return Promise.all([loadAudit(), ...(ui.fluxEnabled ? [loadFluxAudit()] : [])]);
+  return Promise.all([loadAudit(), ...(ui.forwarderEnabled ? [loadForwarderAudit()] : [])]);
 }
 async function loadAudit() {
   const body = $('audit-rows'); const run = ++ui.auditRun;
@@ -2940,91 +2940,91 @@ $('audit-category-filter')?.addEventListener('change', e => {
   ui.auditCategory = e.target.value || 'all';
   renderAudit();
 });
-let pendingConsoleFluxNodeId = null, fluxSSOPending = false, fluxSSOError = '';
-function setFluxEnabled(enabled) {
-  ui.fluxEnabled = enabled;
-  $('flux-alert-panel').hidden = $('flux-audit-panel').hidden = !enabled;
-  const group = $('nav-flux-group');
-  group.hidden = $('nav-flux-label').hidden = !enabled;
+let pendingConsoleForwarderNodeId = null, forwarderSSOPending = false, forwarderSSOError = '';
+function setForwarderEnabled(enabled) {
+  ui.forwarderEnabled = enabled;
+  $('forwarder-alert-panel').hidden = $('forwarder-audit-panel').hidden = !enabled;
+  const group = $('nav-forwarder-group');
+  group.hidden = $('nav-forwarder-label').hidden = !enabled;
   if (enabled) {
-    if (!group.childElementCount) group.append($('flux-nav-buttons').content.cloneNode(true));
+    if (!group.childElementCount) group.append($('forwarder-nav-buttons').content.cloneNode(true));
     return;
   }
   group.replaceChildren();
-  ui.fluxOnline = null;
-  ui.fluxNodes = [];
-  ui.fluxAlertRun++;
-  ui.fluxAuditRun++;
-  ui.fluxAlertSettings = null;
-  ui.fluxTelegramBound = false;
-  ui.fluxAuditEntries = [];
-  $('flux-audit-rows').replaceChildren();
-  $('flux-alert-excluded').replaceChildren();
-  $('flux-alert-settings').hidden = true;
-  pendingConsoleFluxNodeId = null;
-  fluxSSOError = '';
-  if ($('flux-frame').hasAttribute('src')) $('flux-frame').removeAttribute('src');
+  ui.forwarderOnline = null;
+  ui.forwarderNodes = [];
+  ui.forwarderAlertRun++;
+  ui.forwarderAuditRun++;
+  ui.forwarderAlertSettings = null;
+  ui.forwarderTelegramBound = false;
+  ui.forwarderAuditEntries = [];
+  $('forwarder-audit-rows').replaceChildren();
+  $('forwarder-alert-excluded').replaceChildren();
+  $('forwarder-alert-settings').hidden = true;
+  pendingConsoleForwarderNodeId = null;
+  forwarderSSOError = '';
+  if ($('forwarder-frame').hasAttribute('src')) $('forwarder-frame').removeAttribute('src');
 }
-function postFlux(message) {
-  const frame = $('flux-frame');
+function postForwarder(message) {
+  const frame = $('forwarder-frame');
   if (frame.hasAttribute('src')) frame.contentWindow.postMessage(message, window.location.origin);
 }
-function showFluxView() {
+function showForwarderView() {
   if (!ui.view.startsWith('fl-')) return;
-  const frame = $('flux-frame');
-  const error = !ui.fluxEnabled ? '转发引擎桥接未启用。' : ui.fluxOnline === null ? '正在连接转发引擎…'
-    : !ui.fluxOnline ? '转发引擎暂时离线，请稍后重试。' : fluxSSOError;
-  $('flux-offline-text').textContent = error;
-  $('flux-offline-box').hidden = !error;
+  const frame = $('forwarder-frame');
+  const error = !ui.forwarderEnabled ? '转发引擎桥接未启用。' : ui.forwarderOnline === null ? '正在连接转发引擎…'
+    : !ui.forwarderOnline ? '转发引擎暂时离线，请稍后重试。' : forwarderSSOError;
+  $('forwarder-offline-text').textContent = error;
+  $('forwarder-offline-box').hidden = !error;
   frame.hidden = !!error;
   if (error) return;
   const tab = ui.view.slice(3);
-  const nodeId = tab === 'console' ? pendingConsoleFluxNodeId : null;
+  const nodeId = tab === 'console' ? pendingConsoleForwarderNodeId : null;
   if (!frame.hasAttribute('src')) {
-    frame.src = '/fl/?embed=1&brand=' + encodeURIComponent('Hop · CONTROL PANEL') + '&theme=' + encodeURIComponent(PulseTheme.getTheme()) + '&tab=' + encodeURIComponent(tab) + (nodeId ? '&node=' + nodeId : '');
+    frame.src = '/fl/?embed=1&brand=' + encodeURIComponent('Hop · CONTROL PANEL') + '&theme=' + encodeURIComponent(HopTheme.getTheme()) + '&tab=' + encodeURIComponent(tab) + (nodeId ? '&node=' + nodeId : '');
   } else {
-    postFlux({ type: 'pulse:navigate', tab, nodeId: nodeId || undefined });
+    postForwarder({ type: 'hop:navigate', tab, nodeId: nodeId || undefined });
   }
 }
-function openFluxConsole(id) {
+function openForwarderConsole(id) {
   if (!integer(id)) return;
-  pendingConsoleFluxNodeId = id;
+  pendingConsoleForwarderNodeId = id;
   setView('fl-console', true, true);
 }
-$('flux-frame').addEventListener('load', () => {
-  if (!$('flux-frame').hasAttribute('src')) return;
+$('forwarder-frame').addEventListener('load', () => {
+  if (!$('forwarder-frame').hasAttribute('src')) return;
   // Navigation or a theme change can arrive before the child installs its listeners.
-  postFlux({ type: 'pulse:theme', theme: PulseTheme.getTheme() });
-  showFluxView();
+  postForwarder({ type: 'hop:theme', theme: HopTheme.getTheme() });
+  showForwarderView();
 });
-async function renewFluxSSO() {
-  if (fluxSSOPending || !ui.authenticated || !ui.fluxEnabled) return;
-  fluxSSOPending = true;
+async function renewForwarderSSO() {
+  if (forwarderSSOPending || !ui.authenticated || !ui.forwarderEnabled) return;
+  forwarderSSOPending = true;
   try {
-    const res = await api('/api/admin/flux/sso', { body: {} });
+    const res = await api('/api/admin/forwarder/sso', { body: {} });
     if (!res.ok) throw new ApiError(res.error || '暂时无法登录转发引擎。');
-    fluxSSOError = '';
-    postFlux({ type: 'pulse:sso-ready' });
+    forwarderSSOError = '';
+    postForwarder({ type: 'hop:sso-ready' });
   } catch (err) {
-    if (!err.silent) fluxSSOError = err.message;
+    if (!err.silent) forwarderSSOError = err.message;
   } finally {
-    fluxSSOPending = false;
-    if (ui.authenticated) showFluxView();
+    forwarderSSOPending = false;
+    if (ui.authenticated) showForwarderView();
   }
 }
 window.addEventListener('message', e => {
-  if (e.origin !== window.location.origin || e.source !== $('flux-frame').contentWindow) return;
-  if (e.data?.type === 'pulse:open-nodes' && ui.authenticated && ui.fluxEnabled) setView('nodes', true, true);
-  if (e.data?.type === 'pulse:flux-need-sso') renewFluxSSO();
-  if (e.data?.type === 'pulse:flux-notice' && ui.authenticated && ui.fluxEnabled) {
+  if (e.origin !== window.location.origin || e.source !== $('forwarder-frame').contentWindow) return;
+  if (e.data?.type === 'hop:open-nodes' && ui.authenticated && ui.forwarderEnabled) setView('nodes', true, true);
+  if (e.data?.type === 'hop:forwarder-need-sso') renewForwarderSSO();
+  if (e.data?.type === 'hop:forwarder-notice' && ui.authenticated && ui.forwarderEnabled) {
     const msg = text(e.data.message);
     if (msg) tell(msg, e.data.level === 'error' || e.data.level === 'warn');
   }
 });
-$('flux-reconnect').addEventListener('click', e => busy(e.currentTarget, async () => {
+$('forwarder-reconnect').addEventListener('click', e => busy(e.currentTarget, async () => {
   await loadNodes();
-  if (ui.fluxOnline && fluxSSOError) await renewFluxSSO();
-  else showFluxView();
+  if (ui.forwarderOnline && forwarderSSOError) await renewForwarderSSO();
+  else showForwarderView();
 }));
 function setNavOpen(open) {
   document.querySelector('.sidebar').classList.toggle('is-open', open);
@@ -3046,10 +3046,10 @@ function setView(v, focus = false, push = false) {
   }
   const newNodeBtn = $('new-node');
   if (newNodeBtn) newNodeBtn.hidden = !(v === 'overview' || v === 'nodes');
-  const isFlux = v.startsWith('fl-');
-  if (v !== 'fl-console') pendingConsoleFluxNodeId = null;
-  $('workspace').classList.toggle('is-flux-workspace', isFlux);
-  for (const view of document.querySelectorAll('#workspace > .view')) view.hidden = view.id !== (isFlux ? 'view-flux-embed' : 'view-' + v);
+  const isForwarder = v.startsWith('fl-');
+  if (v !== 'fl-console') pendingConsoleForwarderNodeId = null;
+  $('workspace').classList.toggle('is-forwarder-workspace', isForwarder);
+  for (const view of document.querySelectorAll('#workspace > .view')) view.hidden = view.id !== (isForwarder ? 'view-forwarder-embed' : 'view-' + v);
   for (const b of document.querySelectorAll('.navigation [data-view]')) { if (b.dataset.view === v) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current'); }
   $('side-user-card')?.classList.toggle('is-active', v === 'account');
   if (v === 'account') $('side-user-card')?.setAttribute('aria-current', 'page'); else $('side-user-card')?.removeAttribute('aria-current');
@@ -3061,7 +3061,7 @@ function setView(v, focus = false, push = false) {
     return loadOverview(true);
   }
   stopOverviewPolling();
-  if (isFlux) return showFluxView();
+  if (isForwarder) return showForwarderView();
   if (v === 'nodes') renderNodes();
   if (v === 'audit') return loadAuditView();
   if (v === 'latency') { renderTargets(); return loadLatencyTargets(); }
@@ -3107,13 +3107,13 @@ function editNode(n) {
   $('auto-geo').textContent = gText ? `IP 自动识别：${gText}。留空自动采用，也可手动填写城市覆盖。` : '尚无 IP 地理识别。可留空等待 Agent 上报，或手动填写城市。';
   // 更多设置 opens by itself when this machine already uses one of its options.
   $('edit-more').open = !!(n.traffic_config?.limit_bytes > 0) || ALL_TEST_KEYS.some(k => n.tests_config?.[k] === false);
-  fillEditFlux(n);
+  fillEditForwarder(n);
   empty($('node-form-error'), ''); open('node-dialog');
 }
 function confirmNodeAction(n, action) {
   ui.revoke = n.id; ui.confirmAction = action; empty($('confirm-error'), '');
   const deleting = action === 'delete';
-  const linked = !!(deleting && n.flux?.linked);
+  const linked = !!(deleting && n.forwarder?.linked);
   const canRemoteClean = linked && n.status === 'online';
   $('confirm-title').textContent = deleting ? '确认删除机器' : '确认撤销凭据';
   $('confirm-action').textContent = deleting ? '永久删除' : '撤销凭据';
@@ -3121,7 +3121,7 @@ function confirmNodeAction(n, action) {
     ? `删除后无法恢复：「${n.name}」的监控历史、流量账本和延迟数据会被清除，前台立即不再显示。VPS 上的 Agent 需要另外卸载，下一步会给出命令。`
     : `撤销「${n.name}」的 Agent 凭据及待用注册令牌？机器资料和历史仍保留。该机器会立即停止上报，需用「重装 / 替换命令」重新接入。`;
   if (linked) $('confirm-text').textContent += '它的转发配置也会一起移除；如果还有转发链路或订阅在用，删除会被拦下。';
-  const sshWrap = $('confirm-flux-ssh-wrap'), sshBox = $('confirm-flux-ssh');
+  const sshWrap = $('confirm-forwarder-ssh-wrap'), sshBox = $('confirm-forwarder-ssh');
   if (sshWrap && sshBox) {
     sshBox.checked = false;
     sshWrap.hidden = !canRemoteClean;
@@ -3144,31 +3144,31 @@ for(const mode of ['system','user'])$('copy-uninstall-'+mode).addEventListener('
 function installCommand(origin, token, reinstall = false) {
   return `curl -fsSL ${origin}/enroll.sh | sh -s -- ${origin} ${token}${reinstall ? ' --reinstall' : ''}`;
 }
-const enrollFluxForm = $('enroll-flux-form'), fluxAttachForm = $('flux-attach-form');
-const enrollSSHForm = $('enroll-ssh-form'), attachSSHForm = $('flux-attach-ssh-form');
-const editFluxFields = $('edit-flux-fields');
-for (const form of [enrollFluxForm, fluxAttachForm, enrollSSHForm, attachSSHForm, editFluxFields]) {
-  const editing = form === editFluxFields;
-  const container = editing ? form : form.querySelector('.flux-fields');
-  container.prepend($('flux-fields').content.cloneNode(true));
-  if (form === enrollFluxForm || form === fluxAttachForm) continue;
+const enrollForwarderForm = $('enroll-forwarder-form'), forwarderAttachForm = $('forwarder-attach-form');
+const enrollSSHForm = $('enroll-ssh-form'), attachSSHForm = $('forwarder-attach-ssh-form');
+const editForwarderFields = $('edit-forwarder-fields');
+for (const form of [enrollForwarderForm, forwarderAttachForm, enrollSSHForm, attachSSHForm, editForwarderFields]) {
+  const editing = form === editForwarderFields;
+  const container = editing ? form : form.querySelector('.forwarder-fields');
+  container.prepend($('forwarder-fields').content.cloneNode(true));
+  if (form === enrollForwarderForm || form === forwarderAttachForm) continue;
   container.querySelector('[data-host-label]').textContent = 'SSH 连接地址 *';
   container.querySelector('[data-port-label]').textContent = 'SSH 端口 *';
   const f = form.elements;
   f.host.required = f.ssh_port.required = true;
   f.host.placeholder = '公网 IP 或域名';
   f.ssh_port.defaultValue = f.ssh_port.placeholder = '22';
-  container.querySelector('.flux-pair').before($('flux-auth-fields').content.cloneNode(true));
+  container.querySelector('.forwarder-pair').before($('forwarder-auth-fields').content.cloneNode(true));
   if (editing) {
     container.querySelector('[data-auth-label]').textContent = '更新认证凭据（留空保持当前免密密钥/密码不变）';
     f.auth_type.replaceChildren(option('keep', '保持现有'), option('password', '新密码'), option('key', '新私钥'));
   }
   f.password.id = form.id + '-password';
   form.querySelector('.pw-eye').dataset.togglePw = f.password.id;
-  f.auth_type.addEventListener('change', () => syncFluxAuth(form));
-  syncFluxAuth(form);
+  f.auth_type.addEventListener('change', () => syncForwarderAuth(form));
+  syncForwarderAuth(form);
 }
-function syncFluxAuth(form) {
+function syncForwarderAuth(form) {
   const f = form.elements;
   f.password.type = 'password';
   const eye = form.querySelector('.pw-eye');
@@ -3182,26 +3182,26 @@ function syncFluxAuth(form) {
     input.value = '';
   }
 }
-function fillFluxFields(form, config = {}) {
-  if (form !== editFluxFields) form.reset();
+function fillForwarderFields(form, config = {}) {
+  if (form !== editForwarderFields) form.reset();
   const f = form.elements;
   const via = config.via_node_id;
   f.via_node_id.replaceChildren(option('', '直连（不使用跳板机）'),
-    ...ui.fluxNodes.filter(n => n.id !== config.flux_node_id).map(n => option(n.id, `${n.name} · ${n.status || '未知'}`)));
-  if (via && !ui.fluxNodes.some(n => n.id === via)) f.via_node_id.append(option(via, '当前跳板机 #' + via));
+    ...ui.forwarderNodes.filter(n => n.id !== config.forwarder_node_id).map(n => option(n.id, `${n.name} · ${n.status || '未知'}`)));
+  if (via && !ui.forwarderNodes.some(n => n.id === via)) f.via_node_id.append(option(via, '当前跳板机 #' + via));
   f.via_node_id.value = via || '';
   for (const key of ['host', 'ssh_port', 'ssh_user', 'port_start', 'port_end', 'ipv6_entry']) {
     if (f[key]) f[key].value = config[key] ?? f[key].defaultValue;
   }
   f.skip_udp_probe.checked = !!config.skip_udp_probe;
   if (f.auth_type) {
-    f.auth_type.value = form === editFluxFields ? 'keep' : 'password';
-    syncFluxAuth(form);
+    f.auth_type.value = form === editForwarderFields ? 'keep' : 'password';
+    syncForwarderAuth(form);
   }
   const error = form.querySelector('.error-note');
   if (error) empty(error, '');
 }
-function readFluxFields(form) {
+function readForwarderFields(form) {
   const f = form.elements;
   const config = {
     host: f.host.value.trim(), ssh_port: f.ssh_port.valueAsNumber || 0, ssh_user: f.ssh_user.value.trim(),
@@ -3219,27 +3219,27 @@ function readFluxFields(form) {
   }
   return config;
 }
-function fillEditFlux(n) {
-  const f = n.flux;
-  const linked = !!f?.linked, available = ui.fluxEnabled && linked && !!f.host;
-  $('edit-flux-section').hidden = !ui.fluxEnabled;
-  $('edit-flux-linked-box').hidden = !available;
-  $('edit-flux-unlinked-box').hidden = linked;
-  editFluxFields.disabled = !available;
-  $('edit-flux-status').textContent = available
+function fillEditForwarder(n) {
+  const f = n.forwarder;
+  const linked = !!f?.linked, available = ui.forwarderEnabled && linked && !!f.host;
+  $('edit-forwarder-section').hidden = !ui.forwarderEnabled;
+  $('edit-forwarder-linked-box').hidden = !available;
+  $('edit-forwarder-unlinked-box').hidden = linked;
+  editForwarderFields.disabled = !available;
+  $('edit-forwarder-status').textContent = available
     ? `Realm ${f.realm_version || '未知'} · 端口池 ${f.port_start}–${f.port_end}`
     : linked ? '转发引擎暂不可用，仍可编辑探针资料' : '尚未开启';
-  editFluxFields.dataset.authType = f?.auth_type || 'key';
-  if (available) fillFluxFields(editFluxFields, f);
+  editForwarderFields.dataset.authType = f?.auth_type || 'key';
+  if (available) fillForwarderFields(editForwarderFields, f);
 }
 $('node-dialog').addEventListener('close', () => {
-  if (!$('node-dialog').open) syncFluxAuth(editFluxFields);
+  if (!$('node-dialog').open) syncForwarderAuth(editForwarderFields);
 });
-$('edit-flux-attach').addEventListener('click', () => {
+$('edit-forwarder-attach').addEventListener('click', () => {
   const n = nodeById(ui.editing);
-  if (!n || n.flux?.linked) return;
+  if (!n || n.forwarder?.linked) return;
   close('node-dialog');
-  openFluxAttach(n);
+  openForwarderAttach(n);
 });
 
 let attachWatch = 0, attachRevision = 0;
@@ -3248,14 +3248,14 @@ function setAttachTab(mode) {
     const on = tab.dataset.attachTab === mode;
     tab.classList.toggle('on', on);
     tab.setAttribute('aria-selected', String(on));
-    $('flux-attach-pane-' + tab.dataset.attachTab).hidden = !on;
+    $('forwarder-attach-pane-' + tab.dataset.attachTab).hidden = !on;
   }
 }
 for (const tab of document.querySelectorAll('[data-attach-tab]')) {
   tab.addEventListener('click', () => setAttachTab(tab.dataset.attachTab));
 }
-function updateFluxAttachAutoBanner(state, titleTxt = '', descTxt = '') {
-  const box = $('flux-attach-auto-box');
+function updateForwarderAttachAutoBanner(state, titleTxt = '', descTxt = '') {
+  const box = $('forwarder-attach-auto-box');
   if (!box) return;
   if (!state) {
     box.hidden = true;
@@ -3265,60 +3265,60 @@ function updateFluxAttachAutoBanner(state, titleTxt = '', descTxt = '') {
   box.hidden = false;
   box.classList.toggle('is-running', state === 'running');
   box.classList.toggle('is-failed', state === 'failed');
-  if ($('flux-attach-auto-title')) $('flux-attach-auto-title').textContent = titleTxt;
-  if ($('flux-attach-auto-desc')) $('flux-attach-auto-desc').textContent = descTxt;
+  if ($('forwarder-attach-auto-title')) $('forwarder-attach-auto-title').textContent = titleTxt;
+  if ($('forwarder-attach-auto-desc')) $('forwarder-attach-auto-desc').textContent = descTxt;
 }
-function syncOpenFluxAttachDialog() {
-  if (!$('flux-attach-dialog')?.open) return;
-  const id = Number(fluxAttachForm?.dataset.nodeId);
+function syncOpenForwarderAttachDialog() {
+  if (!$('forwarder-attach-dialog')?.open) return;
+  const id = Number(forwarderAttachForm?.dataset.nodeId);
   if (!id) return;
   const node = nodeById(id);
   if (!node) return;
-  if (node.flux?.linked) {
-    close('flux-attach-dialog');
+  if (node.forwarder?.linked) {
+    close('forwarder-attach-dialog');
     tell(`机器「${node.name}」已开启转发，现可直接使用转发链路、代理节点与 SSH 终端。`);
     return;
   }
-  const aa = node.flux?.auto_attach;
+  const aa = node.forwarder?.auto_attach;
   if (aa && aa.status === 'failed') {
-    updateFluxAttachAutoBanner(
+    updateForwarderAttachAutoBanner(
       'failed',
       '自动开启转发未能完成，请使用下方单行命令或 SSH 免登激活',
       aa.detail ? `探针回报：${aa.detail}` : '目标机器环境未能自动完成转发安装，可直接复制下方命令到机器执行或切换至「SSH 免登一键激活」。'
     );
   }
 }
-function openFluxAttach(n) {
-  $('flux-attach-title').textContent = '开启转发 · ' + n.name;
-  $('flux-attach-options').open = false;
-  updateFluxAttachAutoBanner('');
-  fillFluxFields(fluxAttachForm);
-  fillFluxFields(attachSSHForm, { host: n.public_ipv4 || n.public_ipv6 || '' });
-  fluxAttachForm.dataset.nodeId = String(n.id);
+function openForwarderAttach(n) {
+  $('forwarder-attach-title').textContent = '开启转发 · ' + n.name;
+  $('forwarder-attach-options').open = false;
+  updateForwarderAttachAutoBanner('');
+  fillForwarderFields(forwarderAttachForm);
+  fillForwarderFields(attachSSHForm, { host: n.public_ipv4 || n.public_ipv6 || '' });
+  forwarderAttachForm.dataset.nodeId = String(n.id);
   setAttachTab('command');
-  open('flux-attach-dialog');
+  open('forwarder-attach-dialog');
   requestAttachCommand();
 }
 async function requestAttachCommand() {
   const revision = ++attachRevision;
   clearTimeout(attachWatch);
-  const id = Number(fluxAttachForm.dataset.nodeId);
-  const active = () => revision === attachRevision && $('flux-attach-dialog').open;
-  const button = fluxAttachForm.querySelector('button[type="submit"]');
-  const status = $('flux-attach-status');
+  const id = Number(forwarderAttachForm.dataset.nodeId);
+  const active = () => revision === attachRevision && $('forwarder-attach-dialog').open;
+  const button = forwarderAttachForm.querySelector('button[type="submit"]');
+  const status = $('forwarder-attach-status');
   const curNode = nodeById(id);
-  button.disabled = $('flux-attach-copy').disabled = true;
-  $('flux-attach-command').textContent = '';
+  button.disabled = $('forwarder-attach-copy').disabled = true;
+  $('forwarder-attach-command').textContent = '';
   status.textContent = curNode?.status === 'online' ? '正在向在线探针自动下发转发激活任务…' : '正在生成单行命令…';
   try {
-    const flux_config = readFluxFields(fluxAttachForm);
-    const data = await api(`/api/admin/nodes/${id}/flux-enroll`, { body: { flux_config, auto_agent: true } });
+    const forwarder_config = readForwarderFields(forwarderAttachForm);
+    const data = await api(`/api/admin/nodes/${id}/forwarder-enroll`, { body: { forwarder_config, auto_agent: true } });
     if (!active()) return;
     if (!text(data.command)) throw new ApiError('转发引擎未返回补装命令。');
-    $('flux-attach-command').textContent = data.command;
-    $('flux-attach-copy').disabled = false;
+    $('forwarder-attach-command').textContent = data.command;
+    $('forwarder-attach-copy').disabled = false;
     if (data.auto_dispatched) {
-      updateFluxAttachAutoBanner(
+      updateForwarderAttachAutoBanner(
         'running',
         data.upgrading_agent ? '⚡ 正在自动升级探针并开启转发…' : '⚡ 正在通过在线探针自动开启转发…',
         data.upgrading_agent
@@ -3327,25 +3327,25 @@ async function requestAttachCommand() {
       );
       status.textContent = '在线探针正在自动执行激活；如需手动执行也可复制上方备用命令。';
     } else {
-      updateFluxAttachAutoBanner('');
+      updateForwarderAttachAutoBanner('');
       status.textContent = '等待执行命令。开启转发后将自动关闭此窗口。';
     }
     const pollStep = data.auto_dispatched ? 1500 : 3000;
-    const deadline = (timestamp(data.flux_ticket?.expires_at) || Date.now() / 1000 + 900) * 1000;
+    const deadline = (timestamp(data.forwarder_ticket?.expires_at) || Date.now() / 1000 + 900) * 1000;
     const poll = async () => {
       if (!active()) return;
       if (Date.now() >= deadline) {
-        updateFluxAttachAutoBanner('');
+        updateForwarderAttachAutoBanner('');
         status.textContent = '命令已过期，请展开下方配置刷新命令。';
-        $('flux-attach-copy').disabled = true;
+        $('forwarder-attach-copy').disabled = true;
         return;
       }
       try {
         await loadNodes();
         if (!active()) return;
         const node = nodeById(id);
-        if (node?.flux?.linked) {
-          close('flux-attach-dialog');
+        if (node?.forwarder?.linked) {
+          close('forwarder-attach-dialog');
           tell(`机器「${node.name}」已开启转发，现可直接使用转发链路、代理节点与 SSH 终端。`);
           return;
         }
@@ -3357,29 +3357,29 @@ async function requestAttachCommand() {
     attachWatch = setTimeout(poll, pollStep);
   } catch (err) {
     if (active() && !err.silent) {
-      updateFluxAttachAutoBanner('');
+      updateForwarderAttachAutoBanner('');
       status.textContent = err.message;
-      $('flux-attach-options').open = true;
+      $('forwarder-attach-options').open = true;
     }
   } finally {
     if (active()) button.disabled = false;
   }
 }
-fluxAttachForm.addEventListener('submit', e => {
+forwarderAttachForm.addEventListener('submit', e => {
   e.preventDefault();
   requestAttachCommand();
 });
-$('flux-attach-dialog').addEventListener('close', () => {
-  if ($('flux-attach-dialog').open) return;
+$('forwarder-attach-dialog').addEventListener('close', () => {
+  if ($('forwarder-attach-dialog').open) return;
   clearTimeout(attachWatch);
   attachRevision++;
-  updateFluxAttachAutoBanner('');
-  $('flux-attach-command').textContent = '';
-  delete fluxAttachForm.dataset.nodeId;
-  syncFluxAuth(attachSSHForm);
+  updateForwarderAttachAutoBanner('');
+  $('forwarder-attach-command').textContent = '';
+  delete forwarderAttachForm.dataset.nodeId;
+  syncForwarderAuth(attachSSHForm);
 });
-$('flux-attach-copy').addEventListener('click', async e => {
-  const button = e.currentTarget, cmd = $('flux-attach-command');
+$('forwarder-attach-copy').addEventListener('click', async e => {
+  const button = e.currentTarget, cmd = $('forwarder-attach-command');
   await copyElement(cmd, cmd.textContent, '补装命令已复制。');
   flashCopied(button);
 });
@@ -3399,15 +3399,15 @@ for (const form of [enrollSSHForm, attachSSHForm]) {
         empty(error, '');
         button.textContent = '正在连接并部署…';
         const f = form.elements;
-        const body = attach ? { node_id: Number(fluxAttachForm.dataset.nodeId) } : {
+        const body = attach ? { node_id: Number(forwarderAttachForm.dataset.nodeId) } : {
           name: f.namedItem('name').value.trim(), group_name: f.group_name.value.trim(), auto_publish: f.auto_publish.checked
         };
-        body.flux_config = readFluxFields(form);
+        body.forwarder_config = readForwarderFields(form);
         const data = await api('/api/admin/nodes/ssh-deploy', { body });
         if (!closed && dialog.open) dialog.close();
         await loadNodes();
         const message = attach ? '已开启转发。' : data.node_id ? '机器部署完成，已绑定转发。' : '已创建转发机器，等待探针注册。';
-        tell(data.flux_warning || message, !!data.flux_warning);
+        tell(data.forwarder_warning || message, !!data.forwarder_warning);
       } catch (err) {
         if (!err.silent && !closed && dialog.open) empty(error, err.message);
         else report(err);
@@ -3425,8 +3425,8 @@ function setEnrollTab(mode) {
   $('enroll-pane-reinstall').hidden = mode !== 'reinstall';
   $('refresh-enrollment').hidden = mode === 'ssh';
   // The tab bar only appears when there is a second way in (SSH, with forwarding on); 重装 opens from a machine row on its own.
-  $('enroll-tabs').hidden = !ui.fluxEnabled || mode === 'reinstall';
-  $('enroll-flux-box').hidden = !ui.fluxEnabled;
+  $('enroll-tabs').hidden = !ui.forwarderEnabled || mode === 'reinstall';
+  $('enroll-forwarder-box').hidden = !ui.forwarderEnabled;
   document.querySelectorAll('[data-enroll-tab]').forEach(btn => {
     const on = btn.dataset.enrollTab === enrollTab;
     btn.classList.toggle('on', on);
@@ -3482,7 +3482,7 @@ function watchEnrollment(existing, expires) {
   };
   enrollmentWatch = setTimeout(watch, 3000);
 }
-function fluxPresetSummary(f) {
+function forwarderPresetSummary(f) {
   const parts = [];
   if (f) {
     if (f.host) parts.push(`入口 ${f.host}`);
@@ -3495,7 +3495,7 @@ function fluxPresetSummary(f) {
   return parts;
 }
 function formatEnrollPresetSummary(p) {
-  const parts = fluxPresetSummary(p.flux_config);
+  const parts = forwarderPresetSummary(p.forwarder_config);
   if (p.name) parts.push(`名称 ${p.name}`);
   if (p.provider) parts.push(`商家 ${p.provider}`);
   if (p.group_name) parts.push(`分组 ${p.group_name}`);
@@ -3555,12 +3555,12 @@ async function syncEnrollPreset(showToast = false) {
     do {
       enrollState.presetDirty = false;
       const preset = readEnrollPreset();
-      if (!enrollState.combined && fluxPresetSummary(preset.flux_config).length) {
+      if (!enrollState.combined && forwarderPresetSummary(preset.forwarder_config).length) {
         throw new ApiError('当前仅有探针命令，请在转发引擎恢复后重新生成。');
       }
       const r = await api('/api/admin/enrollments/preset', { body: { token, ...preset } });
       if (token !== enrollState.activeToken) return false;
-      if (r.flux_warning) throw new ApiError(r.flux_warning);
+      if (r.forwarder_warning) throw new ApiError(r.forwarder_warning);
     } while (enrollState.presetDirty);
     clearTimeout(enrollPresetTimer);
     renderEnrollPresetSummary(false);
@@ -3602,7 +3602,7 @@ function readEnrollPreset() {
   const tsCfg = readTestsCombo('preset');
   const hasCustomTests = ALL_TEST_KEYS.some(k => tsCfg[k] === false);
   return {
-    ...(ui.fluxEnabled ? { flux_config: readFluxFields(enrollFluxForm) } : {}),
+    ...(ui.forwarderEnabled ? { forwarder_config: readForwarderFields(enrollForwarderForm) } : {}),
     name: text($('preset-name')?.value || ''),
     provider: text($('preset-provider')?.value || ''),
     price: readPriceCombo('preset'),
@@ -3617,9 +3617,9 @@ function readEnrollPreset() {
 }
 async function enrollment(n = null) {
   if (n && !$('enroll-dialog').open) resetEnrollForms();
-  if (!n && ui.fluxEnabled && !enrollFluxForm.checkValidity()) {
-    $('enroll-flux-box').open = true;
-    enrollFluxForm.reportValidity();
+  if (!n && ui.forwarderEnabled && !enrollForwarderForm.checkValidity()) {
+    $('enroll-forwarder-box').open = true;
+    enrollForwarderForm.reportValidity();
     throw new ApiError('请检查转发连接与端口池。');
   }
   const payload = n ? {} : readEnrollPreset();
@@ -3629,7 +3629,7 @@ async function enrollment(n = null) {
   const origin = safeOrigin(r.public_url);
   if (!origin || typeof r.token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(r.token))
     throw new ApiError('注册信息无效；管理站地址配置异常。');
-  const at = Math.min(timestamp(r.expires_at), timestamp(r.flux_ticket?.expires_at) || Infinity) * 1000;
+  const at = Math.min(timestamp(r.expires_at), timestamp(r.forwarder_ticket?.expires_at) || Infinity) * 1000;
   if (!Number.isFinite(at) || at <= Date.now()) throw new ApiError('接入令牌已过期，请重新生成。');
   const dirty = enrollState.presetDirty;
   eraseRegistration();
@@ -3640,14 +3640,14 @@ async function enrollment(n = null) {
     if (picker && [...picker.options].some(o => o.value === String(n.id))) picker.value = String(n.id);
     $('generate-enrollment').disabled = !picker?.value;
     $('reinstall-command').textContent = r.combined_command || installCommand(origin, r.token, true);
-    $('reinstall-warning').textContent = `命令仅可使用一次，有效期至 ${time(at)}。` + (r.flux_warning
-      ? '这次只重装探针：' + r.flux_warning
+    $('reinstall-warning').textContent = `命令仅可使用一次，有效期至 ${time(at)}。` + (r.forwarder_warning
+      ? '这次只重装探针：' + r.forwarder_warning
       : '在原 VPS 执行后，资料、分组和历史数据都会保留。');
     $('copy-reinstall').disabled = false;
     $('reinstall-result').hidden = false;
     $('legacy-token').hidden = false;
     $('enroll-token').value = r.token;
-    $('legacy-command').textContent = ['umask 077', 'mkdir -p "$HOME/.pulse"', `cd "$HOME/.pulse" && curl -fsS ${quote(origin + '/agent.py')} -o agent.py &&`, `  python3 agent.py enroll --url ${quote(origin)} --state agent.json &&`, '  python3 agent.py run --state agent.json --once'].join('\n');
+    $('legacy-command').textContent = ['umask 077', 'mkdir -p "$HOME/.hop"', `cd "$HOME/.hop" && curl -fsS ${quote(origin + '/agent.py')} -o agent.py &&`, `  python3 agent.py enroll --url ${quote(origin)} --state agent.json &&`, '  python3 agent.py run --state agent.json --once'].join('\n');
     n.enrollment_expires = r.expires_at;
     renderNodes();
   } else {
@@ -3659,7 +3659,7 @@ async function enrollment(n = null) {
     $('install-command').textContent = r.combined_command || installCommand(origin, r.token, false);
     if (!dirty) renderEnrollPresetSummary(false);
     $('enroll-feedback').textContent = '等待 VPS 执行上方单行命令，注册并收到首次心跳后将自动上线监控…';
-    $('enroll-warning').textContent = `命令仅可使用一次，有效期至 ${time(at)}。` + (r.flux_warning ? '当前仅签发探针命令：' + r.flux_warning : '');
+    $('enroll-warning').textContent = `命令仅可使用一次，有效期至 ${time(at)}。` + (r.forwarder_warning ? '当前仅签发探针命令：' + r.forwarder_warning : '');
     $('copy-command').disabled = false;
     watchEnrollment(new Set(ui.nodes.map(item => item.id)), at);
   }
@@ -3726,7 +3726,7 @@ $('login-form').addEventListener('submit', e => {
       const res = await api('/api/admin/session', {body:{username, password}, login:true});
       if ($('login-password')) $('login-password').value = '';
       if (res?.account) ui.account = res.account;
-      setFluxEnabled(!!res.flux_enabled);
+      setForwarderEnabled(!!res.forwarder_enabled);
       showApp();
       await Promise.all([loadNodes(), loadOverview(true), loadLatencyTargets().catch(() => {})]);
     } catch (err) {
@@ -3764,9 +3764,9 @@ function resetEnrollForms() {
   if ($('preset-auto-publish')) $('preset-auto-publish').checked = true;
   if ($('enroll-preset-box')) $('enroll-preset-box').open = false;
   eraseRegistration();
-  fillFluxFields(enrollFluxForm);
-  fillFluxFields(enrollSSHForm);
-  $('enroll-flux-box').open = false;
+  fillForwarderFields(enrollForwarderForm);
+  fillForwarderFields(enrollSSHForm);
+  $('enroll-forwarder-box').open = false;
 }
 $('new-node').addEventListener('click', e => busy(e.currentTarget, () => {
   resetEnrollForms();
@@ -3789,14 +3789,14 @@ async function generateNewCommand() {
   }
 }
 $('regen-enrollment').addEventListener('click', generateNewCommand);
-enrollFluxForm.addEventListener('input', scheduleEnrollPresetSync);
-enrollFluxForm.addEventListener('change', scheduleEnrollPresetSync);
-enrollFluxForm.addEventListener('submit', e => {
+enrollForwarderForm.addEventListener('input', scheduleEnrollPresetSync);
+enrollForwarderForm.addEventListener('change', scheduleEnrollPresetSync);
+enrollForwarderForm.addEventListener('submit', e => {
   e.preventDefault();
   syncEnrollPreset(true).catch(showPresetError);
 });
 $('enroll-nat-preset').addEventListener('click', () => {
-  enrollFluxForm.elements.skip_udp_probe.checked = true;
+  enrollForwarderForm.elements.skip_udp_probe.checked = true;
   applyTestsPreset('preset', 'nat');
   scheduleEnrollPresetSync();
 });
@@ -3852,12 +3852,12 @@ $('node-form').addEventListener('submit', e => {
     Object.assign(body, readRenewCombo('edit'));
     body.traffic_config = readTrafficCombo('edit');
     body.tests_config = readTestsCombo('edit');
-    if (!editFluxFields.disabled) body.flux_config = readFluxFields(editFluxFields);
+    if (!editForwarderFields.disabled) body.forwarder_config = readForwarderFields(editForwarderFields);
     if (!body.name) throw new ApiError('名称为必填项。');
     if (!integer(id)) throw new ApiError('未选中要编辑的节点。');
     const result = await api(`/api/admin/nodes/${id}/edit`,{body});
     close('node-dialog'); setView('nodes'); await loadNodes();
-    tell(result.flux_warning ? '节点资料已保存，转发配置未同步：' + result.flux_warning : '节点资料已保存。', !!result.flux_warning);
+    tell(result.forwarder_warning ? '节点资料已保存，转发配置未同步：' + result.forwarder_warning : '节点资料已保存。', !!result.forwarder_warning);
   })().catch(err => { if (!err.silent) { if ($('node-dialog').open) empty($('node-form-error'),err.message); else report(err); } }).finally(() => { button.disabled = false; });
 });
 $('confirm-action').addEventListener('click', e => {
@@ -3866,16 +3866,16 @@ $('confirm-action').addEventListener('click', e => {
   const action = ui.confirmAction === 'delete' ? 'delete' : 'revoke';
   const node = nodeById(id), name = node?.name;
   const delBody = { confirm: true };
-  if (action === 'delete' && node?.flux?.linked) {
-    const wantRemoteSsh = !!(node.status === 'online' && $('confirm-flux-ssh') && !$('confirm-flux-ssh-wrap')?.hidden && $('confirm-flux-ssh').checked);
-    delBody.force_flux = !wantRemoteSsh;
+  if (action === 'delete' && node?.forwarder?.linked) {
+    const wantRemoteSsh = !!(node.status === 'online' && $('confirm-forwarder-ssh') && !$('confirm-forwarder-ssh-wrap')?.hidden && $('confirm-forwarder-ssh').checked);
+    delBody.force_forwarder = !wantRemoteSsh;
   }
   api(`/api/admin/nodes/${id}/${action}`,{body:action==='delete'?delBody:{}}).then(async () => { close('confirm-dialog'); eraseRegistration(); if(action==='delete'){try{showUninstall(id,name);}catch(err){report(err);}} await loadNodes(); if(action!=='delete')tell('节点凭据已撤销。'); }).catch(err => { if (!err.silent) { if ($('confirm-dialog').open) empty($('confirm-error'),err.message); else report(err); } }).finally(() => { b.disabled = false; });
 });
 $('enroll-dialog').addEventListener('close', () => {
   if (!$('enroll-dialog').open) {
     eraseRegistration();
-    syncFluxAuth(enrollSSHForm);
+    syncForwarderAuth(enrollSSHForm);
     schedulePendingRefresh();
   }
 });
@@ -3910,10 +3910,10 @@ document.querySelectorAll('[data-enroll-tab]').forEach(btn => btn.addEventListen
   if (mode === 'new' && !$('install-command').textContent) generateNewCommand();
 }));
 /* 默认只展开自定义延迟任务、全国三网延迟与告警通知，其余面板按本机偏好恢复。 */
-const panelCollapseDefaults = { custom_latency: false, cn_display: false, intl_targets: false, ipq: true, speed: true, route: true, sys_alert: false, flux_alert: true, flux_audit: true, sys_backup: true, sys_brand: true, acc_mcp: true };
+const panelCollapseDefaults = { custom_latency: false, cn_display: false, intl_targets: false, ipq: true, speed: true, route: true, sys_alert: false, forwarder_alert: true, forwarder_audit: true, sys_backup: true, sys_brand: true, acc_mcp: true };
 let panelCollapseState = { ...panelCollapseDefaults };
 try {
-  const saved = JSON.parse(localStorage.getItem('pulse.admin.collapsed') || 'null');
+  const saved = JSON.parse(localStorage.getItem('hop.admin.collapsed') || 'null');
   if (saved && typeof saved === 'object') {
     for (const k of Object.keys(panelCollapseDefaults)) {
       if (typeof saved[k] === 'boolean') panelCollapseState[k] = saved[k];
@@ -3942,14 +3942,14 @@ document.addEventListener('click', e => {
   if (!Object.prototype.hasOwnProperty.call(panelCollapseDefaults, key)) return;
   panelCollapseState[key] = !panelCollapseState[key];
   applyPanelCollapse(key);
-  try { localStorage.setItem('pulse.admin.collapsed', JSON.stringify(panelCollapseState)); } catch {}
+  try { localStorage.setItem('hop.admin.collapsed', JSON.stringify(panelCollapseState)); } catch {}
 });
 $('node-search').addEventListener('input',renderNodes);
 for (const id of ['group-filter','publication-filter']) $(id).addEventListener('change',renderNodes);
 $('enroll-node-select').addEventListener('change', e => { $('generate-enrollment').disabled = !e.target.value; });
 $('generate-enrollment').addEventListener('click', e => { const n = nodeById(Number($('enroll-node-select').value)); if (n) busy(e.currentTarget, () => enrollment(n)); });
-function fluxActionSummary(action, result) {
-  if (action === 'flux-probe') {
+function forwarderActionSummary(action, result) {
+  if (action === 'forwarder-probe') {
     const { facts, udp } = result;
     const platform = [text(facts?.OSID), text(facts?.Arch)].filter(Boolean).join('/');
     const version = text(facts?.RealmVersion);
@@ -3963,18 +3963,18 @@ function fluxActionSummary(action, result) {
 }
 function runNodeAction(action, n, triggerBtn) {
   switch (action) {
-    case 'flux-console': openFluxConsole(n.flux?.flux_node_id); break;
-    case 'flux-attach': openFluxAttach(n); break;
-    case 'flux-probe':
-    case 'flux-repair':
+    case 'forwarder-console': openForwarderConsole(n.forwarder?.forwarder_node_id); break;
+    case 'forwarder-attach': openForwarderAttach(n); break;
+    case 'forwarder-probe':
+    case 'forwarder-repair':
       busy(triggerBtn, async () => {
-        const label = action === 'flux-probe' ? '转发连通性探测' : '转发组件修复';
+        const label = action === 'forwarder-probe' ? '转发连通性探测' : '转发组件修复';
         tell(`「${n.name}」正在进行${label}…`);
         const result = await api(`/api/admin/nodes/${n.id}/${action}`, { body: {} });
         await loadNodes();
-        const warning = result.flux_warning || result.warning || result.error || result.realm?.error || result.agent?.error
+        const warning = result.forwarder_warning || result.warning || result.error || result.realm?.error || result.agent?.error
           || (result.ok === false ? text(result.message) || '请检查转发引擎状态。' : '');
-        tell(`「${n.name}」${label}${warning ? '未完成。' + warning : '完成。' + fluxActionSummary(action, result)}`, !!warning);
+        tell(`「${n.name}」${label}${warning ? '未完成。' + warning : '完成。' + forwarderActionSummary(action, result)}`, !!warning);
       });
       break;
     case 'history': openHeartbeatHistory(n); break;
@@ -4042,7 +4042,7 @@ const NodeActionMenu = (() => {
   function openMenu(btn, n) {
     if (active && active.btn === btn) { closeMenu(false); return; }
     closeMenu(false);
-    if (window.PulseSelect) window.PulseSelect.close();
+    if (window.HopSelect) window.HopSelect.close();
     const pop = make('div', undefined, 'act-menu-pop');
     pop.setAttribute('role', 'menu');
     pop.dataset.nodeMenuPop = String(n.id);
@@ -4062,9 +4062,9 @@ const NodeActionMenu = (() => {
       {
         label: '维护与详情',
         items: [
-          ...(ui.fluxEnabled && n.flux?.linked ? [
-            { action: 'flux-probe', text: '探测转发连通性' },
-            { action: 'flux-repair', text: '修复转发组件' }
+          ...(ui.forwarderEnabled && n.forwarder?.linked ? [
+            { action: 'forwarder-probe', text: '探测转发连通性' },
+            { action: 'forwarder-repair', text: '修复转发组件' }
           ] : []),
           { action: 'history', text: '心跳详情' },
           { action: 'report', text: '观测导入' },
@@ -4198,7 +4198,7 @@ document.addEventListener('click', e => {
     const data = await api('/api/admin/session', {sessionCheck:true});
     if (data.ok !== true) { showLogin(); return; }
     if (data.account) ui.account = data.account;
-    setFluxEnabled(!!data.flux_enabled);
+    setForwarderEnabled(!!data.forwarder_enabled);
     hydrateFromSnap();
     showApp(); await loadNodes();
   } catch (err) { if (!err.silent) { if (ui.authenticated) report(err); else showLogin(err.message); } }
@@ -4344,7 +4344,7 @@ function renderCnDisplayGrid(){
     const wantVal=String(ui.cnDisplayInterval||60);
     if(ivSel.value!==wantVal){
       ivSel.value=wantVal;
-      window.PulseSelect?.refresh();
+      window.HopSelect?.refresh();
     }
   }
   if(nodePool){
@@ -5100,7 +5100,7 @@ $('cn-display-interval')?.addEventListener('change',e=>{
   const selProvCount=countSelectedCnProvinces();
   if(nextIv<60&&selProvCount>maxFast){
     e.target.value=String(ui.cnDisplayInterval||60);
-    window.PulseSelect?.refresh();
+    window.HopSelect?.refresh();
     tell(`秒级高频模式（5–30 秒）最多同时勾选 ${maxFast} 个重点省份（当前已勾选 ${selProvCount} 省）；请先精简至 ${maxFast} 个省以内再切换高频。`,true);
     return;
   }
@@ -5303,7 +5303,7 @@ for(const btn of document.querySelectorAll('[data-ct-view]')){
     if(panelCollapseState.custom_latency){
       panelCollapseState.custom_latency=false;
       applyPanelCollapse('custom_latency');
-      try{localStorage.setItem('pulse.admin.collapsed',JSON.stringify(panelCollapseState));}catch{}
+      try{localStorage.setItem('hop.admin.collapsed',JSON.stringify(panelCollapseState));}catch{}
     }
     renderCustomTasks();
   });
@@ -5740,7 +5740,7 @@ function applyRouteConfigData(raw){
     routeCfgState.selectedNodes = new Set(cfg.node_ids.filter(integer));
   }
   routeCfgState.loaded = true;
-  window.PulseSelect?.refresh();
+  window.HopSelect?.refresh();
   renderRouteCfgPanel();
 }
 async function saveRouteConfig(triggerAll, btn){
@@ -6208,7 +6208,7 @@ $('task-run-submit')?.addEventListener('click', e => {
   }).finally(() => updateTaskSchedulePreview());
 });
 
-/* IP 封锁检测（参考 fluxlite 6 级双栈判定、明细弹窗与测试点管理） */
+/* IP 封锁检测（参考 hop-forwarder 6 级双栈判定、明细弹窗与测试点管理） */
 const BLOCK_BAD_KINDS = new Set(['ip_blocked', 'tcp_blocked', 'tcp_down']);
 const BLOCK_INTERVAL_LABELS = new Map([
   [0, '仅手动触发'], [3600, '每 1 小时'], [10800, '每 3 小时'],
@@ -6666,7 +6666,7 @@ $('block-targets-save-run')?.addEventListener('click', e => saveBlockTargets(tru
 $('block-detail-dialog')?.addEventListener('close', () => { if (!$('block-detail-dialog').open) ui.blockDetailNodeId = null; });
 
 /* 统一折线自定义下拉组件（自动接管现有及未来新增的所有 <select>，与前台风格完全一致） */
-const PulseSelect = (() => {
+const HopSelect = (() => {
   const controllers = new WeakMap();
   const selectProto = HTMLSelectElement.prototype;
   const valDesc = Object.getOwnPropertyDescriptor(selectProto, 'value');
@@ -6995,7 +6995,7 @@ const PulseSelect = (() => {
 
   return { upgrade, upgradeAll, refresh, close: () => closeActive(false) };
 })();
-window.PulseSelect = PulseSelect;
+window.HopSelect = HopSelect;
 
 // ── 个人中心与密码显示切换 ───────────────────────────────────────────────
 function updateAccountSidebar() {
@@ -7105,17 +7105,17 @@ function mcpResolvedEndpoints() {
 }
 
 function buildMcpClientSnippet(client, transport, httpUrl, tokenVal) {
-  const stdioScript = '/path/to/pulse_mcp_stdio.py';
+  const stdioScript = '/path/to/hop_mcp_stdio.py';
   if (client === 'claude') {
     if (transport === 'stdio') {
       return {
         label: 'Terminal · Claude Code CLI (stdio)',
-        code: `claude mcp add --transport stdio pulse-observatory --env PULSE_MCP_URL="${httpUrl}" --env PULSE_MCP_TOKEN="${tokenVal}" -- python3 ${stdioScript}`,
+        code: `claude mcp add --transport stdio hop --env HOP_MCP_URL="${httpUrl}" --env HOP_MCP_TOKEN="${tokenVal}" -- python3 ${stdioScript}`,
       };
     }
     return {
       label: 'Terminal · Claude Code CLI (HTTP)',
-      code: `claude mcp add --transport http pulse-observatory "${httpUrl}" --header "Authorization: Bearer ${tokenVal}"`,
+      code: `claude mcp add --transport http hop "${httpUrl}" --header "Authorization: Bearer ${tokenVal}"`,
     };
   }
   if (client === 'codex') {
@@ -7123,20 +7123,20 @@ function buildMcpClientSnippet(client, transport, httpUrl, tokenVal) {
       return {
         label: '~/.codex/config.toml',
         code: [
-          '[mcp_servers.pulse-observatory]',
+          '[mcp_servers.hop]',
           'command = "python3"',
           `args = ["${stdioScript}"]`,
           '',
-          '[mcp_servers.pulse-observatory.env]',
-          `PULSE_MCP_URL = "${httpUrl}"`,
-          `PULSE_MCP_TOKEN = "${tokenVal}"`,
+          '[mcp_servers.hop.env]',
+          `HOP_MCP_URL = "${httpUrl}"`,
+          `HOP_MCP_TOKEN = "${tokenVal}"`,
         ].join('\n'),
       };
     }
     return {
       label: '~/.codex/config.toml',
       code: [
-        '[mcp_servers.pulse-observatory]',
+        '[mcp_servers.hop]',
         `url = "${httpUrl}"`,
         `http_headers = { "Authorization" = "Bearer ${tokenVal}" }`,
       ].join('\n'),
@@ -7148,10 +7148,10 @@ function buildMcpClientSnippet(client, transport, httpUrl, tokenVal) {
         label: '~/.cursor/mcp.json',
         code: JSON.stringify({
           mcpServers: {
-            'pulse-observatory': {
+            'hop': {
               command: 'python3',
               args: [stdioScript],
-              env: { PULSE_MCP_URL: httpUrl, PULSE_MCP_TOKEN: tokenVal },
+              env: { HOP_MCP_URL: httpUrl, HOP_MCP_TOKEN: tokenVal },
             },
           },
         }, null, 2),
@@ -7161,7 +7161,7 @@ function buildMcpClientSnippet(client, transport, httpUrl, tokenVal) {
       label: '~/.cursor/mcp.json',
       code: JSON.stringify({
         mcpServers: {
-          'pulse-observatory': {
+          'hop': {
             url: httpUrl,
             headers: { Authorization: `Bearer ${tokenVal}` },
           },
@@ -7174,10 +7174,10 @@ function buildMcpClientSnippet(client, transport, httpUrl, tokenVal) {
       label: '~/.gemini/antigravity/mcp_config.json',
       code: JSON.stringify({
         mcpServers: {
-          'pulse-observatory': {
+          'hop': {
             command: 'python3',
             args: [stdioScript],
-            env: { PULSE_MCP_URL: httpUrl, PULSE_MCP_TOKEN: tokenVal },
+            env: { HOP_MCP_URL: httpUrl, HOP_MCP_TOKEN: tokenVal },
           },
         },
       }, null, 2),
@@ -7187,7 +7187,7 @@ function buildMcpClientSnippet(client, transport, httpUrl, tokenVal) {
     label: '~/.gemini/antigravity/mcp_config.json',
     code: JSON.stringify({
       mcpServers: {
-        'pulse-observatory': {
+        'hop': {
           serverUrl: httpUrl,
           headers: { Authorization: `Bearer ${tokenVal}` },
         },
@@ -7245,7 +7245,7 @@ function renderMcpPanel() {
   if ($('acc-mcp-stat-calls')) $('acc-mcp-stat-calls').textContent = String(totalCalls);
   if ($('acc-mcp-stat-last')) $('acc-mcp-stat-last').textContent = latestUsed ? time(latestUsed) : '—';
 
-  const sshAvailable = ui.mcpData ? ui.mcpData.ssh_available !== false : ui.fluxEnabled;
+  const sshAvailable = ui.mcpData ? ui.mcpData.ssh_available !== false : ui.forwarderEnabled;
   if ($('acc-mcp-ssh-unavail')) $('acc-mcp-ssh-unavail').hidden = sshAvailable;
 
   for (const btn of document.querySelectorAll('[data-mcp-new-scope]')) {
@@ -7514,15 +7514,15 @@ $('acc-mcp-secret-hide')?.addEventListener('click', () => {
 });
 
 $('acc-mcp-dl-stdio')?.addEventListener('click', e => busy(e.currentTarget, async () => {
-  await downloadAdminFile('/api/admin/mcp/stdio.py', 'pulse_mcp_stdio.py');
-  tell('已开始下载 pulse_mcp_stdio.py 本地桥接脚本。');
+  await downloadAdminFile('/api/admin/mcp/stdio.py', 'hop_mcp_stdio.py');
+  tell('已开始下载 hop_mcp_stdio.py 本地桥接脚本。');
 }));
 
 $('acc-mcp-copy-curl')?.addEventListener('click', async e => {
   const btn = e.currentTarget;
   const { stdioDownloadUrl } = mcpResolvedEndpoints();
   const tok = ui.mcpCreatedPlainToken || '<YOUR_PMCP_TOKEN>';
-  const cmd = `curl -fsSL -H "Authorization: Bearer ${tok}" "${stdioDownloadUrl}" -o pulse_mcp_stdio.py`;
+  const cmd = `curl -fsSL -H "Authorization: Bearer ${tok}" "${stdioDownloadUrl}" -o hop_mcp_stdio.py`;
   await copyElement($('acc-mcp-cfg-code'), cmd, 'stdio 桥接脚本 curl 下载命令已复制。');
   flashCopied(btn, '复制 curl 下载命令');
 });
@@ -8041,7 +8041,7 @@ function renderSystemAlerts(data) {
   if ($('alert-offline-grace') && cfg.offline_grace_sec) $('alert-offline-grace').value = String(cfg.offline_grace_sec);
   if ($('alert-expiry-days') && cfg.expiry_days) $('alert-expiry-days').value = String(cfg.expiry_days);
   if ($('alert-cooldown-sec') && cfg.cooldown_sec) $('alert-cooldown-sec').value = String(cfg.cooldown_sec);
-  window.PulseSelect?.refresh();
+  window.HopSelect?.refresh();
 
   const logs = Array.isArray(data?.logs) ? data.logs : [];
   const tbody = $('alert-logs-rows');
@@ -8092,7 +8092,7 @@ function renderSystemBackups(data) {
   if ($('backup-compress')) $('backup-compress').checked = cfg.compress !== false;
   if ($('backup-interval-hours') && cfg.interval_hours) $('backup-interval-hours').value = String(cfg.interval_hours);
   if ($('backup-retention-count') && cfg.retention_count) $('backup-retention-count').value = String(cfg.retention_count);
-  window.PulseSelect?.refresh();
+  window.HopSelect?.refresh();
 
   const items = Array.isArray(data?.backups) ? data.backups : [];
   const tbody = $('backup-list-rows');
@@ -8166,23 +8166,23 @@ function collectAlertFormPayload() {
   return payload;
 }
 
-const fluxAlertKeys = ['route_down', 'quota', 'expiry', 'node_offline', 'daily'];
-const fluxAlertHours = $('flux-alert-daily-hour');
-fluxAlertHours.replaceChildren(...Array.from({length: 24}, (_, h) => option(h, String(h).padStart(2, '0') + ':00')));
+const forwarderAlertKeys = ['route_down', 'quota', 'expiry', 'node_offline', 'daily'];
+const forwarderAlertHours = $('forwarder-alert-daily-hour');
+forwarderAlertHours.replaceChildren(...Array.from({length: 24}, (_, h) => option(h, String(h).padStart(2, '0') + ':00')));
 
-function selectedFluxExclusions() {
-  return [...$('flux-alert-excluded').querySelectorAll('input:checked')].map(input => Number(input.value));
+function selectedForwarderExclusions() {
+  return [...$('forwarder-alert-excluded').querySelectorAll('input:checked')].map(input => Number(input.value));
 }
-function updateFluxExclusionCount() {
-  $('flux-alert-exclusion-count').textContent = `免打扰机器 · 已选 ${selectedFluxExclusions().length} 台`;
+function updateForwarderExclusionCount() {
+  $('forwarder-alert-exclusion-count').textContent = `免打扰机器 · 已选 ${selectedForwarderExclusions().length} 台`;
 }
-$('flux-alert-excluded').addEventListener('change', updateFluxExclusionCount);
-function renderFluxExclusions(ids = selectedFluxExclusions()) {
+$('forwarder-alert-excluded').addEventListener('change', updateForwarderExclusionCount);
+function renderForwarderExclusions(ids = selectedForwarderExclusions()) {
   // The inventory and notification settings can arrive in either order.
   const selected = new Set(ids.map(Number).filter(integer));
-  const names = new Map(ui.fluxNodes.map(n => [n.id, n.name]));
+  const names = new Map(ui.forwarderNodes.map(n => [n.id, n.name]));
   for (const id of selected) if (!names.has(id)) names.set(id, '机器 #' + id);
-  const box = $('flux-alert-excluded');
+  const box = $('forwarder-alert-excluded');
   box.replaceChildren();
   for (const [id, name] of names) {
     const label = make('label', undefined, 'blk-sw');
@@ -8194,89 +8194,89 @@ function renderFluxExclusions(ids = selectedFluxExclusions()) {
     box.append(label);
   }
   if (!names.size) box.append(make('span', '暂无可选转发机器。', 'muted'));
-  updateFluxExclusionCount();
+  updateForwarderExclusionCount();
 }
 
-function renderFluxChannel(data) {
+function renderForwarderChannel(data) {
   const channel = data.telegram || data.channel || data;
   const bound = Boolean(data.telegram_bound ?? channel.bound ?? channel.configured ?? data.bound);
-  ui.fluxTelegramBound = bound;
-  if (ui.fluxAlertSettings) $('flux-alert-test-btn').disabled = !bound;
+  ui.forwarderTelegramBound = bound;
+  if (ui.forwarderAlertSettings) $('forwarder-alert-test-btn').disabled = !bound;
   const account = text(channel.bot_username || channel.bot_name || channel.username || data.bot_username);
   const botLabel = account && !account.startsWith('@') ? '@' + account : account;
   const chatId = channel.bound_user_id || channel.chat_id || '';
   const boundUser = text(channel.bound_username);
-  const binding = $('flux-alert-binding');
+  const binding = $('forwarder-alert-binding');
   binding.textContent = bound ? '已绑定 Telegram' : '未绑定接收通道';
   binding.className = 'badge ' + (bound ? 'active' : 'neutral');
-  $('flux-alert-bot').textContent = [botLabel, boundUser ? (boundUser.startsWith('@') ? boundUser : '@' + boundUser) : '',
+  $('forwarder-alert-bot').textContent = [botLabel, boundUser ? (boundUser.startsWith('@') ? boundUser : '@' + boundUser) : '',
     chatId ? 'Chat ' + chatId : ''].filter(Boolean).join(' · ');
-  $('flux-alert-status').textContent = binding.textContent + ' · 链路、代理节点、机器与每日汇总';
-  $('flux-alert-sync-btn').hidden = !data.pulse_telegram_ready;
-  $('flux-alert-sync-hint').textContent = data.pulse_telegram_ready
-    ? `同步后将使用上方已保存的机器人，接收 Chat ID 为 ${data.pulse_chat_id}。`
+  $('forwarder-alert-status').textContent = binding.textContent + ' · 链路、代理节点、机器与每日汇总';
+  $('forwarder-alert-sync-btn').hidden = !data.monitor_telegram_ready;
+  $('forwarder-alert-sync-hint').textContent = data.monitor_telegram_ready
+    ? `同步后将使用上方已保存的机器人，接收 Chat ID 为 ${data.monitor_chat_id}。`
     : '如需复用探针机器人，请先在上方保存 Bot Token 与纯数字 Chat ID。';
 }
 
-async function loadFluxAlerts({ channelOnly = false } = {}) {
-  const run = ++ui.fluxAlertRun;
-  if (!channelOnly || !ui.fluxAlertSettings) {
-    ui.fluxAlertSettings = null;
-    $('flux-alert-save-btn').disabled = $('flux-alert-test-btn').disabled = true;
-    $('flux-alert-settings').hidden = true;
-    $('flux-alert-status').textContent = '正在读取转发通知…';
+async function loadForwarderAlerts({ channelOnly = false } = {}) {
+  const run = ++ui.forwarderAlertRun;
+  if (!channelOnly || !ui.forwarderAlertSettings) {
+    ui.forwarderAlertSettings = null;
+    $('forwarder-alert-save-btn').disabled = $('forwarder-alert-test-btn').disabled = true;
+    $('forwarder-alert-settings').hidden = true;
+    $('forwarder-alert-status').textContent = '正在读取转发通知…';
   }
   try {
-    const data = await api('/api/admin/flux/alerts');
-    if (run !== ui.fluxAlertRun) return;
-    renderFluxChannel(data);
-    if (channelOnly && ui.fluxAlertSettings) return;
+    const data = await api('/api/admin/forwarder/alerts');
+    if (run !== ui.forwarderAlertRun) return;
+    renderForwarderChannel(data);
+    if (channelOnly && ui.forwarderAlertSettings) return;
     const settings = data.settings || data.config || data;
     const hour = settings.daily_hour ?? 9;
     const excluded = settings.excluded_nodes || {};
     if (!settings.events || typeof settings.events !== 'object' || Array.isArray(settings.events)
         || !Number.isInteger(hour) || hour < 0 || hour > 23 || !Array.isArray(excluded.node_offline ?? [])) {
-      $('flux-alert-status').textContent = '转发通知配置不完整，请刷新后重试。';
+      $('forwarder-alert-status').textContent = '转发通知配置不完整，请刷新后重试。';
       return;
     }
-    for (const key of fluxAlertKeys) $('flux-alert-' + key).checked = !!settings.events[key];
-    fluxAlertHours.value = String(hour);
-    renderFluxExclusions(excluded.node_offline || []);
-    ui.fluxAlertSettings = { events: settings.events, excluded_nodes: excluded };
-    $('flux-alert-save-btn').disabled = false;
-    $('flux-alert-test-btn').disabled = !ui.fluxTelegramBound;
-    $('flux-alert-settings').hidden = false;
-    window.PulseSelect?.refresh();
+    for (const key of forwarderAlertKeys) $('forwarder-alert-' + key).checked = !!settings.events[key];
+    forwarderAlertHours.value = String(hour);
+    renderForwarderExclusions(excluded.node_offline || []);
+    ui.forwarderAlertSettings = { events: settings.events, excluded_nodes: excluded };
+    $('forwarder-alert-save-btn').disabled = false;
+    $('forwarder-alert-test-btn').disabled = !ui.forwarderTelegramBound;
+    $('forwarder-alert-settings').hidden = false;
+    window.HopSelect?.refresh();
   } catch (err) {
-    if (run !== ui.fluxAlertRun || err.silent) return;
-    $('flux-alert-status').textContent = '转发通知暂不可用，请稍后刷新重试。';
-    $('flux-alert-sync-btn').hidden = true;
+    if (run !== ui.forwarderAlertRun || err.silent) return;
+    $('forwarder-alert-status').textContent = '转发通知暂不可用，请稍后刷新重试。';
+    $('forwarder-alert-sync-btn').hidden = true;
   }
 }
 
-$('flux-alert-save-btn').addEventListener('click', e => busy(e.currentTarget, async () => {
-  if (!ui.fluxAlertSettings) return;
-  const { events, excluded_nodes } = ui.fluxAlertSettings;
+$('forwarder-alert-save-btn').addEventListener('click', e => busy(e.currentTarget, async () => {
+  if (!ui.forwarderAlertSettings) return;
+  const { events, excluded_nodes } = ui.forwarderAlertSettings;
   const body = {
     events: { ...events },
-    daily_hour: Number(fluxAlertHours.value),
-    excluded_nodes: { ...excluded_nodes, node_offline: selectedFluxExclusions() },
+    daily_hour: Number(forwarderAlertHours.value),
+    excluded_nodes: { ...excluded_nodes, node_offline: selectedForwarderExclusions() },
   };
-  for (const key of fluxAlertKeys) body.events[key] = $('flux-alert-' + key).checked;
-  await api('/api/admin/flux/alerts', { body });
+  for (const key of forwarderAlertKeys) body.events[key] = $('forwarder-alert-' + key).checked;
+  await api('/api/admin/forwarder/alerts', { body });
   tell('转发通知配置已保存。');
 }));
-$('flux-alert-test-btn').addEventListener('click', e => busy(e.currentTarget, async () => {
-  await api('/api/admin/flux/alerts/test', { body: {} });
+$('forwarder-alert-test-btn').addEventListener('click', e => busy(e.currentTarget, async () => {
+  await api('/api/admin/forwarder/alerts/test', { body: {} });
   tell('转发测试通知已发送。');
 }));
-$('flux-alert-sync-btn').addEventListener('click', e => busy(e.currentTarget, async () => {
-  await api('/api/admin/flux/alerts/sync-telegram', { body: {} });
-  await loadFluxAlerts({ channelOnly: true });
+$('forwarder-alert-sync-btn').addEventListener('click', e => busy(e.currentTarget, async () => {
+  await api('/api/admin/forwarder/alerts/sync-telegram', { body: {} });
+  await loadForwarderAlerts({ channelOnly: true });
   tell('已同步探针 Telegram 机器人。');
 }));
 
-const fluxAuditActions = new Map([
+const forwarderAuditActions = new Map([
   ['route.create', '创建链路'], ['route.update', '更新链路'], ['route.delete', '删除链路'],
   ['route.apply', '下发链路'], ['route.enable', '启用链路'], ['route.disable', '停用链路'],
   ['route.start', '启动链路'], ['route.stop', '停止链路'], ['route.restart', '重启链路'],
@@ -8319,24 +8319,24 @@ const fluxAuditActions = new Map([
   ['alerts.sync_telegram', '同步 Telegram 机器人'], ['telegram.bind', '绑定 Telegram'],
   ['telegram.unbind', '解绑 Telegram'], ['telegram.test', '发送 Telegram 测试通知'],
 ]);
-const fluxAuditCategories = {
+const forwarderAuditCategories = {
   route: 'route', routes: 'route', singbox: 'node', subscription: 'subscription', sub: 'subscription',
   node: 'machine', nodes: 'machine', machine: 'machine', enroll: 'machine', console: 'console', ssh: 'console',
   account: 'account', auth: 'account', alert: 'account', alerts: 'account', telegram: 'account',
 };
-function renderFluxAudit() {
-  if (!ui.fluxAuditEntries) return;
-  const query = text($('flux-audit-search').value).toLowerCase();
-  const category = $('flux-audit-cat').value;
+function renderForwarderAudit() {
+  if (!ui.forwarderAuditEntries) return;
+  const query = text($('forwarder-audit-search').value).toLowerCase();
+  const category = $('forwarder-audit-cat').value;
   const rows = document.createDocumentFragment();
   let count = 0;
-  for (const entry of ui.fluxAuditEntries) {
+  for (const entry of ui.forwarderAuditEntries) {
     const action = text(entry.action);
     const failed = entry.ok === false || entry.success === false || !!entry.error
       || ['failed', 'error'].includes(entry.status) || action.endsWith('_failed');
     if (category === 'failed' && !failed) continue;
-    if (category !== 'failed' && category !== 'all' && category !== fluxAuditCategories[action.split('.')[0]]) continue;
-    const label = fluxAuditActions.get(action) || action || '—';
+    if (category !== 'failed' && category !== 'all' && category !== forwarderAuditCategories[action.split('.')[0]]) continue;
+    const label = forwarderAuditActions.get(action) || action || '—';
     const target = entry.target_name || entry.target || [entry.target_type, entry.target_id].filter(Boolean).join(' ');
     const detail = entry.detail || entry.summary || entry.error;
     const summary = detail && typeof detail === 'object' ? JSON.stringify(detail) : text(detail);
@@ -8354,29 +8354,29 @@ function renderFluxAudit() {
     rows.append(row);
     count++;
   }
-  $('flux-audit-rows').replaceChildren(rows);
-  $('flux-audit-caption').textContent = `显示 ${count} / ${ui.fluxAuditEntries.length} 条记录`;
-  empty($('flux-audit-empty'), count ? '' : ui.fluxAuditEntries.length ? '没有匹配的转发记录。' : '暂无转发审计记录。');
+  $('forwarder-audit-rows').replaceChildren(rows);
+  $('forwarder-audit-caption').textContent = `显示 ${count} / ${ui.forwarderAuditEntries.length} 条记录`;
+  empty($('forwarder-audit-empty'), count ? '' : ui.forwarderAuditEntries.length ? '没有匹配的转发记录。' : '暂无转发审计记录。');
 }
-async function loadFluxAudit() {
-  const run = ++ui.fluxAuditRun;
-  ui.fluxAuditEntries = null;
-  $('flux-audit-caption').textContent = '正在读取转发记录…';
-  $('flux-audit-rows').replaceChildren();
-  empty($('flux-audit-empty'), '');
+async function loadForwarderAudit() {
+  const run = ++ui.forwarderAuditRun;
+  ui.forwarderAuditEntries = null;
+  $('forwarder-audit-caption').textContent = '正在读取转发记录…';
+  $('forwarder-audit-rows').replaceChildren();
+  empty($('forwarder-audit-empty'), '');
   try {
-    const data = await api('/api/admin/flux/audit');
-    if (run !== ui.fluxAuditRun) return;
+    const data = await api('/api/admin/forwarder/audit');
+    if (run !== ui.forwarderAuditRun) return;
     if (!Array.isArray(data.entries)) throw new ApiError('转发审计日志格式有误。');
-    ui.fluxAuditEntries = data.entries.filter(e => e && typeof e === 'object').slice(0, 200);
-    renderFluxAudit();
+    ui.forwarderAuditEntries = data.entries.filter(e => e && typeof e === 'object').slice(0, 200);
+    renderForwarderAudit();
   } catch (err) {
-    if (run !== ui.fluxAuditRun || err.silent) return;
-    $('flux-audit-caption').textContent = '转发记录暂不可用，请稍后点「刷新」重试。';
+    if (run !== ui.forwarderAuditRun || err.silent) return;
+    $('forwarder-audit-caption').textContent = '转发记录暂不可用，请稍后点「刷新」重试。';
   }
 }
-$('flux-audit-search').addEventListener('input', renderFluxAudit);
-$('flux-audit-cat').addEventListener('change', renderFluxAudit);
+$('forwarder-audit-search').addEventListener('input', renderForwarderAudit);
+$('forwarder-audit-cat').addEventListener('change', renderForwarderAudit);
 
 $('report-interval').addEventListener('change', e => busy(e.target, async () => {
   const sel = e.target;
@@ -8394,7 +8394,7 @@ async function loadSystemView() {
     api('/api/admin/backups').then(data => { if (run === ui.systemRun) renderSystemBackups(data); }),
     api('/api/admin/branding').then(data => { if (run === ui.systemRun && data.branding) renderBranding(data.branding); }),
     api('/api/admin/report-interval').then(data => { if (run === ui.systemRun) { const sel = $('report-interval'); sel.value = sel.dataset.saved = String(data.interval); } }),
-    ...(ui.fluxEnabled ? [loadFluxAlerts()] : []),
+    ...(ui.forwarderEnabled ? [loadForwarderAlerts()] : []),
   ]);
 }
 
@@ -8412,7 +8412,7 @@ async function downloadAdminFile(url, fallbackName) {
   }
   const disp = resp.headers.get('Content-Disposition') || '';
   const m = disp.match(/filename="([^"]+)"/i);
-  const dlName = (m && m[1]) || fallbackName || 'pulse-export';
+  const dlName = (m && m[1]) || fallbackName || 'hop-export';
   const blob = await resp.blob();
   const objUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -8445,7 +8445,7 @@ $('alert-save-btn')?.addEventListener('click', e => busy(e.currentTarget, async 
   const res = await api('/api/admin/alerts', { body: payload });
   renderSystemAlerts({ config: res.config, logs: ui.alertData?.logs || [] });
   tell('告警设置已保存。');
-  if (ui.fluxEnabled) await loadFluxAlerts({ channelOnly: true });
+  if (ui.forwarderEnabled) await loadForwarderAlerts({ channelOnly: true });
 }));
 $('alert-test-btn')?.addEventListener('click', e => busy(e.currentTarget, async () => {
   const payload = collectAlertFormPayload();
@@ -8475,15 +8475,15 @@ $('backup-create-now')?.addEventListener('click', e => busy(e.currentTarget, asy
   tell(`快照已创建：${res.created?.name || ''}（${formatFileSize(res.created?.size_bytes)}）。`);
 }));
 $('backup-export-gz')?.addEventListener('click', e => busy(e.currentTarget, async () => {
-  await downloadAdminFile('/api/admin/backups/export-db?format=gzip', 'pulse-backup.sqlite3.gz');
+  await downloadAdminFile('/api/admin/backups/export-db?format=gzip', 'hop-backup.sqlite3.gz');
   tell('备份已开始下载。');
 }));
 $('backup-export-raw')?.addEventListener('click', e => { $('backup-more').open = false; busy(e.currentTarget, async () => {
-  await downloadAdminFile('/api/admin/backups/export-db?format=raw', 'pulse-backup.sqlite3');
+  await downloadAdminFile('/api/admin/backups/export-db?format=raw', 'hop-backup.sqlite3');
   tell('未压缩数据库已开始下载。');
 }); });
 $('backup-export-config')?.addEventListener('click', e => { $('backup-more').open = false; busy(e.currentTarget, async () => {
-  await downloadAdminFile('/api/admin/backups/export-config', 'pulse-config.json');
+  await downloadAdminFile('/api/admin/backups/export-config', 'hop-config.json');
   tell('配置文件已开始下载。');
 }); });
 document.addEventListener('click', e => {

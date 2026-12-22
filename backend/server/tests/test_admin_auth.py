@@ -12,7 +12,7 @@ import urllib.request
 from http.cookiejar import CookieJar
 from pathlib import Path
 
-import server
+from hop import server
 
 
 class AdminAuthAccountTests(unittest.TestCase):
@@ -21,7 +21,7 @@ class AdminAuthAccountTests(unittest.TestCase):
     def test_auto_init_account_center_and_cli_reset(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / 'auth.sqlite3'
-            with server.PulseServer(('127.0.0.1', 0), db, None, 'http://127.0.0.1', auto_seed_cn=False) as srv:
+            with server.HopServer(('127.0.0.1', 0), db, None, 'http://127.0.0.1', auto_seed_cn=False) as srv:
                 url = f'http://127.0.0.1:{srv.server_port}'
                 srv.public_url = url
                 self.assertIsNotNone(srv.initial_credentials)
@@ -162,7 +162,7 @@ class AdminAuthAccountTests(unittest.TestCase):
 
             # CLI reset-password resets to a fresh random password & revokes all sessions.
             proc = subprocess.run(
-                [sys.executable, str(Path(server.__file__)), 'reset-password', '--db', str(db), '--username', 'admin', '--json'],
+                [sys.executable, '-m', 'hop', 'reset-password', '--db', str(db), '--username', 'admin', '--json'],
                 capture_output=True,
                 text=True,
                 timeout=15,
@@ -173,7 +173,7 @@ class AdminAuthAccountTests(unittest.TestCase):
             self.assertEqual(len(cli_out['password']), 16)
 
             # Restarting server must NOT overwrite existing admin account.
-            with server.PulseServer(('127.0.0.1', 0), db, None, 'http://127.0.0.1', auto_seed_cn=False) as srv2:
+            with server.HopServer(('127.0.0.1', 0), db, None, 'http://127.0.0.1', auto_seed_cn=False) as srv2:
                 self.assertIsNone(srv2.initial_credentials)
                 with srv2.connection() as conn:
                     row = conn.execute('SELECT username, password_hash FROM admin_accounts WHERE id=1').fetchone()

@@ -16,13 +16,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT))
-
-import alerts
-import server
-import speed_catalog
-import traffic_ledger
+from hop.monitoring import alerts
+from hop import server
+from hop.catalogs import speed as speed_catalog
+from hop.monitoring import traffic_ledger
 
 
 class _FakeTelegramHandler(http.server.BaseHTTPRequestHandler):
@@ -146,7 +143,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
             c.commit()
             c.close()
 
-            with server.PulseServer(('127.0.0.1', 0), db_path, 'TestAdminPass123!', 'http://127.0.0.1:8080', auto_seed_cn=False) as srv:
+            with server.HopServer(('127.0.0.1', 0), db_path, 'TestAdminPass123!', 'http://127.0.0.1:8080', auto_seed_cn=False) as srv:
                 with srv.connection() as conn:
                     scfg = speed_catalog.load_speed_config(conn)
                     rcfg = server.load_route_config(conn)
@@ -177,12 +174,12 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
 
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                db_path = Path(tmp) / 'pulse.sqlite3'
-                with server.PulseServer(
+                db_path = Path(tmp) / 'hop.sqlite3'
+                with server.HopServer(
                     ('127.0.0.1', 0),
                     db_path,
                     'AdminPass123456!',
-                    'https://pulse.example.invalid',
+                    'https://hop.example.invalid',
                     auto_seed_cn=True,
                     telegram_api_base=tg_base,
                 ) as srv:
@@ -198,7 +195,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                                 headers['Authorization'] = f'Bearer {bearer}'
                             else:
                                 if body is not None:
-                                    headers['Origin'] = 'https://pulse.example.invalid'
+                                    headers['Origin'] = 'https://hop.example.invalid'
                                 if cookie_hdr:
                                     headers.update(cookie_hdr)
                             data = None
@@ -209,7 +206,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                             request = urllib.request.Request(base + path, data=data, headers=headers, method=m)
                             with urllib.request.urlopen(request, timeout=10) as resp:
                                 sc = resp.headers.get('Set-Cookie')
-                                if sc and 'pulse_admin=' in sc:
+                                if sc and 'hop_admin=' in sc:
                                     cookie_hdr['Cookie'] = sc.split(';', 1)[0]
                                 return json.loads(resp.read().decode('utf-8'))
 
@@ -378,11 +375,11 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
     def test_cn_province_only_5s_high_freq_and_live_latency_push(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / 'fast_cn.sqlite3'
-            with server.PulseServer(
+            with server.HopServer(
                 ('127.0.0.1', 0),
                 db_path,
                 'AdminPass123456!',
-                'https://pulse.example.invalid',
+                'https://hop.example.invalid',
                 auto_seed_cn=True,
             ) as srv:
                 t = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -397,7 +394,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                             headers['Authorization'] = f'Bearer {bearer}'
                         else:
                             if body is not None:
-                                headers['Origin'] = 'https://pulse.example.invalid'
+                                headers['Origin'] = 'https://hop.example.invalid'
                             if cookie_hdr:
                                 headers.update(cookie_hdr)
                         data = None
@@ -408,7 +405,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                         request = urllib.request.Request(base + path, data=data, headers=headers, method=m)
                         with urllib.request.urlopen(request, timeout=10) as resp:
                             sc = resp.headers.get('Set-Cookie')
-                            if sc and 'pulse_admin=' in sc:
+                            if sc and 'hop_admin=' in sc:
                                 cookie_hdr['Cookie'] = sc.split(';', 1)[0]
                             return json.loads(resp.read().decode('utf-8'))
 
@@ -648,11 +645,11 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
         gb = 1024**3
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / 'calibrate.sqlite3'
-            with server.PulseServer(
+            with server.HopServer(
                 ('127.0.0.1', 0),
                 db_path,
                 'AdminPass123456!',
-                'https://pulse.example.invalid',
+                'https://hop.example.invalid',
                 auto_seed_cn=True,
             ) as srv:
                 t = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -667,7 +664,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                             headers['Authorization'] = f'Bearer {bearer}'
                         else:
                             if body is not None:
-                                headers['Origin'] = 'https://pulse.example.invalid'
+                                headers['Origin'] = 'https://hop.example.invalid'
                             if cookie_hdr:
                                 headers.update(cookie_hdr)
                         data = None
@@ -678,7 +675,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                         request = urllib.request.Request(base + path, data=data, headers=headers, method=m)
                         with urllib.request.urlopen(request, timeout=10) as resp:
                             sc = resp.headers.get('Set-Cookie')
-                            if sc and 'pulse_admin=' in sc:
+                            if sc and 'hop_admin=' in sc:
                                 cookie_hdr['Cookie'] = sc.split(';', 1)[0]
                             return json.loads(resp.read().decode('utf-8'))
 

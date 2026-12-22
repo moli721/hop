@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 func TestGenerateSupportsEveryProtocol(t *testing.T) {
@@ -20,7 +20,7 @@ func TestGenerateSupportsEveryProtocol(t *testing.T) {
 	}
 	for _, protocol := range protocols {
 		t.Run(string(protocol), func(t *testing.T) {
-			bundle, err := Generate(protocol, "Alice", 23456, "/etc/fluxlite/singbox/1", "2022-blake3-aes-256-gcm")
+			bundle, err := Generate(protocol, "Alice", 23456, "/etc/hop-forwarder/singbox/1", "2022-blake3-aes-256-gcm")
 			if err != nil {
 				t.Fatal(err)
 			}

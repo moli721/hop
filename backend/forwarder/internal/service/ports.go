@@ -8,12 +8,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kukumi1/fluxlite/internal/model"
-	"github.com/kukumi1/fluxlite/internal/sshx"
-	"github.com/kukumi1/fluxlite/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/sshx"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
-// liveLookup answers port-allocation queries with both the ports fluxlite has
+// liveLookup answers port-allocation queries with both the ports hop-forwarder has
 // already handed out and the ports something else on the machine is listening
 // on.
 //
@@ -49,7 +49,7 @@ func (l *liveLookup) NodeByID(ctx context.Context, id int64) (*model.Node, error
 	return l.svc.store.NodeByID(ctx, id)
 }
 
-// UsedPortsOnNode merges fluxlite's own allocations with the ports the machine
+// UsedPortsOnNode merges hop-forwarder's own allocations with the ports the machine
 // has already spoken for, whether by a listening socket or by a NAT rule.
 func (l *liveLookup) UsedPortsOnNode(ctx context.Context, nodeID int64, excludeRouteID *int64) (map[int]bool, error) {
 	used, err := l.svc.store.UsedPortsOnNode(ctx, nodeID, excludeRouteID)
@@ -75,7 +75,7 @@ func (l *liveLookup) UsedPortsOnNode(ctx context.Context, nodeID int64, excludeR
 		}
 	}
 
-	// NAT claims are never fluxlite's own — it installs relays, not rules — so
+	// NAT claims are never hop-forwarder's own — it installs relays, not rules — so
 	// they are absolute.
 	for p := range claimed.nat {
 		used[p] = true
@@ -140,7 +140,7 @@ type portClaims struct {
 	nat map[int]bool
 }
 
-const natMarker = "#fluxlite-nat#"
+const natMarker = "#hop-forwarder-nat#"
 
 // claimedPortsOn reports which ports on a node are already taken.
 //

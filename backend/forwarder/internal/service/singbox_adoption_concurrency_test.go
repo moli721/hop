@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // Done signals when the adoption gate's select has been evaluated. Holding the
@@ -94,8 +94,8 @@ func TestAdoptSingBoxUserRechecksSourceAfterConcurrentHandover(t *testing.T) {
 	// Pool is nil: any stale read reaching SSH would fail this regression test.
 	go func() { result <- s.AdoptSingBoxUser(ctx, u.ID, 100) }()
 	waitAdoptionEvent(t, ctx.waiting)
-	u.Source, u.Enabled, u.ServiceName = model.SingBoxManaged, true, "fluxlite-singbox-first"
-	u.ConfigPath = "/etc/fluxlite/singbox/first/config.json"
+	u.Source, u.Enabled, u.ServiceName = model.SingBoxManaged, true, "hop-forwarder-singbox-first"
+	u.ConfigPath = "/etc/hop-forwarder/singbox/first/config.json"
 	if err := st.UpdateSingBoxUser(context.Background(), u); err != nil {
 		t.Fatal(err)
 	}

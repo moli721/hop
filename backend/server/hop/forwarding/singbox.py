@@ -16,7 +16,7 @@ import time
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
-from backups import forwarder_db_for
+from hop.backups import forwarder_db_for
 
 VALID_ADDRESS_FAMILIES = frozenset({'ipv4', 'ipv6', 'dual'})
 VALID_BATCH_ACTIONS = frozenset({
@@ -38,7 +38,7 @@ _HOSTNAME_RE = re.compile(
 
 SINGBOX_PROFILE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS singbox_user_profiles (
-    flux_user_id   INTEGER PRIMARY KEY,
+    forwarder_user_id   INTEGER PRIMARY KEY,
     address_family TEXT NOT NULL DEFAULT 'ipv4',
     public_host    TEXT NOT NULL DEFAULT '',
     public_port    INTEGER NOT NULL DEFAULT 0,
@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS singbox_user_profiles (
 
 
 def ensure_singbox_profile_schema(conn: sqlite3.Connection) -> None:
-    """Ensure the singbox_user_profiles metadata table exists in pulse.sqlite3."""
+    """Ensure the singbox_user_profiles metadata table exists in hop.sqlite3."""
     conn.execute(SINGBOX_PROFILE_SCHEMA)
 
 
@@ -109,7 +109,7 @@ def validate_singbox_profile_input(
     *,
     allow_loopback: bool = False,
 ) -> dict[str, Any] | None:
-    """Extract and validate optionalPulse sing-box profile fields from a create/update body.
+    """Extract and validate optional Hop sing-box profile fields from a create/update body.
 
     Returns ``None`` when no profile fields were supplied (e.g. legacy caller),
     or a normalized dict ``{'address_family', 'public_host', 'public_port', 'host_kind'}``.
@@ -155,7 +155,7 @@ def validate_singbox_profile_input(
 
 
 def strip_profile_fields(payload: dict[str, Any]) -> dict[str, Any]:
-    """Return a shallow copy of payload without Pulse-specific sing-box extension keys."""
+    """Return a shallow copy of payload without Hop-specific sing-box extension keys."""
     out = dict(payload)
     for k in ('address_family', 'public_host', 'public_port'):
         out.pop(k, None)
@@ -164,7 +164,7 @@ def strip_profile_fields(payload: dict[str, Any]) -> dict[str, Any]:
 
 def save_singbox_profile(
     conn: sqlite3.Connection,
-    flux_user_id: int,
+    forwarder_user_id: int,
     *,
     address_family: str,
     public_host: str = '',
@@ -173,14 +173,14 @@ def save_singbox_profile(
     """Upsert address family and NAT public endpoint metadata for a managed sing-box user."""
     now = int(time.time())
     conn.execute(
-        'INSERT INTO singbox_user_profiles(flux_user_id, address_family, public_host, public_port, updated_at) '
+        'INSERT INTO singbox_user_profiles(forwarder_user_id, address_family, public_host, public_port, updated_at) '
         'VALUES(?, ?, ?, ?, ?) '
-        'ON CONFLICT(flux_user_id) DO UPDATE SET '
+        'ON CONFLICT(forwarder_user_id) DO UPDATE SET '
         'address_family=excluded.address_family, '
         'public_host=excluded.public_host, '
         'public_port=excluded.public_port, '
         'updated_at=excluded.updated_at',
-        (int(flux_user_id), address_family, public_host, int(public_port), now),
+        (int(forwarder_user_id), address_family, public_host, int(public_port), now),
     )
 
 
@@ -190,14 +190,14 @@ def delete_singbox_profiles(conn: sqlite3.Connection, user_ids: list[int] | set[
     if not ids:
         return
     ph = ','.join('?' for _ in ids)
-    conn.execute(f'DELETE FROM singbox_user_profiles WHERE flux_user_id IN ({ph})', (*ids,))
+    conn.execute(f'DELETE FROM singbox_user_profiles WHERE forwarder_user_id IN ({ph})', (*ids,))
 
 
 def load_singbox_profiles(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
-    """Return a mapping of flux_user_id -> profile dict from pulse.sqlite3."""
+    """Return a mapping of forwarder_user_id -> profile dict from hop.sqlite3."""
     ensure_singbox_profile_schema(conn)
     rows = conn.execute(
-        'SELECT flux_user_id, address_family, public_host, public_port, updated_at '
+        'SELECT forwarder_user_id, address_family, public_host, public_port, updated_at '
         'FROM singbox_user_profiles'
     ).fetchall()
     out: dict[int, dict[str, Any]] = {}
@@ -212,12 +212,12 @@ def load_singbox_profiles(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]
     return out
 
 
-def load_pulse_linked_ips(conn: sqlite3.Connection) -> dict[int, dict[str, str]]:
-    """Map flux_node_id -> {'ipv4': ..., 'ipv6': ...} from linked Pulse probe nodes."""
+def load_linked_monitor_ips(conn: sqlite3.Connection) -> dict[int, dict[str, str]]:
+    """Map forwarder_node_id -> {'ipv4': ..., 'ipv6': ...} from linked Hop probe nodes."""
     try:
         rows = conn.execute(
-            'SELECT l.flux_node_id, n.public_ipv4, n.public_ipv6 '
-            'FROM flux_node_links l JOIN nodes n ON n.id = l.pulse_node_id'
+            'SELECT l.forwarder_node_id, n.public_ipv4, n.public_ipv6 '
+            'FROM forwarder_node_links l JOIN nodes n ON n.id = l.monitor_node_id'
         ).fetchall()
     except sqlite3.Error:
         return {}
@@ -267,12 +267,12 @@ def _clean_host_or_ip(raw: Any) -> tuple[str, str]:
 
 
 def resolve_node_endpoints(
-    flux_node: dict[str, Any] | None,
-    pulse_ips: dict[str, str] | None = None,
+    forwarder_node: dict[str, Any] | None,
+    monitor_ips: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Resolve best available public IPv4 and IPv6 endpoints for one forwarder machine."""
-    fnode = flux_node or {}
-    pips = pulse_ips or {}
+    fnode = forwarder_node or {}
+    pips = monitor_ips or {}
     host_val, host_kind = _clean_host_or_ip(fnode.get('host'))
 
     ipv4 = ''
@@ -798,9 +798,9 @@ def generate_qr_svg_data_url(text: str) -> str:
 # Client subscription rewriting (Clash / Base64 / Shadowrocket / Loon / QX)
 # ---------------------------------------------------------------------------
 
-def _resolve_forwarder_db(pulse_server: Any) -> Path | None:
-    """Locate fluxlite.db from PULSE_FORWARDER_DB or the active PulseServer.db path."""
-    explicit = os.environ.get('PULSE_FORWARDER_DB', '').strip()
+def _resolve_forwarder_db(hop_server: Any) -> Path | None:
+    """Locate forwarder.db from HOP_FORWARDER_DB or the active HopServer.db path."""
+    explicit = os.environ.get('HOP_FORWARDER_DB', '').strip()
     if explicit:
         cand = Path(explicit)
         try:
@@ -809,9 +809,9 @@ def _resolve_forwarder_db(pulse_server: Any) -> Path | None:
         except OSError:
             return None
     db_raw = (
-        getattr(pulse_server, 'db', None)
-        or getattr(pulse_server, 'db_path', None)
-        or getattr(getattr(pulse_server, 'pulse', None), 'db', None)
+        getattr(hop_server, 'db', None)
+        or getattr(hop_server, 'db_path', None)
+        or getattr(getattr(hop_server, 'app', None), 'db', None)
     )
     if not db_raw:
         return None
@@ -819,21 +819,21 @@ def _resolve_forwarder_db(pulse_server: Any) -> Path | None:
 
 
 def _load_forwarder_subscription_targets(
-    pulse_server: Any,
+    hop_server: Any,
     *,
     sub_id: int = 0,
     sub_token: str = '',
 ) -> list[dict[str, Any]]:
     """Inspect active members of a forwarder subscription and resolve any IPv6/NAT overrides."""
-    if not hasattr(pulse_server, 'connection'):
+    if not hasattr(hop_server, 'connection'):
         return []
-    fwd_db = _resolve_forwarder_db(pulse_server)
+    fwd_db = _resolve_forwarder_db(hop_server)
     if fwd_db is None:
         return []
 
-    with pulse_server.connection() as pconn:
+    with hop_server.connection() as pconn:
         profiles = load_singbox_profiles(pconn)
-        linked_ips = load_pulse_linked_ips(pconn)
+        linked_ips = load_linked_monitor_ips(pconn)
 
     if not profiles and not any(v.get('ipv6') for v in linked_ips.values()):
         return []
@@ -1136,7 +1136,7 @@ def _rewrite_qx_line(line: str, host: str, port: int, *, new_tag: str | None = N
 
 
 def infer_subscription_format(query: str, user_agent: str) -> str:
-    """Match fluxlited FormatForUserAgent selection when ?format= is omitted."""
+    """Match hop-forwarder FormatForUserAgent selection when ?format= is omitted."""
     if query:
         fmt = (parse_qs(query).get('format') or [''])[0].strip().lower()
         if fmt:
@@ -1179,7 +1179,7 @@ def _format_rfc3339_utc(val: dt.datetime) -> str:
 def execute_singbox_batch(
     *,
     orchestrator: Any,
-    pulse_server: Any,
+    hop_server: Any,
     auth_headers: dict[str, str],
     body: dict[str, Any],
 ) -> tuple[int, dict[str, Any]]:
@@ -1407,7 +1407,7 @@ def execute_singbox_batch(
 
     if buckets:
         max_workers = min(4, len(buckets))
-        with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix='pulse-sb-batch') as pool:
+        with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix='hop-sb-batch') as pool:
             futures = [pool.submit(run_bucket, bucket_items) for bucket_items in buckets.values()]
             for fut in futures:
                 b_ok, b_del, b_fail, b_skip = fut.result()
@@ -1416,8 +1416,8 @@ def execute_singbox_batch(
                 failed.extend(b_fail)
                 skipped.extend(b_skip)
 
-    if deleted_ids and hasattr(pulse_server, 'connection'):
-        with pulse_server.connection() as pconn:
+    if deleted_ids and hasattr(hop_server, 'connection'):
+        with hop_server.connection() as pconn:
             pconn.execute('BEGIN IMMEDIATE')
             ensure_singbox_profile_schema(pconn)
             delete_singbox_profiles(pconn, deleted_ids)

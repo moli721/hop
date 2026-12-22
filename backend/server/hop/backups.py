@@ -17,7 +17,7 @@ import sqlite3
 import tempfile
 import time
 
-from alerts import load_alert_config, redact_alert_config
+from hop.monitoring.alerts import load_alert_config, redact_alert_config
 
 ALLOWED_BACKUP_INTERVAL_HOURS = (6, 12, 24, 72, 168)
 ALLOWED_BACKUP_RETENTION = (3, 5, 7, 14, 30)
@@ -31,7 +31,7 @@ DEFAULT_BACKUP_CONFIG: dict[str, object] = {
 }
 
 BACKUP_NAME_RE = re.compile(
-    r'^pulse(?:-forwarder)?-backup-\d{8}-\d{6}(?:-[a-f0-9]{4})?\.sqlite3(?:\.gz)?$'
+    r'^hop(?:-forwarder)?-backup-\d{8}-\d{6}(?:-[a-f0-9]{4})?\.sqlite3(?:\.gz)?$'
 )
 _BK_TZ = dt.timezone(dt.timedelta(hours=8))
 
@@ -42,9 +42,9 @@ def backups_dir_for(db_path: Path) -> Path:
 
 
 def forwarder_db_for(db_path: Path) -> Path | None:
-    """Locate the built-in forwarding SQLite database beside the primary Pulse DB."""
-    override = os.environ.get('PULSE_FORWARDER_DB', '').strip()
-    cand = Path(override) if override else (db_path.parent / 'forwarder' / 'fluxlite.db')
+    """Locate the built-in forwarding SQLite database beside the primary Hop DB."""
+    override = os.environ.get('HOP_FORWARDER_DB', '').strip()
+    cand = Path(override) if override else (db_path.parent / 'forwarder' / 'forwarder.db')
     try:
         if cand.is_file() and not cand.is_symlink():
             return cand
@@ -166,14 +166,14 @@ def create_temp_snapshot(
     """Create a temporary snapshot file inside a dedicated temp dir; caller cleans up parent dir."""
     ts = int(time.time()) if now is None else int(now)
     stamp = dt.datetime.fromtimestamp(ts, tz=_BK_TZ).strftime('%Y%m%d-%H%M%S')
-    tmp_dir = Path(tempfile.mkdtemp(prefix='pulse-export-'))
-    raw_file = tmp_dir / f'pulse-backup-{stamp}.sqlite3'
+    tmp_dir = Path(tempfile.mkdtemp(prefix='hop-export-'))
+    raw_file = tmp_dir / f'hop-backup-{stamp}.sqlite3'
     try:
         ensure_backup_disk_space(tmp_dir, db_path, compress=compress, min_free_bytes=min_free_bytes)
         _online_sqlite_copy(db_path, raw_file)
         if not compress:
             return raw_file, raw_file.name, raw_file.stat().st_size
-        gz_file = tmp_dir / f'pulse-backup-{stamp}.sqlite3.gz'
+        gz_file = tmp_dir / f'hop-backup-{stamp}.sqlite3.gz'
         with raw_file.open('rb') as f_in, gzip.open(gz_file, 'wb', compresslevel=5) as f_out:
             shutil.copyfileobj(f_in, f_out, length=1024 * 64)
         raw_file.unlink(missing_ok=True)
@@ -195,7 +195,7 @@ def list_local_backups(dest_dir: Path) -> list[dict[str, object]]:
             continue
         st = p.stat()
         created = int(st.st_mtime)
-        is_primary = 0 if p.name.startswith('pulse-forwarder-backup-') else 1
+        is_primary = 0 if p.name.startswith('hop-forwarder-backup-') else 1
         entries.append((
             created,
             is_primary,
@@ -229,8 +229,8 @@ def prune_local_backups(dest_dir: Path, retention_count: int) -> int:
     """Delete oldest verified snapshots beyond retention_count per database family."""
     keep = max(1, int(retention_count))
     items = list_local_backups(dest_dir)
-    primary = [it for it in items if not str(it['name']).startswith('pulse-forwarder-backup-')]
-    forwarder = [it for it in items if str(it['name']).startswith('pulse-forwarder-backup-')]
+    primary = [it for it in items if not str(it['name']).startswith('hop-forwarder-backup-')]
+    forwarder = [it for it in items if str(it['name']).startswith('hop-forwarder-backup-')]
     removed = 0
     for group in (primary, forwarder):
         for old in group[keep:]:
@@ -296,11 +296,11 @@ def create_local_backup(
         ensure_backup_disk_space(dest_dir, db_path, compress=compress, min_free_bytes=min_free_bytes)
     ts = int(time.time()) if now is None else int(now)
     stamp = dt.datetime.fromtimestamp(ts, tz=_BK_TZ).strftime('%Y%m%d-%H%M%S')
-    final_path = _write_snapshot_file(db_path, dest_dir, 'pulse-backup', stamp, compress=compress)
+    final_path = _write_snapshot_file(db_path, dest_dir, 'hop-backup', stamp, compress=compress)
     fwd_name: str | None = None
     fwd_db = forwarder_db_for(db_path)
     if fwd_db is not None:
-        fwd_final = _write_snapshot_file(fwd_db, dest_dir, 'pulse-forwarder-backup', stamp, compress=compress)
+        fwd_final = _write_snapshot_file(fwd_db, dest_dir, 'hop-forwarder-backup', stamp, compress=compress)
         fwd_name = fwd_final.name
     prune_local_backups(dest_dir, retention_count)
     st = final_path.stat()
@@ -451,11 +451,11 @@ def export_config_bundle(c: sqlite3.Connection, *, app_version: str = '') -> dic
     singbox_profiles_out: list[dict[str, object]] = []
     try:
         for sp in c.execute(
-            'SELECT flux_user_id,address_family,public_host,public_port '
-            'FROM singbox_user_profiles ORDER BY flux_user_id'
+            'SELECT forwarder_user_id,address_family,public_host,public_port '
+            'FROM singbox_user_profiles ORDER BY forwarder_user_id'
         ).fetchall():
             singbox_profiles_out.append({
-                'flux_user_id': int(sp['flux_user_id']),
+                'forwarder_user_id': int(sp['forwarder_user_id']),
                 'address_family': str(sp['address_family'] or 'ipv4'),
                 'public_host': str(sp['public_host'] or ''),
                 'public_port': int(sp['public_port'] or 0),
@@ -465,7 +465,7 @@ def export_config_bundle(c: sqlite3.Connection, *, app_version: str = '') -> dic
 
     return {
         'format_version': 1,
-        'app': 'pulse-observatory',
+        'app': 'hop',
         'agent_version': app_version,
         'exported_at': now_ts,
         'exported_at_iso': dt.datetime.fromtimestamp(now_ts, tz=_BK_TZ).isoformat(),

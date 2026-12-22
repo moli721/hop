@@ -7,16 +7,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 func TestSingBoxUnitCommandsValidateNamespace(t *testing.T) {
-	for _, u := range []*model.SingBoxUser{nil, {ID: 1, Source: model.SingBoxExternal, ServiceName: "sing-box"}, {ID: 1, Source: model.SingBoxManaged, ServiceName: "sing-box"}, {ID: 0, Source: model.SingBoxManaged, ServiceName: "fluxlite-singbox-0"}} {
+	for _, u := range []*model.SingBoxUser{nil, {ID: 1, Source: model.SingBoxExternal, ServiceName: "sing-box"}, {ID: 1, Source: model.SingBoxManaged, ServiceName: "sing-box"}, {ID: 0, Source: model.SingBoxManaged, ServiceName: "hop-forwarder-singbox-0"}} {
 		if _, err := singBoxUnitCommand(model.InitSystemd, u, "stop"); err == nil {
 			t.Fatal("accepted unmanaged unit")
 		}
 	}
-	u := &model.SingBoxUser{ID: 1, Source: model.SingBoxManaged, ServiceName: "fluxlite-singbox-1"}
+	u := &model.SingBoxUser{ID: 1, Source: model.SingBoxManaged, ServiceName: "hop-forwarder-singbox-1"}
 	if _, err := singBoxUnitCommand(model.InitSystemd, u, "restart; false"); err == nil {
 		t.Fatal("accepted unsupported action")
 	}
@@ -37,7 +37,7 @@ func TestSingBoxAvailabilityBootPolicy(t *testing.T) {
 	} else if _, err := exec.LookPath(shell); err != nil {
 		t.Skip("POSIX shell unavailable")
 	}
-	u := &model.SingBoxUser{ID: 1, Source: model.SingBoxManaged, ServiceName: "fluxlite-singbox-1"}
+	u := &model.SingBoxUser{ID: 1, Source: model.SingBoxManaged, ServiceName: "hop-forwarder-singbox-1"}
 	for _, init := range []model.InitSystem{model.InitSystemd, model.InitOpenRC} {
 		t.Run(string(init), func(t *testing.T) {
 			start, err := singBoxUnitCommand(init, u, "start")
@@ -69,7 +69,7 @@ rc-update() {
  case "$1" in
  add) setstate boot enabled;;
  del) setstate boot disabled;;
- show) if [ "$(getstate boot)" = enabled ]; then echo 'fluxlite-singbox-1 | default'; fi;;
+ show) if [ "$(getstate boot)" = enabled ]; then echo 'hop-forwarder-singbox-1 | default'; fi;;
  *) return 1;; esac
 }
 rc-service() {

@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
-import { openPulseNodes } from "../api";
+import { openMachines } from "../api";
 import { Mascot } from "./Mascot";
 
-export function PulseNodesButton() {
-  return <button type="button" className="btn primary" onClick={openPulseNodes}>前往机器列表添加 / 开启转发</button>;
+export function MachinesButton() {
+  return <button type="button" className="btn primary" onClick={openMachines}>前往机器列表添加 / 开启转发</button>;
 }
 
 interface Props {

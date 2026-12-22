@@ -542,13 +542,13 @@ export function embedBrand(): string {
   return embeddedBrand;
 }
 
-export function openPulseNodes() {
-  window.parent.postMessage({ type: "pulse:open-nodes" }, window.location.origin);
+export function openMachines() {
+  window.parent.postMessage({ type: "hop:open-nodes" }, window.location.origin);
 }
 
 /** Shows a message in the admin around this page, where it outlives a tab change. */
-export function notifyPulse(level: "info" | "warn" | "error", message: string) {
-  window.parent.postMessage({ type: "pulse:flux-notice", level, message }, window.location.origin);
+export function notifyAdmin(level: "info" | "warn" | "error", message: string) {
+  window.parent.postMessage({ type: "hop:forwarder-notice", level, message }, window.location.origin);
 }
 
 /** Asks the admin, not the forwarding engine: only it knows every machine. */
@@ -629,7 +629,7 @@ export interface SavedRoute {
 
 async function saveRoute(path: string, method: "POST" | "PUT", input: RouteInput): Promise<SavedRoute> {
   const { body, headers } = await requestWithHeaders<Route>(path, { method, body: JSON.stringify(input) });
-  return { route: body, autoApply: headers.get("x-pulse-auto-apply") };
+  return { route: body, autoApply: headers.get("x-hop-auto-apply") };
 }
 
 const post = <T,>(path: string, payload?: unknown) =>
@@ -724,7 +724,7 @@ export const api = {
   listRoutes: () => request<Route[] | null>("/routes"),
   createRoute: (input: RouteInput) => saveRoute("/routes", "POST", input),
   updateRoute: (id: number, input: RouteInput) => saveRoute(`/routes/${id}`, "PUT", input),
-  syncState: (since: number) => request<SyncState>(`/pulse-orchestrator-state?since=${since}`),
+  syncState: (since: number) => request<SyncState>(`/hop-orchestrator-state?since=${since}`),
   deleteRoute: (id: number) => request<DeleteResult>(`/routes/${id}`, { method: "DELETE" }),
   applyRoute: (id: number) => post<ApplyResult>(`/routes/${id}/apply`),
   verifyRoute: (id: number) => post<VerifyReport>(`/routes/${id}/verify`),
@@ -740,7 +740,7 @@ export const api = {
   quotas: () => request<QuotaState[] | null>("/quotas"),
   listSingBoxUsers: () => request<SingBoxUser[] | null>("/singbox/users"),
   scanSingBox: (nodeID: number) => request<SingBoxDiscovery[] | null>(`/nodes/${nodeID}/singbox/scan`),
-  batchSingBoxUsers: (ids: number[], action: NodeBatchAction) => post<NodeBatchResult>("/pulse-singbox/batch", { user_ids: ids, ...action }),
+  batchSingBoxUsers: (ids: number[], action: NodeBatchAction) => post<NodeBatchResult>("/hop-singbox/batch", { user_ids: ids, ...action }),
   createSingBoxUser: (input: SingBoxUserInput) => post<SingBoxUser>("/singbox/users", input),
     updateSingBoxUser: (id: number, input: SingBoxUserUpdate) => request<{ ok: boolean }>(`/singbox/users/${id}`, { method: "PUT", body: JSON.stringify(input) }),
   changeSingBoxPort: (id: number, port: number) => request<SingBoxPortMove>(`/singbox/users/${id}/port`, { method: "PUT", body: JSON.stringify({ port }) }),

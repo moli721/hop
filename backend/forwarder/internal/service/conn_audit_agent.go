@@ -5,9 +5,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/kukumi1/fluxlite/internal/agentproto"
-	"github.com/kukumi1/fluxlite/internal/audit"
-	"github.com/kukumi1/fluxlite/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
+	"github.com/moli721/hop/backend/forwarder/internal/audit"
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // connAuditAgentReadLimit caps one log read through an agent. The agent runs

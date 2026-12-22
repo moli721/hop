@@ -1,6 +1,6 @@
 # Build output
-/fluxlited
-/fluxlited-*
+/hop-forwarder
+/hop-forwarder-*
 /dist/
 *.exe
 
@@ -42,4 +42,4 @@ Thumbs.db
 PLAN.md
 
 # Agent builds embedded into the panel; produced by the build, never committed.
-/internal/agentbin/dist/fluxlite-agent-*
+/internal/agentbin/dist/hop-forwarder-agent-*

@@ -187,11 +187,11 @@ func TestLoadOpensWhatIsOnDisk(t *testing.T) {
 }
 
 // TestRealDatabases runs against downloaded databases when
-// FLUXLITE_IP2REGION_DIR names their directory.
+// HOP_FORWARDER_IP2REGION_DIR names their directory.
 func TestRealDatabases(t *testing.T) {
-	dir := os.Getenv("FLUXLITE_IP2REGION_DIR")
+	dir := os.Getenv("HOP_FORWARDER_IP2REGION_DIR")
 	if dir == "" {
-		t.Skip("FLUXLITE_IP2REGION_DIR not set")
+		t.Skip("HOP_FORWARDER_IP2REGION_DIR not set")
 	}
 	l := New(dir)
 	if err := l.Load(); err != nil {
