@@ -17,8 +17,13 @@ from hop.nodes.agents import ONLINE_SECONDS, parse_semver
 from hop.nodes.view import node_set_key
 
 
+PROBE_FIELDS = ('status', 'rtt_ms', 'loss_pct', 'method', 'error')
 SUMMARY_CACHE_FRESH_SECONDS = 25
 SUMMARY_CACHE_STALE_SECONDS = 300
+
+
+def _is_online(node, now: int) -> bool:
+    return bool(node['agent_hash'] and node['last_seen'] and now - node['last_seen'] < ONLINE_SECONDS)
 
 
 class NetworkCache:
@@ -65,11 +70,11 @@ class NetworkCache:
         """Remove queued or cached peer probes involving node_id (caller may hold or not hold live_lock)."""
         with self.live_lock:
             self.peer_probe_queue.pop(node_id, None)
-            for q in self.peer_probe_queue.values():
-                for k in [k for k in q if k[0] == node_id]:
-                    q.pop(k, None)
-            for k in [k for k in self.peer_probe_results if k[0] == node_id or k[1] == node_id]:
-                self.peer_probe_results.pop(k, None)
+            for queue in self.peer_probe_queue.values():
+                for pair in [pair for pair in queue if pair[0] == node_id]:
+                    del queue[pair]
+            for key in [key for key in self.peer_probe_results if node_id in key[:2]]:
+                del self.peer_probe_results[key]
 
     def _build_network_data(self, c, pub_ids: list[int]) -> tuple[dict[int, dict], dict]:
         """Read the summaries and the matrix made from them, and cache both (caller holds _summary_build_lock)."""
@@ -122,67 +127,54 @@ class NetworkCache:
 
     def get_network_matrix(self, c, pub_ids: list[int]) -> dict:
         """Return cached origin/mesh matrix merged with fresh on-demand peer probes and safe node_caps."""
-        now_epoch = int(time.time())
+        now = int(time.time())
         if not pub_ids:
-            return {'origin_to_node': {}, 'node_to_node': {}, 'node_caps': {}, 'generated_at': now_epoch}
+            return {'origin_to_node': {}, 'node_to_node': {}, 'node_caps': {}, 'generated_at': now}
         base = self._network_data(c, pub_ids)[1]
-        pub_set = set(pub_ids)
-        merged_n2n = {k: dict(v) for k, v in base['node_to_node'].items()}
+        node_to_node = {pair: dict(cells) for pair, cells in base['node_to_node'].items()}
         with self.live_lock:
-            for (src, dst, fam), rec in list(self.peer_probe_results.items()):
-                if src not in pub_set or dst not in pub_set:
-                    continue
-                if rec.get('status') != 'ok' or rec.get('rtt_ms') is None:
-                    continue
-                if now_epoch - int(rec.get('measured_at') or 0) > PEER_PROBE_CACHE_SECONDS:
-                    continue
-                merged_n2n.setdefault(f'{src}->{dst}', {})[fam] = {
-                    'rtt_ms': rec['rtt_ms'],
-                    'peak_ms': None,
-                    'fail_rate': rec.get('loss_pct'),
-                    'last_at': rec['measured_at'],
-                    'method': rec.get('method') or 'icmp',
-                    'live': True,
-                    'expires_in': max(0, PEER_PROBE_CACHE_SECONDS - (now_epoch - int(rec['measured_at']))),
-                }
-        placeholders = ','.join('?' for _ in pub_ids)
-        cap_rows = c.execute(
-            f'SELECT id,last_seen,agent_hash,agent_version,public_ipv4,public_ipv6 FROM nodes WHERE id IN ({placeholders})',
-            (*pub_ids,),
-        ).fetchall()
-        node_caps = {}
-        for r in cap_rows:
-            online = bool(r['agent_hash'] and r['last_seen'] and now_epoch - r['last_seen'] < ONLINE_SECONDS)
-            node_caps[str(r['id'])] = {
-                'online': online,
+            for (src, dst, family), result in self.peer_probe_results.items():
+                expires_in = result['measured_at'] + PEER_PROBE_CACHE_SECONDS - now
+                if src in pub_ids and dst in pub_ids and result['status'] == 'ok' and expires_in >= 0:
+                    node_to_node.setdefault(f'{src}->{dst}', {})[family] = {
+                        'rtt_ms': result['rtt_ms'],
+                        'peak_ms': None,
+                        'fail_rate': result['loss_pct'],
+                        'last_at': result['measured_at'],
+                        'method': result['method'] or 'icmp',
+                        'live': True,
+                        'expires_in': expires_in,
+                    }
+        node_caps = {
+            str(r['id']): {
+                'online': _is_online(r, now),
                 'ipv4': bool(r['public_ipv4']),
                 'ipv6': bool(r['public_ipv6']),
                 'peer_probe': parse_semver(r['agent_version']) >= PEER_PROBE_MIN_AGENT,
             }
-        return {
-            'origin_to_node': base['origin_to_node'],
-            'node_to_node': merged_n2n,
-            'node_caps': node_caps,
-            'generated_at': base['generated_at'],
+            for r in c.execute(
+                'SELECT id,last_seen,agent_hash,agent_version,public_ipv4,public_ipv6 '
+                f"FROM nodes WHERE id IN ({','.join('?' * len(pub_ids))})", pub_ids,
+            )
         }
+        return {**base, 'node_to_node': node_to_node, 'node_caps': node_caps}
 
-    def _prune_peer_queues_locked(self, now_mono: float, now_epoch: int) -> None:
+    def _prune_peer_queues_locked(self) -> None:
         """Expire timed-out in-flight peer probe tasks (caller holds live_lock)."""
-        for src_id in list(self.peer_probe_queue.keys()):
-            q = self.peer_probe_queue[src_id]
-            for (dst_id, fam), job in list(q.items()):
-                if now_mono - job['requested_at'] > PEER_PROBE_TIMEOUT_SECONDS:
-                    q.pop((dst_id, fam), None)
-                    self.peer_probe_results[(src_id, dst_id, fam)] = {
+        for src_id, queue in list(self.peer_probe_queue.items()):
+            for (dst_id, family), job in list(queue.items()):
+                if time.monotonic() - job['requested_at'] > PEER_PROBE_TIMEOUT_SECONDS:
+                    del queue[(dst_id, family)]
+                    self.peer_probe_results[(src_id, dst_id, family)] = {
                         'status': 'timeout',
                         'rtt_ms': None,
                         'loss_pct': 100.0,
                         'method': '',
-                        'measured_at': now_epoch,
+                        'measured_at': int(time.time()),
                         'error': '测量超时，请稍后重试',
                     }
-            if not q:
-                self.peer_probe_queue.pop(src_id, None)
+            if not queue:
+                del self.peer_probe_queue[src_id]
 
     def request_peer_probes(
         self,
@@ -193,103 +185,76 @@ class NetworkCache:
         enqueue: bool = True,
     ) -> dict[str, dict]:
         """Query or enqueue on-demand ICMP/TCP peer latency probes for published node pairs."""
-        now_epoch = int(time.time())
-        now_mono = time.monotonic()
-        rows = {
-            r['id']: r
-            for r in c.execute(
-                'SELECT id,last_seen,agent_hash,agent_version,ipv6_configured,public_ipv4,public_ipv6 '
-                'FROM nodes WHERE published=1'
-            ).fetchall()
-        }
-        out: dict[str, dict] = {}
+        nodes = {r['id']: r for r in c.execute('SELECT * FROM nodes WHERE published=1')}
         with self.live_lock:
-            self._prune_peer_queues_locked(now_mono, now_epoch)
-            total_queued = sum(len(q) for q in self.peer_probe_queue.values())
-            for src_id, dst_id, fam in pairs:
-                key = f'{src_id}->{dst_id}:{fam}'
-                if src_id == dst_id or src_id not in rows or dst_id not in rows:
-                    out[key] = {'state': 'error', 'reason': '节点未发布或参数无效'}
-                    continue
-                src_row, dst_row = rows[src_id], rows[dst_id]
-                cached = self.peer_probe_results.get((src_id, dst_id, fam))
-                if cached is not None:
-                    age = now_epoch - int(cached.get('measured_at') or 0)
-                    ttl = PEER_PROBE_CACHE_SECONDS if cached.get('status') == 'ok' else PEER_PROBE_FAIL_CACHE_SECONDS
-                    can_force_now = force and age >= PEER_PROBE_FORCE_COOLDOWN
-                    if age < ttl and not can_force_now:
-                        if cached.get('status') == 'ok' and cached.get('rtt_ms') is not None:
-                            out[key] = {
-                                'state': 'ready',
-                                'rtt_ms': cached['rtt_ms'],
-                                'loss_pct': cached.get('loss_pct'),
-                                'method': cached.get('method') or 'icmp',
-                                'measured_at': cached['measured_at'],
-                                'expires_in': max(0, PEER_PROBE_CACHE_SECONDS - age),
-                            }
-                            continue
-                        if not force:
-                            out[key] = {
-                                'state': 'error',
-                                'reason': cached.get('error') or '目标不可达或禁 Ping',
-                                'measured_at': cached['measured_at'],
-                            }
-                            continue
-                src_q = self.peer_probe_queue.get(src_id)
-                existing = src_q.get((dst_id, fam)) if src_q else None
-                if existing is not None:
-                    out[key] = {'state': 'probing', 'probe_id': existing['probe_id']}
-                    continue
-                if not enqueue:
-                    out[key] = {'state': 'idle'}
-                    continue
-                src_online = bool(src_row['agent_hash'] and src_row['last_seen'] and now_epoch - src_row['last_seen'] < ONLINE_SECONDS)
-                if not src_online:
-                    out[key] = {'state': 'error', 'reason': '源机器离线'}
-                    continue
-                if parse_semver(src_row['agent_version']) < PEER_PROBE_MIN_AGENT:
-                    out[key] = {'state': 'error', 'reason': '源机器 Agent 需升级至 2.6.0+'}
-                    continue
-                target_ip = dst_row['public_ipv4'] if fam == 'ipv4' else dst_row['public_ipv6']
-                if not target_ip:
-                    if parse_semver(dst_row['agent_version']) < PEER_PROBE_MIN_AGENT:
-                        reason = '目标机器 Agent 需升级至 2.6.0+'
-                    elif fam == 'ipv6' and dst_row['ipv6_configured'] == 0:
-                        reason = '目标无公网 IPv6'
-                    else:
-                        reason = '目标无公网 IPv6' if fam == 'ipv6' else '等待目标上报公网 IP'
-                    out[key] = {'state': 'error', 'reason': reason}
-                    continue
-                q_for_src = self.peer_probe_queue.setdefault(src_id, {})
-                if len(q_for_src) >= PEER_PROBE_MAX_QUEUE_PER_NODE or total_queued >= PEER_PROBE_MAX_QUEUE_GLOBAL:
-                    out[key] = {'state': 'error', 'reason': '测量队列繁忙，请稍后再试'}
-                    continue
-                pid = secrets.token_urlsafe(9)
-                q_for_src[(dst_id, fam)] = {
-                    'probe_id': pid,
-                    'dst_id': dst_id,
-                    'target_ip': target_ip,
-                    'family': fam,
-                    'requested_at': now_mono,
-                    'dispatched_at': 0.0,
-                }
-                total_queued += 1
-                out[key] = {'state': 'probing', 'probe_id': pid}
-        return out
+            self._prune_peer_queues_locked()
+            return {
+                f'{src}->{dst}:{family}': self._peer_probe(nodes, src, dst, family, force, enqueue)
+                for src, dst, family in pairs
+            }
+
+    def _peer_probe(self, nodes: dict, src_id: int, dst_id: int, family: str, force: bool, enqueue: bool) -> dict:
+        """A recent result, the measurement under way, or why there is neither (caller holds live_lock)."""
+        def error(reason: str, **more) -> dict:
+            return {'state': 'error', 'reason': reason, **more}
+
+        now = int(time.time())
+        if src_id == dst_id or src_id not in nodes or dst_id not in nodes:
+            return error('节点未发布或参数无效')
+        known = self.peer_probe_results.get((src_id, dst_id, family))
+        if known:
+            age, ok = now - known['measured_at'], known['status'] == 'ok'
+            ttl = PEER_PROBE_CACHE_SECONDS if ok else PEER_PROBE_FAIL_CACHE_SECONDS
+            if age < ttl and not (force and age >= PEER_PROBE_FORCE_COOLDOWN):
+                if ok:
+                    return {
+                        'state': 'ready',
+                        'rtt_ms': known['rtt_ms'],
+                        'loss_pct': known['loss_pct'],
+                        'method': known['method'] or 'icmp',
+                        'measured_at': known['measured_at'],
+                        'expires_in': PEER_PROBE_CACHE_SECONDS - age,
+                    }
+                if not force:
+                    return error(known['error'] or '目标不可达或禁 Ping', measured_at=known['measured_at'])
+        queue = self.peer_probe_queue.get(src_id, {})
+        if (dst_id, family) in queue:
+            return {'state': 'probing', 'probe_id': queue[(dst_id, family)]['probe_id']}
+        if not enqueue:
+            return {'state': 'idle'}
+        source, target = nodes[src_id], nodes[dst_id]
+        if not _is_online(source, now):
+            return error('源机器离线')
+        if parse_semver(source['agent_version']) < PEER_PROBE_MIN_AGENT:
+            return error('源机器 Agent 需升级至 2.6.0+')
+        target_ip = target[f'public_{family}']
+        if not target_ip:
+            if parse_semver(target['agent_version']) < PEER_PROBE_MIN_AGENT:
+                return error('目标机器 Agent 需升级至 2.6.0+')
+            return error('目标无公网 IPv6' if family == 'ipv6' else '等待目标上报公网 IP')
+        queued = sum(len(jobs) for jobs in self.peer_probe_queue.values())
+        if len(queue) >= PEER_PROBE_MAX_QUEUE_PER_NODE or queued >= PEER_PROBE_MAX_QUEUE_GLOBAL:
+            return error('测量队列繁忙，请稍后再试')
+        probe_id = secrets.token_urlsafe(9)
+        self.peer_probe_queue.setdefault(src_id, {})[(dst_id, family)] = {
+            'probe_id': probe_id,
+            'dst_id': dst_id,
+            'target_ip': target_ip,
+            'family': family,
+            'requested_at': time.monotonic(),
+            'dispatched_at': 0.0,
+        }
+        return {'state': 'probing', 'probe_id': probe_id}
 
     def pop_peer_probes_for_agent(self, node_id: int) -> list[dict]:
         """Return queued on-demand peer probe tasks for this agent's heartbeat response."""
-        now_mono = time.monotonic()
-        now_epoch = int(time.time())
+        now = time.monotonic()
         tasks = []
         with self.live_lock:
-            self._prune_peer_queues_locked(now_mono, now_epoch)
-            q = self.peer_probe_queue.get(node_id)
-            if not q:
-                return []
-            for job in q.values():
-                if job['dispatched_at'] == 0.0 or (now_mono - job['dispatched_at'] >= 10.0):
-                    job['dispatched_at'] = now_mono
+            self._prune_peer_queues_locked()
+            for job in self.peer_probe_queue.get(node_id, {}).values():
+                if job['dispatched_at'] == 0.0 or now - job['dispatched_at'] >= 10.0:
+                    job['dispatched_at'] = now
                     tasks.append({
                         'probe_id': job['probe_id'],
                         'dst_id': job['dst_id'],
@@ -301,29 +266,19 @@ class NetworkCache:
 
     def record_peer_probe_results(self, src_id: int, items: list[dict], now_epoch: int) -> int:
         """Store agent-reported peer probe measurements and clear completed queue entries."""
-        accepted = 0
         with self.live_lock:
-            q = self.peer_probe_queue.get(src_id)
+            queue = self.peer_probe_queue.get(src_id, {})
             for item in items:
-                dst_id = item['dst_id']
-                fam = item['family']
-                if q is not None:
-                    job = q.get((dst_id, fam))
-                    if job is not None and (not item.get('probe_id') or job['probe_id'] == item['probe_id']):
-                        q.pop((dst_id, fam), None)
-                self.peer_probe_results[(src_id, dst_id, fam)] = {
-                    'status': item['status'],
-                    'rtt_ms': item['rtt_ms'],
-                    'loss_pct': item['loss_pct'],
-                    'method': item['method'],
-                    'measured_at': now_epoch,
-                    'error': item['error'],
+                pair = (item['dst_id'], item['family'])
+                if pair in queue and item['probe_id'] in ('', queue[pair]['probe_id']):
+                    del queue[pair]
+                self.peer_probe_results[(src_id, *pair)] = {
+                    **{key: item[key] for key in PROBE_FIELDS}, 'measured_at': now_epoch,
                 }
-                accepted += 1
-            if q is not None and not q:
+            if not queue:
                 self.peer_probe_queue.pop(src_id, None)
             if len(self.peer_probe_results) > 512:
-                oldest = sorted(self.peer_probe_results.items(), key=lambda kv: kv[1].get('measured_at', 0))
-                for k, _ in oldest[:-256]:
-                    self.peer_probe_results.pop(k, None)
-        return accepted
+                newest_last = sorted(self.peer_probe_results, key=lambda key: self.peer_probe_results[key]['measured_at'])
+                for key in newest_last[:-256]:
+                    del self.peer_probe_results[key]
+        return len(items)

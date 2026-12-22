@@ -23,9 +23,7 @@ def parse_probe_pairs_post(body: dict) -> tuple[list[tuple[int, int, str]], bool
     pairs_raw = body.get('pairs')
     if not isinstance(pairs_raw, list) or not pairs_raw or len(pairs_raw) > PEER_PROBE_MAX_PAIRS:
         raise Problem(400, f'pairs 需为 1–{PEER_PROBE_MAX_PAIRS} 条机器对')
-    force = bool(body.get('force', False))
-    seen = set()
-    out: list[tuple[int, int, str]] = []
+    pairs = []
     for item in pairs_raw:
         if not isinstance(item, dict):
             raise Problem(400, 'pairs 项格式错误')
@@ -35,11 +33,8 @@ def parse_probe_pairs_post(body: dict) -> tuple[list[tuple[int, int, str]], bool
             raise Problem(400, '节点 ID 无效')
         if fam not in ('ipv4', 'ipv6'):
             raise Problem(400, '地址族仅支持 ipv4 / ipv6')
-        key = (src_id, dst_id, fam)
-        if key not in seen:
-            seen.add(key)
-            out.append(key)
-    return out, force
+        pairs.append((src_id, dst_id, fam))
+    return list(dict.fromkeys(pairs)), bool(body.get('force'))
 
 
 def parse_probe_pairs_query(query: str) -> list[tuple[int, int, str]]:
@@ -54,14 +49,10 @@ def parse_probe_pairs_query(query: str) -> list[tuple[int, int, str]]:
     tokens = [t.strip() for t in raw.split(',') if t.strip()]
     if not tokens or len(tokens) > PEER_PROBE_MAX_PAIRS:
         raise Problem(400, f'pairs 需为 1–{PEER_PROBE_MAX_PAIRS} 项')
-    seen = set()
-    out: list[tuple[int, int, str]] = []
+    pairs = []
     for tok in tokens:
         m = re.fullmatch(r'([1-9]\d{0,10})-([1-9]\d{0,10})-(ipv4|ipv6)', tok)
         if not m:
             raise Problem(400, 'pairs 项格式错误')
-        key = (int(m.group(1)), int(m.group(2)), m.group(3))
-        if key not in seen:
-            seen.add(key)
-            out.append(key)
-    return out
+        pairs.append((int(m[1]), int(m[2]), m[3]))
+    return list(dict.fromkeys(pairs))
