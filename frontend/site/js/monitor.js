@@ -4,6 +4,7 @@
  * Never exposes expires_at, IPs, hostnames or credentials.
  */
 (function () {
+  const esc = liveEsc;
   const KM_PREFS_KEY = 'hop.live.monitor.v1';
   const INLINE_PROVS = new Set(['四川', '北京', '上海', '广东']);
   const ALLOWED_LAYOUTS = new Set(['detail', 'standard', 'mini', 'list']);
@@ -45,7 +46,6 @@
 
   loadPrefs();
 
-  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   function splitBytesParts(bytes, rate = false) {
     if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) {

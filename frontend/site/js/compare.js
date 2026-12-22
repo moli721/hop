@@ -1,6 +1,6 @@
 'use strict';
 window.LiveCompare=(()=>{
-const $=id=>document.getElementById(id);
+const $=live$;
 const obs=window.LiveObs;
 let ctx,state,latGen=0,matGen=0,matrixPending=false,latTimer=0,chartModel=null;
 const ui={
@@ -287,9 +287,7 @@ function provinceOpen(open){
   btn.closest('.cmp-scope-bar').classList.remove('pop-span-anchor');
   return;
  }
- const groups=ctx.HOME_PROV_GROUPS.map(([name,provs])=>`<div class="ov-pg-title">${esc(name)}</div>
-  <div class="ov-pg-grid">${provs.map(p=>`<button type="button" class="ov-pg-btn ${p===ui.prov?'on':''}" data-cmp-pick-prov="${esc(p)}">${esc(p)}</button>`).join('')}</div>`);
- wrap.insertAdjacentHTML('beforeend',`<div class="ov-prov-pop cmp-prov-pop" role="dialog" aria-label="选择省份">${groups.join('')}</div>`);
+ wrap.insertAdjacentHTML('beforeend',provincePopover('cmp-prov-pop','选择省份','data-cmp-pick-prov',ui.prov));
  ctx.clampOpenPopups();
 }
 function anyCompareCn(ns){
@@ -482,11 +480,7 @@ function statCard(rows){
 
 const compactChart=matchMedia('(max-width: 680px)');
 function timeLabel(at,span){
- const d=new Date(at*1000);
- const pad=x=>String(x).padStart(2,'0');
- const date=`${pad(d.getMonth()+1)}/${pad(d.getDate())}`;
- const time=`${pad(d.getHours())}:${pad(d.getMinutes())}`;
- return span>86400?date:span?time:`${date} ${time}:${pad(d.getSeconds())}`;
+ return span>86400?dayText(at):span?clockText(at):`${dayText(at)} ${secondsText(at)}`;
 }
 function chartCard(rows){
  const narrow=compactChart.matches;
@@ -602,7 +596,7 @@ function hover(clientX){
  if(point)point.x=px;
  const pos=(point?point.matrixTransform(ctm).x:box.left+px*box.width/width)-wrap.left;
  const tipLeft=Math.max(0,Math.min(wrap.width-w,pos+w+14>wrap.width?pos-w-12:pos+12));
- ctx.positionLiveElement(tip,{left:tipLeft+'px',top:'8px'});
+ positionLiveElement(tip,{left:tipLeft+'px',top:'8px'});
 }
 function clearHover(){
  if(chartModel)delete chartModel.clientX;

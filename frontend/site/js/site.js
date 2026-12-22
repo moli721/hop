@@ -1,14 +1,6 @@
 'use strict';
 /* Published inventory only. No measurements are inferred from the directory. */
-const live$=id=>document.getElementById(id);
-// A static keyframe effect keeps measured geometry off inline style attributes.
-const liveGeometry=new WeakMap();
-function positionLiveElement(el,geometry){
- const effect=liveGeometry.get(el);
- if(effect)effect.setKeyframes([geometry,geometry]);
- else liveGeometry.set(el,el.animate([geometry,geometry],{duration:0,fill:'both'}).effect);
-}
-const liveEsc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const obs=LiveObs.obs;
 const liveText=v=>typeof v==='string'&&v.trim()?v.trim():'—';
 const LIVE_CITIES=[
  ['香港','hk',114.17,22.32,['香港','hong kong','hkg','hk']],['台北','tw',121.57,25.03,['台北','taipei','tpe']],['东京','jp',139.69,35.68,['东京','東京','tokyo','nrt','tyo']],['大阪','jp',135.50,34.69,['大阪','osaka','kix']],['首尔','kr',126.98,37.56,['首尔','首爾','seoul','icn']],['新加坡','sg',103.85,1.29,['新加坡','singapore','sin','sg']],['吉隆坡','my',101.69,3.14,['吉隆坡','kuala lumpur','kul']],['曼谷','th',100.50,13.76,['曼谷','bangkok','bkk']],['雅加达','id',106.85,-6.21,['雅加达','jakarta','cgk']],['孟买','in',72.88,19.08,['孟买','mumbai','bom']],['迪拜','ae',55.27,25.20,['迪拜','dubai','dxb']],
@@ -50,7 +42,7 @@ const DEFAULT_SITE_BRAND={site_name:'Hop',deck_enabled:true,deck_title:'实时�
 const state={nodes:[],loading:true,error:'',updated:null,siteBrand:{...DEFAULT_SITE_BRAND},cnDisplay:[],cnDisplayPairs:[],cnDisplayProvinces:[],intlEnabled:false,tempSite:'',q:'',location:'',group:'',sort:'default',sortDir:'asc',family:'IPv4',window:'全天',site:'',scope:'国内',compare:[],cmpOpen:false,cmpQ:'',cmpLoc:'',cmpGroup:'',view:'table',homeView:'monitor',manual:[],manualSaved:false,drag:null,tab:'概览',detailPickerOpen:false,detailPickerQuery:'',openMenu:''};
 function parseCnDisplayItem(item){
  if(typeof item!=='string')return null;
- for(const car of ['电信','联通','移动']){
+ for(const car of CARRIERS){
   if(item.endsWith(car)){
    const reg=item.slice(0,-car.length);
    if(reg)return {name:item,region:reg,carrier:car};
@@ -75,11 +67,11 @@ function applyCnDisplay(raw){
  state.cnDisplayPairs=pairs;
  state.cnDisplayProvinces=[...provSet];
  state.site=state.tempSite||state.cnDisplayProvinces[0]||'';
- window.LiveObs?.setCnDisplay(pairs);
+ LiveObs.setCnDisplay(pairs);
  return sig!==prevSig;
 }
 function setHomeTempProvince(prov){
- const p=typeof prov==='string'&&provinces.includes(prov)?prov:'';
+ const p=typeof prov==='string'&&PROVINCES.includes(prov)?prov:'';
  state.tempSite=p;
  state.site=state.tempSite||state.cnDisplayProvinces[0]||'';
 }
@@ -204,7 +196,7 @@ function blockPillsHtml(n,compact=true){
 function renderBlockCard(n){
  const list=Array.isArray(n?.block_summary)?n.block_summary:[];
  const latest=list.reduce((mx,s)=>Math.max(mx,s.checked_at||0),0);
- const metaRight=latest?`<span class="muted tiny">更新于 ${liveEsc(ipqTimeShort(latest))}</span>`:'<span class="muted tiny">等待定时检测</span>';
+ const metaRight=latest?`<span class="muted tiny">更新于 ${dayClockText(latest)}</span>`:'<span class="muted tiny">等待定时检测</span>';
  if(!list.length){
   return `<section class="card live-card live-blk-card" id="live-block-card" data-block-node="${n.id}"><div class="card-h"><div><h3>IP 封锁检测</h3><div class="live-bgp-sub">双栈并发 ICMP + TCP 国内运营商连通性检测（测试点地址已脱敏）</div></div><div class="right">${metaRight}</div></div><div class="live-blk-empty">暂未采集此节点的 IP 封锁检测结果，等待探针定时自动更新。</div></section>`;
  }
@@ -216,7 +208,7 @@ function renderBlockCard(n){
    const tcpCls=t.tcp_total<=0?'is-muted':t.tcp_ok===t.tcp_total?'is-ok':t.tcp_ok===0?'is-bad':'is-warn';
    return `<tr><td>${liveEsc(t.name)}</td><td class="blk-num ${lossCls}">${liveEsc(lossTxt)}</td><td class="blk-num ${tcpCls}">${liveEsc(tcpTxt)}</td></tr>`;
   }).join('')}</tbody></table></div>`:'<p class="muted tiny">暂无单点明细。</p>';
-  return `<div class="live-blk-box"><div class="live-blk-head"><div class="live-blk-fam"><strong>IPv${s.family}</strong><span class="live-blk-pill is-static ${blockTone(s.kind)}"><i aria-hidden="true"></i><span>${liveEsc(s.label)}</span></span></div>${s.checked_at?`<span class="muted tiny">${liveEsc(ipqTimeShort(s.checked_at))}</span>`:''}</div>${s.note?`<p class="live-blk-note">${liveEsc(s.note)}</p>`:''}${rows}</div>`;
+  return `<div class="live-blk-box"><div class="live-blk-head"><div class="live-blk-fam"><strong>IPv${s.family}</strong><span class="live-blk-pill is-static ${blockTone(s.kind)}"><i aria-hidden="true"></i><span>${liveEsc(s.label)}</span></span></div>${s.checked_at?`<span class="muted tiny">${liveEsc(dayClockText(s.checked_at))}</span>`:''}</div>${s.note?`<p class="live-blk-note">${liveEsc(s.note)}</p>`:''}${rows}</div>`;
  }).join('');
  return `<section class="card live-card live-blk-card" id="live-block-card" data-block-node="${n.id}"><div class="card-h"><div><h3>IP 封锁检测</h3><div class="live-bgp-sub">每测试点并发 4 包 ICMP ping 与 4 次 TCP 连接（测试点地址及节点 IP 均已脱敏隐藏）</div></div><div class="right">${metaRight}</div></div><div class="live-blk-grid${list.length===1?' is-single':''}">${boxes}</div><p class="live-blk-tip">注：仅反映机器出向至国内运营商测试点的双栈连通性；单个特定端口被阻断需针对对应端口单独检测。</p></section>`;
 }
@@ -238,7 +230,6 @@ const linkNode=n=>`<a class="lu-node-name" href="${nodeHref(n)}">${flag(n)}<span
 const pick=n=>`<button type="button" class="btn sm lu-pick ${state.compare.includes(n.id)?'is-picked':''}" data-compare="${n.id}" aria-pressed="${state.compare.includes(n.id)}" ${!state.compare.includes(n.id)&&state.compare.length>=5?'disabled':''}>${state.compare.includes(n.id)?'✓ 已选':'＋ 对比'}</button>`;
 const unknown=(note='未采集')=>`<span class="uncollected">—<small>${note}</small></span>`;
 const routeFromHash=()=>{const h=location.hash.slice(1);const m=h.match(/^node\/([1-9]\d*)(?:\/([a-z0-9_-]+))?$/i);if(m){const slug=(m[2]||'').toLowerCase();return {view:'node',id:Number(m[1]),tab:slug?(DETAIL_SLUG_TO_TAB[slug]||'概览'):null};}if(h==='monitor/traffic'||h==='monitor/cost')return {view:'monitor',sub:h.slice(8)};return {view:['probe','monitor','compare','network'].includes(h)?h:'monitor'};};
-const provinces=['北京','天津','河北','山西','内蒙古','辽宁','吉林','黑龙江','上海','江苏','浙江','安徽','福建','江西','山东','河南','湖北','湖南','广东','广西','海南','重庆','四川','贵州','云南','西藏','陕西','甘肃','青海','宁夏','新疆'];
 const LIVE_PREFS_KEY='hop.live.prefs.v2';
 const ALLOWED_LIVE_SORTS=new Set(['default','best','ct','cu','cm','name','location','price','manual']);
 function loadLivePrefs(){
@@ -576,7 +567,7 @@ document.addEventListener('wheel',e=>{
 },{passive:false});
 document.addEventListener('visibilitychange',()=>{
  clearTimeout(publicHideTimer);
- if(routeFromHash().view==='compare')window.LiveCompare.refreshLatency();
+ if(routeFromHash().view==='compare')LiveCompare.refreshLatency();
  if(document.hidden){
   stopGlobeLoop();
   publicHideTimer=setTimeout(stopPublicStream,15000);
@@ -748,7 +739,6 @@ function liveUndo(msg,restore){
  el.querySelector('button').onclick=()=>{clearTimeout(undoTimer);el.hidden=true;restore();};
  undoTimer=setTimeout(()=>{el.hidden=true;},8000);
 }
-window.liveUndo=liveUndo;
 function routeToneClass(label){
  const s=String(label||'').trim();
  if(!s)return 'is-empty';
@@ -825,15 +815,6 @@ function customSummaryCell(n,colorMap){
   return `<button type="button" class="home-custom-pill c${ci}${loss?' is-loss':''}" data-jump-custom="${n.id}" title="${liveEsc(`${c.name} · ${(c.protocol||'tcp').toUpperCase()} · ${(c.family||'ipv4').toUpperCase()} · 点击查看延迟曲线`)}"><i class="mon-sw sw-c${ci}" aria-hidden="true"></i><span>${liveEsc(c.name)}</span><b>${liveEsc(msTxt)}</b>${lossTxt}</button>`;
  }).join('')}</div>`;
 }
-const HOME_PROV_GROUPS=[
- ['华北',['北京','天津','河北','山西','内蒙古']],
- ['东北',['辽宁','吉林','黑龙江']],
- ['华东',['上海','江苏','浙江','安徽','福建','江西','山东']],
- ['华中',['河南','湖北','湖南']],
- ['华南',['广东','广西','海南']],
- ['西南',['重庆','四川','贵州','云南','西藏']],
- ['西北',['陕西','甘肃','青海','宁夏','新疆']],
-];
 function shortCpuSpec(n){
  const h=n.hardware;
  let model=h?.cpu_model?String(h.cpu_model):'';
@@ -1010,10 +991,7 @@ function quickSites(){
  const qs=state.cnDisplayProvinces.slice(0,4);
  const active=state.site;
  const isExtra=Boolean(active)&&!qs.includes(active);
- const resetTop=state.tempSite
-  ?`<div class="spd-pop-top"><button type="button" class="ov-pg-btn spd-all-btn" data-home-pick-prov="">${state.cnDisplayProvinces.length?'★ 恢复后台默认展示':'× 收起临时省份'}</button></div>`
-  :'';
- const pop=state.openMenu==='prov'?`<div class="ov-prov-pop home-prov-pop" role="dialog" aria-label="选择观测省份">${resetTop}${HOME_PROV_GROUPS.map(([g,list])=>`<div class="ov-pg-title">${g}</div><div class="ov-pg-grid">${list.map(p=>`<button type="button" class="ov-pg-btn ${p===active?'on':''}" data-home-pick-prov="${p}">${p}</button>`).join('')}</div>`).join('')}</div>`:'';
+ const pop=state.openMenu==='prov'?provincePopover('home-prov-pop','选择观测省份','data-home-pick-prov',active,{reset:state.tempSite&&(state.cnDisplayProvinces.length?'★ 恢复后台默认展示':'× 收起临时省份')}):'';
  const moreLabel=isExtra?`📍 ${active}`:(qs.length?'全部省份':'📍 选择省份');
  return `<div class="seg tight home-prov-seg" role="group" aria-label="观测省份">${qs.map(p=>`<button type="button" data-quick-site="${p}" class="${active===p?'on':''}" aria-pressed="${active===p}">${p}</button>`).join('')}<div class="home-dd-wrap"><button type="button" class="home-prov-more ${isExtra?'on':''} ${state.openMenu==='prov'?'is-open':''}" data-toggle-menu="prov" aria-expanded="${state.openMenu==='prov'}">${liveEsc(moreLabel)} <span aria-hidden="true">▾</span></button>${pop}</div></div>`;
 }
@@ -1193,20 +1171,7 @@ const historyStore=new Map();
 let currentRange='live';
 let loadChartModels=new Map();
 let benchChartModels=new Map();
-function fmtLoadAxis(ep,range){
- if(!Number.isFinite(ep))return '';
- const d=new Date(ep*1000), p=v=>String(v).padStart(2,'0');
- if(range==='7d'||range==='30d')return `${p(d.getMonth()+1)}/${p(d.getDate())}`;
- return `${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-function fmtLoadTimeFull(ep){
- const d=new Date(ep*1000), p=v=>String(v).padStart(2,'0');
- return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-}
-function fmtCoverRange(start,end){
- const f=ep=>{const d=new Date(ep*1000),p=v=>String(v).padStart(2,'0');return `${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;};
- return `${f(start)} - ${f(end)}`;
-}
+const fmtLoadAxis=(ep,range)=>range==='7d'||range==='30d'?dayText(ep):clockText(ep);
 function buildLoadMiniCard(cfg,entry,range,node){
  const w=320,h=118,l=42,r=8,t=10,b=22,uw=w-l-r,uh=h-t-b;
  const end=entry?.end||Math.floor(Date.now()/1000), start=end-rangeDelta[range];
@@ -1353,7 +1318,7 @@ function handleLoadHover(svgEl,clientX){
  }
  dotsEl.innerHTML=dotHtml.join('');
  if(tipEl&&rows.length){
-  const timeTxt=m.fmtTime?m.fmtTime(snapAt):fmtLoadTimeFull(snapAt);
+  const timeTxt=m.fmtTime?m.fmtTime(snapAt):secondsText(snapAt);
   tipEl.innerHTML=`<div class="load-tip-time">${liveEsc(timeTxt)}</div>${rows.join('')}`;
   const wrap=document.querySelector(`[data-load-wrap="${cid}"]`);
   const wr=wrap?.getBoundingClientRect();
@@ -1373,7 +1338,7 @@ function perfLoadSection(n){
  const entry=historyStore.get(n.id+':'+currentRange);
  const count=entry?.samples?.length||0;
  const end=entry?.end||Math.floor(Date.now()/1000), start=end-rangeDelta[currentRange];
- const meta=`<span class="load-meta-txt">覆盖 ${liveEsc(fmtCoverRange(start,end))}</span><span class="load-meta-txt">采样 ${count} 个点</span>`;
+ const meta=`<span class="load-meta-txt">覆盖 ${dayClockText(start)} - ${dayClockText(end)}</span><span class="load-meta-txt">采样 ${count} 个点</span>`;
  const switcher=`<div class="seg tight" role="group" aria-label="负载时段">${[['live','实时'],['4h','4h'],['24h','24h'],['7d','7d'],['30d','30d']].map(([k,l])=>`<button type="button" data-history-range-select="${k}" class="${k===currentRange?'on':''}" aria-pressed="${k===currentRange}">${l}</button>`).join('')}</div><button type="button" class="btn sm" id="live-history-refresh" aria-label="刷新负载">↻</button>`;
  return `<section class="card live-card load-panel"><div class="load-panel-head"><h3>负载图表</h3><div class="load-panel-right">${meta}${switcher}</div></div><div id="live-history-body" data-history-tab="性能" data-history-node="${n.id}" data-history-range="${currentRange}">${loadGridMarkup(n,entry,currentRange)}</div></section>`;
 }
@@ -1384,7 +1349,7 @@ function updateHistoryViews(id,range,entry){
   if(n)root.innerHTML=loadGridMarkup(n,entry,range);
   const meta=root.closest('.load-panel')?.querySelectorAll('.load-meta-txt');
   if(meta&&meta.length>=2&&entry?.end){
-   meta[0].textContent='覆盖 '+fmtCoverRange(entry.end-rangeDelta[range],entry.end);
+   meta[0].textContent=`覆盖 ${dayClockText(entry.end-rangeDelta[range])} - ${dayClockText(entry.end)}`;
    meta[1].textContent=`采样 ${entry.samples?.length||0} 个点`;
   }
  }
@@ -1565,11 +1530,6 @@ function ipqMediaTypeZh(t){
  if(low==='dns')return 'DNS';
  return s;
 }
-function ipqTimeShort(ts){
- if(!ts)return '—';
- const d=new Date(ts*1000), p=x=>String(x).padStart(2,'0');
- return `${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
 function renderIpQualityView(items){
  const current=items.find(r=>r.kind==='ipquality'&&r.family===reportState.family);
  const viewTabs=`<div class="seg tight" role="group" aria-label="视图模式"><button type="button" data-ipq-view="terminal" class="${reportState.ipqView==='terminal'?'on':''}">报告视图</button><button type="button" data-ipq-view="card" class="${reportState.ipqView==='card'?'on':''}">卡片视图</button></div>`;
@@ -1642,7 +1602,7 @@ function renderIpQualityView(items){
   const termGeoHtml=geoEntries.length?`<div class="ipqt-sec"><div class="ipqt-sec-h">七、IP 地理归属</div><div class="ipqt-media-grid">${geoEntries.map(([prov,g])=>`<div class="ipqt-kv"><span>${liveEsc(prov)}</span><div class="ipqt-geo-v">${ipqFlag(g.country)}<strong>${liveEsc(g.city||g.country||'—')}</strong></div></div>`).join('')}</div></div>`:'';
   const topLeft=`<div class="ipqt-col"><div class="ipqt-sec-h">一、基础信息</div><div class="ipqt-kv"><span>自治系统号</span><strong class="ipqt-accent">${info.asn?'AS'+liveEsc(info.asn):'—'}</strong></div><div class="ipqt-kv"><span>组织</span><strong>${liveEsc(info.organization||'—')}</strong></div><div class="ipqt-kv"><span>定位地区</span><div class="ipqt-geo-v">${ipqFlag(info.country)}<strong>${liveEsc([info.country?`[${info.country}]`:'',info.city||''].filter(Boolean).join(' ')||'—')}</strong></div></div><div class="ipqt-kv"><span>注册国家</span><div class="ipqt-geo-v">${ipqFlag(info.registered_country)}<strong>${liveEsc(info.registered_country?`[${info.registered_country}]`:'—')}</strong></div></div><div class="ipqt-kv"><span>时区</span><strong>${liveEsc(extra.timezone||'—')}</strong></div><div class="ipqt-kv"><span>IP 类型</span><div>${nativeBadge}${usageSummary?` <span class="ipqt-type-tag ${ipqTypeTone(usageSummary)}">${liveEsc(usageSummary)}</span>`:''}</div></div><div class="ipqt-kv"><span>综合评估</span><div><span class="ipqt-badge ${verdict[1]==='low'?'good':verdict[1]==='mid'?'warn':'bad'}">${verdict[0]}</span>${nums.length?` <em class="ipqt-dim">${nums.length} 库均分 ${avgScore}</em>`:''}</div></div></div>`;
   const topRight=`<div class="ipqt-col"><div class="ipqt-sec-h">二、附加信息</div><div class="ipqt-kv"><span>Netflix 地区</span><div class="ipqt-geo-v">${nfBadge}</div></div><div class="ipqt-kv"><span>AS 域名</span><strong>${liveEsc(extra.as_domain||'—')}</strong></div><div class="ipqt-kv"><span>注册机构</span><strong>${liveEsc(extra.rir||'—')}</strong></div><div class="ipqt-kv"><span>Anycast</span><strong>${extra.anycast===true?'是':extra.anycast===false?'否':'—'}</strong></div><div class="ipqt-kv"><span>TCP 25 邮件</span><div>${p25===true?'<span class="ipqt-badge good">开放</span>':p25===false?'<span class="ipqt-badge neutral">阻断</span>':'<span class="ipqt-dim">未知</span>'}</div></div><div class="ipqt-kv"><span>黑名单状态</span><div class="ipqt-bl-stat">${hasBl?`${blBarSvg}<strong class="${blListed>0?'ipqt-yes':'ipqt-no'}">${blListed}/${blTotal}</strong>`:'<span class="ipqt-dim">未检测</span>'}</div></div>${extra.total_reports!==undefined?`<div class="ipqt-kv"><span>Abuse 举报数</span><strong>${liveEsc(extra.total_reports)}</strong></div>`:''}${blTagsHtml?`<div class="ipqt-bl-wrap"><span class="ipqt-dim">权威黑名单</span>${blTagsHtml}</div>`:''}</div>`;
-  return `<section class="card live-card ipq-card ipq-term-wrap"><div class="card-h"><div><h3>IP 质量</h3><div class="live-bgp-sub">更新于 ${liveEsc(ipqTimeShort(d.measured_at||current.collected_at))} · ${srcLabel}</div></div><div class="right">${switcher}</div></div><div class="ipqt-shell"><div class="ipqt-topbar"><span class="ipqt-dots"><i class="d-r"></i><i class="d-y"></i><i class="d-g"></i></span><span class="ipqt-title">IP 质量体检报告 · ${info.asn?'AS'+liveEsc(info.asn):'NODE'} · ${current.family.toUpperCase()}</span><span class="ipqt-ver">${liveEsc(d.version||'HopAgent')}</span></div><div class="ipqt-body"><div class="ipqt-top2">${topLeft}${topRight}</div>${termTypeHtml}${termScoresHtml}${termFactorHtml}${termMediaHtml}${termGeoHtml}<div class="ipqt-foot">报告时间：${liveEsc(ipqTimeShort(d.measured_at||current.collected_at))} · 节点公网 IP 已脱敏隐藏</div></div></div></section>`;
+  return `<section class="card live-card ipq-card ipq-term-wrap"><div class="card-h"><div><h3>IP 质量</h3><div class="live-bgp-sub">更新于 ${dayClockText(d.measured_at||current.collected_at)} · ${srcLabel}</div></div><div class="right">${switcher}</div></div><div class="ipqt-shell"><div class="ipqt-topbar"><span class="ipqt-dots"><i class="d-r"></i><i class="d-y"></i><i class="d-g"></i></span><span class="ipqt-title">IP 质量体检报告 · ${info.asn?'AS'+liveEsc(info.asn):'NODE'} · ${current.family.toUpperCase()}</span><span class="ipqt-ver">${liveEsc(d.version||'HopAgent')}</span></div><div class="ipqt-body"><div class="ipqt-top2">${topLeft}${topRight}</div>${termTypeHtml}${termScoresHtml}${termFactorHtml}${termMediaHtml}${termGeoHtml}<div class="ipqt-foot">报告时间：${dayClockText(d.measured_at||current.collected_at)} · 节点公网 IP 已脱敏隐藏</div></div></div></section>`;
  }
 
  /* 浅色分节卡片视图 */
@@ -1678,7 +1638,7 @@ function renderIpQualityView(items){
  const typeHtml=typeProviders.length?`<div class="ipq-sec"><div class="ipq-sec-t">IP 类型属性</div><div class="live-scroll"><table class="ipq-matrix"><thead><tr><th></th>${typeProviders.map(p=>`<th>${liveEsc(p)}</th>`).join('')}</tr></thead><tbody><tr><td>使用类型</td>${typeProviders.map(p=>`<td>${typeCell(d.usage_types?.[p])}</td>`).join('')}</tr><tr><td>公司类型</td>${typeProviders.map(p=>`<td>${typeCell(d.company_types?.[p])}</td>`).join('')}</tr></tbody></table></div></div>`:'';
  const geoHtml=geoEntries.length?`<div class="ipq-sec"><div class="ipq-sec-t">IP 地理归属</div><div class="ipq-pair-grid">${geoEntries.map(([prov,g])=>`<div class="ipq-pair-row"><span class="ipq-pair-k">${liveEsc(prov)}</span><span class="ipq-pair-v">${ipqFlag(g.country)}<span class="ipq-geo-txt">${liveEsc(g.city||g.country||'—')}</span></span></div>`).join('')}</div></div>`:'';
  const scoreSub=nums.length?`${nums.length} 家数据库 · 综合评分 ${avgScore}`:'多源安全巡检 · 暂无数值评分';
- return `<section class="card live-card ipq-card"><div class="card-h"><div><h3>IP 质量</h3><div class="live-bgp-sub">更新于 ${liveEsc(ipqTimeShort(d.measured_at||current.collected_at))} · ${srcLabel}</div></div><div class="right">${switcher}</div></div><div class="ipq-banner ${verdict[1]}"><div class="ipq-verdict ${verdict[1]}"><strong>${verdict[0]}</strong><span>${liveEsc(scoreSub)}</span></div><div class="ipq-banner-r"><div class="ipq-tags">${nativeTag}<span class="ipq-pill neutral">${current.family.toUpperCase()}</span></div>${metaRight?`<div class="ipq-banner-meta">${liveEsc(metaRight)}</div>`:''}</div></div>${basicHtml}${mediaHtml}${localHtml}${scoresHtml}${matrixHtml}${platHtml}${mailHtml}${typeHtml}${geoHtml}</section>`;
+ return `<section class="card live-card ipq-card"><div class="card-h"><div><h3>IP 质量</h3><div class="live-bgp-sub">更新于 ${dayClockText(d.measured_at||current.collected_at)} · ${srcLabel}</div></div><div class="right">${switcher}</div></div><div class="ipq-banner ${verdict[1]}"><div class="ipq-verdict ${verdict[1]}"><strong>${verdict[0]}</strong><span>${liveEsc(scoreSub)}</span></div><div class="ipq-banner-r"><div class="ipq-tags">${nativeTag}<span class="ipq-pill neutral">${current.family.toUpperCase()}</span></div>${metaRight?`<div class="ipq-banner-meta">${liveEsc(metaRight)}</div>`:''}</div></div>${basicHtml}${mediaHtml}${localHtml}${scoresHtml}${matrixHtml}${platHtml}${mailHtml}${typeHtml}${geoHtml}</section>`;
 }
 function benchFmtNum(v, dec=0){
  if(typeof v!=='number'||!Number.isFinite(v))return '—';
@@ -1831,7 +1791,7 @@ function renderBenchCard(nodeId){
  );
  const cards=cardList.join('');
 
- return `<section class="card live-card load-panel bench-panel" id="live-bench-box" data-bench-node="${nodeId}"><div class="load-panel-head"><h3>基准测试</h3><div class="load-panel-right"><span class="load-meta-txt">最近 30 天硬件跑分与读写速度趋势${data.latest_at?' · 更新于 '+liveEsc(ipqTimeShort(data.latest_at)):''}</span></div></div><div class="bench-grid">${cards}</div></section>`;
+ return `<section class="card live-card load-panel bench-panel" id="live-bench-box" data-bench-node="${nodeId}"><div class="load-panel-head"><h3>基准测试</h3><div class="load-panel-right"><span class="load-meta-txt">最近 30 天硬件跑分与读写速度趋势${data.latest_at?' · 更新于 '+liveEsc(dayClockText(data.latest_at)):''}</span></div></div><div class="bench-grid">${cards}</div></section>`;
 }
 function paintBenchBox(){
  const box=live$('live-bench-box');if(!box)return;
@@ -1924,7 +1884,7 @@ function detailPage(n){
  if(!visibleTabs.includes(state.tab))state.tab='概览';
  const tab=state.tab;
  const facts=`<div class="live-kvs">${kv('商家',liveText(n.provider))}${kv('地区',displayLocation(n))}${kv('CPU',shortCpuSpec(n))}${kv('内存',shortMemSpec(n))}${kv('硬盘',shortDiskSpec(n))}${kv('价格',liveText(n.price))}</div>`;
- const tri=window.LiveObs?window.LiveObs.renderOverviewLatencyCard(n,state.site,state.family,state.window):'';
+ const tri=LiveObs.renderOverviewLatencyCard(n);
  const overview=()=>tri+metricsCard(n);
  const reportPane=kind=>{
   const hasCache=reportState.nodeId===n.id&&Array.isArray(reportState.items)&&reportState.items.length;
@@ -1934,13 +1894,6 @@ function detailPage(n){
  const obsPane=kind=>`<div id="live-obs-pane" data-obs-node="${n.id}" data-obs-kind="${kind}"><p class="muted">正在读取实测数据…</p></div>`;
  const contents={BGP:()=>reportPane('bgp'),'IP 质量':()=>renderBlockCard(n)+reportPane('ipquality'),概览:overview,规格:()=>card('套餐与规格',facts)+inventoryCard(n),延迟:()=>obsPane('latency'),测速:()=>obsPane('speed'),国际:()=>obsPane('intl'),路由:()=>obsPane('routes'),性能:()=>perfLoadSection(n)+renderBenchCard(n.id)};
  return `<div class="nhead live-detail-head"><div class="detail-top-bar"><a href="${backHref}" class="muted detail-back-link">${backLbl}</a>${detailNodeSwitcher(n)}</div><div class="live-node-title">${flag(n)}<h1>${liveEsc(n.name)}</h1>${badge(n)}${blockPillsHtml(n,false)}</div><p>${liveEsc(liveText(n.provider))} · ${liveEsc(displayLocation(n))} · ${liveEsc(liveText(n.price))}</p><div class="flex">${pick(n)}</div><div class="tabs live-tabs" role="tablist">${visibleTabs.map(t=>`<button class="${tab===t?'on':''}" type="button" role="tab" aria-selected="${tab===t}" data-detail-tab="${t}">${t}</button>`).join('')}</div></div>${contents[tab]()}`;
-}
-function networkCtx(){
- return {
-  nodes:state.nodes,provinces,nodeById,flag,
-  originCoord:p=>{const r=regionSites.find(x=>x[0]===p);return r?{label:r[0],lon:r[1],lat:r[2]}:null;},
-  nodeCoord:n=>{const p=nodePlace(n);return p?{label:p.label,lon:p.lon,lat:p.lat}:null;}
- };
 }
 function monitorCtx(){
  return {
@@ -1954,70 +1907,37 @@ function monitorCtx(){
   priceCurrency:livePriceCurrency,
   sub:routeFromHash().sub||'',
   offlineLabel,
-  provGroups:HOME_PROV_GROUPS,
+  provGroups:PROVINCE_GROUPS,
  };
 }
-function monitorPage(){
- return window.LiveMonitor
-  ?window.LiveMonitor.renderMonitorView(monitorCtx(),()=>{if(routeFromHash().view==='monitor')window.LiveMonitor.patchLive(monitorCtx());})
-  :empty('页面没有加载完整','请刷新页面重试。');
-}
-function networkPage(){return window.LiveObs?window.LiveObs.renderNetworkView(networkCtx()):empty('页面没有加载完整','请刷新页面重试。');}
-async function fillObsPane(force=false){
- const box=live$('live-obs-pane');if(!box||!window.LiveObs)return;
- const id=Number(box.dataset.obsNode), kind=box.dataset.obsKind;
- if(kind==='latency'){
-  const n=nodeById(id), customCnt=nodeCustomList(n).length, hasCustom=customCnt>0;
-  const mode=window.LiveObs.resolveLatencyMode(hasCustom,n);
-  box.innerHTML=window.LiveObs.renderCnLatencyBox(id,hasCustom,customCnt,nodeLacksIpv6(n),n);
-  window.LiveObs.syncSliderDom();
+const monitorPage=()=>LiveMonitor.renderMonitorView(monitorCtx(),()=>{if(routeFromHash().view==='monitor')LiveMonitor.patchLive(monitorCtx());});
+/* Show what is already known, read what is missing, then show the result. A background refresh keeps
+   the pane as it is until the answer is there. */
+async function fillObsPane(force=false,paintFirst=true){
+ const box=live$('live-obs-pane');if(!box)return;
+ const id=Number(box.dataset.obsNode), pane=LiveObs.panes[box.dataset.obsKind];
+ const paint=()=>{
+  const n=nodeById(id);if(!n||!box.isConnected)return;
+  box.innerHTML=pane.render(n);
+  LiveObs.syncSliderDom();
   clampOpenPopups();
-  if(mode==='none')return;
-  if(mode==='custom'){
-   await window.LiveObs.fetchLatency(id,window.LiveObs.obs.latRange,'ipv4',false,false,'custom');
-  }else{
-   await Promise.all([window.LiveObs.ensureProvinceMap(),window.LiveObs.fetchLatency(id,window.LiveObs.obs.latRange,window.LiveObs.obs.latFamily,false,false,'cn')]);
-  }
-  if(box.isConnected&&Number(box.dataset.obsNode)===id&&box.dataset.obsKind===kind){
-   const n2=nodeById(id), c2=nodeCustomList(n2).length;
-   box.innerHTML=window.LiveObs.renderCnLatencyBox(id,c2>0,c2,nodeLacksIpv6(n2),n2);
-   window.LiveObs.syncSliderDom();
-   clampOpenPopups();
-  }
- }else if(kind==='speed'){
-  box.innerHTML=window.LiveObs.renderSpeedBox(id);
-  clampOpenPopups();
-  await window.LiveObs.fetchSpeedtests(id,window.LiveObs.obs.speedFamily,force);
-  if(box.isConnected&&Number(box.dataset.obsNode)===id&&box.dataset.obsKind===kind){box.innerHTML=window.LiveObs.renderSpeedBox(id);clampOpenPopups();}
- }else if(kind==='intl'){
-  box.innerHTML=window.LiveObs.renderIntlBox(id,nodeLacksIpv6(nodeById(id)));
-  await window.LiveObs.fetchLatency(id,'24h',window.LiveObs.obs.intlFamily,false,false,'intl');
-  if(box.isConnected&&Number(box.dataset.obsNode)===id&&box.dataset.obsKind===kind)box.innerHTML=window.LiveObs.renderIntlBox(id,nodeLacksIpv6(nodeById(id)));
- }else if(kind==='routes'){
-  box.innerHTML=window.LiveObs.renderRoutesBox(id);
-  clampOpenPopups();
-  await window.LiveObs.fetchRoutes(id,force);
-  if(box.isConnected&&Number(box.dataset.obsNode)===id&&box.dataset.obsKind===kind){box.innerHTML=window.LiveObs.renderRoutesBox(id);clampOpenPopups();}
- }
+ };
+ if(paintFirst)paint();
+ await pane.load(nodeById(id),force);
+ paint();
 }
 let draft=[];
-function renderRelayPicker(){const root=live$('relay-items');if(!root)return;const q=live$('relay-search').value.trim().toLowerCase();const chain=window.LiveObs?.obs.chains.find(c=>c.id===window.LiveObs.obs.pickerChain);const destId=Number(chain?.dest||0);const items=state.nodes.filter(n=>n.id!==destId&&[n.name,n.location,n.provider].join(' ').toLowerCase().includes(q));root.innerHTML=items.length?items.map(n=>`<label class="relay-pick"><input type="checkbox" data-relay-id="${n.id}" ${draft.includes(n.id)?'checked':''}><span>${liveEsc(n.name)}<small>${liveEsc(n.location)} · ${statusLabel(n)}</small></span>${flag(n)}</label>`).join(''):'<p class="muted">没有匹配机器。</p>';live$('relay-count').textContent=`已选 ${draft.length} 台`;}
-async function fillOverviewLatency(nodeId){
- const cardEl=live$('ov-lat-card');if(!cardEl||!window.LiveObs)return;
- const n0=nodeById(nodeId);
- const view=window.LiveObs.resolveOverviewView(n0);
- if(view.mode==='none')return;
- if(view.mode==='custom'){
-  await window.LiveObs.fetchLatency(nodeId,'24h','ipv4',false,false,'custom');
- }else{
-  const fam=state.family.toLowerCase();
-  await window.LiveObs.fetchLatency(nodeId,'24h',fam,false,false,'cn');
- }
- const latest=live$('ov-lat-card'), n=nodeById(nodeId);
- if(latest&&latest.isConnected&&Number(latest.dataset.ovNode)===nodeId&&n){
-  latest.outerHTML=window.LiveObs.renderOverviewLatencyCard(n,state.site,state.family,state.window);
-  clampOpenPopups();
- }
+function renderRelayPicker(){const root=live$('relay-items');if(!root)return;const q=live$('relay-search').value.trim().toLowerCase();const destId=Number(obs.chains.find(c=>c.id===obs.pickerChain)?.dest||0);const items=state.nodes.filter(n=>n.id!==destId&&[n.name,n.location,n.provider].join(' ').toLowerCase().includes(q));root.innerHTML=items.length?items.map(n=>`<label class="relay-pick"><input type="checkbox" data-relay-id="${n.id}" ${draft.includes(n.id)?'checked':''}><span>${liveEsc(n.name)}<small>${liveEsc(n.location)} · ${statusLabel(n)}</small></span>${flag(n)}</label>`).join(''):'<p class="muted">没有匹配机器。</p>';live$('relay-count').textContent=`已选 ${draft.length} 台`;}
+function paintOverviewLatency(n){
+ const card=live$('ov-lat-card');
+ if(!n||Number(card?.dataset.ovNode)!==n.id)return;
+ card.outerHTML=LiveObs.renderOverviewLatencyCard(n);
+ clampOpenPopups();
+}
+async function fillOverviewLatency(id,force=false){
+ if(!live$('ov-lat-card'))return;
+ await LiveObs.loadOverview(nodeById(id),force);
+ paintOverviewLatency(nodeById(id));
 }
 const POPUP_CLAMP_SEL='.ov-prov-pop,.km-pop,.home-pop,.mtx-pop,.ov-custom-pop,.rt-proto-pop,.net-dd-prov,.cmp-pop,.cmp-prov-pop,.detail-node-pop';
 const POPUP_ROW_SEL='.lu-directory-heading,.lu-viewpoint,.km-bar-top,.km-actions,.ov-lat-head,.mon-series-row,.intl-head,.rt-toolbar,.stop-origin-pick,.cmp-card-head,.cmp-scope-bar,.detail-top-bar,.detail-sw-dd';
@@ -2056,11 +1976,11 @@ function clampOpenPopups(){
   }
  }
 }
-function rerenderNetwork(){if(routeFromHash().view==='network'&&!window.LiveObs?.obs.netMenu&&!live$('relay-dialog')?.open){live$('live-app').innerHTML=networkPage();clampOpenPopups();}}
+function rerenderNetwork(){if(routeFromHash().view==='network'&&!obs.netMenu&&!live$('relay-dialog')?.open){live$('live-app').innerHTML=LiveObs.renderNetworkView();clampOpenPopups();}}
 function render(){const r=routeFromHash();if((r.view==='monitor'||r.view==='probe')&&state.homeView!==r.view){state.homeView=r.view;saveLivePrefs();}const navActive=r.view==='node'?(state.homeView==='monitor'?'monitor':'probe'):r.view;document.querySelectorAll('[data-live-nav]').forEach(a=>{const yes=a.dataset.liveNav===navActive;a.classList.toggle('on',yes);if(yes)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
  if(r.view==='probe')renderProbePage();
- else live$('live-app').innerHTML=r.view==='node'?detailPage(nodeById(r.id)):r.view==='monitor'?monitorPage():r.view==='compare'?window.LiveCompare.render():networkPage();
- clampOpenPopups();const history=live$('live-history-body');if(history)requestHistory(r.id,currentRange);if(r.view==='probe'){patchProbePanel();scheduleGlobe();}else stopGlobeLoop();if(r.view!=='network')window.LiveObs?.stopPeerPoll();if(r.view==='node'){fillReports();fillObsPane();fillOverviewLatency(r.id);fillBenchmarks(r.id);}if(r.view==='network'&&window.LiveObs){window.LiveObs.syncPeerProbes(networkCtx(),rerenderNetwork);window.LiveObs.fetchMatrix().then(()=>{if(routeFromHash().view==='network'){rerenderNetwork();window.LiveObs.syncPeerProbes(networkCtx(),rerenderNetwork);}});}}
+ else live$('live-app').innerHTML=r.view==='node'?detailPage(nodeById(r.id)):r.view==='monitor'?monitorPage():r.view==='compare'?LiveCompare.render():LiveObs.renderNetworkView();
+ clampOpenPopups();const history=live$('live-history-body');if(history)requestHistory(r.id,currentRange);if(r.view==='probe'){patchProbePanel();scheduleGlobe();}else stopGlobeLoop();if(r.view!=='network')LiveObs.stopPeerPoll();if(r.view==='node'){fillReports();fillObsPane();fillOverviewLatency(r.id);fillBenchmarks(r.id);}if(r.view==='network'){LiveObs.syncPeerProbes();LiveObs.fetchMatrix().then(()=>{if(routeFromHash().view==='network'){rerenderNetwork();LiveObs.syncPeerProbes();}});}}
 const isTypingField=()=>Boolean(document.activeElement?.matches?.('input,textarea,select,[contenteditable="true"]'));
 function patchNodeDetailLive(id){
  const cur=nodeById(id);
@@ -2076,13 +1996,13 @@ function changeCompare(id){
   const prev=[...state.compare];
   if(!prev.length)return;
   state.compare=[];
-  liveUndo(`已清空 ${prev.length} 台对比`,()=>{state.compare=prev.filter(x=>nodeById(x));saveLivePrefs();if(routeFromHash().view==='compare')window.LiveCompare.patchSelection();else render();});
+  liveUndo(`已清空 ${prev.length} 台对比`,()=>{state.compare=prev.filter(x=>nodeById(x));saveLivePrefs();if(routeFromHash().view==='compare')LiveCompare.patchSelection();else render();});
  }
  else if(state.compare.includes(id))state.compare=state.compare.filter(x=>x!==id);
  else if(state.compare.length<5&&nodeById(id))state.compare.push(id);
  else return;
  saveLivePrefs();
- if(routeFromHash().view==='compare')window.LiveCompare.patchSelection();
+ if(routeFromHash().view==='compare')LiveCompare.patchSelection();
  else render();
 }
 const listCountText=rows=>rows.length===state.nodes.length?'':`${rows.length} / ${state.nodes.length} 台`;
@@ -2119,7 +2039,7 @@ function applyLiveLatencyDelta(n,ll){
        fBox.pulses.push([pMs,pLoss]);
        if(fBox.pulses.length>32)fBox.pulses.splice(0,fBox.pulses.length-32);
       }
-      window.LiveMonitor?.appendLiveRegionPulse(n.id,reg,car,fam,[pMs,pLoss]);
+      LiveMonitor.appendLiveRegionPulse(n.id,reg,car,fam,[pMs,pLoss]);
       changed=true;
      }
     }
@@ -2189,7 +2109,7 @@ function patchProbeRowLatencyDom(n){
   if(td){const nh=intlSummaryCell(n);if(td.innerHTML!==nh)td.innerHTML=nh;}
  }
 }
-function ingestNodes(data){if(!Array.isArray(data.nodes))throw Error('节点响应格式异常');if(data.site&&typeof data.site==='object')applySiteBranding(data.site);if('cn_display' in data)applyCnDisplay(data.cn_display);if('intl_enabled' in data)state.intlEnabled=Boolean(data.intl_enabled);const prevById=new Map(state.nodes.map(n=>[n.id,n]));const ids=new Set();state.nodes=data.nodes.filter(n=>n&&Number.isSafeInteger(n.id)&&n.id>0&&typeof n.name==='string'&&typeof n.location==='string'&&!ids.has(n.id)&&ids.add(n.id)).map(n=>{const prev=prevById.get(n.id);let metrics=cleanMetrics(n.metrics),metricsAt=stamp(n.metrics_at),probe=cleanProbe(n.management_probe),probeAt=stamp(n.management_probe_at),lastSeen=typeof n.last_seen==='number'?n.last_seen:null,status=['online','offline','pending'].includes(n.status)?n.status:'pending',traffic=n.traffic_summary&&typeof n.traffic_summary==='object'?n.traffic_summary:null,uptime=nonnegative(n.uptime_seconds),quota=cleanTrafficQuota(n.traffic_quota);if(prev&&prev.metrics_at!==null&&(metricsAt===null||prev.metrics_at>metricsAt)){metrics=prev.metrics;metricsAt=prev.metrics_at;if(prev.last_seen!==null&&(lastSeen===null||prev.last_seen>lastSeen)){lastSeen=prev.last_seen;status=prev.status;if(prev.uptime_seconds!==null)uptime=prev.uptime_seconds;}if(prev.traffic_summary)traffic=prev.traffic_summary;if(prev.traffic_quota)quota=prev.traffic_quota;}if(prev&&prev.management_probe_at!==null&&(probeAt===null||prev.management_probe_at>probeAt)){probe=prev.management_probe;probeAt=prev.management_probe_at;}const cnOn='cn_enabled' in n?Boolean(n.cn_enabled):state.cnDisplayPairs.length>0;const built={id:n.id,intl_enabled:Boolean(n.intl_enabled),name:n.name,provider:typeof n.provider==='string'?n.provider:'',group_name:typeof n.group_name==='string'?n.group_name.trim():'',sort_order:Number.isSafeInteger(n.sort_order)?n.sort_order:0,location:n.location,specs:typeof n.specs==='string'?n.specs:'',price:typeof n.price==='string'?n.price:'',os:typeof n.os==='string'?n.os.trim().slice(0,40):'',uptime_seconds:uptime,last_seen:lastSeen,ipv6_configured:typeof n.ipv6_configured==='boolean'?n.ipv6_configured:null,ipv6_egress:typeof n.ipv6_egress==='boolean'?n.ipv6_egress:null,status,metrics,metrics_at:metricsAt,management_probe:probe,management_probe_at:probeAt,hardware:cleanHardware(n.hardware),geo:cleanGeo(n.geo),reports_summary:n.reports_summary&&typeof n.reports_summary==='object'?n.reports_summary:null,network_summary:n.network_summary&&typeof n.network_summary==='object'?n.network_summary:null,traffic_summary:traffic,traffic_quota:quota,block_summary:cleanBlockSummary(n.block_summary),overview_latency:cleanOverviewLatency(n.overview_latency),cn_enabled:cnOn,cn_probe_interval:cnOn&&Number.isInteger(n.cn_probe_interval)&&n.cn_probe_interval>0?n.cn_probe_interval:60};if(prev?.last_live_latency)applyLiveLatencyDelta(built,prev.last_live_latency);built.last_live_latency=prev?.last_live_latency||null;return built;});const valid=new Set(state.nodes.map(n=>n.id));window.LiveObs?.pruneDeletedNodes(valid);state.manual=state.manualSaved?[...new Set([...state.manual.filter(id=>valid.has(id)),...valid])]:[...valid];const prevCmpLen=state.compare.length;state.compare=state.compare.filter(id=>valid.has(id));if(state.compare.length!==prevCmpLen)saveLivePrefs();if(state.cmpGroup&&!state.nodes.some(n=>n.group_name===state.cmpGroup))state.cmpGroup='';if(state.cmpLoc&&!state.nodes.some(n=>liveMatchLocation(n,state.cmpLoc)))state.cmpLoc='';if(state.group&&!state.nodes.some(n=>n.group_name===state.group))state.group='';if(state.location&&!state.nodes.some(n=>liveMatchLocation(n,state.location)))state.location='';if(!globePose.initialFit&&publishedPlaces().length)centerPublished();}
+function ingestNodes(data){if(!Array.isArray(data.nodes))throw Error('节点响应格式异常');if(data.site&&typeof data.site==='object')applySiteBranding(data.site);if('cn_display' in data)applyCnDisplay(data.cn_display);if('intl_enabled' in data)state.intlEnabled=Boolean(data.intl_enabled);const prevById=new Map(state.nodes.map(n=>[n.id,n]));const ids=new Set();state.nodes=data.nodes.filter(n=>n&&Number.isSafeInteger(n.id)&&n.id>0&&typeof n.name==='string'&&typeof n.location==='string'&&!ids.has(n.id)&&ids.add(n.id)).map(n=>{const prev=prevById.get(n.id);let metrics=cleanMetrics(n.metrics),metricsAt=stamp(n.metrics_at),probe=cleanProbe(n.management_probe),probeAt=stamp(n.management_probe_at),lastSeen=typeof n.last_seen==='number'?n.last_seen:null,status=['online','offline','pending'].includes(n.status)?n.status:'pending',traffic=n.traffic_summary&&typeof n.traffic_summary==='object'?n.traffic_summary:null,uptime=nonnegative(n.uptime_seconds),quota=cleanTrafficQuota(n.traffic_quota);if(prev&&prev.metrics_at!==null&&(metricsAt===null||prev.metrics_at>metricsAt)){metrics=prev.metrics;metricsAt=prev.metrics_at;if(prev.last_seen!==null&&(lastSeen===null||prev.last_seen>lastSeen)){lastSeen=prev.last_seen;status=prev.status;if(prev.uptime_seconds!==null)uptime=prev.uptime_seconds;}if(prev.traffic_summary)traffic=prev.traffic_summary;if(prev.traffic_quota)quota=prev.traffic_quota;}if(prev&&prev.management_probe_at!==null&&(probeAt===null||prev.management_probe_at>probeAt)){probe=prev.management_probe;probeAt=prev.management_probe_at;}const cnOn='cn_enabled' in n?Boolean(n.cn_enabled):state.cnDisplayPairs.length>0;const built={id:n.id,intl_enabled:Boolean(n.intl_enabled),name:n.name,provider:typeof n.provider==='string'?n.provider:'',group_name:typeof n.group_name==='string'?n.group_name.trim():'',sort_order:Number.isSafeInteger(n.sort_order)?n.sort_order:0,location:n.location,specs:typeof n.specs==='string'?n.specs:'',price:typeof n.price==='string'?n.price:'',os:typeof n.os==='string'?n.os.trim().slice(0,40):'',uptime_seconds:uptime,last_seen:lastSeen,ipv6_configured:typeof n.ipv6_configured==='boolean'?n.ipv6_configured:null,ipv6_egress:typeof n.ipv6_egress==='boolean'?n.ipv6_egress:null,status,metrics,metrics_at:metricsAt,management_probe:probe,management_probe_at:probeAt,hardware:cleanHardware(n.hardware),geo:cleanGeo(n.geo),reports_summary:n.reports_summary&&typeof n.reports_summary==='object'?n.reports_summary:null,network_summary:n.network_summary&&typeof n.network_summary==='object'?n.network_summary:null,traffic_summary:traffic,traffic_quota:quota,block_summary:cleanBlockSummary(n.block_summary),overview_latency:cleanOverviewLatency(n.overview_latency),cn_enabled:cnOn,cn_probe_interval:cnOn&&Number.isInteger(n.cn_probe_interval)&&n.cn_probe_interval>0?n.cn_probe_interval:60};if(prev?.last_live_latency)applyLiveLatencyDelta(built,prev.last_live_latency);built.last_live_latency=prev?.last_live_latency||null;return built;});const valid=new Set(state.nodes.map(n=>n.id));LiveObs.pruneDeletedNodes(valid);state.manual=state.manualSaved?[...new Set([...state.manual.filter(id=>valid.has(id)),...valid])]:[...valid];const prevCmpLen=state.compare.length;state.compare=state.compare.filter(id=>valid.has(id));if(state.compare.length!==prevCmpLen)saveLivePrefs();if(state.cmpGroup&&!state.nodes.some(n=>n.group_name===state.cmpGroup))state.cmpGroup='';if(state.cmpLoc&&!state.nodes.some(n=>liveMatchLocation(n,state.cmpLoc)))state.cmpLoc='';if(state.group&&!state.nodes.some(n=>n.group_name===state.group))state.group='';if(state.location&&!state.nodes.some(n=>liveMatchLocation(n,state.location)))state.location='';if(!globePose.initialFit&&publishedPlaces().length)centerPublished();}
 const NODES_SNAP_KEY='hop.live.snap.v1';
 function saveNodesSnap(data){try{localStorage.setItem(NODES_SNAP_KEY,JSON.stringify({t:Date.now(),d:data}));}catch{}}
 function loadNodesSnap(){try{const s=JSON.parse(localStorage.getItem(NODES_SNAP_KEY)||'null');if(!s||typeof s.t!=='number'||!s.d||Date.now()-s.t>6*3600e3)return false;ingestNodes(s.d);if(!state.nodes.length)return false;state.updated=new Date(s.t);state.loading=false;return true;}catch{state.nodes=[];return false;}}
@@ -2210,7 +2130,7 @@ function friendlyFetchError(err){
  if(!msg||/failed to fetch|networkerror|load failed|fetch|aborted|network/i.test(msg))return '网络暂时连接不上';
  return msg;
 }
-async function refresh(silent=false){if(loading)return;loading=true;clearTimeout(retryTimer);retryTimer=0;const prevIds=state.nodes.map(n=>n.id).join(',');const hadNodes=state.nodes.length>0;const hadErr=Boolean(state.error);let suppressSilentErr=false,notModified=false;try{const reqHeaders=(hadNodes&&nodesEtag)?{'If-None-Match':nodesEtag}:{};const r=await fetch('/api/nodes',{credentials:'same-origin',cache:'no-store',redirect:'error',headers:reqHeaders});if(r.status===304&&hadNodes){notModified=true;state.updated=new Date();state.error='';silentFailCount=0;}else{if(!r.ok)throw Error('服务暂时不可用（HTTP '+r.status+'）');nodesEtag=r.headers.get('ETag')||'';const data=await r.json();ingestNodes(data);saveNodesSnap(data);state.updated=new Date();state.error='';silentFailCount=0;}markConnOk();}catch(e){markConnFail();const msg=friendlyFetchError(e);if(silent&&hadNodes&&silentFailCount<1){silentFailCount++;suppressSilentErr=true;retryTimer=setTimeout(()=>refresh(true),2500);}else{silentFailCount++;state.error=msg;live$('live-status').textContent=msg;}}finally{loading=false;state.loading=false;if(suppressSilentErr)return;const curIds=state.nodes.map(n=>n.id).join(',');const r=routeFromHash();if(r.view==='compare'&&live$('cmp-body')){if(notModified)window.LiveCompare.refreshDetails();else window.LiveCompare.patchSelection(true);return;}if(silent&&hadNodes){if(notModified&&!hadErr&&!state.error)return;if(r.view==='probe'&&prevIds===curIds){if(state.error&&!isTypingField())render();else if(state.openMenu){patchProbePanel();scheduleGlobe();}else rerenderList();}else if(r.view==='monitor'&&prevIds===curIds){if(!window.LiveMonitor?.patchLive(monitorCtx())&&!isTypingField())render();}else if(r.view==='node'){if(!patchNodeDetailLive(r.id)){if(!isTypingField())render();}else{const bc=live$('live-block-card');const cur=nodeById(r.id);if(bc&&cur)bc.outerHTML=renderBlockCard(cur);if(state.tab==='概览')fillOverviewLatency(r.id);}}else if(r.view==='network'){if(prevIds!==curIds&&!window.LiveObs?.obs.netMenu&&!isTypingField())render();}else if(prevIds!==curIds&&!isTypingField()){render();}}else{render();}}}
+async function refresh(silent=false){if(loading)return;loading=true;clearTimeout(retryTimer);retryTimer=0;const prevIds=state.nodes.map(n=>n.id).join(',');const hadNodes=state.nodes.length>0;const hadErr=Boolean(state.error);let suppressSilentErr=false,notModified=false;try{const reqHeaders=(hadNodes&&nodesEtag)?{'If-None-Match':nodesEtag}:{};const r=await fetch('/api/nodes',{credentials:'same-origin',cache:'no-store',redirect:'error',headers:reqHeaders});if(r.status===304&&hadNodes){notModified=true;state.updated=new Date();state.error='';silentFailCount=0;}else{if(!r.ok)throw Error('服务暂时不可用（HTTP '+r.status+'）');nodesEtag=r.headers.get('ETag')||'';const data=await r.json();ingestNodes(data);saveNodesSnap(data);state.updated=new Date();state.error='';silentFailCount=0;}markConnOk();}catch(e){markConnFail();const msg=friendlyFetchError(e);if(silent&&hadNodes&&silentFailCount<1){silentFailCount++;suppressSilentErr=true;retryTimer=setTimeout(()=>refresh(true),2500);}else{silentFailCount++;state.error=msg;live$('live-status').textContent=msg;}}finally{loading=false;state.loading=false;if(suppressSilentErr)return;const curIds=state.nodes.map(n=>n.id).join(',');const r=routeFromHash();if(r.view==='compare'&&live$('cmp-body')){if(notModified)LiveCompare.refreshDetails();else LiveCompare.patchSelection(true);return;}if(silent&&hadNodes){if(notModified&&!hadErr&&!state.error)return;if(r.view==='probe'&&prevIds===curIds){if(state.error&&!isTypingField())render();else if(state.openMenu){patchProbePanel();scheduleGlobe();}else rerenderList();}else if(r.view==='monitor'&&prevIds===curIds){if(!LiveMonitor.patchLive(monitorCtx())&&!isTypingField())render();}else if(r.view==='node'){if(!patchNodeDetailLive(r.id)){if(!isTypingField())render();}else{const bc=live$('live-block-card');const cur=nodeById(r.id);if(bc&&cur)bc.outerHTML=renderBlockCard(cur);if(state.tab==='概览')fillOverviewLatency(r.id);}}else if(r.view==='network'){if(prevIds!==curIds&&!obs.netMenu&&!isTypingField())render();}else if(prevIds!==curIds&&!isTypingField()){render();}}else{render();}}}
 async function refreshLive(){
  if(sseActive||liveLoading||loading||document.hidden||state.loading||!state.nodes.length||state.drag!==null||globePose.drag||live$('relay-dialog')?.open)return;
  liveLoading=true;
@@ -2252,17 +2172,6 @@ function appendLiveHistory(cur){
  while(points[drop]?.seen_at<cutoff)drop++;
  if(drop)points.splice(0,drop);
  updateHistoryViews(cur.id,'live',entry);
-}
-function patchOverviewLatency(n){
- const card=live$('ov-lat-card'), obs=window.LiveObs;
- if(!card||!obs||Number(card.dataset.ovNode)!==n.id||obs.obs.ovProvMenuOpen||obs.obs.ovCustomMenuOpen)return;
- const tpl=document.createElement('template');
- tpl.innerHTML=obs.renderOverviewLatencyCard(n,state.site,state.family,state.window);
- const next=tpl.content.firstElementChild;
- if(!next){card.remove();return;}
- card.dataset.ovMode=next.dataset.ovMode;
- card.className=next.className;
- card.replaceChildren(...next.childNodes);
 }
 function applyLiveSnapshot(data){
   if(!Array.isArray(data?.nodes))return;
@@ -2325,22 +2234,21 @@ function applyLiveSnapshot(data){
    return;
   }
   if(rt.view==='probe'){
-   
    patchProbePanel();
    scheduleGlobe();
    if(statusChanged)for(const n of state.nodes)patchProbeRowStatusDom(n);
    if(!state.openMenu&&state.drag===null)for(const n of latChangedNodes)patchProbeRowLatencyDom(n);
   }else if(rt.view==='monitor'){
-   window.LiveMonitor?.patchLive(monitorCtx());
+   LiveMonitor.patchLive(monitorCtx());
   }else if(rt.view==='node'){
    patchNodeDetailLive(rt.id);
    if(state.tab==='性能'&&currentRange==='live'&&!document.querySelector('.load-tip.on'))appendLiveHistory(nodeById(rt.id));
    if(state.tab==='概览'){
     const n=latChangedNodes.find(n=>n.id===rt.id);
-    if(n)patchOverviewLatency(n);
+    if(n&&!obs.menu)paintOverviewLatency(n);
    }
   }else if(rt.view==='compare'){
-   window.LiveCompare.patchLive();
+   LiveCompare.patchLive();
   }
 }
 let publicStream=null, sseActive=false, publicHideTimer=0, invalidateTimer=0;
@@ -2348,10 +2256,9 @@ let invalidatedPane=null;
 function schedulePublicRefresh({scope,node_id}){
  const rt=routeFromHash();
  if(rt.view==='node'&&rt.id===node_id){
-  const report=live$('public-reports'), obs=live$('live-obs-pane');
+  const report=live$('public-reports'), pane=live$('live-obs-pane');
   if(report&&(scope==='reports'||scope===report.dataset.kind))invalidatedPane=report;
-  if(obs&&((scope==='route'&&obs.dataset.obsKind==='routes')||
-           (scope==='speedtest'&&obs.dataset.obsKind==='speed')))invalidatedPane=obs;
+  if(pane&&pane.dataset.obsKind==={route:'routes',speedtest:'speed'}[scope])invalidatedPane=pane;
   if(scope==='benchmark'&&live$('live-bench-box'))invalidatedPane=live$('live-bench-box');
  }
  clearTimeout(invalidateTimer);
@@ -2416,276 +2323,454 @@ function startPublicStream(){
   if(!changed)return;
   state.updated=new Date();
   const rt=routeFromHash();
-  if(rt.view==='monitor')window.LiveMonitor?.patchLive(monitorCtx());
-  else if(rt.view==='compare')window.LiveCompare.patchLive(n.id);
+  if(rt.view==='monitor')LiveMonitor.patchLive(monitorCtx());
+  else if(rt.view==='compare')LiveCompare.patchLive(n.id);
   else if(rt.view==='probe'&&!state.openMenu&&state.drag===null){
    patchProbeRowLatencyDom(n);
-  }else if(rt.view==='node'&&rt.id===n.id&&state.tab==='概览')patchOverviewLatency(n);
+  }else if(rt.view==='node'&&rt.id===n.id&&state.tab==='概览'&&!obs.menu)paintOverviewLatency(n);
  });
  listen('peer_probe',({src_id,results,at})=>{
-  window.LiveObs?.ingestRealtimePeerProbes(src_id,results,at);
+  LiveObs.ingestRealtimePeerProbes(src_id,results,at);
   rerenderNetwork();
  });
  listen('invalidate',schedulePublicRefresh);
 }
 function moveVisible(id,target,after){const visible=filtered().map(n=>n.id);if(!visible.includes(id)||!visible.includes(target)||id===target)return;const ordered=visible.filter(x=>x!==id);ordered.splice(ordered.indexOf(target)+(after?1:0),0,id);const set=new Set(visible);let i=0;state.manual=state.manual.map(x=>set.has(x)?ordered[i++]:x);state.manualSaved=true;try{localStorage.setItem('hop.live.order',JSON.stringify(state.manual));}catch{}rerenderList();live$('live-status').textContent='排序已保存';}
-function bgpClearFocus(){document.querySelectorAll('#live-bgp-canvas .dim,#live-bgp-canvas .on').forEach(el=>el.classList.remove('dim','on'));live$('live-bgp-tip')?.classList.remove('on');}
-function bgpPositionTip(target,html){
- const tip=live$('live-bgp-tip'), stage=live$('live-bgp-stage');if(!tip||!stage)return;
+/* Show a tip beside `target`, kept inside the stage that holds it. */
+function showTip(id,target,html,{width,height,offset=120,above=false}){
+ const tip=live$(id), s=tip.parentElement.getBoundingClientRect(), r=target.getBoundingClientRect();
  tip.innerHTML=html;
- const r=target.getBoundingClientRect(), s=stage.getBoundingClientRect();
- positionLiveElement(tip,{left:Math.max(8,Math.min(s.width-268,r.left-s.left+r.width/2-120))+'px',top:Math.max(8,Math.min(s.height-96,r.bottom-s.top+8))+'px'});
+ positionLiveElement(tip,{
+  left:Math.max(8,Math.min(s.width-width,r.left-s.left+r.width/2-offset))+'px',
+  top:Math.max(8,Math.min(s.height-height,above?r.top-s.top-42:r.bottom-s.top+8))+'px',
+ });
  tip.classList.add('on');
+}
+const hideTip=id=>live$(id)?.classList.remove('on');
+function bgpClearFocus(){
+ document.querySelectorAll('#live-bgp-canvas .dim,#live-bgp-canvas .on').forEach(el=>el.classList.remove('dim','on'));
+ hideTip('live-bgp-tip');
+}
+/* Dim everything but `nodes` and `edges`, and mark the ones in focus. */
+function bgpHighlight(el,nodes,focused,edges,html){
+ const mark=(item,lit,on)=>{item.classList.toggle('dim',!lit);item.classList.toggle('on',on);};
+ document.querySelectorAll('#live-bgp-canvas .live-bgp-node').forEach(n=>{const asn=Number(n.dataset.bgpNode);mark(n,nodes.has(asn),focused.has(asn));});
+ document.querySelectorAll('#live-bgp-canvas .live-bgp-edge').forEach(e=>{const lit=edges.has(e.dataset.bgpEdge);mark(e,lit,lit);});
+ showTip('live-bgp-tip',el,html,{width:268,height:96});
 }
 function bgpFocusNode(el){
  const g=reportState.bgpGraph;if(!g)return;
- const asn=Number(el.dataset.bgpNode), anc=bgpAncestors(asn,g.edges);
- const activeEdges=new Set(g.edges.filter(e=>(anc.has(e.from)&&anc.has(e.to))||e.from===asn||e.to===asn).map(e=>e.from+'|'+e.to));
- const activeNodes=new Set(anc);for(const e of g.edges)if(e.from===asn||e.to===asn){activeNodes.add(e.from);activeNodes.add(e.to);}
- document.querySelectorAll('#live-bgp-canvas .live-bgp-node').forEach(n=>{const id=Number(n.dataset.bgpNode);n.classList.toggle('dim',!activeNodes.has(id));n.classList.toggle('on',id===asn);});
- document.querySelectorAll('#live-bgp-canvas .live-bgp-edge').forEach(e=>{const hit=activeEdges.has(e.dataset.bgpEdge);e.classList.toggle('dim',!hit);e.classList.toggle('on',hit);});
+ const asn=Number(el.dataset.bgpNode), nodes=bgpAncestors(asn,g.edges);
+ const upstream=new Set(nodes), edges=new Set();
+ for(const e of g.edges){
+  const own=e.from===asn||e.to===asn;
+  if(own){nodes.add(e.from);nodes.add(e.to);}
+  if(own||(upstream.has(e.from)&&upstream.has(e.to)))edges.add(e.from+'|'+e.to);
+ }
  const role={source:'源网络',tier1:'Tier 1',transit:'中转网络'}[el.dataset.tier]||'自治系统';
- bgpPositionTip(el,`<b>AS${liveEsc(asn)}</b>${el.dataset.name?' · '+liveEsc(el.dataset.name):''}<small>${role} · 出现于 ${liveEsc(el.dataset.count)} / ${g.total} 条公开路径</small>`);
+ bgpHighlight(el,nodes,new Set([asn]),edges,`<b>AS${asn}</b>${el.dataset.name?' · '+liveEsc(el.dataset.name):''}<small>${role} · 出现于 ${liveEsc(el.dataset.count)} / ${g.total} 条公开路径</small>`);
 }
 function bgpFocusEdge(el){
  const g=reportState.bgpGraph;if(!g)return;
- const [u,v]=el.dataset.bgpEdge.split('|').map(Number);
- document.querySelectorAll('#live-bgp-canvas .live-bgp-node').forEach(n=>{const id=Number(n.dataset.bgpNode);n.classList.toggle('dim',id!==u&&id!==v);n.classList.toggle('on',id===u||id===v);});
- document.querySelectorAll('#live-bgp-canvas .live-bgp-edge').forEach(e=>{const hit=e===el;e.classList.toggle('dim',!hit);e.classList.toggle('on',hit);});
- bgpPositionTip(el,`<b>AS${u} → AS${v}</b><small>观测路径 ${liveEsc(el.dataset.count)} / ${g.total} 条（源 → 对等方向）</small>`);
+ const [u,v]=el.dataset.bgpEdge.split('|').map(Number), ends=new Set([u,v]);
+ bgpHighlight(el,ends,ends,new Set([el.dataset.bgpEdge]),`<b>AS${u} → AS${v}</b><small>观测路径 ${liveEsc(el.dataset.count)} / ${g.total} 条（源 → 对等方向）</small>`);
 }
 document.addEventListener('pointerover',e=>{
- const loadSvg=e.target.closest?.('.load-svg');
- if(loadSvg){handleLoadHover(loadSvg,e.clientX);return;}
- const rowEl=e.target.closest?.('[data-mon-row-key]');
- if(rowEl){window.LiveObs?.highlightSeries(rowEl.dataset.monRowKey);return;}
- const provEl=e.target.closest?.('[data-prov-tip]');
- if(provEl){const tip=live$('obs-cnmap-tip'),stage=live$('obs-cnmap-stage');if(tip&&stage){tip.textContent=provEl.dataset.provTip;const r=provEl.getBoundingClientRect(),s=stage.getBoundingClientRect();positionLiveElement(tip,{left:Math.max(8,Math.min(s.width-300,r.left-s.left+r.width/2-135))+'px',top:Math.max(8,Math.min(s.height-64,r.top-s.top-42))+'px'});tip.classList.add('on');}return;}
- const tipEl=e.target.closest?.('[data-net-tip]');
- if(tipEl){const tip=live$('net-map-tip'),stage=live$('net-map-stage');if(tip&&stage){tip.textContent=tipEl.dataset.netTip;const r=tipEl.getBoundingClientRect(),s=stage.getBoundingClientRect();positionLiveElement(tip,{left:Math.max(8,Math.min(s.width-260,r.left-s.left+r.width/2-120))+'px',top:Math.max(8,Math.min(s.height-56,r.bottom-s.top+8))+'px'});tip.classList.add('on');}return;}
- if(reportState.bgpPan.drag)return;const n=e.target.closest?.('.live-bgp-node');if(n){bgpFocusNode(n);return;}const edge=e.target.closest?.('.live-bgp-edge');if(edge)bgpFocusEdge(edge);
+ const over=sel=>e.target.closest?.(sel);
+ let el;
+ if(el=over('.load-svg'))handleLoadHover(el,e.clientX);
+ else if(el=over('[data-mon-row-key]'))LiveObs.highlightSeries(el.dataset.monRowKey);
+ else if(el=over('[data-prov-tip]'))showTip('obs-cnmap-tip',el,liveEsc(el.dataset.provTip),{width:300,height:64,offset:135,above:true});
+ else if(el=over('[data-net-tip]'))showTip('net-map-tip',el,liveEsc(el.dataset.netTip),{width:260,height:56});
+ else if(reportState.bgpPan.drag)return;
+ else if(el=over('.live-bgp-node'))bgpFocusNode(el);
+ else if(el=over('.live-bgp-edge'))bgpFocusEdge(el);
 });
 document.addEventListener('pointerout',e=>{
- if(e.target.closest?.('#cmp-chart-svg')&&!e.relatedTarget?.closest?.('#cmp-chart-svg'))window.LiveCompare.clearHover();
- if(e.target.closest?.('.load-svg')&&!e.relatedTarget?.closest?.('.load-svg')){clearLoadHover();return;}
- if(e.target.closest?.('[data-mon-row-key]')){window.LiveObs?.highlightSeries('');return;}
- if(e.target.closest?.('#mon-chart-svg')&&!e.relatedTarget?.closest?.('#mon-chart-svg')){window.LiveObs?.clearChartHover();return;}
- if(e.target.closest?.('[data-prov-tip]')){live$('obs-cnmap-tip')?.classList.remove('on');return;}
- if(e.target.closest?.('[data-net-tip]')){live$('net-map-tip')?.classList.remove('on');return;}
- if(e.target.closest?.('.live-bgp-node,.live-bgp-edge'))bgpClearFocus();
+ const left=sel=>e.target.closest?.(sel)&&!e.relatedTarget?.closest?.(sel);
+ if(left('#cmp-chart-svg'))LiveCompare.clearHover();
+ else if(left('.load-svg'))clearLoadHover();
+ else if(left('#mon-chart-svg'))LiveObs.clearChartHover();
+ else if(e.target.closest?.('[data-mon-row-key]'))LiveObs.highlightSeries('');
+ else if(e.target.closest?.('[data-prov-tip]'))hideTip('obs-cnmap-tip');
+ else if(e.target.closest?.('[data-net-tip]'))hideTip('net-map-tip');
+ else if(e.target.closest?.('.live-bgp-node,.live-bgp-edge'))bgpClearFocus();
 });
 document.addEventListener('focusin',e=>{const n=e.target.closest?.('.live-bgp-node');if(n)bgpFocusNode(n);});
 document.addEventListener('focusout',e=>{if(e.target.closest?.('.live-bgp-node'))bgpClearFocus();});
 document.addEventListener('pointerdown',e=>{
- const slEl=e.target.closest?.('[data-mon-sl]');
- if(slEl&&e.button===0){
-  const track=live$('mon-slider-track');
-  if(track&&window.LiveObs){
-   e.preventDefault();
-   try{slEl.setPointerCapture?.(e.pointerId);}catch{}
-   window.LiveObs.startSliderDrag(slEl.dataset.monSl,track,e.clientX);
-  }
+ if(e.button!==0)return;
+ const handle=e.target.closest?.('[data-mon-sl]');
+ if(handle){
+  e.preventDefault();
+  try{handle.setPointerCapture(e.pointerId);}catch{}
+  LiveObs.startSliderDrag(handle.dataset.monSl,live$('mon-slider-track'),e.clientX);
   return;
  }
- const stage=e.target.closest?.('#live-bgp-stage');if(!stage||e.button!==0||e.target.closest('.live-bgp-ctl'))return;
+ const stage=e.target.closest?.('#live-bgp-stage'), pan=reportState.bgpPan;
+ if(!stage||e.target.closest('.live-bgp-ctl'))return;
  stage.setPointerCapture?.(e.pointerId);
- reportState.bgpPan.drag={id:e.pointerId,x:e.clientX,y:e.clientY,px:reportState.bgpPan.x,py:reportState.bgpPan.y};
+ pan.drag={id:e.pointerId,x:e.clientX,y:e.clientY,px:pan.x,py:pan.y};
  stage.classList.add('is-panning');bgpClearFocus();
 });
 document.addEventListener('pointermove',e=>{
- if(window.LiveObs?.obs.sliderDrag){window.LiveObs.moveSliderDrag(e.clientX);return;}
+ if(obs.sliderDrag){LiveObs.moveSliderDrag(e.clientX);return;}
  const loadSvg=e.target.closest?.('.load-svg');
  if(loadSvg){handleLoadHover(loadSvg,e.clientX);return;}
- if(e.target.closest?.('#cmp-chart-svg')){window.LiveCompare.hover(e.clientX);return;}
+ if(e.target.closest?.('#cmp-chart-svg')){LiveCompare.hover(e.clientX);return;}
  const monSvg=e.target.closest?.('#mon-chart-svg');
- if(monSvg){window.LiveObs?.handleChartHover(monSvg,e.clientX,e.clientY);return;}
- const spdBox=e.target.closest?.('.spd-bar-box');
- if(spdBox){
-  document.querySelectorAll('.spd-tip.on').forEach(el=>{if(el.parentElement!==spdBox)el.classList.remove('on');});
-  window.LiveObs?.handleSpeedBarHover(spdBox,e.clientX);
-  return;
- }
- document.querySelectorAll('.spd-tip.on').forEach(el=>el.classList.remove('on'));
- const d=reportState.bgpPan.drag;if(!d||d.id!==e.pointerId)return;
- reportState.bgpPan.x=d.px+(e.clientX-d.x);
- reportState.bgpPan.y=d.py+(e.clientY-d.y);
+ if(monSvg){LiveObs.handleChartHover(monSvg,e.clientX,e.clientY);return;}
+ const speedBar=e.target.closest?.('.spd-bar-box');
+ document.querySelectorAll('.spd-tip.on').forEach(el=>{if(el.parentElement!==speedBar)el.classList.remove('on');});
+ if(speedBar){LiveObs.handleSpeedBarHover(speedBar,e.clientX);return;}
+ const pan=reportState.bgpPan, d=pan.drag;if(d?.id!==e.pointerId)return;
+ pan.x=d.px+(e.clientX-d.x);
+ pan.y=d.py+(e.clientY-d.y);
  bgpApplyTransform();
 });
 for(const ev of ['pointerup','pointercancel','lostpointercapture'])document.addEventListener(ev,e=>{
- if(window.LiveObs?.obs.sliderDrag){window.LiveObs.endSliderDrag();}
+ obs.sliderDrag=null;
  if(reportState.bgpPan.drag?.id===e.pointerId){reportState.bgpPan.drag=null;live$('live-bgp-stage')?.classList.remove('is-panning');}
 });
 document.addEventListener('wheel',e=>{
  const monSvg=e.target.closest?.('#mon-chart-svg');
- if(monSvg&&window.LiveObs){window.LiveObs.handleChartWheel(monSvg,e);return;}
+ if(monSvg){LiveObs.handleChartWheel(monSvg,e);return;}
  const stage=e.target.closest?.('#live-bgp-stage');if(!stage||!reportState.bgpGraph)return;
  e.preventDefault();
  const r=stage.getBoundingClientRect();
  bgpZoomAt(e.deltaY<0?1.14:1/1.14,e.clientX-r.left,e.clientY-r.top);
 },{passive:false});
 window.addEventListener('resize',()=>{clampOpenPopups();scheduleGlobe();if(live$('live-bgp-stage')&&reportState.bgpGraph)bgpFitView();});
-document.addEventListener('click',e=>{
-if(window.LiveCompare.handleClick(e.target))return;
-const pickerAction=e.target.closest('[data-detail-sw-toggle],[data-detail-pick-node]');
-if(state.detailPickerOpen&&!pickerAction&&!e.target.closest('.detail-sw-dd')){setDetailPicker(false);render();}
-if((window.LiveObs?.obs.pinMenuOpen||window.LiveObs?.obs.provMenuOpen||window.LiveObs?.obs.routeProvMenuOpen||window.LiveObs?.obs.routeProtoMenuOpen||window.LiveObs?.obs.speedProvMenuOpen)&&!e.target.closest('.mon-dd-box')){window.LiveObs.obs.pinMenuOpen=false;window.LiveObs.obs.provMenuOpen=false;window.LiveObs.obs.routeProvMenuOpen=false;window.LiveObs.obs.routeProtoMenuOpen=false;window.LiveObs.obs.speedProvMenuOpen=false;fillObsPane();}
-if((window.LiveObs?.obs.ovProvMenuOpen||window.LiveObs?.obs.ovCustomMenuOpen)&&!e.target.closest('.mon-dd-box')){window.LiveObs.obs.ovProvMenuOpen=false;window.LiveObs.obs.ovCustomMenuOpen=false;if(!pickerAction)render();}
-if(pickerAction){
- if(pickerAction.hasAttribute('data-detail-sw-toggle')){
-  setDetailPicker(!state.detailPickerOpen);
-  render();
-  if(state.detailPickerOpen)requestAnimationFrame(()=>document.querySelector('.detail-pop-item.on')?.scrollIntoView({block:'nearest'}));
-  return;
- }
- const targetId=Number(pickerAction.dataset.detailPickNode);
- setDetailPicker(false);
- if(targetId===routeFromHash().id||!nodeById(targetId)){render();return;}
- const nextHash=nodeHashForTab(targetId,state.tab);
- pendingHashTab=state.tab;
- location.hash=nextHash.slice(1);
- return;
-}
-if(window.LiveObs?.obs.netMenu&&!e.target.closest('.net-dd-box')){window.LiveObs.obs.netMenu='';render();}
-if(state.openMenu&&!e.target.closest('.home-dd-wrap')){state.openMenu='';render();}
-if(routeFromHash().view==='monitor'&&window.LiveMonitor?.handleClick(e,monitorCtx(),{rerender:render,setProvince:p=>{setHomeTempProvince(p);window.LiveObs?.syncFromSite(state.site,state.family,state.window);render();},setFamily:f=>{state.family=f;saveLivePrefs();window.LiveObs?.syncFromSite(state.site,state.family,state.window);render();}}))return;
-const t=e.target.closest('button,a,[data-obs-pick-prov],[data-select-chain]');if(!t)return;
-if(t.hasAttribute('data-toggle-menu')){const m=t.dataset.toggleMenu;state.openMenu=state.openMenu===m?'':m;render();return;}
-if(t.hasAttribute('data-home-pick-prov')){setHomeTempProvince(t.dataset.homePickProv);state.openMenu='';window.LiveObs?.syncFromSite(state.site,state.family,state.window);render();return;}
-if(t.hasAttribute('data-pick-location')){state.location=t.dataset.pickLocation;state.openMenu='';if(state.location&&state.location.startsWith('country:')){const c=publishedCountries().find(x=>x.key===state.location);if(c)turnGlobe(c.lon,c.lat);}else if(!state.location)resetMapView();render();return;}
-if(t.hasAttribute('data-pick-country')){
- const key=t.dataset.pickCountry;
- state.location=state.location===key?'':key;
- const country=publishedCountries().find(c=>c.key===state.location);
- if(country)turnGlobe(country.lon,country.lat);
- else centerPublished();
+
+/* ---------- Clicks ---------- */
+function pickProvince(prov){setHomeTempProvince(prov);state.openMenu='';LiveObs.syncFromSite();render();}
+function applySetting(key,value){state[key]=value;saveLivePrefs();LiveObs.syncFromSite();render();}
+/* Change tab on the machine page that is open; the address follows. */
+function showTab(tab){
+ state.tab=tab;
+ const r=routeFromHash();
+ if(r.view==='node')try{history.replaceState(null,'',nodeHashForTab(r.id,tab));}catch{}
  render();
- return;
 }
-if(t.hasAttribute('data-pick-group')){const g=t.dataset.pickGroup;state.group=g&&state.group===g?'':g;state.openMenu='';render();return;}
-if(t.hasAttribute('data-clear-tax')){state.location='';state.group='';centerPublished();render();return;}
-if(t.hasAttribute('data-pick-sort')){const next=t.dataset.pickSort;if(next==='manual'&&!state.manualSaved){state.manual=state.nodes.map(n=>n.id);}state.sort=next;state.openMenu='';saveLivePrefs();render();return;}
-if(t.hasAttribute('data-th-sort')){const key=t.dataset.thSort;if(state.sort!==key){state.sort=key;state.sortDir='asc';}else if(state.sortDir==='asc'){state.sortDir='desc';}else{state.sort='default';state.sortDir='asc';}state.openMenu='';saveLivePrefs();render();return;}
-if(t.hasAttribute('data-toggle-sort-dir')){state.sortDir=state.sortDir==='asc'?'desc':'asc';if(state.sort==='default'||state.sort==='manual')state.sort='name';saveLivePrefs();render();return;}
-if(t.hasAttribute('data-retry-reports')){const b=live$('public-reports');if(b)b.innerHTML='<p>正在读取报告…</p>';fillReports();return;}
-if(t.hasAttribute('data-retry-bench')){benchState.error=false;paintBenchBox();fillBenchmarks(Number(t.dataset.retryBench));return;}
-if(t.hasAttribute('data-reset-manual')){const prev={manual:[...state.manual],manualSaved:state.manualSaved,sort:state.sort,sortDir:state.sortDir};let stored=null;try{stored=localStorage.getItem('hop.live.order');}catch{}state.manual=state.nodes.map(n=>n.id);state.manualSaved=false;state.sort='default';state.sortDir='asc';state.openMenu='';try{localStorage.removeItem('hop.live.order');}catch{}saveLivePrefs();render();liveUndo('已恢复默认顺序',()=>{Object.assign(state,prev);try{if(stored!==null)localStorage.setItem('hop.live.order',stored);}catch{}saveLivePrefs();render();});return;}
-if(t.hasAttribute('data-clear-filters')){state.q='';state.location='';state.group='';centerPublished();render();return;}
-if(t.hasAttribute('data-live-move')){const id=+t.dataset.liveMoveId, dir=t.dataset.liveMove, rows=filtered(), idx=rows.findIndex(n=>n.id===id), dst=rows[idx+(dir==='down'?1:-1)];if(dst)moveVisible(id,dst.id,dir==='down');return;}
-if(t.hasAttribute('data-pick-view')){state.view=t.dataset.pickView;state.openMenu='';saveLivePrefs();render();return;}
-if(t.hasAttribute('data-ov-prov-toggle')){window.LiveObs.obs.ovProvMenuOpen=!window.LiveObs.obs.ovProvMenuOpen;window.LiveObs.obs.ovCustomMenuOpen=false;render();return;}
-if(t.hasAttribute('data-ov-pick-prov')){window.LiveObs.setTempOverviewProv(t.dataset.ovPickProv);render();return;}
-if(t.hasAttribute('data-ov-lat-mode')){const [nid,mode]=t.dataset.ovLatMode.split(':');window.LiveObs.setOverviewMode(nid,mode);render();return;}
-if(t.hasAttribute('data-ov-custom-toggle')){window.LiveObs.obs.ovCustomMenuOpen=!window.LiveObs.obs.ovCustomMenuOpen;window.LiveObs.obs.ovProvMenuOpen=false;render();return;}
-if(t.hasAttribute('data-ov-pick-custom')){const [nid,spec]=t.dataset.ovPickCustom.split(':');window.LiveObs.pickOverviewCustom(nid,spec);render();return;}
-if(t.hasAttribute('data-ov-jump-detail')){const mode=t.dataset.ovJumpDetail;if(mode==='custom')window.LiveObs?.openCustomLatency();else if(window.LiveObs){window.LiveObs.obs.latSource='cn';window.LiveObs.setTempLatencyProv(window.LiveObs.obs.tempOvProv);window.LiveObs.syncFromSite(state.site,state.family,state.window);}state.tab='延迟';const r=routeFromHash();if(r.view==='node'){try{history.replaceState(null,'',nodeHashForTab(r.id,'延迟'));}catch{}}render();return;}
-if(t.hasAttribute('data-quick-site')){setHomeTempProvince(state.tempSite===t.dataset.quickSite?'':t.dataset.quickSite);state.openMenu='';window.LiveObs?.syncFromSite(state.site,state.family,state.window);render();return;}
-if(t.hasAttribute('data-jump-route')){const [nid,reg,car,fam]=t.dataset.jumpRoute.split('|');window.LiveObs?.openRouteFor(reg,car,fam);state.tab='路由';const targetHash=nodeHashForTab(nid,'路由');if(location.hash===targetHash){render();window.scrollTo(0,0);}else{pendingHashTab='路由';location.hash=targetHash.slice(1);}return;}
-if(t.hasAttribute('data-jump-custom')){const nid=t.dataset.jumpCustom;window.LiveObs?.openCustomLatency();state.tab='延迟';const targetHash=nodeHashForTab(nid,'延迟');if(location.hash===targetHash){render();window.scrollTo(0,0);}else{pendingHashTab='延迟';location.hash=targetHash.slice(1);}return;}
-if(t.hasAttribute('data-jump-block')){const nid=t.dataset.jumpBlock;state.tab='IP 质量';const targetHash=nodeHashForTab(nid,'IP 质量');if(location.hash===targetHash){render();live$('live-block-card')?.scrollIntoView({behavior:'smooth',block:'start'});}else{pendingHashTab='IP 质量';location.hash=targetHash.slice(1);}return;}
-if(t.hasAttribute('data-obs-lat-source')){window.LiveObs.obs.latSource=t.dataset.obsLatSource;window.LiveObs.resetZoom();fillObsPane();return;}
-if(t.hasAttribute('data-obs-cn-toggle')){window.LiveObs.toggleCnCheckedSeries(t.dataset.obsCnToggle);fillObsPane();return;}
-if(t.hasAttribute('data-obs-custom-toggle')){window.LiveObs.toggleCustomSeries(t.dataset.obsCustomToggle);fillObsPane();return;}
-if(t.hasAttribute('data-obs-custom-toggle-all')){const r=routeFromHash();if(r.view==='node'){window.LiveObs.setCustomAllVisible(r.id,t.dataset.obsCustomToggleAll==='show');fillObsPane();}return;}
-if(t.hasAttribute('data-obs-lat-range')){window.LiveObs.obs.latRange=t.dataset.obsLatRange;window.LiveObs.resetZoom();fillObsPane();return;}
-if(t.hasAttribute('data-switch-global-v4')){state.family='IPv4';saveLivePrefs();window.LiveObs?.syncFromSite(state.site,state.family,state.window);render();return;}
-if(t.hasAttribute('data-obs-lat-family')){window.LiveObs.obs.latFamily=t.dataset.obsLatFamily;window.LiveObs.resetZoom();fillObsPane();return;}
-if(t.hasAttribute('data-obs-prov-toggle')){window.LiveObs.obs.provMenuOpen=!window.LiveObs.obs.provMenuOpen;window.LiveObs.obs.pinMenuOpen=false;fillObsPane();return;}
-if(t.hasAttribute('data-obs-select-prov')){window.LiveObs.setTempLatencyProv(t.dataset.obsSelectProv);window.LiveObs.resetZoom();fillObsPane();return;}
-if(t.hasAttribute('data-obs-pin-toggle')){window.LiveObs.obs.pinMenuOpen=!window.LiveObs.obs.pinMenuOpen;window.LiveObs.obs.provMenuOpen=false;fillObsPane();return;}
-if(t.hasAttribute('data-obs-pin-cell')){const [reg,car]=t.dataset.obsPinCell.split('|');window.LiveObs.togglePin(reg,car);fillObsPane();return;}
-if(t.hasAttribute('data-obs-pin-add-all')){window.LiveObs.addPinAll(t.dataset.obsPinAddAll);fillObsPane();return;}
-if(t.hasAttribute('data-obs-pin-remove')){window.LiveObs.removePin(+t.dataset.obsPinRemove);fillObsPane();return;}
-if(t.hasAttribute('data-obs-ymode-set')){window.LiveObs.obs.yMode=t.dataset.obsYmodeSet;fillObsPane();return;}
-if(t.hasAttribute('data-obs-lat-metric')){const v=t.dataset.obsLatMetric;if(['latency','loss'].includes(v)){window.LiveObs.obs.latMetric=v;fillObsPane();}return;}
-if(t.hasAttribute('data-obs-zoom-reset')){window.LiveObs.resetZoom();window.LiveObs.redrawZoomedChart();return;}
-if(t.hasAttribute('data-obs-toggle-opt')){const k=t.dataset.obsToggleOpt;if(['smooth','connectGaps','showExtrema'].includes(k)){window.LiveObs.obs[k]=!window.LiveObs.obs[k];fillObsPane();}return;}
-if(t.hasAttribute('data-obs-toggle-carrier')){const c=t.dataset.obsToggleCarrier,s=window.LiveObs.obs.latCarriers;if(s.has(c)&&(s.size+window.LiveObs.obs.pinned.length)>1)s.delete(c);else s.add(c);fillObsPane();return;}
-if(t.hasAttribute('data-obs-map-carrier')){window.LiveObs.obs.mapCarrier=t.dataset.obsMapCarrier;fillObsPane();return;}
-if(t.hasAttribute('data-obs-map-window')){window.LiveObs.obs.mapWindow=t.dataset.obsMapWindow;fillObsPane();return;}
-if(t.hasAttribute('data-obs-pick-prov')){const p=t.dataset.obsPickProv;if(t.classList.contains('has-data')){window.LiveObs.setTempLatencyProv(p);fillObsPane();}return;}
-if(t.hasAttribute('data-obs-speed-dir')){window.LiveObs.obs.speedDir=t.dataset.obsSpeedDir;fillObsPane();return;}
-if(t.hasAttribute('data-obs-speed-prov-toggle')){window.LiveObs.obs.speedProvMenuOpen=!window.LiveObs.obs.speedProvMenuOpen;fillObsPane();return;}
-if(t.hasAttribute('data-obs-speed-region')){window.LiveObs.obs.speedRegion=t.dataset.obsSpeedRegion;window.LiveObs.obs.speedProvMenuOpen=false;fillObsPane();return;}
-if(t.hasAttribute('data-obs-speed-carrier')){window.LiveObs.obs.speedCarrier=t.dataset.obsSpeedCarrier;fillObsPane();return;}
-if(t.hasAttribute('data-obs-speed-round')){const act=t.dataset.obsSpeedRound;if(act==='latest')window.LiveObs.obs.speedRoundOffset=0;else if(act==='prev')window.LiveObs.obs.speedRoundOffset++;else if(act==='next')window.LiveObs.obs.speedRoundOffset=Math.max(0,window.LiveObs.obs.speedRoundOffset-1);fillObsPane();return;}
-if(t.hasAttribute('data-obs-intl-family')){window.LiveObs.obs.intlFamily=t.dataset.obsIntlFamily;window.LiveObs.obs.intlRoundOffset=0;fillObsPane();return;}
-if(t.hasAttribute('data-obs-intl-group')){window.LiveObs.obs.intlGroup=t.dataset.obsIntlGroup;window.LiveObs.obs.intlRoundOffset=0;fillObsPane();return;}
-if(t.hasAttribute('data-obs-intl-round')){const act=t.dataset.obsIntlRound;if(act==='latest')window.LiveObs.obs.intlRoundOffset=0;else if(act==='prev')window.LiveObs.obs.intlRoundOffset++;else if(act==='next')window.LiveObs.obs.intlRoundOffset=Math.max(0,window.LiveObs.obs.intlRoundOffset-1);fillObsPane();return;}
-if(t.hasAttribute('data-obs-route-dir')){window.LiveObs.obs.routeDir=t.dataset.obsRouteDir;window.LiveObs.obs.routeProto='tcp';window.LiveObs.obs.routeFamily='ipv4';window.LiveObs.obs.routeProvMenuOpen=false;window.LiveObs.obs.routeProtoMenuOpen=false;fillObsPane();return;}
-if(t.hasAttribute('data-obs-route-mode')){window.LiveObs.obs.routeMode=t.dataset.obsRouteMode;fillObsPane();return;}
-if(t.hasAttribute('data-obs-route-proto-toggle')){window.LiveObs.obs.routeProtoMenuOpen=!window.LiveObs.obs.routeProtoMenuOpen;window.LiveObs.obs.routeProvMenuOpen=false;fillObsPane();return;}
-if(t.hasAttribute('data-obs-route-combo')){const [pr,fm]=t.dataset.obsRouteCombo.split(':');window.LiveObs.obs.routeProto=pr;window.LiveObs.obs.routeFamily=fm;window.LiveObs.obs.routeProtoMenuOpen=false;fillObsPane();return;}
-if(t.hasAttribute('data-obs-route-prov-toggle')){window.LiveObs.obs.routeProvMenuOpen=!window.LiveObs.obs.routeProvMenuOpen;window.LiveObs.obs.routeProtoMenuOpen=false;fillObsPane();return;}
-if(t.hasAttribute('data-obs-route-prov')){window.LiveObs.obs.routeRegion=t.dataset.obsRouteProv;window.LiveObs.obs.routeCarrier='';window.LiveObs.obs.routeProvMenuOpen=false;fillObsPane();return;}
-if(t.hasAttribute('data-obs-route-carrier')){window.LiveObs.obs.routeCarrier=t.dataset.obsRouteCarrier;fillObsPane();return;}
-if(t.hasAttribute('data-obs-rc-toggle')){window.LiveObs.obs.routeChangesExpanded=!window.LiveObs.obs.routeChangesExpanded;fillObsPane();return;}
-if(t.hasAttribute('data-net-menu-toggle')){const m=t.dataset.netMenuToggle,cid=Number(m.split(':')[1]);window.LiveObs.obs.netMenu=window.LiveObs.obs.netMenu===m?'':m;if(cid){window.LiveObs.obs.activeChain=cid;window.LiveObs.saveChains();}render();return;}
-if(t.hasAttribute('data-net-pick-origin')){const idx=t.dataset.netPickOrigin.indexOf(':'),cid=Number(t.dataset.netPickOrigin.slice(0,idx)),val=t.dataset.netPickOrigin.slice(idx+1);const c=window.LiveObs.obs.chains.find(x=>x.id===cid);if(c){c.origin=val;window.LiveObs.obs.activeChain=c.id;}window.LiveObs.obs.netMenu='';window.LiveObs.saveChains();render();return;}
-if(t.hasAttribute('data-net-pick-carrier')){const idx=t.dataset.netPickCarrier.indexOf(':'),cid=Number(t.dataset.netPickCarrier.slice(0,idx)),val=t.dataset.netPickCarrier.slice(idx+1);const c=window.LiveObs.obs.chains.find(x=>x.id===cid);if(c){c.carrier=val;window.LiveObs.obs.activeChain=c.id;}window.LiveObs.obs.netMenu='';window.LiveObs.saveChains();render();return;}
-if(t.hasAttribute('data-net-pick-dest')){const idx=t.dataset.netPickDest.indexOf(':'),cid=Number(t.dataset.netPickDest.slice(0,idx)),val=t.dataset.netPickDest.slice(idx+1);const c=window.LiveObs.obs.chains.find(x=>x.id===cid);if(c){c.dest=val;c.destFamily='ipv4';if(val)c.hops=c.hops.filter(id=>id!==Number(val));window.LiveObs.obs.activeChain=c.id;}window.LiveObs.obs.netMenu='';window.LiveObs.saveChains();render();return;}
-if(t.id==='net-add-chain'){const O=window.LiveObs.obs;if(O.chains.length<3){const cur=O.chains.find(c=>c.id===O.activeChain)||O.chains[0];const nid=O.nextChainId++;O.chains.push({id:nid,origin:cur.origin,carrier:cur.carrier,hops:[],dest:cur.dest,destFamily:cur.destFamily,hopFamily:{}});O.activeChain=nid;O.netMenu='';window.LiveObs.saveChains();render();}return;}
-if(t.hasAttribute('data-remove-chain')){const O=window.LiveObs.obs,cid=+t.dataset.removeChain;if(O.chains.length>1){O.chains=O.chains.filter(c=>c.id!==cid);if(O.activeChain===cid)O.activeChain=O.chains[0].id;O.netMenu='';window.LiveObs.saveChains();render();}return;}
-if(t.hasAttribute('data-reprobe-chain')){window.LiveObs?.syncPeerProbes(networkCtx(),rerenderNetwork,+t.dataset.reprobeChain);return;}
-if(t.hasAttribute('data-clear-chain')){const c=window.LiveObs.obs.chains.find(x=>x.id===+t.dataset.clearChain);if(c){Object.assign(c,{origin:'',carrier:'',hops:[],dest:'',destFamily:'ipv4',hopFamily:{}});window.LiveObs.obs.netMenu='';window.LiveObs.saveChains();render();}return;}
-if(t.hasAttribute('data-chain-pick')){const cid=+t.dataset.chainPick,c=window.LiveObs.obs.chains.find(x=>x.id===cid);if(c){window.LiveObs.obs.pickerChain=cid;window.LiveObs.obs.activeChain=cid;draft=[...c.hops];live$('relay-search').value='';renderRelayPicker();live$('relay-dialog').showModal();live$('relay-search').focus();}return;}
-if(t.hasAttribute('data-chain-fam')){const [cid,nid]=t.dataset.chainFam.split(':').map(Number),c=window.LiveObs.obs.chains.find(x=>x.id===cid);if(c){c.hopFamily[nid]=(c.hopFamily[nid]||'ipv4')==='ipv4'?'ipv6':'ipv4';window.LiveObs.saveChains();render();}return;}
-if(t.hasAttribute('data-chain-dest-fam')){const c=window.LiveObs.obs.chains.find(x=>x.id===+t.dataset.chainDestFam);if(c){c.destFamily=c.destFamily==='ipv4'?'ipv6':'ipv4';window.LiveObs.saveChains();render();}return;}
-if(t.hasAttribute('data-chain-clear-dest')){const c=window.LiveObs.obs.chains.find(x=>x.id===+t.dataset.chainClearDest);if(c){c.dest='';window.LiveObs.saveChains();render();}return;}
-if(t.hasAttribute('data-chain-del')){const [cid,nid]=t.dataset.chainDel.split(':').map(Number),c=window.LiveObs.obs.chains.find(x=>x.id===cid);if(c){c.hops=c.hops.filter(x=>x!==nid);window.LiveObs.saveChains();render();}return;}
-if(t.hasAttribute('data-chain-up')){const [cid,nid]=t.dataset.chainUp.split(':').map(Number),c=window.LiveObs.obs.chains.find(x=>x.id===cid);if(c){const i=c.hops.indexOf(nid);if(i>0)[c.hops[i-1],c.hops[i]]=[c.hops[i],c.hops[i-1]];window.LiveObs.saveChains();render();}return;}
-if(t.hasAttribute('data-net-map')){const m=t.dataset.netMap;if(m==='full'){live$('net-map-stage')?.classList.toggle('is-full');return;}window.LiveObs.obs.mapOverview=!window.LiveObs.obs.mapOverview;window.LiveObs.saveChains();render();return;}
-if(t.hasAttribute('data-select-chain')&&!e.target.closest('button,select')){const cid=+t.dataset.selectChain;if(window.LiveObs.obs.activeChain!==cid){window.LiveObs.obs.activeChain=cid;window.LiveObs.saveChains();render();}return;}
-if(t.hasAttribute('data-report-family')){const f=t.dataset.reportFamily;if(['ipv4','ipv6'].includes(f)){reportState.family=f;paintReportsBox();}return;}
-if(t.hasAttribute('data-ipq-view')){const v=t.dataset.ipqView;if(['terminal','card'].includes(v)){reportState.ipqView=v;paintReportsBox();}return;}
-if(t.hasAttribute('data-bench-block')){benchState.diskBlock=t.dataset.benchBlock;paintBenchBox();return;}
-if(t.hasAttribute('data-bench-dmode')){benchState.diskMode=t.dataset.benchDmode;paintBenchBox();return;}if(t.hasAttribute('data-bgp-ctl')){const a=t.dataset.bgpCtl;if(a==='full'){live$('live-bgp-stage')?.classList.toggle('is-full');requestAnimationFrame(bgpFitView);return;}if(a==='reset'){bgpFitView();return;}bgpZoomAt(a==='in'?1.2:1/1.2);return;}if(t.hasAttribute('data-map-group')){zoomToPlaces(t.dataset.mapGroup.split('|'));return;}if(t.hasAttribute('data-map-location')){const v=t.dataset.mapLocation,place=publishedPlaces().find(p=>p.key===v);if(!place)return;const next=state.location===v?'':v;state.location=next;if(next)turnGlobe(place.lon,place.lat);else resetMapView();render();return;}if(t.hasAttribute('data-setting')){const k=t.dataset.setting,v=t.dataset.value;if(['family','window','scope'].includes(k)){state[k]=v;saveLivePrefs();window.LiveObs?.syncFromSite(state.site,state.family,state.window);}render();return;}if(t.hasAttribute('data-history-range-select')){if(Object.hasOwn(rangeDelta,t.dataset.historyRangeSelect)){currentRange=t.dataset.historyRangeSelect;render();document.querySelector('[data-history-range-select="'+currentRange+'"]')?.focus();}return;}if(t.id==='live-history-refresh'){const r=routeFromHash();if(r.view==='node'){requestHistory(r.id,currentRange,true);render();}return;}if(t.hasAttribute('data-detail-tab')){state.tab=t.dataset.detailTab;if(state.tab==='延迟')window.LiveObs?.syncFromSite(state.site,state.family,state.window);const r=routeFromHash();if(r.view==='node'){try{history.replaceState(null,'',nodeHashForTab(r.id,state.tab));}catch{}}render();return;}if(t.id==='live-globe-zoom-in'){zoomMapAt(1.35);return;}if(t.id==='live-globe-zoom-out'){zoomMapAt(1/1.35);return;}if(t.id==='live-globe-reset'){resetMapView();return;}if(t.id==='live-conn-retry')refresh();if(t.id==='relay-close')live$('relay-dialog').close();if(t.id==='relay-apply'){const c=window.LiveObs?.obs.chains.find(x=>x.id===window.LiveObs.obs.pickerChain);if(c){c.hops=draft.filter(id=>id!==Number(c.dest)&&nodeById(id));window.LiveObs.saveChains();}live$('relay-dialog').close();render();}});
+/* Open a machine at one of its tabs, from wherever the visitor is. */
+let pendingHashTab='';
+function openNodeTab(id,tab,settle=()=>window.scrollTo(0,0)){
+ state.tab=tab;
+ const hash=nodeHashForTab(id,tab);
+ if(location.hash===hash){render();settle();return;}
+ pendingHashTab=tab;
+ location.hash=hash;
+}
+/* Rounds are counted back from the newest one; the pane caps the offset at the oldest. */
+function stepRound(key,step){obs[key]=step==='latest'?0:Math.max(0,obs[key]+(step==='prev'?1:-1));}
+const toggleIn=(set,value)=>set.has(value)?set.delete(value):set.add(value);
+/* Change one route chain. With `undo`, offer the chains back as they were. */
+function editChain(id,change,undo=''){
+ const chain=obs.chains.find(c=>c.id===Number(id));if(!chain)return;
+ const before=JSON.stringify(obs.chains), {activeChain}=obs;
+ change(chain);
+ obs.netMenu='';
+ LiveObs.saveChains();render();
+ if(undo&&JSON.stringify(obs.chains)!==before)liveUndo(undo,()=>{Object.assign(obs,{chains:JSON.parse(before),activeChain});LiveObs.saveChains();render();});
+}
+const pickInChain=apply=>v=>{const [id,value]=v.split(':');editChain(id,c=>{apply(c,value);obs.activeChain=c.id;});};
+const editHop=(apply,undo)=>v=>{const [id,hop]=v.split(':').map(Number);editChain(id,c=>apply(c,hop),undo);};
+const otherFamily=family=>family==='ipv6'?'ipv4':'ipv6';
+
+/* What a control does, by its data attribute (data-obs-lat-range is obsLatRange). These repaint the
+   open pane of the machine page afterwards, unless they return false. */
+const paneClicks={
+ obsRetry(){fillObsPane(true);return false;},
+ obsChartOpts(){obs.chartOptsOpen=!obs.chartOptsOpen;},
+ obsLatSource(v){obs.latSource=v;LiveObs.resetZoom();},
+ obsLatRange(v){obs.latRange=v;LiveObs.resetZoom();},
+ obsLatFamily(v){obs.latFamily=v;LiveObs.resetZoom();},
+ obsSelectProv(v){LiveObs.setTempLatencyProv(v);LiveObs.resetZoom();},
+ obsPickProv(v,el){if(!el.classList.contains('has-data'))return false;LiveObs.setTempLatencyProv(v);},
+ obsCnToggle(v){toggleIn(obs.cnHidden,v);},
+ obsCustomToggle(v){toggleIn(obs.customHidden,Number(v));},
+ obsCustomToggleAll(v){LiveObs.setCustomAllVisible(routeFromHash().id,v==='show');},
+ obsToggleCarrier(v){if(obs.latCarriers.size+obs.pinned.length>1||!obs.latCarriers.has(v))toggleIn(obs.latCarriers,v);},
+ obsPinCell(v){LiveObs.togglePin(...v.split('|'));},
+ obsPinAddAll(v){LiveObs.addPinAll(v);},
+ obsPinRemove(v){obs.pinned.splice(Number(v),1);},
+ obsYmodeSet(v){obs.yMode=v;},
+ obsLatMetric(v){obs.latMetric=v;},
+ obsToggleOpt(v){obs[v]=!obs[v];},
+ obsMapCarrier(v){obs.mapCarrier=v;},
+ obsMapWindow(v){obs.mapWindow=v;},
+ obsSpeedDir(v){obs.speedDir=v;},
+ obsSpeedRegion(v){obs.speedRegion=v;obs.menu='';},
+ obsSpeedCarrier(v){obs.speedCarrier=v;},
+ obsSpeedRound(v){stepRound('speedRoundOffset',v);},
+ obsIntlFamily(v){obs.intlFamily=v;obs.intlRoundOffset=0;},
+ obsIntlGroup(v){obs.intlGroup=v;obs.intlRoundOffset=0;},
+ obsIntlRound(v){stepRound('intlRoundOffset',v);},
+ obsRouteDir(v){Object.assign(obs,{routeDir:v,routeProto:'tcp',routeFamily:'ipv4',menu:''});},
+ obsRouteMode(v){obs.routeMode=v;},
+ obsRouteCombo(v){[obs.routeProto,obs.routeFamily]=v.split(':');obs.menu='';},
+ obsRouteProv(v){Object.assign(obs,{routeRegion:v,routeCarrier:'',menu:''});},
+ obsRouteCarrier(v){obs.routeCarrier=v;},
+ obsRcToggle(){obs.routeChangesExpanded=!obs.routeChangesExpanded;},
+};
+/* These redraw the whole page afterwards. */
+const pageClicks={
+ toggleMenu(v){state.openMenu=state.openMenu===v?'':v;},
+ pickLocation(v){
+  state.location=v;state.openMenu='';
+  const country=publishedCountries().find(c=>c.key===v);
+  if(country)turnGlobe(country.lon,country.lat);
+  else if(!v)resetMapView();
+ },
+ pickCountry(v){
+  state.location=state.location===v?'':v;
+  const country=publishedCountries().find(c=>c.key===state.location);
+  if(country)turnGlobe(country.lon,country.lat);
+  else centerPublished();
+ },
+ mapLocation(v){
+  const place=publishedPlaces().find(p=>p.key===v);if(!place)return;
+  state.location=state.location===v?'':v;
+  if(state.location)turnGlobe(place.lon,place.lat);
+  else resetMapView();
+ },
+ pickGroup(v){state.group=state.group===v?'':v;state.openMenu='';},
+ clearTax(){state.location='';state.group='';centerPublished();},
+ clearFilters(){state.q='';pageClicks.clearTax();},
+ pickView(v){state.view=v;state.openMenu='';saveLivePrefs();},
+ pickSort(v){
+  if(v==='manual'&&!state.manualSaved)state.manual=state.nodes.map(n=>n.id);
+  state.sort=v;state.openMenu='';saveLivePrefs();
+ },
+ thSort(v){
+  if(state.sort!==v)Object.assign(state,{sort:v,sortDir:'asc'});
+  else if(state.sortDir==='asc')state.sortDir='desc';
+  else Object.assign(state,{sort:'default',sortDir:'asc'});
+  state.openMenu='';saveLivePrefs();
+ },
+ toggleSortDir(){
+  state.sortDir=state.sortDir==='asc'?'desc':'asc';
+  if(state.sort==='default'||state.sort==='manual')state.sort='name';
+  saveLivePrefs();
+ },
+ ovPickProv(v){obs.tempOvProv=v;obs.menu='';},
+ ovLatMode(v){const [id,mode]=v.split(':');LiveObs.setOverviewMode(Number(id),mode);},
+ ovPickCustom(v){const [id,target]=v.split(':');LiveObs.pickOverviewCustom(Number(id),target);},
+ netMenuToggle(v){obs.netMenu=obs.netMenu===v?'':v;obs.activeChain=Number(v.split(':')[1]);LiveObs.saveChains();},
+};
+/* These redraw what they touch themselves. */
+const otherClicks={
+ homePickProv:pickProvince,
+ quickSite(v){pickProvince(state.tempSite===v?'':v);},
+ setting(v,el){applySetting(v,el.dataset.value);},
+ switchGlobalV4(){applySetting('family','IPv4');},
+ obsMenu(v){obs.menu=obs.menu===v?'':v;if(v.startsWith('ov'))render();else fillObsPane();},
+ obsZoomReset(){LiveObs.resetZoom();LiveObs.redrawZoomedChart();},
+ detailTab(v){if(v==='延迟')LiveObs.syncFromSite();showTab(v);},
+ ovJumpDetail(v){
+  if(v==='custom')LiveObs.openCustomLatency();
+  else{obs.latSource='cn';LiveObs.setTempLatencyProv(obs.tempOvProv);LiveObs.syncFromSite();}
+  showTab('延迟');
+ },
+ jumpRoute(v){const [id,region,carrier,family]=v.split('|');LiveObs.openRouteFor(region,carrier,family);openNodeTab(id,'路由');},
+ jumpCustom(v){LiveObs.openCustomLatency();openNodeTab(v,'延迟');},
+ jumpBlock(v){openNodeTab(v,'IP 质量',()=>live$('live-block-card')?.scrollIntoView({behavior:'smooth',block:'start'}));},
+ historyRangeSelect(v){currentRange=v;render();document.querySelector(`[data-history-range-select="${v}"]`)?.focus();},
+ retryReports(){live$('public-reports').innerHTML='<p>正在读取报告…</p>';fillReports();},
+ retryBench(v){benchState.error=false;paintBenchBox();fillBenchmarks(Number(v));},
+ reportFamily(v){reportState.family=v;paintReportsBox();},
+ ipqView(v){reportState.ipqView=v;paintReportsBox();},
+ benchBlock(v){benchState.diskBlock=v;paintBenchBox();},
+ benchDmode(v){benchState.diskMode=v;paintBenchBox();},
+ bgpCtl(v){
+  if(v==='full'){live$('live-bgp-stage').classList.toggle('is-full');requestAnimationFrame(bgpFitView);}
+  else if(v==='reset')bgpFitView();
+  else bgpZoomAt(v==='in'?1.2:1/1.2);
+ },
+ mapGroup(v){zoomToPlaces(v.split('|'));},
+ liveMove(v,el){
+  const id=Number(el.dataset.liveMoveId), rows=filtered(), down=v==='down';
+  const target=rows[rows.findIndex(n=>n.id===id)+(down?1:-1)];
+  if(target)moveVisible(id,target.id,down);
+ },
+ resetManual(){
+  const {manual,manualSaved,sort,sortDir}=state;
+  let stored=null;
+  try{stored=localStorage.getItem('hop.live.order');localStorage.removeItem('hop.live.order');}catch{}
+  Object.assign(state,{manual:state.nodes.map(n=>n.id),manualSaved:false,sort:'default',sortDir:'asc',openMenu:''});
+  saveLivePrefs();render();
+  liveUndo('已恢复默认顺序',()=>{
+   Object.assign(state,{manual,manualSaved,sort,sortDir});
+   try{if(stored!==null)localStorage.setItem('hop.live.order',stored);}catch{}
+   saveLivePrefs();render();
+  });
+ },
+ netPickOrigin:pickInChain((c,v)=>{c.origin=v;}),
+ netPickCarrier:pickInChain((c,v)=>{c.carrier=v;}),
+ netPickDest:pickInChain((c,v)=>{c.dest=v;c.destFamily='ipv4';c.hops=c.hops.filter(id=>id!==Number(v));}),
+ clearChain(v){editChain(v,c=>Object.assign(c,{origin:'',carrier:'',hops:[],dest:'',destFamily:'ipv4',hopFamily:{}}),'已清空这条线路');},
+ removeChain(v){
+  editChain(v,c=>{
+   obs.chains=obs.chains.filter(x=>x!==c);
+   if(obs.activeChain===c.id)obs.activeChain=obs.chains[0].id;
+  },'已移除这条线路');
+ },
+ chainFam:editHop((c,hop)=>{c.hopFamily[hop]=otherFamily(c.hopFamily[hop]);}),
+ chainDestFam(v){editChain(v,c=>{c.destFamily=otherFamily(c.destFamily);});},
+ chainClearDest(v){editChain(v,c=>{c.dest='';},'已移除终点');},
+ chainDel:editHop((c,hop)=>{c.hops=c.hops.filter(id=>id!==hop);},'已移除中转机器'),
+ chainUp:editHop((c,hop)=>{const i=c.hops.indexOf(hop);if(i>0)c.hops.splice(i-1,2,hop,c.hops[i-1]);}),
+ selectChain(v){if(obs.activeChain!==Number(v))editChain(v,c=>{obs.activeChain=c.id;});},
+ reprobeChain(v){LiveObs.syncPeerProbes(Number(v));},
+ netMap(v){
+  if(v==='full'){live$('net-map-stage').classList.toggle('is-full');return;}
+  obs.mapOverview=!obs.mapOverview;LiveObs.saveChains();render();
+ },
+ chainPick(v){
+  obs.pickerChain=obs.activeChain=Number(v);
+  draft=[...obs.chains.find(c=>c.id===obs.pickerChain).hops];
+  live$('relay-search').value='';renderRelayPicker();
+  live$('relay-dialog').showModal();live$('relay-search').focus();
+ },
+ detailSwToggle(){
+  setDetailPicker(!state.detailPickerOpen);render();
+  if(state.detailPickerOpen)requestAnimationFrame(()=>document.querySelector('.detail-pop-item.on')?.scrollIntoView({block:'nearest'}));
+ },
+ detailPickNode(v){
+  setDetailPicker(false);
+  if(Number(v)===routeFromHash().id||!nodeById(v))render();
+  else openNodeTab(v,state.tab);
+ },
+};
+const buttonClicks={
+ 'live-globe-zoom-in'(){zoomMapAt(1.35);},
+ 'live-globe-zoom-out'(){zoomMapAt(1/1.35);},
+ 'live-globe-reset'(){resetMapView();},
+ 'live-conn-retry'(){refresh();},
+ 'live-history-refresh'(){requestHistory(routeFromHash().id,currentRange,true);render();},
+ 'net-add-chain'(){
+  const from=obs.chains.find(c=>c.id===obs.activeChain)||obs.chains[0], id=obs.nextChainId++;
+  obs.chains.push({...from,id,hops:[],hopFamily:{}});
+  obs.activeChain=id;LiveObs.saveChains();render();
+ },
+ 'relay-close'(){live$('relay-dialog').close();},
+ 'relay-apply'(){
+  live$('relay-dialog').close();
+  editChain(obs.pickerChain,c=>{c.hops=draft.filter(id=>id!==Number(c.dest)&&nodeById(id));});
+ },
+};
+document.addEventListener('click',e=>{
+ const outside=sel=>!e.target.closest(sel);
+ if(obs.chartOptsOpen&&outside('.mon-opts-box')){obs.chartOptsOpen=false;fillObsPane();}
+ if(LiveCompare.handleClick(e.target))return;
+ const switching=e.target.closest('[data-detail-sw-toggle],[data-detail-pick-node]');
+ if(state.detailPickerOpen&&outside('.detail-sw-dd')){setDetailPicker(false);render();}
+ if(obs.menu&&outside('.mon-dd-box')){
+  const onOverview=obs.menu.startsWith('ov');
+  obs.menu='';
+  if(!onOverview)fillObsPane();
+  else if(!switching)render();
+ }
+ if(obs.netMenu&&outside('.net-dd-box')){obs.netMenu='';render();}
+ if(state.openMenu&&outside('.home-dd-wrap')){state.openMenu='';render();}
+ if(routeFromHash().view==='monitor'&&LiveMonitor.handleClick(e,monitorCtx(),{rerender:render,setProvince:pickProvince,setFamily:f=>applySetting('family',f)}))return;
+ const t=e.target.closest('button,a,[data-obs-pick-prov],[data-select-chain]');if(!t)return;
+ if(Object.hasOwn(buttonClicks,t.id)){buttonClicks[t.id]();return;}
+ for(const [name,value] of Object.entries(t.dataset)){
+  if(Object.hasOwn(paneClicks,name)){if(paneClicks[name](value,t)!==false)fillObsPane();}
+  else if(Object.hasOwn(pageClicks,name)){pageClicks[name](value);render();}
+  else if(Object.hasOwn(otherClicks,name))otherClicks[name](value,t);
+ }
+});
 document.addEventListener('input',e=>{
  if(e.target.id==='detail-node-search'){
   state.detailPickerQuery=e.target.value;
-  const list=live$('detail-node-pop-list'), cur=nodeById(routeFromHash().id);
-  if(list&&cur)list.innerHTML=detailNodeOptions(cur,switchableNodes());
+  live$('detail-node-pop-list').innerHTML=detailNodeOptions(nodeById(routeFromHash().id),switchableNodes());
   return;
  }
- if(window.LiveCompare.handleInput(e.target))return;
- if(window.LiveMonitor?.handleInput(e,monitorCtx()))return;if(e.target.id==='live-search'){state.q=e.target.value;rerenderList();}if(e.target.id==='relay-search')renderRelayPicker();});
-document.addEventListener('change',e=>{const t=e.target;
-if(t.hasAttribute('data-relay-id')){const id=+t.dataset.relayId;if(t.checked&&!draft.includes(id))draft.push(id);if(!t.checked)draft=draft.filter(x=>x!==id);live$('relay-count').textContent=`已选 ${draft.length} 台`;}});
-document.addEventListener('keydown',e=>{
- if(e.key==='Escape'&&!e.isComposing&&state.detailPickerOpen){
-  e.preventDefault();
-  setDetailPicker(false);
-  render();
-  document.querySelector('[data-detail-sw-toggle]')?.focus({preventScroll:true});
-  return;
- }
- if(e.key==='Escape'&&!e.isComposing&&window.LiveCompare.escape()){e.preventDefault();return;}
- if(e.key==='Escape'&&(state.openMenu||window.LiveMonitor?.state.openMenu||window.LiveObs?.obs.netMenu||window.LiveObs?.obs.pinMenuOpen||window.LiveObs?.obs.provMenuOpen||window.LiveObs?.obs.ovProvMenuOpen||window.LiveObs?.obs.ovCustomMenuOpen||window.LiveObs?.obs.routeProvMenuOpen||window.LiveObs?.obs.routeProtoMenuOpen||window.LiveObs?.obs.speedProvMenuOpen)){const wasKm=!!window.LiveMonitor?.closeMenus();const wasHome=!!state.openMenu;state.openMenu='';const wasOv=!!window.LiveObs?.obs.ovProvMenuOpen||!!window.LiveObs?.obs.ovCustomMenuOpen||!!window.LiveObs?.obs.netMenu;if(window.LiveObs){window.LiveObs.obs.pinMenuOpen=false;window.LiveObs.obs.provMenuOpen=false;window.LiveObs.obs.ovProvMenuOpen=false;window.LiveObs.obs.ovCustomMenuOpen=false;window.LiveObs.obs.routeProvMenuOpen=false;window.LiveObs.obs.routeProtoMenuOpen=false;window.LiveObs.obs.speedProvMenuOpen=false;window.LiveObs.obs.netMenu='';}if(wasHome||wasOv||wasKm)render();else if(window.LiveObs)fillObsPane();return;}const g=e.target.closest('[data-drag-id]');if(g&&['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();const rows=filtered(),i=rows.findIndex(n=>n.id===+g.dataset.dragId),after=e.key==='ArrowDown',target=rows[i+(after?1:-1)];if(target){moveVisible(+g.dataset.dragId,target.id,after);document.querySelector(`[data-drag-id="${g.dataset.dragId}"]`)?.focus();}}});
-document.addEventListener('dragstart',e=>{const g=e.target.closest('[data-drag-id]');if(!g)return;state.drag=+g.dataset.dragId;e.dataTransfer.setData('text/plain',String(state.drag));e.dataTransfer.effectAllowed='move';g.closest('[data-row-id]').classList.add('sort-source');});
-function clearDragStyles(){document.querySelectorAll('.sort-before,.sort-after').forEach(x=>x.classList.remove('sort-before','sort-after'));}
-document.addEventListener('dragover',e=>{if(state.drag===null)return;const r=e.target.closest('[data-row-id]');if(!r)return;e.preventDefault();clearDragStyles();const b=r.getBoundingClientRect();r.classList.add(e.clientY>b.top+b.height/2?'sort-after':'sort-before');});
-document.addEventListener('drop',e=>{if(state.drag===null)return;const r=e.target.closest('[data-row-id]');if(!r)return;e.preventDefault();const b=r.getBoundingClientRect();moveVisible(state.drag,+r.dataset.rowId,e.clientY>b.top+b.height/2);state.drag=null;clearDragStyles();});
-document.addEventListener('dragend',()=>{state.drag=null;clearDragStyles();document.querySelectorAll('.sort-source').forEach(x=>x.classList.remove('sort-source'));});
-let pendingHashTab='';
-window.addEventListener('hashchange',()=>{setDetailPicker(false);window.LiveMonitor?.closeMenus();const r=routeFromHash();if(r.view!=='compare')window.LiveCompare.leave();state.tab=pendingHashTab||r.tab||'概览';pendingHashTab='';render();window.scrollTo(0,0);});
-window.LiveObs?.syncFromSite(state.site,state.family,state.window);
-window.LiveCompare.init({
- state,liveEsc,liveText,nodeById,flag,liveFlagSvg,displayLocation,nodeCountryCode,nodeLacksIpv6,
- livePriceMonthlyCny,shortMemSpec,shortDiskSpec,KNOWN_ASNS,ipqNormalizeScore,ipqTypeZh,ipqMediaDisplay,
- ipqMediaTypeZh,blockShortLabel,blockTone,statusLabel,seen,bytes,shortRate,HOME_PROV_GROUPS,
- publishedCountries,publishedGroups,matchingNodes,bestProbeLatency,routeFromHash,changeCompare,
- positionLiveElement,clampOpenPopups
+ if(LiveCompare.handleInput(e.target)||LiveMonitor.handleInput(e,monitorCtx()))return;
+ if(e.target.id==='live-search'){state.q=e.target.value;rerenderList();}
+ if(e.target.id==='relay-search')renderRelayPicker();
 });
-const bootRoute=routeFromHash();
-if(bootRoute.view==='node'&&bootRoute.tab)state.tab=bootRoute.tab;
-const bootFromSnap=loadNodesSnap();render();refresh(bootFromSnap);startPublicStream();
-setInterval(refreshLive,5000);
-setInterval(()=>{if(!document.hidden&&state.drag===null&&!globePose.drag&&!live$('relay-dialog')?.open)refresh(true);},30000);
-setInterval(()=>{if(!sseActive&&!document.hidden&&!document.querySelector('.load-tip.on')){const r=routeFromHash();if(r.view==='node'&&state.tab==='性能'&&currentRange==='live')requestHistory(r.id,'live',true,true);}},5000);
+document.addEventListener('change',e=>{
+ if(!e.target.hasAttribute('data-relay-id'))return;
+ const id=Number(e.target.dataset.relayId);
+ draft=draft.filter(x=>x!==id);
+ if(e.target.checked)draft.push(id);
+ live$('relay-count').textContent=`已选 ${draft.length} 台`;
+});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){
+  if(e.isComposing)return;
+  if(state.detailPickerOpen){
+   e.preventDefault();
+   setDetailPicker(false);render();
+   document.querySelector('[data-detail-sw-toggle]')?.focus({preventScroll:true});
+   return;
+  }
+  if(LiveCompare.escape()){e.preventDefault();return;}
+  const onPage=LiveMonitor.closeMenus()||state.openMenu||obs.netMenu||obs.menu.startsWith('ov'), inPane=obs.menu||obs.chartOptsOpen;
+  state.openMenu='';
+  Object.assign(obs,{menu:'',netMenu:'',chartOptsOpen:false});
+  if(onPage)render();
+  else if(inPane)fillObsPane();
+  return;
+ }
+ const grip=e.target.closest('[data-drag-id]');
+ if(!grip||!['ArrowUp','ArrowDown'].includes(e.key))return;
+ e.preventDefault();
+ const id=Number(grip.dataset.dragId), rows=filtered(), after=e.key==='ArrowDown';
+ const target=rows[rows.findIndex(n=>n.id===id)+(after?1:-1)];
+ if(target){moveVisible(id,target.id,after);document.querySelector(`[data-drag-id="${id}"]`)?.focus();}
+});
+document.addEventListener('dragstart',e=>{const g=e.target.closest('[data-drag-id]');if(!g)return;state.drag=+g.dataset.dragId;e.dataTransfer.setData('text/plain',String(state.drag));e.dataTransfer.effectAllowed='move';g.closest('[data-row-id]').classList.add('sort-source');});
+const clearDragStyles=()=>document.querySelectorAll('.sort-before,.sort-after').forEach(x=>x.classList.remove('sort-before','sort-after'));
+const inLowerHalf=(row,y)=>{const b=row.getBoundingClientRect();return y>b.top+b.height/2;};
+document.addEventListener('dragover',e=>{if(state.drag===null)return;const r=e.target.closest('[data-row-id]');if(!r)return;e.preventDefault();clearDragStyles();r.classList.add(inLowerHalf(r,e.clientY)?'sort-after':'sort-before');});
+document.addEventListener('drop',e=>{if(state.drag===null)return;const r=e.target.closest('[data-row-id]');if(!r)return;e.preventDefault();moveVisible(state.drag,+r.dataset.rowId,inLowerHalf(r,e.clientY));state.drag=null;clearDragStyles();});
+document.addEventListener('dragend',()=>{state.drag=null;clearDragStyles();document.querySelectorAll('.sort-source').forEach(x=>x.classList.remove('sort-source'));});
+window.addEventListener('hashchange',()=>{
+ setDetailPicker(false);
+ LiveMonitor.closeMenus();
+ const r=routeFromHash();
+ if(r.view!=='compare')LiveCompare.leave();
+ state.tab=pendingHashTab||r.tab||'概览';
+ pendingHashTab='';
+ render();window.scrollTo(0,0);
+});
+/* Keep the open tab's measurements current: every 5 s when the machine is probed more often than
+   every 30 s, otherwise every 30 s. Never under an open menu or a chart being read. */
 let lastObsPollAt=0;
 function isFastObsScope(n,scope){
- if(!n)return false;
- if(scope==='cn')return Number(n.cn_probe_interval)>0&&Number(n.cn_probe_interval)<30;
- if(scope==='custom')return nodeCustomList(n).some(c=>Number(c.interval_sec)>0&&Number(c.interval_sec)<30);
- return false;
+ const intervals=scope==='cn'?[n.cn_probe_interval]:scope==='custom'?nodeCustomList(n).map(c=>c.interval_sec):[];
+ return intervals.some(sec=>Number(sec)>0&&Number(sec)<30);
 }
-setInterval(async()=>{if(document.hidden||!window.LiveObs)return;const r=routeFromHash();if(r.view!=='node')return;const curN=nodeById(r.id);if(!curN)return;const o=window.LiveObs.obs;let scope='intl';if(state.tab==='概览'){const view=window.LiveObs.resolveOverviewView(curN);scope=view.mode==='custom'?'custom':'cn';}else if(state.tab==='延迟'){const cCnt=nodeCustomList(curN).length;scope=window.LiveObs.resolveLatencyMode(cCnt>0,curN);}else if(state.tab!=='国际'){return;}const minGap=isFastObsScope(curN,scope)?4800:29000;if(Date.now()-lastObsPollAt<minGap)return;lastObsPollAt=Date.now();if(state.tab==='概览'&&!o.ovProvMenuOpen&&!o.ovCustomMenuOpen){const fam=scope==='custom'?'ipv4':(state.family||'IPv4').toLowerCase();await window.LiveObs.fetchLatency(r.id,'24h',fam,true,true,scope);const card=live$('ov-lat-card');if(card?.isConnected&&Number(card.dataset.ovNode)===r.id){const n2=nodeById(r.id);if(n2)card.outerHTML=window.LiveObs.renderOverviewLatencyCard(n2,state.site,state.family,state.window);}}else if(state.tab==='延迟'&&!o.provMenuOpen&&!o.pinMenuOpen&&!o.sliderDrag&&!document.querySelector('#mon-chart-tip.on')){const cCnt=nodeCustomList(curN).length, mode=window.LiveObs.resolveLatencyMode(cCnt>0,curN);await window.LiveObs.fetchLatency(r.id,o.latRange,mode==='custom'?'ipv4':o.latFamily,true,true,mode);const box=live$('live-obs-pane');if(box?.isConnected&&Number(box.dataset.obsNode)===r.id&&box.dataset.obsKind==='latency'){box.innerHTML=window.LiveObs.renderCnLatencyBox(r.id,cCnt>0,cCnt,nodeLacksIpv6(curN),curN);window.LiveObs.syncSliderDom();}}else if(state.tab==='国际'){await window.LiveObs.fetchLatency(r.id,'24h',o.intlFamily,true,true,'intl');const box=live$('live-obs-pane');if(box?.isConnected&&Number(box.dataset.obsNode)===r.id&&box.dataset.obsKind==='intl'){box.innerHTML=window.LiveObs.renderIntlBox(r.id,nodeLacksIpv6(curN));}}},5000);
+function pollObservations(){
+ const r=routeFromHash(), n=r.view==='node'&&nodeById(r.id);
+ if(document.hidden||!n||!['概览','延迟','国际'].includes(state.tab))return;
+ const scope=state.tab==='概览'?LiveObs.resolveOverviewView(n).mode:state.tab==='延迟'?LiveObs.resolveLatencyMode(n):'intl';
+ if(Date.now()-lastObsPollAt<(isFastObsScope(n,scope)?4800:29000))return;
+ lastObsPollAt=Date.now();
+ if(state.tab==='概览'){if(!obs.menu)fillOverviewLatency(n.id,true);}
+ else if(state.tab==='国际'||!(obs.menu||obs.sliderDrag||document.querySelector('#mon-chart-tip.on')))fillObsPane(true,false);
+}
+function boot(){
+ LiveObs.syncFromSite();
+ LiveCompare.init({
+  state,liveEsc,liveText,nodeById,flag,liveFlagSvg,displayLocation,nodeCountryCode,nodeLacksIpv6,
+  livePriceMonthlyCny,shortMemSpec,shortDiskSpec,KNOWN_ASNS,ipqNormalizeScore,ipqTypeZh,ipqMediaDisplay,
+  ipqMediaTypeZh,blockShortLabel,blockTone,statusLabel,seen,bytes,shortRate,
+  publishedCountries,publishedGroups,matchingNodes,bestProbeLatency,routeFromHash,changeCompare,
+  clampOpenPopups
+ });
+ const route=routeFromHash();
+ if(route.view==='node'&&route.tab)state.tab=route.tab;
+ const fromSnap=loadNodesSnap();
+ render();refresh(fromSnap);startPublicStream();
+ setInterval(refreshLive,5000);
+ setInterval(()=>{if(!document.hidden&&state.drag===null&&!globePose.drag&&!live$('relay-dialog')?.open)refresh(true);},30000);
+ setInterval(()=>{if(!sseActive&&!document.hidden&&!document.querySelector('.load-tip.on')){const r=routeFromHash();if(r.view==='node'&&state.tab==='性能'&&currentRange==='live')requestHistory(r.id,'live',true,true);}},5000);
+ setInterval(pollObservations,5000);
+}
+if(window.LiveObs&&window.LiveMonitor&&window.LiveCompare)boot();
+else live$('live-app').innerHTML=empty('页面没有加载完整','请刷新页面重试。');
