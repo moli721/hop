@@ -25,7 +25,7 @@ jobs:
 
       - name: Lint shell scripts & run agent uninstall test
         run: |
-          for f in install.sh deploy/*.sh agent/*.sh; do sh -n "$f"; done
+          for f in install.sh deploy/*.sh agent/*.sh; do "$(sed -n '1s/.*[/ ]//p' "$f")" -n "$f"; done
           bash agent/tests/test_uninstall.sh
 
       - name: Privacy & secret leak guard
