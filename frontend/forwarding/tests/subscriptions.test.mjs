@@ -87,7 +87,6 @@ test("collection APIs send existing user IDs and retain authenticated node expor
   try {
     await api.listSubscriptionCandidates();
     await api.resetSubscriptionToken(7);
-    await api.previewSubscription(7, "qx");
     await api.createSubscription({ name: "existing", user_ids: [1] });
     await api.exportSingBoxUser(19, "ipv6");
     assert.equal(calls[0].url, "/api/subscriptions/candidates");
@@ -95,10 +94,9 @@ test("collection APIs send existing user IDs and retain authenticated node expor
     assert.equal(calls[0].init.body, undefined);
     assert.equal(calls[0].init.credentials, "same-origin");
     assert.equal(calls[1].url, "/api/subscriptions/7/reset-token");
-    assert.equal(calls[2].url, "/api/subscriptions/7/preview?format=qx");
-    assert.deepEqual(JSON.parse(calls[3].init.body), { name: "existing", user_ids: [1] });
-    assert.equal(calls[4].url, "/api/singbox/users/19/export?address_family=ipv6");
-    assert.equal(calls[4].init.credentials, "same-origin");
+    assert.deepEqual(JSON.parse(calls[2].init.body), { name: "existing", user_ids: [1] });
+    assert.equal(calls[3].url, "/api/singbox/users/19/export?address_family=ipv6");
+    assert.equal(calls[3].init.credentials, "same-origin");
   } finally { globalThis.fetch = originalFetch; globalThis.window = originalWindow; }
 });
 
@@ -171,7 +169,7 @@ test("subscription UI exposes member details and four collection actions", () =>
   assert.equal((cards.match(/<button /g) ?? []).length, 6);
   assert.equal((cards.match(/setViewingMembers\(subscription\)/g) ?? []).length, 2);
   for (const action of ["setEditor(subscription)", "viewLink(subscription)", "resetToken(subscription)", "remove(subscription)"]) assert.ok(cards.includes(action), action);
-  assert.doesNotMatch(source, /quota_bytes|expires_at|subscriptionPort|subscriptionSNI|exportSingBoxUser|previewSubscription/);
+  assert.doesNotMatch(source, /quota_bytes|expires_at|subscriptionPort|subscriptionSNI|exportSingBoxUser/);
   assert.match(source, /useState<number\[\]>\(\(\) => subscription\?\.members\.map\(\(m\) => m\.user_id\) \?\? \[\]\)/);
   assert.match(source, /aria-checked=\{checked\}/);
   assert.match(source, /cause\.status === 409[\s\S]*await load\(\)/);

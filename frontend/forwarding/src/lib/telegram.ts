@@ -6,15 +6,6 @@ export function telegramTab(value: string | undefined): TelegramTab {
   return value === "routes" || value === "nodes" || value === "singbox" ? value : "dashboard";
 }
 
-export function safeBindingURL(value: string): string | null {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && url.hostname === "t.me" && !url.username && !url.password ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
 export interface TelegramWebApp {
   initData: string;
   initDataUnsafe?: { start_param?: string };

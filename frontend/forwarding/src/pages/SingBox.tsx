@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { ChevronDown, CircleMinus, CirclePlus, Info, Pencil, Plus, QrCode, RefreshCw, RotateCcw, ScanSearch, SquareCheck, Trash2 } from "lucide-react";
-import { api, isEmbedMode, type Node, type NodeAddress, type SingBoxDiscovery, type SingBoxPortMove, type SingBoxUser, type SingBoxUserInput } from "../api";
+import { api, isTelegramMode, type Node, type NodeAddress, type SingBoxDiscovery, type SingBoxPortMove, type SingBoxUser, type SingBoxUserInput } from "../api";
 import { CopyButton } from "../components/CopyButton";
 import { DateField } from "../components/DateField";
 import { DeleteNodesDialog } from "../components/DeleteNodesDialog";
@@ -513,7 +513,7 @@ export function SingBox() {
     { value: "expired", label: "已过期", count: countOf("expired"), tone: "err" as const },
   ].filter((option) => option.value === "all" || option.value === "running" || option.count > 0 || option.value === filter);
   const shownManaged = managedUsers.filter(matches);
-  const needsMachine = isEmbedMode() && nodes.length === 0;
+  const needsMachine = !isTelegramMode() && nodes.length === 0;
 
   return (
     <div className={`management-page singbox-management${selecting ? " selecting" : ""}`}>

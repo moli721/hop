@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { isEmbedMode, resolveTargets, type TargetPlace } from "../api";
+import { isTelegramMode, resolveTargets, type TargetPlace } from "../api";
 
 const known = new Map<string, TargetPlace>();
 const asked = new Set<string>();
@@ -12,7 +12,7 @@ export function useLandingPlaces(hosts: string[]): ReadonlyMap<string, TargetPla
   useEffect(() => {
     // The server answers for at most 64 hosts at a time.
     const batch = wanted.split("\n").filter((host) => host && !asked.has(host)).slice(0, 64);
-    if (!isEmbedMode() || batch.length === 0) return;
+    if (isTelegramMode() || batch.length === 0) return;
     batch.forEach((host) => asked.add(host));
     resolveTargets(batch).then(
       (found) => {

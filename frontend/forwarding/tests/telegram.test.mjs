@@ -1,16 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { api, setTelegramToken } from "../src/api.ts";
-import { telegramTab, safeBindingURL, singleUseExchange, telegramDraftNonce, telegramMachineDraftInput } from "../src/lib/telegram.ts";
+import { telegramTab, singleUseExchange, telegramDraftNonce, telegramMachineDraftInput } from "../src/lib/telegram.ts";
 
 test("Mini App only accepts the four operational tabs", () => {
   for (const value of ["dashboard", "routes", "nodes", "singbox"]) assert.equal(telegramTab(value), value);
   for (const value of ["console", "account", "audit", "https://example.com", undefined]) assert.equal(telegramTab(value), "dashboard");
-});
-
-test("binding link only navigates to HTTPS Telegram", () => {
-  assert.equal(safeBindingURL("https://t.me/example_bot?start=one-time"), "https://t.me/example_bot?start=one-time");
-  for (const value of ["javascript:alert(1)", "https://t.me.evil.example/bot", "http://t.me/bot", "https://user:password@t.me/bot", "invalid"]) assert.equal(safeBindingURL(value), null);
 });
 
 test("Mini App has no cookie fallback and keeps authorization only in memory", async () => {

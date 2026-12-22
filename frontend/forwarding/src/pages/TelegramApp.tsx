@@ -92,7 +92,7 @@ export function TelegramApp() {
       {draftError && <Banner kind="err">{draftError}</Banner>}
       {tab === "dashboard" && <Dashboard onNavigate={setTab} />}
       {tab === "routes" && <Routes />}
-      {tab === "nodes" && <Nodes telegram initialCreateInput={draft} onCreateDraftConsumed={() => setDraft(undefined)} />}
+      {tab === "nodes" && <Nodes initialCreateInput={draft} onCreateDraftConsumed={() => setDraft(undefined)} />}
       {tab === "singbox" && <SingBox />}
     </main>
   </div>;

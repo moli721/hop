@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { api, isEmbedMode, notifyAdmin, type Route, type SyncState } from "../api";
+import { api, isTelegramMode, notifyAdmin, type Route, type SyncState } from "../api";
 
 // Hop applies a saved route and cleans up a deleted one in the background.
 // This follows that work and tells the route page what to show meanwhile.
@@ -73,7 +73,7 @@ export function useRouteSync(onSettled: () => void): RouteSync {
   });
 
   useEffect(() => {
-    if (!isEmbedMode()) return;
+    if (isTelegramMode()) return;
     let cancelled = false;
     let timer: number | undefined;
     const poll = async () => {

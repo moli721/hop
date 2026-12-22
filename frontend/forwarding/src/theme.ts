@@ -1,12 +1,12 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import { isEmbedMode } from "./api";
+import { isTelegramMode } from "./api";
 import { readPreference, writePreference } from "./lib/preferences";
 
 export type Theme = "light" | "dark";
 const STORAGE_KEY = "hop-forwarder-theme";
 
 function storedTheme(): Theme | null {
-  if (isEmbedMode()) {
+  if (!isTelegramMode()) {
     const requested = new URLSearchParams(window.location.search).get("theme");
     if (requested === "light" || requested === "dark") return requested;
     const parent = readPreference("hop.theme");
@@ -23,8 +23,7 @@ function preferred(): Theme {
 
 function paintTheme(theme: Theme) {
   const root = document.documentElement;
-  if (isEmbedMode()) root.dataset.hopEmbed = "1";
-  else delete root.dataset.hopEmbed;
+  if (!isTelegramMode()) root.dataset.hopEmbed = "1";
   root.classList.toggle("dark", theme === "dark");
 }
 
@@ -47,7 +46,7 @@ export function useThemeState(): ThemeState {
 
   useEffect(() => {
     paintTheme(theme);
-    if (!isEmbedMode()) writePreference(STORAGE_KEY, theme);
+    if (isTelegramMode()) writePreference(STORAGE_KEY, theme);
   }, [theme]);
 
   return {

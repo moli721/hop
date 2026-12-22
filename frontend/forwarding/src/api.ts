@@ -35,12 +35,6 @@ export interface SubscriptionInput {
   name: string;
   user_ids: number[];
 }
-export interface SubscriptionPreview {
-  content: string;
-  content_type: string;
-  unsupported: string[] | null;
-  included_count: number;
-}
 export type SingBoxStatus = "unknown" | "running" | "stopped" | "exhausted" | "expired" | "error";
 export type SingBoxCipher = "2022-blake3-aes-128-gcm" | "2022-blake3-aes-256-gcm" | "2022-blake3-chacha20-poly1305";
 
@@ -364,16 +358,6 @@ export interface RouteStatus {
   hops: HopStatusEntry[];
 }
 
-export interface AuditEntry {
-  id: number;
-  ts: string;
-  actor: string;
-  action: string;
-  target: string;
-  detail: string;
-  ip: string;
-}
-
 /** 一次连接：哪台机器的哪个节点访问了什么。 */
 export interface TrafficAuditRecord {
   id: number;
@@ -470,42 +454,9 @@ export interface Enrollment {
   url: string;
 }
 
-export interface Account {
-  username: string;
-  public_url?: string;
-  totp_enrolled: boolean;
-  created_at: string;
-  updated_at: string;
-  sessions: number;
-  /** PNG 的 data URL；空串表示没设头像，回落到首字母。 */
-  avatar: string;
-}
-
-export interface RecoverySettings {
-  enabled: boolean;
-  question: string;
-}
-
 export interface RecoveryProof {
   username: string;
   recovery_code: string;
-}
-
-export interface EnrollRequest {
-  name: string;
-  host: string;
-  ssh_port: number;
-  ssh_user: string;
-  port_start: number;
-  port_end: number;
-  via_node_id: number | null;
-  skip_udp_probe: boolean;
-}
-
-export interface EnrollTicket {
-  token: string;
-  command: string;
-  expires_at: string;
 }
 
 export class ApiError extends Error {
@@ -525,18 +476,12 @@ export function setTelegramToken(token: string) {
   telegramToken = token;
 }
 
+/** The page runs in one of two places: Telegram's Mini App, or a frame inside the admin. */
 export function isTelegramMode(): boolean {
   return typeof window !== "undefined" && /^\/telegram\/?$/.test(window.location.pathname);
 }
 
-// A proxy that drops the query string still leaves the frame around the page.
-const embedded = typeof window !== "undefined" && !isTelegramMode() &&
-  (new URLSearchParams(window.location.search).get("embed") === "1" || (isSubpathMount() && window.self !== window.top));
 const embeddedBrand = typeof window !== "undefined" ? (new URLSearchParams(window.location.search).get("brand")?.trim() || "CONTROL PANEL") : "CONTROL PANEL";
-
-export function isEmbedMode(): boolean {
-  return embedded;
-}
 
 export function embedBrand(): string {
   return embeddedBrand;
@@ -577,16 +522,6 @@ let cachedPublicOrigin = "";
 
 export function getPublicOrigin(): string {
   return cachedPublicOrigin || window.location.origin;
-}
-
-export interface TelegramSettings {
-  enabled: boolean;
-  configured: boolean;
-  bot_username: string;
-  panel_url: string;
-  bound_user_id: string;
-  bound_username: string;
-  status: string;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -648,22 +583,9 @@ export const api = {
     request<Subscription>(`/subscriptions/${id}`, { method: "PATCH", body: JSON.stringify({ name: input.name, user_ids: input.user_ids }) }),
   setSubscriptionInfoNodes: (id: number, on: boolean) =>
     request<Subscription>(`/subscriptions/${id}`, { method: "PATCH", body: JSON.stringify({ info_nodes: on }) }),
-  alertSettings: () => request<{ settings: AlertSettings; telegram_bound: boolean }>("/alerts/settings"),
-  saveAlertSettings: (settings: AlertSettings) =>
-    request<AlertSettings>("/alerts/settings", { method: "PUT", body: JSON.stringify(settings) }),
-  testAlert: () => post<{ ok: boolean }>("/alerts/test"),
   deleteSubscription: (id: number) => request<{ ok: boolean }>(`/subscriptions/${id}`, { method: "DELETE" }),
   resetSubscriptionToken: (id: number) => post<{ token: string }>(`/subscriptions/${id}/reset-token`),
   getSubscriptionLink: (id: number) => request<{ token: string }>(`/subscriptions/${id}/link`, { method: "GET", cache: "no-store" }),
-  previewSubscription: (id: number, format: SubscriptionFormat) =>
-    request<SubscriptionPreview>(`/subscriptions/${id}/preview?format=${format}`),
-  telegramSettings: () => request<TelegramSettings>("/account/telegram"),
-  configureTelegram: (input: { enabled: boolean; token?: string; panel_url: string; password: string; code: string }) =>
-    request<{ ok: boolean }>("/account/telegram", { method: "PUT", body: JSON.stringify(input) }),
-  bindTelegram: (password: string, code: string) =>
-    post<{ url: string; expires_at: string }>("/account/telegram/bind", { password, code }),
-  unbindTelegram: (password: string, code: string) =>
-    request<{ ok: boolean }>("/account/telegram/bind", { method: "DELETE", body: JSON.stringify({ password, code }) }),
   telegramMachineDraft: (draft: string) => request<{ input: Omit<NodeInput, "secret">; expires_at: string }>(`/telegram/machine-draft?draft=${encodeURIComponent(draft)}`),
   telegramAuth: (init_data: string) => post<{ token: string; expires_at: string }>("/telegram/auth", { init_data }),
   setupStatus: () => request<{ setup_needed: boolean }>("/setup/status"),
@@ -673,39 +595,17 @@ export const api = {
     post<{ enrolled: boolean }>("/setup/confirm", { username, code }),
   login: (username: string, password: string, code: string) =>
     post<{ username: string }>("/login", { username, password, code }),
-  logout: () => post<{ ok: boolean }>("/logout"),
   me: async () => {
-    const account = await request<Account>("/me");
+    const account = await request<{ username: string; public_url?: string }>("/me");
     const origin = account.public_url?.trim().replace(/\/+$/, "");
     if (origin) cachedPublicOrigin = origin;
     return account;
   },
 
-  changePassword: (current: string, next: string) =>
-    post<{ ok: boolean }>("/password", { current, next }),
-  changeUsername: (password: string, next: string) =>
-    post<{ ok: boolean }>("/account/username", { password, next }),
-  beginTOTP: () => post<Enrollment>("/account/totp/begin"),
-  enableTOTP: (code: string) => post<{ enrolled: boolean }>("/account/totp/enable", { code }),
-  disableTOTP: (password: string, code: string) =>
-    post<{ enrolled: boolean }>("/account/totp/disable", { password, code }),
-  revokeSessions: () => post<{ ok: boolean }>("/account/sessions/revoke"),
-  setAvatar: (data: string) => post<{ avatar: string }>("/account/avatar", { data }),
-  clearAvatar: () => request<{ avatar: string }>("/account/avatar", { method: "DELETE" }),
-  recoverySettings: () => request<RecoverySettings>("/account/recovery"),
-  configureRecovery: (input: { password: string; code: string; question: string; answer: string }) =>
-    post<{ recovery_code: string }>("/account/recovery", input),
-  disableRecovery: (password: string, code: string) =>
-    request<{ ok: boolean }>("/account/recovery", { method: "DELETE", body: JSON.stringify({ password, code }) }),
   recoveryQuestion: (proof: RecoveryProof) =>
     post<{ question: string; totp_required: boolean }>("/recovery/question", proof),
   resetForgottenPassword: (input: RecoveryProof & { answer: string; code: string; password: string }) =>
     post<{ ok: boolean }>("/recovery/reset", input),
-
-  enrollTicket: (input: EnrollRequest) => post<EnrollTicket>("/enroll/ticket", input),
-  // Reinstall reuses the node's own record, so nothing about the machine is
-  // re-entered and the node id — and every route hanging off it — survives.
-  reenrollTicket: (id: number) => post<EnrollTicket>(`/nodes/${id}/reenroll`),
 
   reorderNodes: (ids: number[]) => request<{ ok: boolean }>("/nodes/order", { method: "PUT", body: JSON.stringify({ ids }) }),
   listNodes: () => request<Node[] | null>("/nodes"),
@@ -715,9 +615,6 @@ export const api = {
   /** force 只删面板里的记录，不去机器上清理，给已经没了的机器用。 */
   deleteNode: (id: number, force = false) => request<{ ok: boolean }>(`/nodes/${id}${force ? "?force=1" : ""}`, { method: "DELETE" }),
   probeNode: (id: number) => post<ProbeResult>(`/nodes/${id}/probe`),
-  installRealm: (id: number) => post<{ realm_version: string }>(`/nodes/${id}/realm`),
-  installAgent: (id: number) => post<{ connected: boolean; panel_url: string; insecure: boolean }>(`/nodes/${id}/agent`),
-  removeAgent: (id: number) => request<void>(`/nodes/${id}/agent`, { method: "DELETE" }),
   agents: () => request<Record<string, NodeAgent> | null>("/agents"),
 
   reorderRoutes: (ids: number[]) => request<{ ok: boolean }>("/routes/order", { method: "PUT", body: JSON.stringify({ ids }) }),
@@ -742,19 +639,17 @@ export const api = {
   scanSingBox: (nodeID: number) => request<SingBoxDiscovery[] | null>(`/nodes/${nodeID}/singbox/scan`),
   batchSingBoxUsers: (ids: number[], action: NodeBatchAction) => post<NodeBatchResult>("/hop-singbox/batch", { user_ids: ids, ...action }),
   createSingBoxUser: (input: SingBoxUserInput) => post<SingBoxUser>("/singbox/users", input),
-    updateSingBoxUser: (id: number, input: SingBoxUserUpdate) => request<{ ok: boolean }>(`/singbox/users/${id}`, { method: "PUT", body: JSON.stringify(input) }),
+  updateSingBoxUser: (id: number, input: SingBoxUserUpdate) => request<{ ok: boolean }>(`/singbox/users/${id}`, { method: "PUT", body: JSON.stringify(input) }),
   changeSingBoxPort: (id: number, port: number) => request<SingBoxPortMove>(`/singbox/users/${id}/port`, { method: "PUT", body: JSON.stringify({ port }) }),
   startSingBoxUser: (id: number) => post<{ enabled: boolean }>(`/singbox/users/${id}/start`),
   stopSingBoxUser: (id: number) => post<{ enabled: boolean }>(`/singbox/users/${id}/stop`),
   topUpSingBoxUser: (id: number, bytes: number) => post<{ ok: boolean }>(`/singbox/users/${id}/top-up`, { bytes }),
-    reduceSingBoxQuota: (id: number, bytes: number) => post<{ ok: boolean }>(`/singbox/users/${id}/reduce`, { bytes }),
+  reduceSingBoxQuota: (id: number, bytes: number) => post<{ ok: boolean }>(`/singbox/users/${id}/reduce`, { bytes }),
   resetSingBoxUser: (id: number) => post<{ ok: boolean }>(`/singbox/users/${id}/reset`),
-  setSingBoxExpiry: (id: number, expiresAt: string | null) => post<{ ok: boolean }>(`/singbox/users/${id}/expiry`, { expires_at: expiresAt }),
   adoptSingBoxUser: (id: number, quotaBytes: number) =>
     post<{ ok: boolean }>(`/singbox/users/${id}/adopt`, { bytes: quotaBytes }),
   exportSingBoxUser: (id: number, family?: "ipv4" | "ipv6") => request<{ protocol: SingBoxProtocol; name: string; port: number; config: unknown; link: string; qr_data_url?: string; qr_error?: string; warnings?: string[]; address_family?: "ipv4" | "ipv6"; available_families?: string[] }>(`/singbox/users/${id}/export${family ? `?address_family=${family}` : ""}`),
   deleteSingBoxUser: (id: number) => request<{ ok: boolean }>(`/singbox/users/${id}`, { method: "DELETE" }),
-  audit: (limit = 100) => request<AuditEntry[] | null>(`/audit?limit=${limit}`),
   onlineIPs: () => request<OnlineIPs>("/online-ips"),
   trafficAudit: (page: number, filter: { machine: string; q: string; until: number }) =>
     request<TrafficAuditPage>(
@@ -841,16 +736,3 @@ export interface SingBoxUserUpdate extends NodeAddress {
   download_limit_mbps: number;
 }
 
-export interface AlertSettings {
-  events: {
-    node_offline: boolean;
-    route_down: boolean;
-    quota: boolean;
-    expiry: boolean;
-    daily: boolean;
-  };
-  /** 每日汇总在 UTC+8 的哪个小时发。 */
-  daily_hour: number;
-  /** 按事件排除的机器：只对与单台机器有关的事件生效，之后新加的机器默认都通知。 */
-  excluded_nodes: Record<string, number[]>;
-}

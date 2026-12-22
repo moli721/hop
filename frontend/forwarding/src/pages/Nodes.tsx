@@ -19,7 +19,6 @@ import {
   ArrowUp,
   ChevronDown,
   Cpu,
-  Download,
   Gauge,
   Hash,
   KeyRound,
@@ -27,10 +26,7 @@ import {
   Network,
   Pencil,
   Plus,
-  Radio,
-  RotateCcw,
   Server,
-  TerminalSquare,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
@@ -39,7 +35,6 @@ import { Flag } from "../components/Flag";
 import { MetricBar } from "../components/MetricBar";
 import { MetricRing } from "../components/MetricRing";
 import { formatBytes, formatRate, formatUptime, percentOf } from "../lib/format";
-import { useLiveEvents } from "../lib/live-events";
 import { memCaveat } from "../lib/metrics";
 import { NumberField } from "../components/NumberField";
 import { Banner, Modal } from "../components/Modal";
@@ -54,8 +49,6 @@ import { Drawer } from "../components/Drawer";
 import { ChoiceGroup, DrawerActions, FormBlock, SwitchField } from "../components/DrawerForm";
 import "./management-redesign.css";
 import { regionOf, toneOf } from "../lib/region";
-import { EnrollDialog } from "./EnrollDialog";
-import { ReinstallDialog } from "./ReinstallDialog";
 
 const emptyInput: NodeInput = {
   name: "",
@@ -145,7 +138,7 @@ function uninstallCommand(): string {
   return `curl -fsSL '${url}' | sh`;
 }
 
-export function Nodes({ onOpenConsole, telegram = false, initialCreateInput, onCreateDraftConsumed }: { onOpenConsole?: (nodeID: number) => void; telegram?: boolean; initialCreateInput?: NodeInput; onCreateDraftConsumed?: () => void }) {
+export function Nodes({ initialCreateInput, onCreateDraftConsumed }: { initialCreateInput?: NodeInput; onCreateDraftConsumed: () => void }) {
   const detailsPrefix = useId();
   const [expandedDetails, setExpandedDetails] = useState<Record<number, boolean>>({});
   const [search, setSearch] = useState("");
@@ -158,8 +151,6 @@ export function Nodes({ onOpenConsole, telegram = false, initialCreateInput, onC
   const [createInput, setCreateInput] = useState(initialCreateInput);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [probe, setProbe] = useState<{ node: string; result: ProbeResult } | null>(null);
-  const [enrolling, setEnrolling] = useState(false);
-  const [reinstalling, setReinstalling] = useState<Node | null>(null);
   const [removed, setRemoved] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<Record<string, NodeMetrics>>({});
   const [agents, setAgents] = useState<Record<string, NodeAgent>>({});
@@ -168,7 +159,7 @@ export function Nodes({ onOpenConsole, telegram = false, initialCreateInput, onC
 
   const order = useManualOrder({
     items: nodes, setItems: setNodes, save: api.reorderNodes, reload: api.listNodes, onError: setError,
-    disabled: busyId !== null || creating || !!editing || enrolling || !!reinstalling,
+    disabled: busyId !== null || creating || !!editing,
   });
 
   const fail = (err: unknown) =>
@@ -183,21 +174,10 @@ export function Nodes({ onOpenConsole, telegram = false, initialCreateInput, onC
     return (
       <div className="machine-actions">
         <div className="machine-actions-main">
-          {onOpenConsole && <ActionButton iconOnly={iconOnly} label="终端" icon={TerminalSquare} title="在浏览器里打开这台机器的 SSH" onClick={() => onOpenConsole(n.id)} />}
           <ActionButton iconOnly={iconOnly} label={probing ? "探测中…" : "探测"} icon={Activity} className={probing ? "is-busy" : ""} disabled={busy} onClick={() => void runProbe(n)} />
-          {!telegram && n.init_system && agents[n.id]?.upgrade_error && (
-            <ActionButton iconOnly={iconOnly} label="重装 agent" icon={Download} title="自动升级没成功，通过 SSH 重新安装当前版本的 agent" disabled={busy} onClick={() => void installAgent(n)} />
-          )}
-          {!telegram && n.init_system && (agents[n.id]
-            ? <ActionButton iconOnly={iconOnly} label="停实时" icon={Radio} title="卸载这台机器上的 agent，回到每 10 秒 SSH 采样" disabled={busy} onClick={() => void removeAgent(n)} />
-            : <ActionButton iconOnly={iconOnly} label="实时监控" icon={Radio} title="在这台机器上装 agent，每 3 秒推送 CPU、内存和网速" disabled={busy} onClick={() => void installAgent(n)} />)}
-          {!telegram && n.arch !== "" && !n.realm_version && (
-            <ActionButton iconOnly={iconOnly} label="装内核" icon={Download} title="转发内核会在第一次下发链路时自动安装，这里可以提前装好" disabled={busy} onClick={() => void installRealm(n)} />
-          )}
           <ActionButton iconOnly={iconOnly} label="编辑" icon={Pencil} disabled={order.pending} onClick={() => setEditing(n)} />
         </div>
         <div className="machine-actions-side">
-          {!telegram && <ActionButton iconOnly={iconOnly} label="重装" icon={RotateCcw} className="ghost" title="机器重装过系统？在这里拿一条命令重新接管，链路不用重建" disabled={order.pending} onClick={() => setReinstalling(n)} />}
           <ActionButton iconOnly={iconOnly} label="删除" icon={Trash2} className="ghost danger" disabled={busy} onClick={() => void remove(n)} />
         </div>
       </div>
@@ -220,13 +200,9 @@ export function Nodes({ onOpenConsole, telegram = false, initialCreateInput, onC
     void load();
   }, []);
 
-  // agent 的读数一到就由推送送来；在线状态、agent 状态等其余内容靠轮询。推送在线
-  // 时轮询放慢到 15 秒，推送不通时退回原来的节奏：后台每 10 秒采一次资源并据此
-  // 判定在线，有 agent 时 3 秒。取失败不弹横幅：一次轮询失败会把用户正在做的事
-  // 盖掉，而屏幕上的旧数字仍然是对的。
-  const live = useLiveEvents({ metrics: (readings) => setMetrics((current) => ({ ...current, ...readings })) });
-  const hasAgents = Object.keys(agents).length > 0;
-  const pollEvery = live ? 15000 : hasAgents ? 3000 : 10000;
+  // 后台每 10 秒采一次资源并据此判定在线，有 agent 时 3 秒。取失败不弹横幅：一次
+  // 轮询失败会把用户正在做的事盖掉，而屏幕上的旧数字仍然是对的。
+  const pollEvery = Object.keys(agents).length > 0 ? 3000 : 10000;
   useEffect(() => {
     const timer = setInterval(() => {
       const version = order.readVersion();
@@ -248,59 +224,6 @@ export function Nodes({ onOpenConsole, telegram = false, initialCreateInput, onC
     try {
       const result = await api.probeNode(node.id);
       setProbe({ node: node.name, result });
-      await load();
-    } catch (err) {
-      fail(err);
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function installAgent(node: Node) {
-    setBusyId(node.id);
-    setError("");
-    setNotice("");
-    try {
-      const { connected, panel_url, insecure } = await api.installAgent(node.id);
-      const plainHTTP = insecure ? "。注意：面板是用 http 打开的，agent 的令牌会明文传输，建议用 https 打开面板后重装" : "";
-      if (connected) setNotice(`${node.name} 已开启实时监控，数据每 3 秒更新${plainHTTP}`);
-      else setError(`${node.name} 的 agent 已装好，但 10 秒内没有连上面板。请确认这台机器能访问 ${panel_url}${plainHTTP}`);
-      await load();
-    } catch (err) {
-      fail(err);
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function removeAgent(node: Node) {
-    const ok = await confirm({
-      title: `停止 ${node.name} 的实时监控？`,
-      body: "会卸载这台机器上的 agent，之后回到面板每 10 秒通过 SSH 采样。",
-      confirmLabel: "停止并卸载",
-    });
-    if (!ok) return;
-    setBusyId(node.id);
-    setError("");
-    setNotice("");
-    try {
-      await api.removeAgent(node.id);
-      setNotice(`${node.name} 的 agent 已卸载`);
-      await load();
-    } catch (err) {
-      fail(err);
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function installRealm(node: Node) {
-    setBusyId(node.id);
-    setError("");
-    setNotice("");
-    try {
-      const { realm_version } = await api.installRealm(node.id);
-      setNotice(`${node.name} 已装好转发内核 realm ${realm_version}`);
       await load();
     } catch (err) {
       fail(err);
@@ -380,10 +303,6 @@ export function Nodes({ onOpenConsole, telegram = false, initialCreateInput, onC
             <button className="btn" disabled={order.pending} onClick={() => setCreating(true)}>
               手动添加
             </button>
-            {!telegram && <button className="btn primary" disabled={order.pending} onClick={() => setEnrolling(true)}>
-              <Plus size={15} />
-              一键注册
-            </button>}
           </>
         }
       />
@@ -422,9 +341,9 @@ export function Nodes({ onOpenConsole, telegram = false, initialCreateInput, onC
             title="还没有机器"
             desc="添加并探测机器后，即可创建链路。"
             action={
-              <button className="btn primary" onClick={() => telegram ? setCreating(true) : setEnrolling(true)}>
+              <button className="btn primary" onClick={() => setCreating(true)}>
                 <Plus size={15} />
-                {telegram ? "添加机器" : "一键注册"}
+                添加机器
               </button>
             }
           />
@@ -540,22 +459,6 @@ export function Nodes({ onOpenConsole, telegram = false, initialCreateInput, onC
         </Modal>
       )}
 
-      {!telegram && reinstalling && (
-        <ReinstallDialog
-          node={reinstalling}
-          onClose={() => setReinstalling(null)}
-          onDone={() => void load()}
-        />
-      )}
-
-      {!telegram && enrolling && (
-        <EnrollDialog
-          nodes={nodes}
-          onClose={() => setEnrolling(false)}
-          onEnrolled={() => void load()}
-        />
-      )}
-
       {(creating || editing) && (
         <NodeForm
           nodes={nodes}
@@ -564,13 +467,13 @@ export function Nodes({ onOpenConsole, telegram = false, initialCreateInput, onC
           onClose={() => {
             setCreating(false);
             setCreateInput(undefined);
-            onCreateDraftConsumed?.();
+            onCreateDraftConsumed();
             setEditing(null);
           }}
           onSaved={async (msg) => {
             setCreating(false);
             setCreateInput(undefined);
-            onCreateDraftConsumed?.();
+            onCreateDraftConsumed();
             setEditing(null);
             setNotice(msg);
             await load();

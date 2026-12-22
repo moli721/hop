@@ -16,7 +16,7 @@ import {
   type VerifyReport,
   ipv6DialAddress,
   ipv6Reachable,
-  isEmbedMode,
+  isTelegramMode,
 } from "../api";
 import { ArrowDown, ArrowUp, BarChart3, DoorOpen, Gauge, Globe, MapPin, Pencil, Play, Plus, ShieldCheck, Signpost, Square, Trash2, Waypoints, X } from "lucide-react";
 import { Banner, Modal } from "../components/Modal";
@@ -230,7 +230,7 @@ export function Routes() {
   const [enabledFilter, setEnabledFilter] = useState("all");
   const [allRoutes, setRoutes] = useState<Route[]>([]);
   const [nodes, setNodes] = useState<Node[]>([]);
-  const needsMachine = isEmbedMode() && nodes.length === 0;
+  const needsMachine = !isTelegramMode() && nodes.length === 0;
   const [statuses, setStatuses] = useState<RouteStatus[]>([]);
   const [traffic, setTraffic] = useState<Record<string, Traffic>>({});
   const [quotas, setQuotas] = useState<QuotaState[]>([]);
@@ -582,7 +582,7 @@ export function Routes() {
   function emptyDescription() {
     if (needsMachine) return "先在机器列表添加机器并开启转发，再来创建链路。";
     if (familyRoutes.length > 0) return "试试其他搜索关键词或状态。";
-    if (routes.length === 0) return isEmbedMode() ? "创建第一条转发链路。" : "先在节点页添加并探测节点，再来建第一条转发链路。";
+    if (routes.length === 0) return isTelegramMode() ? "先在节点页添加并探测节点，再来建第一条转发链路。" : "创建第一条转发链路。";
     return family === "v6"
       ? "新建链路时勾选「入口监听 IPv6」，或编辑已有链路打开它。首跳节点需要有全局 IPv6 地址。"
       : "现有链路都开了 IPv6 入口。";
