@@ -141,7 +141,7 @@ async function loadNodes() {
   const run = ++ui.listRun;
   const data = await api('/api/admin/nodes');
   if (run !== ui.listRun) return;
-  const wasOnline = ui.forwarderOnline;
+  const nodes = listIn(data.nodes, '节点清单'), wasOnline = ui.forwarderOnline;
   setForwarderEnabled(data.forwarder_enabled);
   ui.forwarderOnline = data.forwarder_online;
   ui.forwarderNodes = data.forwarder_nodes;
@@ -149,7 +149,7 @@ async function loadNodes() {
   if (wasOnline !== ui.forwarderOnline) showForwarderView();
   ui.nodeSort = data.node_sort;
   ui.latestAgentVersion = data.latest_agent_version;
-  ui.nodes = data.nodes;
+  ui.nodes = nodes;
   writeAdminSnap('nodes', ui.nodes);
   writeAdminSnap('nodeSort', ui.nodeSort);
   ui.origin = safeOrigin(data.public_url);

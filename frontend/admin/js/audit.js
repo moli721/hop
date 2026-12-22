@@ -51,7 +51,7 @@ async function loadAudit() {
   try {
     const { events } = await api('/api/admin/audit');
     if (run !== ui.auditRun) return;
-    ui.auditEvents = events.sort((a, b) => b.at - a.at);
+    ui.auditEvents = listIn(events, '操作日志').sort((a, b) => b.at - a.at);
     renderAudit();
   } catch (err) {
     if (run === ui.auditRun && !err.silent) $('audit-caption').textContent = '记录没有读取成功，请点「刷新」重试。';

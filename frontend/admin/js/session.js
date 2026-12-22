@@ -74,6 +74,11 @@ async function api(path, options = {}) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError('服务器返回了无法识别的数据，请刷新页面。');
   return data;
 }
+// The list a reply promises; anything else is reported instead of drawn.
+const listIn = (value, name) => {
+  if (!Array.isArray(value)) throw new ApiError(name + '格式有误。');
+  return value;
+};
 const badge = status => h('span.badge.' + status, statusNames.get(status));
 const empty = (el, value) => { el.textContent = value; el.hidden = !value; };
 const option = (value, label) => h('option', { value }, label);

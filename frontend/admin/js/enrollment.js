@@ -621,7 +621,7 @@ async function openHeartbeatHistory(n) {
   try {
     const { samples } = await api(`/api/admin/nodes/${n.id}/history`);
     if (run !== ui.historyRun) return;
-    $('history-body').replaceChildren(...samples.map(s => row(time(s.seen_at), duration(s.uptime_seconds), ipv6(s.ipv6_configured), sampleUsage(s.metrics), sampleNetwork(s.metrics))));
+    $('history-body').replaceChildren(...listIn(samples, '心跳历史').map(s => row(time(s.seen_at), duration(s.uptime_seconds), ipv6(s.ipv6_configured), sampleUsage(s.metrics), sampleNetwork(s.metrics))));
     $('history-status').textContent = samples.length ? `${samples.length} 条` : '这台机器还没有上报心跳，Agent 接入后几秒内出现。';
   } catch (err) {
     if (run === ui.historyRun && !err.silent) $('history-status').textContent = err.message;

@@ -181,10 +181,14 @@ async function loadForwarderAlerts({ channelOnly = false } = {}) {
     if (run !== ui.forwarderAlertRun) return;
     renderForwarderChannel(data);
     if (!channelOnly || !ui.forwarderAlertSettings) {
-      const { events, daily_hour, excluded_nodes } = data.settings;
+      const { events, daily_hour = 9, excluded_nodes } = data.settings || {}, excluded = excluded_nodes?.node_offline ?? [];
+      if (events?.constructor !== Object || !Number.isInteger(daily_hour) || daily_hour < 0 || daily_hour > 23 || !Array.isArray(excluded)) {
+        $('forwarder-alert-status').textContent = '转发通知配置不完整，请刷新后重试。';
+        return;
+      }
       for (const key of forwarderAlertKeys) $('forwarder-alert-' + key).checked = events[key];
       $('forwarder-alert-daily-hour').value = daily_hour;
-      renderForwarderExclusions(excluded_nodes?.node_offline || []);
+      renderForwarderExclusions(excluded);
       ui.forwarderAlertSettings = { events, excluded_nodes };
       $('forwarder-alert-save-btn').disabled = $('forwarder-alert-settings').hidden = false;
     }
