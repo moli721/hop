@@ -30,7 +30,7 @@ function showLogin(message = '') {
   updateAccountSidebar();
   // Nothing of the last session stays in the page.
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
-  for (const id of ['node-rows','cn-display-grid','cn-display-node-chips','route-cfg-grid','route-cfg-node-chips','block-rows','audit-rows','history-body','ledger-summary-strip','ledger-nodes-list','ledger-daily-rows','enroll-node-select','group-options','sched-queue-list','task-dialog-queue','task-node-grid','ov-group-bar','ov-kpi-grid','ov-load-chart','ov-bw-chart','ov-traffic-list','ov-region-box','acc-sessions-list','acc-mcp-tokens-list','alert-logs-rows','backup-list-rows',
+  for (const id of ['node-rows','cn-display-grid','cn-node-chips','route-cfg-grid','route-node-chips','block-rows','audit-rows','history-body','ledger-summary-strip','ledger-nodes-list','ledger-daily-rows','enroll-node-select','group-options','sched-queue-list','task-dialog-queue','task-node-grid','ov-group-bar','ov-kpi-grid','ov-load-chart','ov-bw-chart','ov-traffic-list','ov-region-box','acc-sessions-list','acc-mcp-tokens-list','alert-logs-rows','backup-list-rows',
     'acc-reset-output','acc-mcp-secret-output','acc-mcp-cfg-code','history-info','history-status','confirm-text']) $(id).replaceChildren();
   for (const id of ['sched-queue-panel','acc-reset-result','acc-mcp-secret-box','boot','app-shell']) $(id).hidden = true;
   for (const id of ['acc-profile-form','acc-password-form','acc-reset-form','acc-branding-form','acc-mcp-create-form','node-form']) $(id).reset();

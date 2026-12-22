@@ -286,12 +286,12 @@ async function main(){
   await ev("document.querySelector('#speed-cfg-save').click()");
   await until(()=>ev("document.querySelector('#notice')?.textContent.includes('已清空')"));
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=route]').click()");
-  await until(()=>ev("!document.querySelector('#panel-body-route').hidden && !document.querySelector('#route-cfg-scope') && document.querySelector('#route-cfg-delay').value==='600' && document.querySelectorAll('#route-cfg-grid .speed-prov-box').length===31 && document.querySelectorAll('#route-cfg-grid .speed-chip.on').length===93 && document.querySelectorAll('#route-cfg-node-chips .ct-chip').length===1"));
+  await until(()=>ev("!document.querySelector('#panel-body-route').hidden && !document.querySelector('#route-cfg-scope') && document.querySelector('#route-cfg-delay').value==='600' && document.querySelectorAll('#route-cfg-grid .speed-prov-box').length===31 && document.querySelectorAll('#route-cfg-grid .speed-chip.on').length===93 && document.querySelectorAll('#route-node-chips .ct-chip').length===1"));
   await ev("document.querySelector('[data-route-preset=clear]').click()");
   await until(()=>ev("document.querySelectorAll('#route-cfg-grid .speed-chip.on').length===0"));
   await ev("Array.from(document.querySelectorAll('#route-cfg-grid .route-prov-toggle')).find(el=>el.textContent==='江苏').click()");
   await ev("document.querySelector('[data-route-node-pick=all]').click()");
-  await until(()=>ev("document.querySelectorAll('#route-cfg-grid .speed-chip.on').length===3 && document.querySelectorAll('#route-cfg-node-chips .ct-chip.on').length===1"));
+  await until(()=>ev("document.querySelectorAll('#route-cfg-grid .speed-chip.on').length===3 && document.querySelectorAll('#route-node-chips .ct-chip.on').length===1"));
   assert(await ev("!document.querySelector('#route-cfg-advanced').open && document.querySelector('#route-cfg-advanced').contains($('route-cfg-outbound'))"));
   await ev("document.querySelector('#route-cfg-advanced summary').click()");
   await ev("document.querySelector('[data-psel-btn=\"route-cfg-delay\"]').click()");
@@ -305,7 +305,7 @@ async function main(){
   await ev("Array.from(document.querySelectorAll('.psel-pop .psel-opt')).find(b=>b.textContent.includes('每 12 小时')).click()");
   await until(()=>ev("document.querySelector('#ipq-cfg-interval').value==='43200' && document.querySelector('[data-psel-btn=\"ipq-cfg-interval\"]').textContent.includes('每 12 小时')"));
   await ev("document.querySelector('[data-view=latency]').click()");
-  await until(()=>ev("!document.querySelector('#view-latency').hidden && document.querySelector('#cn-display-count')?.textContent.includes('默认不检测') && document.querySelector('#intl-latency-badge')?.textContent.includes('已关闭') && document.querySelector('#panel-body-cn_display')?.hidden===false && document.querySelectorAll('#cn-display-grid .tgt-prov-box').length===31 && document.querySelectorAll('#cn-display-node-chips .ct-chip').length===1"));
+  await until(()=>ev("!document.querySelector('#view-latency').hidden && document.querySelector('#cn-display-count')?.textContent.includes('默认不检测') && document.querySelector('#intl-latency-badge')?.textContent.includes('已关闭') && document.querySelector('#panel-body-cn_display')?.hidden===false && document.querySelectorAll('#cn-display-grid .tgt-prov-box').length===31 && document.querySelectorAll('#cn-node-chips .ct-chip').length===1"));
   if(!await ev("!!document.querySelector('script[src^=\"/admin.js?v=\"]') && !!document.querySelector('link[href^=\"/admin.css?v=\"]')"))throw Error('admin assets are not fingerprinted');
   assert.deepEqual(await ev("[location.hash, document.querySelector('#new-node').hidden, document.querySelector('#nav-latency-badge').hidden, !!document.querySelector('#new-target'), !!document.querySelector('#target-more'), document.querySelector('#cn-display-grid .tgt-prov-box strong')?.textContent]"), ['#latency', true, true, false, false, '北京']);
   await call('Page.reload');

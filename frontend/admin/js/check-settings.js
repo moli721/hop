@@ -141,11 +141,12 @@ function showRouteSummary() {
     : `已选 ${machines} 台机器 · ${range} · ${delay ? `上线 ${delay / 60} 分钟首跑` : '上线立即首跑'} · ${interval ? `每 ${interval / 3600} 小时更新` : '仅手动周期'}`
       + ` · ${protocol === 'both' ? 'TCP+ICMP' : protocol.toUpperCase()}${$('route-cfg-outbound').checked ? ' + 去程' : ''}（依赖节点安装 mtr，新版脚本已自动安装）。`;
 }
+$('route-nodes-count').textContent = '（已选 0 / 0 台 · 新接入机器默认不勾选）';
 function showRouteSettings() {
   const total = CN_PROVINCES.length * CN_CARRIERS.length, targets = ui.routeTargets, count = targets.size;
   if (ui.nodes.length) dropUnknown(ui.routeNodes, ui.nodes);
   $('route-nodes-count').textContent = `（已选 ${ui.routeNodes.size} / ${ui.nodes.length} 台 · 新接入机器默认不勾选）`;
-  showMachineChips('route-cfg-node-chips', 'route', ui.routeNodes, n => { flip(ui.routeNodes, n.id); showRouteSettings(); });
+  showMachineChips('route', ui.routeNodes, n => { flip(ui.routeNodes, n.id); showRouteSettings(); });
   $('route-targets-count').textContent = count >= total ? `（已全选全国 31 省三网 ${count} / ${total} 个端点 · 点击省名可整省切换）`
     : count ? `（已选 ${count} / ${total} 个端点 · 点击省名可整省切换）`
     : `（当前未勾选追踪省份 0 / ${total} · 请点选省份或点击右侧「全选全国三网」）`;

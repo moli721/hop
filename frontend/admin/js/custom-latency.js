@@ -206,7 +206,7 @@ const taskMachines = () => dialogNeedsIpv6() ? ui.nodes.filter(n => !lacksIpv6(n
 function showTaskMachineChips() {
   const nodes = taskMachines(), picked = ui.customTaskSelectedNodes, hidden = ui.nodes.length - nodes.length;
   if (dialogNeedsIpv6()) dropUnknown(picked, nodes);
-  showMachineChips('ct-node-chips', 'ct', picked, n => { flip(picked, n.id); showTaskMachineChips(); },
+  showMachineChips('ct', picked, n => { flip(picked, n.id); showTaskMachineChips(); },
     { nodes, emptyText: hidden ? '暂无具备公网 IPv6 出口的机器。' : '还没有机器，先在「机器」页点「新增机器」。' });
   $('ct-nodes-count').textContent = `（已选 ${picked.size} / ${nodes.length}${hidden ? ` · 已自动隐藏 ${hidden} 台无 IPv6 机器` : ''}）`;
 }

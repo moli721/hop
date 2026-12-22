@@ -42,11 +42,7 @@
               <span class="input-ico" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
               </span>
-              <input id="login-password" name="password" type="password" required maxlength="128" autocomplete="current-password" spellcheck="false" autocapitalize="off" placeholder="请输入登录密码">
-              <button type="button" class="pw-eye" data-toggle-pw="login-password" aria-label="显示密码" aria-pressed="false" title="显示 / 隐藏密码">
-                <svg class="eye-show" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                <svg class="eye-hide" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10.9 10.9 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.2 3.2"/><path d="M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
-              </button>
+              <input id="login-password" data-eye-title="显示 / 隐藏密码" name="password" type="password" required maxlength="128" autocomplete="current-password" spellcheck="false" autocapitalize="off" placeholder="请输入登录密码">
             </div>
           </label>
           <p id="login-error" class="login-error" role="alert" hidden></p>
@@ -278,7 +274,7 @@
       <section id="view-latency" class="view" aria-labelledby="page-title" hidden>
         <section class="panel custom-latency-panel panel-collapsible" id="custom-latency-panel" data-collapse-panel="custom_latency">
           <div class="panel-head">
-            <div class="panel-head-title" data-panel-toggle="custom_latency">
+            <div class="panel-head-title">
               <h2>自定义延迟任务</h2>
               <p class="muted" id="custom-task-count" aria-live="polite">添加自定义地区或机器的 TCP / ICMP 目标并勾选执行机器，实时曲线将绘制在对应机器的公开延迟图中。</p>
             </div>
@@ -289,10 +285,9 @@
               </div>
               <button id="ct-auto-group-btn" class="btn" type="button" title="按 IPv4 在前、IPv6 在后，电信 → 联通 → 移动自动归组排序" hidden>v4 / v6 归组</button>
               <button id="new-custom-task" class="btn primary" type="button">＋ 新增任务</button>
-              <button type="button" class="btn panel-toggle-btn" data-panel-toggle="custom_latency" aria-expanded="true" aria-controls="panel-body-custom_latency"><span>收起</span><i class="panel-chevron" aria-hidden="true"></i></button>
             </div>
           </div>
-          <div class="panel-body" id="panel-body-custom_latency">
+          <div class="panel-body">
             <div id="custom-by-task-wrap">
               <div class="table-wrap" tabindex="0" aria-label="自定义延迟任务列表">
                 <table class="ct-table">
@@ -320,7 +315,7 @@
         </section>
         <section class="panel node-panel latency-panel panel-collapsible" id="cn-display-panel" data-collapse-panel="cn_display">
           <div class="panel-head">
-            <div class="panel-head-title" data-panel-toggle="cn_display">
+            <div class="panel-head-title">
               <h2>全国三网延迟</h2>
               <p class="muted" id="cn-display-count" aria-live="polite">默认不检测、前台不展示。同时勾选下方「检测机器」与「展示省份」后开始采集：已勾选省份支持最快 5 秒高频采集并在前台默认展示，其余全国省份由后台每 60 秒静默采集（前台临时切换任意省份均有数据，不会显示未采集）。</p>
             </div>
@@ -334,21 +329,10 @@
               </select>
               <button id="cn-display-all" class="btn" type="button">全选省份</button>
               <button id="cn-display-clear" class="btn" type="button" disabled>清空省份</button>
-              <button type="button" class="btn panel-toggle-btn" data-panel-toggle="cn_display" aria-expanded="true" aria-controls="panel-body-cn_display"><span>收起</span><i class="panel-chevron" aria-hidden="true"></i></button>
             </div>
           </div>
-          <div class="panel-body" id="panel-body-cn_display">
-            <div class="cn-nodes-box" id="cn-display-nodes-wrap">
-              <div class="ct-nodes-head">
-                <span class="cn-sub-title">检测机器</span>
-                <div class="ct-nodes-btns">
-                  <button type="button" class="btn small" data-cn-node-pick="online">仅选在线</button>
-                  <button type="button" class="btn small" data-cn-node-pick="all">全选机器</button>
-                  <button type="button" class="btn small" data-cn-node-pick="none">清空机器</button>
-                </div>
-              </div>
-              <div id="cn-display-node-chips" class="ct-chip-pool" role="group" aria-label="选择参与全国三网检测的机器"></div>
-            </div>
+          <div class="panel-body">
+            <div class="cn-nodes-box" data-fields="cn:machine-picker:全国三网检测"></div>
             <div class="cn-provs-head">
               <span class="cn-sub-title">默认展示与高频监测省份 <small id="cn-provs-sub" class="muted">（5–30 秒高频模式最多勾选 8 个省，60 秒标准模式可勾选全部 31 省；其余未勾选省份后台自动 60 秒静默采集）</small></span>
             </div>
@@ -357,38 +341,25 @@
         </section>
         <section class="panel node-panel latency-panel intl-latency-panel panel-collapsible" id="intl-latency-panel" data-collapse-panel="intl_targets">
           <div class="panel-head">
-            <div class="panel-head-title" data-panel-toggle="intl_targets">
+            <div class="panel-head-title">
               <div class="intl-title-row">
                 <h2>国际节点延迟</h2>
                 <span id="intl-latency-badge" class="tests-count-pill is-idle">已关闭</span>
               </div>
               <p class="muted" id="intl-target-count" aria-live="polite"></p>
             </div>
-            <div class="head-actions">
-              <button type="button" class="btn panel-toggle-btn" data-panel-toggle="intl_targets" aria-expanded="true" aria-controls="panel-body-intl_targets"><span>收起</span><i class="panel-chevron" aria-hidden="true"></i></button>
-            </div>
           </div>
-          <div class="panel-body" id="panel-body-intl_targets">
-            <div class="cn-nodes-box">
-              <div class="ct-nodes-head">
-                <span class="cn-sub-title">检测机器</span>
-                <div class="ct-nodes-btns">
-                  <button type="button" class="btn small" data-intl-node-pick="online">仅选在线</button>
-                  <button type="button" class="btn small" data-intl-node-pick="all">全选机器</button>
-                  <button type="button" class="btn small" data-intl-node-pick="none">清空机器</button>
-                </div>
-              </div>
-              <div id="intl-node-chips" class="ct-chip-pool" role="group" aria-label="选择参与国际节点延迟检测的机器"></div>
-            </div>
+          <div class="panel-body">
+            <div class="cn-nodes-box" data-fields="intl:machine-picker:国际节点延迟检测"></div>
             <div class="cn-provs-head"><span class="cn-sub-title">检测节点</span></div>
             <div id="intl-target-grid" class="intl-target-grid" role="group" aria-label="选择要检测的国际节点"></div>
           </div>
         </section>
       </section>
       <section id="view-targets" class="view" aria-labelledby="page-title" hidden>
-        <section class="panel ipq-cfg-panel panel-collapsible is-collapsed" data-collapse-panel="ipq">
-          <div class="panel-head"><div class="panel-head-title" data-panel-toggle="ipq"><h2>IP 质量检测</h2><p class="muted" id="ipq-cfg-hint">Key 都可不填，不填时使用免 Key 的公开数据源。</p></div><div class="head-actions"><select id="ipq-cfg-interval" class="btn" aria-label="IP 质量检测周期"><option value="604800" selected>每 7 天</option><option value="259200">每 3 天</option><option value="86400">每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="ipquality" title="手动选择机器立即检测，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>选机 / 定时</span><span class="sched-badge" id="sched-badge-ipquality" hidden>0</span></button><button id="ipq-cfg-save" class="btn" type="button">保存 Key</button><button id="ipq-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发检测">保存并立即检测</button><button type="button" class="btn panel-toggle-btn" data-panel-toggle="ipq" aria-expanded="false" aria-controls="panel-body-ipq"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button></div></div>
-          <div class="panel-body" id="panel-body-ipq" hidden>
+        <section class="panel ipq-cfg-panel panel-collapsible" data-collapse-panel="ipq">
+          <div class="panel-head"><div class="panel-head-title"><h2>IP 质量检测</h2><p class="muted" id="ipq-cfg-hint">Key 都可不填，不填时使用免 Key 的公开数据源。</p></div><div class="head-actions"><select id="ipq-cfg-interval" class="btn" aria-label="IP 质量检测周期"><option value="604800" selected>每 7 天</option><option value="259200">每 3 天</option><option value="86400">每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="ipquality" title="手动选择机器立即检测，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>选机 / 定时</span><span class="sched-badge" id="sched-badge-ipquality" hidden>0</span></button><button id="ipq-cfg-save" class="btn" type="button">保存 Key</button><button id="ipq-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发检测">保存并立即检测</button></div></div>
+          <div class="panel-body">
             <div class="ipq-key-grid">
               <label class="field"><span>AbuseIPDB Key <small id="ipq-st-abuseipdb" class="muted">（免费 1,000 次/天）</small></span><div class="key-row"><input id="ipq-key-abuseipdb" type="password" maxlength="160" autocomplete="off" placeholder="留空保持不变，填入新 Key 覆盖"><button type="button" class="btn small" data-clear-ipq-key="abuseipdb">清除</button></div></label>
               <label class="field"><span>IP2Location.io Key <small id="ipq-st-ip2location" class="muted">（免费 30,000 次/月）</small></span><div class="key-row"><input id="ipq-key-ip2location" type="password" maxlength="160" autocomplete="off" placeholder="留空保持不变，填入新 Key 覆盖"><button type="button" class="btn small" data-clear-ipq-key="ip2location">清除</button></div></label>
@@ -396,30 +367,20 @@
             </div>
           </div>
         </section>
-        <section class="panel speed-cfg-panel panel-collapsible is-collapsed" data-collapse-panel="speed">
-          <div class="panel-head"><div class="panel-head-title" data-panel-toggle="speed"><h2>单线程测速配置</h2><p class="muted" id="speed-cfg-count" aria-live="polite">自由选择全国 31 省 × 三网全球网测公开测速点（默认不选，勾选后按周期测速，最多 18 个）。</p></div><div class="head-actions"><select id="speed-cfg-interval" class="btn" aria-label="定时测速周期"><option value="604800" selected>每 7 天</option><option value="86400">每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="speedtest" title="手动选择机器立即测速，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>选机 / 定时</span><span class="sched-badge" id="sched-badge-speedtest" hidden>0</span></button><button id="speed-cfg-save" class="btn" type="button">保存配置</button><button id="speed-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发测速">保存并立即测速</button><button type="button" class="btn panel-toggle-btn" data-panel-toggle="speed" aria-expanded="false" aria-controls="panel-body-speed"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button></div></div>
-          <div class="panel-body" id="panel-body-speed" hidden>
+        <section class="panel speed-cfg-panel panel-collapsible" data-collapse-panel="speed">
+          <div class="panel-head"><div class="panel-head-title"><h2>单线程测速配置</h2><p class="muted" id="speed-cfg-count" aria-live="polite">自由选择全国 31 省 × 三网全球网测公开测速点（默认不选，勾选后按周期测速，最多 18 个）。</p></div><div class="head-actions"><select id="speed-cfg-interval" class="btn" aria-label="定时测速周期"><option value="604800" selected>每 7 天</option><option value="86400">每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="speedtest" title="手动选择机器立即测速，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>选机 / 定时</span><span class="sched-badge" id="sched-badge-speedtest" hidden>0</span></button><button id="speed-cfg-save" class="btn" type="button">保存配置</button><button id="speed-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发测速">保存并立即测速</button></div></div>
+          <div class="panel-body">
             <div class="speed-cfg-bar"><button type="button" class="btn small" data-speed-preset="clear">清空</button></div>
             <div id="speed-cfg-grid" class="speed-cfg-grid"></div>
           </div>
         </section>
-        <section class="panel route-cfg-panel panel-collapsible is-collapsed" data-collapse-panel="route">
-          <div class="panel-head"><div class="panel-head-title" data-panel-toggle="route"><h2>回程与去程路由追踪配置</h2><p class="muted" id="route-cfg-summary" aria-live="polite">新机器上线后默认 10 分钟首次跑一次，之后默认每 24 小时自动更新国内三网回程与去程路由（依赖节点安装 mtr，新版一键安装已自动配置）。</p></div><div class="head-actions"><select id="route-cfg-interval" class="btn" aria-label="路由追踪周期"><option value="86400" selected>每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="10800">每 3 小时</option><option value="3600">每 1 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="route" title="手动选择机器立即追踪，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>选机 / 定时</span><span class="sched-badge" id="sched-badge-route" hidden>0</span></button><button id="route-cfg-save" class="btn" type="button">保存配置</button><button id="route-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发追踪">保存并立即追踪</button><button type="button" class="btn panel-toggle-btn" data-panel-toggle="route" aria-expanded="false" aria-controls="panel-body-route"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button></div></div>
-          <div class="panel-body" id="panel-body-route" hidden>
+        <section class="panel route-cfg-panel panel-collapsible" data-collapse-panel="route">
+          <div class="panel-head"><div class="panel-head-title"><h2>回程与去程路由追踪配置</h2><p class="muted" id="route-cfg-summary" aria-live="polite">新机器上线后默认 10 分钟首次跑一次，之后默认每 24 小时自动更新国内三网回程与去程路由（依赖节点安装 mtr，新版一键安装已自动配置）。</p></div><div class="head-actions"><select id="route-cfg-interval" class="btn" aria-label="路由追踪周期"><option value="86400" selected>每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="10800">每 3 小时</option><option value="3600">每 1 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="route" title="手动选择机器立即追踪，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>选机 / 定时</span><span class="sched-badge" id="sched-badge-route" hidden>0</span></button><button id="route-cfg-save" class="btn" type="button">保存配置</button><button id="route-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发追踪">保存并立即追踪</button></div></div>
+          <div class="panel-body">
             <div class="route-cfg-checks">
               <label class="enroll-check"><input id="route-cfg-enabled" type="checkbox" checked><span>启用自动路由追踪（已选机器上线首跑 + 定时更新）</span></label>
             </div>
-            <div class="cn-nodes-box route-nodes-box">
-              <div class="ct-nodes-head">
-                <span class="cn-sub-title">检测机器 <small id="route-nodes-count" class="muted">（已选 0 / 0 台 · 新接入机器默认不勾选）</small></span>
-                <div class="ct-nodes-btns">
-                  <button type="button" class="btn small" data-route-node-pick="online">仅选在线</button>
-                  <button type="button" class="btn small" data-route-node-pick="all">全选机器</button>
-                  <button type="button" class="btn small" data-route-node-pick="none">清空机器</button>
-                </div>
-              </div>
-              <div id="route-cfg-node-chips" class="ct-chip-pool" role="group" aria-label="选择参与自动路由追踪的机器"></div>
-            </div>
+            <div class="cn-nodes-box route-nodes-box" data-fields="route:machine-picker:自动路由追踪"></div>
             <div class="ct-nodes-head route-provs-head">
               <span class="cn-sub-title">回程与去程覆盖省份 <small id="route-targets-count" class="muted">（已选 93 / 93 个端点 · 默认全选全国 31 省三网，点击省名可整省切换）</small></span>
               <div class="ct-nodes-btns">
@@ -512,15 +473,12 @@
         </section>
         <section class="panel sys-card panel-collapsible" id="forwarder-audit-panel" aria-label="转发审计日志" data-collapse-panel="forwarder_audit" hidden>
           <div class="panel-head">
-            <div class="panel-head-title" data-panel-toggle="forwarder_audit">
+            <div class="panel-head-title">
               <h2>转发审计日志</h2>
               <p class="muted" id="forwarder-audit-caption" role="status">最近 200 条转发操作记录</p>
             </div>
-            <div class="head-actions">
-              <button type="button" class="btn panel-toggle-btn" data-panel-toggle="forwarder_audit" aria-expanded="false" aria-controls="panel-body-forwarder_audit"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button>
-            </div>
           </div>
-          <div class="panel-body" id="panel-body-forwarder_audit" hidden>
+          <div class="panel-body">
             <div class="filters audit-filters">
               <label class="field search"><span>搜索</span><input id="forwarder-audit-search" type="search" placeholder="动作、对象、详情、操作者或 IP" autocomplete="off"></label>
               <label class="field"><span>分类</span>
@@ -560,17 +518,16 @@
         </section>
         <section class="panel sys-card panel-collapsible" aria-label="探针被动告警通知" data-collapse-panel="sys_alert">
           <div class="panel-head">
-            <div class="panel-head-title" data-panel-toggle="sys_alert">
+            <div class="panel-head-title">
               <h2>告警通知</h2>
             </div>
             <div class="head-actions">
               <label class="blk-sw"><input id="alert-enabled" type="checkbox" checked><span>启用告警总开关</span></label>
               <button id="alert-test-btn" class="btn" type="button">发送测试通知</button>
               <button id="alert-save-btn" class="btn primary" type="button">保存告警配置</button>
-              <button type="button" class="btn panel-toggle-btn" data-panel-toggle="sys_alert" aria-expanded="true" aria-controls="panel-body-sys_alert"><span>收起</span><i class="panel-chevron" aria-hidden="true"></i></button>
             </div>
           </div>
-          <div class="panel-body" id="panel-body-sys_alert">
+          <div class="panel-body">
           <div class="sys-cfg-grid">
             <div class="sys-subpanel">
               <div class="sys-sub-head">
@@ -585,11 +542,7 @@
                   <span>Bot Token <small id="alert-tg-mask" class="muted">（由 @BotFather 创建）</small></span>
                   <div class="key-row">
                     <div class="input-with-ico has-toggle no-left-ico sys-pw-wrap">
-                      <input id="alert-tg-token" type="password" maxlength="140" autocomplete="off" placeholder="留空保持不变，填入新 Bot Token 覆盖">
-                      <button type="button" class="pw-eye" data-toggle-pw="alert-tg-token" aria-label="显示 Token" aria-pressed="false">
-                        <svg class="eye-show" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                        <svg class="eye-hide" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10.9 10.9 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.2 3.2"/><path d="M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
-                      </button>
+                      <input id="alert-tg-token" data-eye="显示 Token" type="password" maxlength="140" autocomplete="off" placeholder="留空保持不变，填入新 Bot Token 覆盖">
                     </div>
                     <button id="alert-tg-clear" type="button" class="btn small">清除</button>
                   </div>
@@ -664,11 +617,7 @@
               <span>Webhook 签名密钥（可选）<small id="alert-wh-mask" class="muted"></small></span>
               <div class="key-row">
                 <div class="input-with-ico has-toggle no-left-ico sys-pw-wrap">
-                  <input id="alert-wh-secret" type="password" maxlength="200" autocomplete="off" placeholder="留空保持不变，填入新密钥覆盖">
-                  <button type="button" class="pw-eye" data-toggle-pw="alert-wh-secret" aria-label="显示密钥" aria-pressed="false">
-                    <svg class="eye-show" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                    <svg class="eye-hide" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10.9 10.9 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.2 3.2"/><path d="M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
-                  </button>
+                  <input id="alert-wh-secret" data-eye="显示密钥" type="password" maxlength="200" autocomplete="off" placeholder="留空保持不变，填入新密钥覆盖">
                 </div>
                 <button id="alert-wh-clear" type="button" class="btn small">清除</button>
               </div>
@@ -689,17 +638,16 @@
         </section>
         <section class="panel sys-card panel-collapsible" id="forwarder-alert-panel" aria-label="转发业务通知" data-collapse-panel="forwarder_alert" hidden>
           <div class="panel-head">
-            <div class="panel-head-title" data-panel-toggle="forwarder_alert">
+            <div class="panel-head-title">
               <h2>转发业务通知</h2>
               <p class="muted" id="forwarder-alert-status" role="status">正在读取 Telegram 推送通道…</p>
             </div>
             <div class="head-actions">
               <button id="forwarder-alert-test-btn" class="btn" type="button" disabled>发送测试通知</button>
               <button id="forwarder-alert-save-btn" class="btn primary" type="button" disabled>保存转发通知</button>
-              <button type="button" class="btn panel-toggle-btn" data-panel-toggle="forwarder_alert" aria-expanded="false" aria-controls="panel-body-forwarder_alert"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button>
             </div>
           </div>
-          <div class="panel-body" id="panel-body-forwarder_alert" hidden>
+          <div class="panel-body">
             <div id="forwarder-alert-settings" hidden>
               <div class="sys-subpanel">
                 <div class="sys-sub-head">
@@ -737,7 +685,7 @@
         </section>
         <section class="panel sys-card panel-collapsible" aria-label="数据备份与配置导出" data-collapse-panel="sys_backup">
           <div class="panel-head">
-            <div class="panel-head-title" data-panel-toggle="sys_backup">
+            <div class="panel-head-title">
               <h2>数据备份</h2>
             </div>
             <div class="head-actions">
@@ -749,10 +697,9 @@
                 </div>
               </details>
               <button id="backup-export-gz" class="btn primary" type="button">下载备份</button>
-              <button type="button" class="btn panel-toggle-btn" data-panel-toggle="sys_backup" aria-expanded="false" aria-controls="panel-body-sys_backup"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button>
             </div>
           </div>
-          <div class="panel-body" id="panel-body-sys_backup" hidden>
+          <div class="panel-body">
           <div class="sys-backup-policy">
             <label class="blk-sw"><input id="backup-auto-enabled" type="checkbox" checked><span>启用服务端自动快照</span></label>
             <label class="blk-sw"><input id="backup-compress" type="checkbox" checked><span>压缩保存（节省空间）</span></label>
@@ -790,17 +737,14 @@
           <div id="backup-list-empty" class="empty" hidden></div>
           </div>
         </section>
-        <section class="panel sys-card panel-collapsible is-collapsed" id="acc-branding-card" aria-label="站点品牌" data-collapse-panel="sys_brand">
+        <section class="panel sys-card panel-collapsible" id="acc-branding-card" aria-label="站点品牌" data-collapse-panel="sys_brand">
           <div class="panel-head">
-            <div class="panel-head-title" data-panel-toggle="sys_brand">
+            <div class="panel-head-title">
               <h2>站点品牌与首页展牌</h2>
               <p class="muted">公开页的站点名称和首页横幅文字，保存后立即生效。</p>
             </div>
-            <div class="head-actions">
-              <button type="button" class="btn panel-toggle-btn" data-panel-toggle="sys_brand" aria-expanded="false" aria-controls="panel-body-sys_brand"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button>
-            </div>
           </div>
-          <div class="panel-body" id="panel-body-sys_brand" hidden>
+          <div class="panel-body">
             <form id="acc-branding-form" class="acc-form">
               <label class="field">
                 <span>站点名称</span>
@@ -877,10 +821,6 @@
                 <span>当前密码（变更登录账号时必填）</span>
                 <div class="input-with-ico has-toggle no-left-ico">
                   <input id="acc-user-cur-pw" type="password" maxlength="128" autocomplete="current-password" placeholder="输入当前密码以确认修改账号">
-                  <button type="button" class="pw-eye" data-toggle-pw="acc-user-cur-pw" aria-label="显示密码" aria-pressed="false">
-                    <svg class="eye-show" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                    <svg class="eye-hide" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10.9 10.9 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.2 3.2"/><path d="M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
-                  </button>
                 </div>
               </label>
               <p id="acc-profile-error" class="error-note" role="alert" hidden></p>
@@ -901,20 +841,12 @@
                 <span>当前密码</span>
                 <div class="input-with-ico has-toggle no-left-ico">
                   <input id="acc-cur-pw" type="password" required maxlength="128" autocomplete="current-password" placeholder="请输入当前密码">
-                  <button type="button" class="pw-eye" data-toggle-pw="acc-cur-pw" aria-label="显示密码" aria-pressed="false">
-                    <svg class="eye-show" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                    <svg class="eye-hide" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10.9 10.9 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.2 3.2"/><path d="M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
-                  </button>
                 </div>
               </label>
               <label class="field">
                 <span>新密码</span>
                 <div class="input-with-ico has-toggle no-left-ico">
                   <input id="acc-new-pw" type="password" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="至少 8 位，建议含大小写字母与数字">
-                  <button type="button" class="pw-eye" data-toggle-pw="acc-new-pw" aria-label="显示密码" aria-pressed="false">
-                    <svg class="eye-show" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                    <svg class="eye-hide" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10.9 10.9 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.2 3.2"/><path d="M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
-                  </button>
                 </div>
                 <div id="acc-pw-meter" class="pw-meter" aria-live="polite">
                   <span class="pw-bars" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -925,10 +857,6 @@
                 <span>确认新密码</span>
                 <div class="input-with-ico has-toggle no-left-ico">
                   <input id="acc-confirm-pw" type="password" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="再次输入新密码">
-                  <button type="button" class="pw-eye" data-toggle-pw="acc-confirm-pw" aria-label="显示密码" aria-pressed="false">
-                    <svg class="eye-show" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                    <svg class="eye-hide" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10.9 10.9 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.2 3.2"/><path d="M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
-                  </button>
                 </div>
               </label>
               <p id="acc-pw-error" class="error-note" role="alert" hidden></p>
@@ -949,10 +877,6 @@
                 <span>验证当前密码</span>
                 <div class="input-with-ico has-toggle no-left-ico">
                   <input id="acc-reset-cur-pw" type="password" required maxlength="128" autocomplete="current-password" placeholder="输入当前密码后生成随机新密码">
-                  <button type="button" class="pw-eye" data-toggle-pw="acc-reset-cur-pw" aria-label="显示密码" aria-pressed="false">
-                    <svg class="eye-show" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                    <svg class="eye-hide" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10.9 10.9 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.2 3.2"/><path d="M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
-                  </button>
                 </div>
               </label>
               <p id="acc-reset-error" class="error-note" role="alert" hidden></p>
@@ -983,19 +907,16 @@
             <div id="acc-sessions-list" class="acc-sess-list"></div>
           </section>
         </div>
-        <section class="panel acc-mcp-panel panel-collapsible is-collapsed" id="acc-mcp-panel" data-collapse-panel="acc_mcp">
+        <section class="panel acc-mcp-panel panel-collapsible" id="acc-mcp-panel" data-collapse-panel="acc_mcp">
           <div class="panel-head">
-            <div class="panel-head-title" data-panel-toggle="acc_mcp">
+            <div class="panel-head-title">
               <div class="acc-mcp-title-row">
                 <h2>MCP 智能接入</h2>
               </div>
               <p class="muted" id="acc-mcp-sub" aria-live="polite">为 Antigravity、Claude Code、Codex、Cursor 签发独立权限密钥，直连探针监控选机、多跳转发编排与受控节点 SSH 排查。</p>
             </div>
-            <div class="head-actions">
-              <button type="button" class="btn panel-toggle-btn" data-panel-toggle="acc_mcp" aria-expanded="false" aria-controls="panel-body-acc_mcp"><span>展开</span><i class="panel-chevron" aria-hidden="true"></i></button>
-            </div>
           </div>
-          <div class="panel-body acc-mcp-body" id="panel-body-acc_mcp" hidden>
+          <div class="panel-body acc-mcp-body">
             <div class="acc-mcp-endpoint-bar">
               <div class="acc-mcp-ep-main">
                 <span class="acc-mcp-ep-label">远程 HTTP MCP 端点</span>
@@ -1100,7 +1021,18 @@
       </section>
     </main>
   </div>
-  <!-- Shared by the edit dialog and the enrolment preset; {form} becomes edit or preset. -->
+  <!-- What several cards or dialogs hold: data-fields="form:name:label" is filled from the template name-fields, see page.js. -->
+  <template id="machine-picker-fields">
+    <div class="ct-nodes-head">
+      <span class="cn-sub-title">检测机器 <small id="{form}-nodes-count" class="muted"></small></span>
+      <div class="ct-nodes-btns">
+        <button type="button" class="btn small" data-{form}-node-pick="online">仅选在线</button>
+        <button type="button" class="btn small" data-{form}-node-pick="all">全选机器</button>
+        <button type="button" class="btn small" data-{form}-node-pick="none">清空机器</button>
+      </div>
+    </div>
+    <div id="{form}-node-chips" class="ct-chip-pool" role="group" aria-label="选择参与{label}的机器"></div>
+  </template>
   <template id="price-fields">
     <span>价格</span>
     <div class="price-combo">
@@ -1201,7 +1133,7 @@
     </div>
   </template>
   <dialog id="node-dialog" class="modal" aria-labelledby="node-dialog-title">
-    <div class="modal-head"><div><h2 id="node-dialog-title">编辑机器</h2></div><button class="icon-btn" type="button" data-close="node-dialog" aria-label="关闭">×</button></div>
+    <div class="modal-head"><div><h2 id="node-dialog-title">编辑机器</h2></div></div>
     <form id="node-form" method="dialog" class="modal-form">
       <div class="modal-body">
         <div class="edit-grid">
@@ -1254,7 +1186,7 @@
     </form>
   </dialog>
   <dialog id="uninstall-dialog" class="modal wide" aria-labelledby="uninstall-title">
-    <div class="modal-head"><div><h2 id="uninstall-title">清除 VPS 上的 Agent</h2><p id="uninstall-info" class="muted"></p></div><button class="icon-btn" type="button" data-close="uninstall-dialog" aria-label="关闭">×</button></div>
+    <div class="modal-head"><div><h2 id="uninstall-title">清除 VPS 上的 Agent</h2><p id="uninstall-info" class="muted"></p></div></div>
     <div class="modal-body">
       <p>请登录这台节点原来的 VPS，按当初的安装方式执行对应命令。命令会核对节点编号和管理站地址。</p>
       <h3>新版 · 一键安装（root 或 sudo）</h3><pre id="uninstall-system" class="code" tabindex="0"></pre><button id="copy-uninstall-system" class="btn primary" type="button">复制新版卸载命令</button>
@@ -1262,7 +1194,7 @@
     </div>
   </dialog>
   <dialog id="report-dialog" class="modal wide">
-    <div class="modal-head"><h2 id="report-title">观测</h2><button class="icon-btn" type="button" data-close="report-dialog" aria-label="关闭">×</button></div>
+    <div class="modal-head"><h2 id="report-title">观测</h2></div>
     <form id="report-form" class="modal-form">
       <div class="modal-body report-body">
         <label class="field"><span>来源</span><select id="report-kind"><option value="bgp">BGP · RIPEstat / RIS</option><option value="trace">回程路由 · MTR / 逐跳 JSON</option></select></label>
@@ -1282,7 +1214,6 @@
   <dialog id="custom-task-dialog" class="modal" aria-labelledby="custom-task-dialog-title">
     <div class="modal-head">
       <div><h2 id="custom-task-dialog-title">新增延迟任务</h2><p class="muted tiny">面板按间隔把检测发给选中的机器，结果画在公开页的延迟图里。</p></div>
-      <button class="icon-btn" type="button" data-close="custom-task-dialog" aria-label="关闭">×</button>
     </div>
     <form id="custom-task-form" class="modal-form">
       <div class="modal-body">
@@ -1326,28 +1257,8 @@
       <div class="modal-foot modal-foot-end"><button type="button" class="btn" data-close="custom-task-dialog">取消</button><button id="save-custom-task" class="btn primary" type="submit">保存任务</button></div>
     </form>
   </dialog>
-  <dialog id="target-dialog" class="modal" aria-labelledby="target-dialog-title">
-    <div class="modal-head"><div><h2 id="target-dialog-title">新增测速点</h2></div><button class="icon-btn" type="button" data-close="target-dialog" aria-label="关闭">×</button></div>
-    <form id="target-form" class="modal-form">
-      <div class="modal-body">
-        <div class="edit-grid">
-          <label class="field"><span>端点名称 *</span><input name="name" required maxlength="80" placeholder="如 广东电信观测点 / AWS 东京"></label>
-          <label class="field"><span>端点类别 *</span><select name="category" id="target-category"><option value="cn">国内三网（cn）</option><option value="intl">国际目标（intl）</option><option value="mesh">机器互测（mesh · 组网用）</option></select></label>
-          <label class="field" id="tf-region"><span>省份 / 地区 *</span><input name="region" maxlength="60" placeholder="如 广东 / 北京 / 上海 / 亚洲"></label>
-          <label class="field" id="tf-carrier"><span>运营商 / 国际分组 *</span><select name="carrier" id="target-carrier"></select></label>
-          <label class="field" id="tf-peer" hidden><span>目标节点（互测终点）*</span><select name="peer_node_id" id="target-peer"></select></label>
-          <label class="field"><span>公网域名或公网 IP *</span><input name="host" required maxlength="253" placeholder="如 example.com 或 203.0.113.8" autocomplete="off"></label>
-          <label class="field"><span>TCP 端口 *</span><input name="port" type="number" min="1" max="65535" value="443" required></label>
-          <label class="field" id="tf-trace"><span>回程追踪（默认每 24h 一次）</span><select name="trace_enabled"><option value="0">关闭</option><option value="1">启用（需 VPS 安装 mtr）</option></select></label>
-          <label class="field"><span>状态</span><select name="enabled"><option value="1">启用</option><option value="0">停用</option></select></label>
-        </div>
-        <p id="target-form-error" class="error-note" role="alert" hidden></p>
-      </div>
-      <div class="modal-foot modal-foot-end"><button type="button" class="btn" data-close="target-dialog">取消</button><button id="save-target" class="btn primary" type="submit">保存端点</button></div>
-    </form>
-  </dialog>
   <dialog id="confirm-dialog" class="modal compact" aria-labelledby="confirm-title">
-    <div class="modal-head"><h2 id="confirm-title">确认撤销凭据</h2><button class="icon-btn" type="button" data-close="confirm-dialog" aria-label="关闭">×</button></div>
+    <div class="modal-head"><h2 id="confirm-title">确认撤销凭据</h2></div>
     <div class="modal-body">
       <p id="confirm-text"></p>
       <label id="confirm-forwarder-ssh-wrap" class="enroll-check confirm-opt-check" hidden>
@@ -1386,7 +1297,6 @@
   <dialog id="forwarder-attach-dialog" class="modal wide" aria-labelledby="forwarder-attach-title">
     <div class="modal-head">
       <div><h2 id="forwarder-attach-title">开启转发</h2><p class="muted">保留现有探针、分组与监控历史。</p></div>
-      <button class="icon-btn" type="button" data-close="forwarder-attach-dialog" aria-label="关闭">×</button>
     </div>
     <div class="modal-body">
       <div id="forwarder-attach-auto-box" class="forwarder-auto-attach-banner" role="status" aria-live="polite" hidden>
@@ -1426,7 +1336,6 @@
   <dialog id="enroll-dialog" class="modal wide" aria-labelledby="enroll-title">
     <div class="modal-head">
       <div><h2 id="enroll-title">一键添加机器</h2></div>
-      <button class="icon-btn" type="button" data-close="enroll-dialog" aria-label="关闭">×</button>
     </div>
     <div class="modal-body">
       <div class="enroll-tabs" id="enroll-tabs" role="tablist" aria-label="接入方式" hidden>
@@ -1534,7 +1443,7 @@
     </div>
   </dialog>
   <dialog id="history-dialog" class="modal wide" aria-labelledby="history-title">
-    <div class="modal-head"><div><h2 id="history-title">心跳详情</h2></div><button class="icon-btn" type="button" data-close="history-dialog" aria-label="关闭">×</button></div>
+    <div class="modal-head"><div><h2 id="history-title">心跳详情</h2></div></div>
     <div class="modal-body">
       <p id="history-info" class="history-info muted"></p><p id="history-status" class="muted" role="status"></p><p id="history-metrics" class="history-info"></p><p id="history-probe" class="history-info"></p>
       <div class="table-wrap history-table" tabindex="0" aria-label="心跳历史表格"><table><thead><tr><th scope="col">上报时间</th><th scope="col">系统运行时长</th><th scope="col">IPv6 配置</th><th scope="col">CPU / 内存 / 根磁盘</th><th scope="col">接收 / 发送</th></tr></thead><tbody id="history-body"></tbody></table></div>
@@ -1552,7 +1461,6 @@
           <button type="button" class="ov-seg-btn on" data-ledger-days="90" aria-pressed="true">近 90 天</button>
           <button type="button" class="ov-seg-btn" data-ledger-days="365" aria-pressed="false">近 1 年</button>
         </div>
-        <button class="icon-btn" type="button" data-close="traffic-ledger-dialog" aria-label="关闭">×</button>
       </div>
     </div>
     <div class="modal-body ledger-modal-body">
@@ -1602,7 +1510,6 @@
   <dialog id="task-run-dialog" class="modal wide" aria-labelledby="task-run-title">
     <div class="modal-head">
       <div><h2 id="task-run-title">定向执行与定时预约</h2><p id="task-run-subtitle" class="muted">针对指定机器立即运行，或预约在特定时间点自动执行一次。</p></div>
-      <button class="icon-btn" type="button" data-close="task-run-dialog" aria-label="关闭">×</button>
     </div>
     <div class="modal-body task-run-body">
       <div class="task-kind-tabs" role="tablist" aria-label="测试项目">
@@ -1677,7 +1584,6 @@
         <h2 id="block-detail-title">封锁检测明细</h2>
         <p id="block-detail-meta" class="muted"></p>
       </div>
-      <button class="icon-btn" type="button" data-close="block-detail-dialog" aria-label="关闭">×</button>
     </div>
     <div class="modal-body">
       <div id="block-detail-body" class="blk-detail-body"></div>
@@ -1696,7 +1602,6 @@
         <h2 id="block-targets-title">封锁检测测试点</h2>
         <p class="muted">内置北上广与成都/四川三网测试点，也可自由新增自定义地址。IPv4 与 IPv6 各自最多启用 12 个（全部关闭时回退默认配置）。</p>
       </div>
-      <button class="icon-btn" type="button" data-close="block-targets-dialog" aria-label="关闭">×</button>
     </div>
     <div class="modal-body">
       <div class="blk-target-toolbar">
@@ -1725,7 +1630,6 @@
         <h2 id="forgot-title">命令行重置密码</h2>
         <p class="muted">为保障管理台安全，找回密码需通过 SSH 登录管理服务器执行重置命令。</p>
       </div>
-      <button class="icon-btn" type="button" data-close="forgot-dialog" aria-label="关闭">×</button>
     </div>
     <div class="modal-body">
       <div class="term-card">
@@ -1748,7 +1652,6 @@
   <dialog id="batch-group-dialog" class="modal compact" aria-labelledby="batch-group-title">
     <div class="modal-head">
       <div><h2 id="batch-group-title">批量修改分组</h2><p id="batch-group-sub" class="muted">将所选机器统一调整到指定分组。</p></div>
-      <button class="icon-btn" type="button" data-close="batch-group-dialog" aria-label="关闭">×</button>
     </div>
     <form id="batch-group-form" class="modal-form">
       <div class="modal-body">
@@ -1770,7 +1673,6 @@
       <div>
         <h2 id="agent-upgrade-title">Agent 远程升级</h2>
       </div>
-      <button class="icon-btn" type="button" data-close="agent-upgrade-dialog" aria-label="关闭">×</button>
     </div>
     <div class="modal-body">
       <div id="upgrade-targets-summary" class="upgrade-targets-list"></div>

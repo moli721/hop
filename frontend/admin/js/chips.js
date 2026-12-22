@@ -17,12 +17,13 @@ function showProvinces(gridId, picked, keyOf, change, attrs = () => ({})) {
 }
 const setAll = (set, keys, on) => keys.forEach(key => on ? set.add(key) : set.delete(key));
 
-// The machines a card runs on: one chip per machine, plus 仅选在线 / 全选 / 清空 buttons marked data-<kind>-node-pick.
-function showMachineChips(poolId, kind, picked, toggle, { nodes = ui.nodes, emptyText = '暂无已接入机器，请先前往「机器」页面添加机器。' } = {}) {
-  $(poolId).replaceChildren(...nodes.map(n => h('button.ct-chip' + (picked.has(n.id) ? '.on' : ''),
+// The machines a card runs on: one chip per machine in <kind>-node-chips, plus 仅选在线 / 全选 / 清空 buttons marked data-<kind>-node-pick.
+function showMachineChips(kind, picked, toggle, { nodes = ui.nodes, emptyText = '暂无已接入机器，请先前往「机器」页面添加机器。' } = {}) {
+  const pool = $(kind + '-node-chips');
+  pool.replaceChildren(...nodes.map(n => h('button.ct-chip' + (picked.has(n.id) ? '.on' : ''),
     { [`data-${kind}-node-id`]: n.id, 'aria-pressed': picked.has(n.id), click: () => toggle(n) },
     h('i.ct-dot' + (n.status === 'online' ? '.is-online' : ''), { 'aria-hidden': true }), h('span', n.name))));
-  if (!nodes.length) $(poolId).append(h('span.muted.tiny', ui.loaded ? emptyText : '正在读取机器列表…'));
+  if (!nodes.length) pool.append(h('span.muted.tiny', ui.loaded ? emptyText : '正在读取机器列表…'));
   const isUseless = { none: !picked.size, all: picked.size >= nodes.length, online: !nodes.some(n => n.status === 'online') };
   for (const btn of pickButtons(kind + '-node-pick')) btn.disabled = isUseless[btn.getAttribute(`data-${kind}-node-pick`)];
 }

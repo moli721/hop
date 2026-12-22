@@ -51,7 +51,7 @@ function clearWithUndo(settings, key, cleared, unit) {
   } });
 }
 // The machine chips of one of the two cards; the picked ids live in ui[key].
-function machinePicker({ kind, poolId, key, settings, what, stopped }) {
+function machinePicker({ kind, key, settings, what, stopped }) {
   onPick(kind + '-node-pick', which => {
     if (which === 'none') return clearWithUndo(settings, key, `已清空检测机器，${stopped}已停止`, '台检测机器');
     ui[key] = machineIds(which);
@@ -59,14 +59,14 @@ function machinePicker({ kind, poolId, key, settings, what, stopped }) {
   });
   return () => {
     if (ui.nodes.length) dropUnknown(ui[key], ui.nodes);
-    showMachineChips(poolId, kind, ui[key], n => {
+    showMachineChips(kind, ui[key], n => {
       flip(ui[key], n.id);
       settings.save(ui[key].has(n.id) ? `已将「${n.name}」加入${what}。` : `已停止「${n.name}」的${what}。`);
     }, kind === 'intl' ? { emptyText: '还没有机器，请先到「机器」页添加。' } : {});
   };
 }
-const showCnMachines = machinePicker({ kind: 'cn', poolId: 'cn-display-node-chips', key: 'cnDisplayNodes', settings: cnSettings, what: '全国三网检测', stopped: '三网检测' });
-const showIntlMachines = machinePicker({ kind: 'intl', poolId: 'intl-node-chips', key: 'intlNodes', settings: intlSettings, what: '国际节点检测', stopped: '国际节点检测' });
+const showCnMachines = machinePicker({ kind: 'cn', key: 'cnDisplayNodes', settings: cnSettings, what: '全国三网检测', stopped: '三网检测' });
+const showIntlMachines = machinePicker({ kind: 'intl', key: 'intlNodes', settings: intlSettings, what: '国际节点检测', stopped: '国际节点检测' });
 
 // Measuring more often than once a minute is limited to this many provinces.
 const MAX_FAST_PROVINCES = 8;

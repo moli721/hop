@@ -1,22 +1,3 @@
-/* 默认只展开自定义延迟任务、全国三网延迟与告警通知，其余面板按本机偏好恢复。 */
-const collapsedPanels = { custom_latency: false, cn_display: false, intl_targets: false, ipq: true, speed: true, route: true, sys_alert: false, forwarder_alert: true, forwarder_audit: true, sys_backup: true, sys_brand: true, acc_mcp: true };
-const panelNames = Object.keys(collapsedPanels);
-try { Object.assign(collapsedPanels, JSON.parse(localStorage.getItem('hop.admin.collapsed'))); } catch {}
-function applyPanelCollapse(key) {
-  const collapsed = collapsedPanels[key], btn = document.querySelector(`.panel-toggle-btn[data-panel-toggle="${key}"]`);
-  document.querySelector(`[data-collapse-panel="${key}"]`).classList.toggle('is-collapsed', collapsed);
-  $('panel-body-' + key).hidden = collapsed;
-  btn.setAttribute('aria-expanded', !collapsed);
-  btn.querySelector('span').textContent = collapsed ? '展开' : '收起';
-}
-function collapsePanel(key, collapsed) {
-  collapsedPanels[key] = collapsed;
-  applyPanelCollapse(key);
-  try { localStorage.setItem('hop.admin.collapsed', JSON.stringify(collapsedPanels)); } catch {}
-}
-panelNames.forEach(applyPanelCollapse);
-onPick('panel-toggle', key => collapsePanel(key, !collapsedPanels[key]));
-
 $('node-search').addEventListener('input', renderNodes);
 for (const id of ['group-filter','publication-filter']) $(id).addEventListener('change', renderNodes);
 $('enroll-node-select').addEventListener('change', e => { $('generate-enrollment').disabled = !e.target.value; });

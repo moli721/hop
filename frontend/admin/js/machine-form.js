@@ -32,10 +32,6 @@ const safeOrigin = value => {
   } catch { return ''; }
 };
 
-for (const host of document.querySelectorAll('[data-fields]')) {
-  const [form, name] = host.dataset.fields.split(':');
-  host.insertAdjacentHTML('afterbegin', $(name + '-fields').innerHTML.replaceAll('{form}', form));
-}
 $('edit-price-amount').placeholder = '仅填数字，如 35';
 document.querySelector('#node-form .tests-chk-grid').setAttribute('aria-label', '单机启用的测试项目');
 // The fields of one form, by the name they share: formFields('edit')('price-amount').
