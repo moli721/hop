@@ -4,7 +4,9 @@
 import argparse
 import ast
 import concurrent.futures
+import contextlib
 import datetime as dt
+import functools
 import gc
 import getpass
 import hashlib
@@ -37,7 +39,6 @@ VERSION = "2.14.0"
 INTERVAL = 1
 RETRY_MIN_DELAY = 2
 PROBE_INTERVAL = 300
-OBS_PROBE_INTERVAL = 60
 PROBE_WATCHDOG_SECONDS = 150.0
 PROBE_TIMEOUT = 5.0
 OBS_TIMEOUT = 2.5
@@ -46,22 +47,10 @@ OBS_PROBE_TIMEOUT = 1.2
 OBS_PROBE_GAP = 0.15
 OBS_RETRANSMIT_MS = 1000.0
 TRACE_INTERVAL = 86400
-TRACE_STARTUP_DELAY = 600
 GEO_INTERVAL = 21600
-SPEED_INTERVAL = 604800
-SPEED_STARTUP_DELAY = 45
-IPQ_INTERVAL = 604800
-IPQ_STARTUP_DELAY = 65
-BENCH_INTERVAL = 604800
-BENCH_STARTUP_DELAY = 110
-BGP_INTERVAL = 86400
-BGP_STARTUP_DELAY = 85
-BLOCK_INTERVAL = 21600
-BLOCK_STARTUP_DELAY = 95
 BLOCK_PROBES = 4
 MAX_OBS_TARGETS = 320
 MAX_OBS_LATENCIES = 512
-DNS_TIMEOUT = 2.0
 TIMEOUT = 10
 MAX_BACKOFF = 300
 MAX_JSON = 262_144
@@ -228,27 +217,125 @@ def post(url, path, payload, token=None):
     return result
 
 
-def _post_with_retry(url, path, payload, token=None, attempts=3):
-    """Post an agent report with bounded backoff on transient network/5xx errors."""
-    total = max(1, int(attempts))
-    for idx in range(total):
+def deliver(url, token, path, payload, attempts=3):
+    """Send a finished check to the panel, giving up quietly when the panel refuses it or stays unreachable."""
+    for attempt in range(1, attempts + 1):
         try:
             return post(url, path, payload, token=token)
         except AgentError as err:
-            if not err.retry or idx + 1 >= total:
-                raise
-            time.sleep(2.0 * (idx + 1))
+            if not err.retry:
+                break
+        if attempt < attempts:
+            time.sleep(2 * attempt)
 
 
 def _compute_initial_due_mono(now_mono, now_epoch, startup_delay, interval, last_run_at=0, stagger_sec=0):
-    """Compute monotonic first-run deadline honoring server last_run_at and per-node stagger."""
-    stagger = stagger_sec if (type(stagger_sec) is int and 0 <= stagger_sec <= 3600) else 0
-    if type(last_run_at) is int and last_run_at > 0 and type(interval) is int and interval > 0:
-        elapsed = max(0, now_epoch - last_run_at)
-        if elapsed < interval:
-            return now_mono + max(startup_delay, (interval - elapsed) + stagger)
-        return now_mono + startup_delay + stagger
-    return now_mono + startup_delay + (stagger % 120 if stagger else 0)
+    """When a check first runs after the agent starts; `stagger_sec` differs per machine to spread the load."""
+    if not last_run_at:
+        return now_mono + startup_delay + stagger_sec % 120
+    remaining = interval - max(0, now_epoch - last_run_at)
+    if remaining > 0:
+        return now_mono + max(startup_delay, remaining + stagger_sec)
+    return now_mono + startup_delay + stagger_sec
+
+
+class Background:
+    """Runs a job on a thread of its own, one run at a time."""
+
+    def __init__(self, name, patience=math.inf):
+        self.name = name
+        self.patience = patience
+        self.thread = None
+        self.started_at = 0.0
+
+    def running(self):
+        return self.thread is not None and self.thread.is_alive()
+
+    def busy(self):
+        """Running, and not for so long that the run must be stuck."""
+        return self.running() and time.monotonic() - self.started_at < self.patience
+
+    def start(self, job, *args, wait=False):
+        self.started_at = time.monotonic()
+        self.thread = threading.Thread(target=job, args=args, name=self.name, daemon=True)
+        self.thread.start()
+        if wait:
+            self.thread.join()
+
+
+class Refresher:
+    """Remembers the answer of a slow lookup and renews it in the background."""
+
+    def __init__(self, name, lookup, keep, retry):
+        self.background = Background(name)
+        self.lookup = lookup
+        self.keep = keep
+        self.retry = retry
+        self.value = None
+        self.next_at = -math.inf
+
+    def _refresh(self):
+        value = None
+        try:
+            value = self.lookup()
+        finally:
+            self.value = value or self.value
+            self.next_at = time.monotonic() + (self.keep if value else self.retry)
+
+    def current(self, wait=False):
+        if time.monotonic() >= self.next_at and not self.background.running():
+            self.background.start(self._refresh, wait=wait)
+        return self.value
+
+
+class Check:
+    """A check that runs on the panel's schedule and whenever the panel asks for it."""
+
+    def __init__(self, name, job, send, delay, *, on_request=False, patience=math.inf):
+        self.background = Background(name, patience)
+        self.job = job
+        self.send = send
+        self.delay = delay  # after the agent starts, so that a restart does not begin with everything at once
+        self.on_request = on_request  # the panel may ask for it even while its schedule is switched off
+        self.plan = None
+        self.next_at = math.inf
+        self.last_trigger = 0
+
+    def poll(self, cfg):
+        now = time.monotonic()
+        interval = cfg['interval'] or math.inf  # 0: only on request
+        plan = interval, cfg.get('initial_delay', self.delay)
+        if plan != self.plan:
+            self.plan = plan
+            self.next_at = math.inf if interval == math.inf else _compute_initial_due_mono(
+                now, int(time.time()), plan[1], interval, cfg['last_run_at'], cfg['stagger_sec'])
+        if self.background.busy():
+            return
+        enabled, trigger = cfg['enabled'], cfg['trigger_at']
+        requested = trigger > self.last_trigger and (enabled or self.on_request)
+        # Still running although no longer busy means stuck: do not wait another interval for a result.
+        if requested or enabled and (now >= self.next_at or self.background.running()):
+            if requested:
+                self.last_trigger = trigger
+            self.next_at = now + interval
+            self.background.start(self.job, self.send, cfg)
+
+
+def _run_all(jobs, workers, timeout):
+    """Run {key: function} on threads and yield (key, result) as each is done, leaving out what fails or takes too long."""
+    if not jobs:
+        return
+    pool = concurrent.futures.ThreadPoolExecutor(min(workers, len(jobs)))
+    futures = {pool.submit(job): key for key, job in jobs.items()}
+    try:
+        for future in concurrent.futures.as_completed(futures, timeout):
+            if not future.exception():
+                yield futures[future], future.result()
+    except concurrent.futures.TimeoutError:
+        pass
+    finally:
+        # Without waiting: a stuck name lookup cannot be interrupted.
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def check_id(value):
@@ -395,58 +482,13 @@ def fetch_geo_info(timeout=4.0):
     return None
 
 
-class GeoDiscoverer:
-    """Non-blocking cached egress geolocation refresher (skips loopback test servers)."""
-    def __init__(self, url):
-        self.enabled = url.startswith('https://')
-        self._lock = threading.Lock()
-        self._busy = False
-        self._geo = None
-        self._next_at = float('-inf')
-
-    def _refresh(self):
-        try:
-            info = fetch_geo_info()
-            with self._lock:
-                if info is not None:
-                    self._geo = info
-                    self._next_at = time.monotonic() + GEO_INTERVAL
-                else:
-                    self._next_at = time.monotonic() + 900
-        finally:
-            with self._lock:
-                self._busy = False
-
-    def current(self, blocking=False):
-        if not self.enabled:
-            return None
-        start_thread = False
-        now = time.monotonic()
-        with self._lock:
-            if not self._busy and now >= self._next_at:
-                self._busy = True
-                start_thread = True
-            snap = dict(self._geo) if self._geo else None
-        if start_thread:
-            if blocking:
-                self._refresh()
-                with self._lock:
-                    return dict(self._geo) if self._geo else None
-            threading.Thread(target=self._refresh, name='hop-geo', daemon=True).start()
-        return snap
+def detect_public_ipv6():
+    """Whether IPv6 connections leave this machine, including through address translation."""
+    return any(_tcp_rtt(ip, 443, 1.5) is not None for ip in ('2606:4700:4700::1111', '2001:4860:4860::8888'))
 
 
-def detect_public_ipv6(timeout=1.5):
-    """Actively verify real public IPv6 egress (works for native IPv6 and NAT66/mapped VPSes)."""
-    for ip_addr in ('2606:4700:4700::1111', '2001:4860:4860::8888'):
-        try:
-            with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as sock:
-                sock.settimeout(timeout)
-                sock.connect((ip_addr, 443, 0, 0))
-            return True
-        except OSError:
-            continue
-    return False
+def _families():
+    return ('ipv4', 'ipv6') if detect_public_ipv6() else ('ipv4',)
 
 
 _CGROUP_MEM_CEILING = 1 << 56
@@ -551,21 +593,17 @@ _TINY_MEM_HOST = 0 < HARDWARE.get('memory_bytes', 0) <= 200 * 1024 * 1024
 _LOW_MEM_HEAVY_LOCK = threading.Lock()
 
 
-class _LowMemTaskGuard:
-    """Serialize heavy background runners and reclaim cyclic garbage on <384 MiB hosts."""
-    def __enter__(self):
-        if _LOW_MEM_HOST:
-            _LOW_MEM_HEAVY_LOCK.acquire()
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
+@contextlib.contextmanager
+def _heavy():
+    """Decorates the heavy checks: a host with little memory runs them one after another."""
+    if not _LOW_MEM_HOST:
+        yield
+        return
+    with _LOW_MEM_HEAVY_LOCK:
         try:
-            if _LOW_MEM_HOST:
-                gc.collect()
+            yield
         finally:
-            if _LOW_MEM_HOST:
-                _LOW_MEM_HEAVY_LOCK.release()
-        return False
+            gc.collect()
 
 
 def _linux_cap_bit(field_prefix, bit=13, status_path='/proc/self/status'):
@@ -673,76 +711,62 @@ class HostMetrics:
         }
 
 
-class ManagementProbe:
-    """One TCP connect per resolved address family, to the enrolled origin only."""
-    def __init__(self, url):
-        origin = urllib.parse.urlsplit(base_url(url))
-        self.host = origin.hostname
-        self.port = origin.port or (443 if origin.scheme == 'https' else 80)
-        self.next_at = float('-inf')
-        self.resolver = None
+def probe_panel(url):
+    """One TCP connect per address family to the panel this agent is enrolled with."""
+    panel = urllib.parse.urlsplit(url)
+    port = panel.port or (443 if panel.scheme == 'https' else 80)
+    ips = _resolve(panel.hostname, port, usable=bool)
+    result = {}
+    for family in ('ipv4', 'ipv6'):
+        rtt = None
+        if ips and family in ips:
+            rtt = _tcp_rtt(ips[family], port, PROBE_TIMEOUT / len(ips))
+        status = 'ok' if rtt is not None else 'failed' if ips is None or family in ips else 'unavailable'
+        result[family] = {'status': status, 'rtt_ms': None if rtt is None else round(rtt, 3)}
+    return result
 
-    def resolve(self, timeout):
-        # getaddrinfo has no portable timeout. A timed-out resolver is never
-        # joined or duplicated while its daemon thread is still blocked.
-        if self.resolver is not None and self.resolver.is_alive():
-            return None
-        done = threading.Event()
-        result = [None]
 
-        def worker():
-            try:
-                result[0] = socket.getaddrinfo(self.host, self.port, socket.AF_UNSPEC,
-                                               socket.SOCK_STREAM, socket.IPPROTO_TCP)
-            except socket.gaierror as exc:
-                # A resolver failure (including an unknown hostname) is not
-                # evidence that one particular address family is missing.
-                if exc.errno in (getattr(socket, 'EAI_NODATA', None),
-                                 getattr(socket, 'EAI_ADDRFAMILY', None)) and exc.errno is not None:
-                    result[0] = []
-            except (OSError, UnicodeError):
-                pass
-            finally:
-                done.set()
+def _ip(text):
+    """The address written in `text`, or None."""
+    try:
+        return ipaddress.ip_address(str(text).strip())
+    except ValueError:
+        return None
 
-        self.resolver = threading.Thread(target=worker, name='hop-probe-dns', daemon=True)
-        self.resolver.start()
-        return result[0] if done.wait(timeout) else None
 
-    def sample_if_due(self):
-        start = time.monotonic()
-        if start < self.next_at:
-            return None
-        self.next_at = start + PROBE_INTERVAL
-        deadline = start + PROBE_TIMEOUT
-        records = self.resolve(min(DNS_TIMEOUT, max(0, deadline - time.monotonic())))
-        families = (('ipv4', socket.AF_INET), ('ipv6', socket.AF_INET6))
-        if records is None:
-            return {key: {'status': 'failed', 'rtt_ms': None} for key, _ in families}
-        chosen = {}
-        for family, kind, proto, _, addr in records:
-            if family in (socket.AF_INET, socket.AF_INET6) and kind == socket.SOCK_STREAM:
-                chosen.setdefault(family, (proto, addr))
-        result = {}
-        for i, (key, family) in enumerate(families):
-            if family not in chosen:
-                result[key] = {'status': 'unavailable', 'rtt_ms': None}
-                continue
-            proto, addr = chosen[family]
-            remaining = deadline - time.monotonic()
-            contenders = sum(f in chosen for _, f in families[i:])
-            result[key] = {'status': 'failed', 'rtt_ms': None}
-            if remaining <= 0:
-                continue
-            try:
-                with socket.socket(family, socket.SOCK_STREAM, proto) as conn:
-                    conn.settimeout(remaining / contenders)
-                    t0 = time.monotonic()
-                    conn.connect(addr)
-                    result[key] = {'status': 'ok', 'rtt_ms': round((time.monotonic() - t0) * 1000, 3)}
-            except OSError:
-                pass
-        return result
+# Name server answers that mean "this name has no such address", as opposed to a failed lookup.
+_NO_ADDRESS = [getattr(socket, name) for name in ('EAI_NODATA', 'EAI_ADDRFAMILY') if hasattr(socket, name)]
+
+
+def _resolve(host, port, families=('ipv4', 'ipv6'), usable=lambda ip: _safe_target_ip(ip)):
+    """{family: first usable address} for a host name or address; None when the lookup failed."""
+    if _ip(host):
+        found = [str(_ip(host))]
+    else:
+        kinds = {('ipv4',): socket.AF_INET, ('ipv6',): socket.AF_INET6}
+        try:
+            records = socket.getaddrinfo(host, port, kinds.get(families, socket.AF_UNSPEC), socket.SOCK_STREAM, socket.IPPROTO_TCP)
+        except (OSError, UnicodeError) as err:
+            return {} if getattr(err, 'errno', None) in _NO_ADDRESS else None
+        found = [record[4][0] for record in records]
+    ips = {}
+    for ip in filter(usable, found):
+        family = 'ipv6' if ':' in ip else 'ipv4'
+        if family in families:
+            ips.setdefault(family, ip)
+    return ips
+
+
+def _tcp_rtt(ip, port, timeout):
+    """Milliseconds until a TCP connection was open, or None."""
+    try:
+        with socket.socket(socket.AF_INET6 if ':' in ip else socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            started = time.monotonic()
+            sock.connect((ip, port))
+            return (time.monotonic() - started) * 1000
+    except OSError:
+        return None
 
 
 def _safe_target_ip(ip_text, allow_loopback=False):
@@ -867,7 +891,6 @@ def _infer_hop_asn(raw_asn, host_text):
 _HOP_GEO_CACHE = {}
 _HOP_GEO_LOCK = threading.Lock()
 _HOP_GEO_TTL = 86400
-_PRIORITY_TRACE_REGIONS = {'四川', '重庆', '北京', '上海', '广东'}
 
 _CN_PROVINCE_SUFFIXES = (
     '壮族自治区', '回族自治区', '维吾尔自治区', '自治区', '特别行政区', '省', '市',
@@ -999,28 +1022,6 @@ def _self_networks(*ips):
         plen = 24 if addr.version == 4 else 48
         nets.append(ipaddress.ip_network(f'{addr}/{plen}', strict=False))
     return nets
-
-
-_SELF_NETS_CACHE = {'at': float('-inf'), 'nets': []}
-_SELF_NETS_LOCK = threading.Lock()
-
-
-def _cached_self_networks():
-    """Detect (and cache for 1h) this machine's own public prefixes used to mask nearby hops."""
-    with _SELF_NETS_LOCK:
-        if time.monotonic() - _SELF_NETS_CACHE['at'] < 3600:
-            return list(_SELF_NETS_CACHE['nets'])
-    v4 = _get_public_ipv4()
-    v6 = ''
-    try:
-        v6 = _ipq_detect_public_ip('ipv6') or ''
-    except Exception:
-        v6 = ''
-    nets = _self_networks(v4, v6)
-    with _SELF_NETS_LOCK:
-        _SELF_NETS_CACHE['at'] = time.monotonic()
-        _SELF_NETS_CACHE['nets'] = nets
-    return list(nets)
 
 
 def _hop_ip_publishable(ip_s, self_nets):
@@ -1448,15 +1449,19 @@ def _extract_cn_probes_stream(resp, max_bytes=16_777_216):
     return probes
 
 
-def _collect_globalping_outbound(clean_targets, self_geo=None, only_targets=None):
+def _trace_outbound(send, targets, own_geo):
+    traces = _collect_globalping_outbound(targets, self_geo=own_geo)
+    for offset in range(0, len(traces), 32):
+        send('/api/agent/observations', {'latencies': [], 'traces': traces[offset:offset + 32]})
+
+
+def _collect_globalping_outbound(clean_targets, self_geo=None):
     """Run free public Globalping MTR from China 3-carrier probes to this VPS (masks own prefix)."""
     my_ip = _get_public_ipv4()
     if not my_ip:
         return []
     cn_map = {}
     for t in clean_targets:
-        if only_targets is not None and t.get('id') not in only_targets:
-            continue
         if t.get('category') == 'cn' and t.get('region') and t.get('carrier'):
             cn_map[(t['region'], t['carrier'])] = t['id']
     if not cn_map:
@@ -1740,13 +1745,6 @@ def _speed_match_candidates(region, city, carrier, family='ipv4', fallback_endpo
     return reachable
 
 
-def _speed_match_server(region, city, carrier, family='ipv4', fallback_endpoints=None):
-    hits = _speed_match_candidates(
-        region, city, carrier, family=family, fallback_endpoints=fallback_endpoints, max_candidates=1
-    )
-    return hits[0] if hits else None
-
-
 def _speed_enqueue(host_ip, port, wait_seconds=12.0):
     imei = f'86{random.randint(10**12, 10**13 - 1)}'
     bandwidth = 1000
@@ -1966,90 +1964,13 @@ def _speed_measure_target(target, duration=10, family='ipv4'):
     ]
 
 
-class SpeedtestRunner:
-    """Serial single-thread speedtest runner against public CN carrier speedtest servers."""
-    def __init__(self, url):
-        self.enabled = url.startswith('https://') and sys.platform == 'linux'
-        self._lock = threading.Lock()
-        self._busy = False
-        self._started_mono = time.monotonic()
-        self._next_at = self._started_mono + SPEED_STARTUP_DELAY
-        self._seeded_schedule = False
-        self._last_trigger = 0
-
-    def _execute(self, url, token, targets, duration):
-        try:
-            with _LowMemTaskGuard():
-                round_at = int(time.time())
-                for target in targets:
-                    items = _speed_measure_target(target, duration=duration, family='ipv4')
-                    try:
-                        _post_with_retry(
-                            url,
-                            '/api/agent/speedtests',
-                            {'round_at': round_at, 'family': 'ipv4', 'items': items},
-                            token=token,
-                            attempts=3,
-                        )
-                    except AgentError:
-                        pass
-        finally:
-            with self._lock:
-                self._busy = False
-
-    def run_if_due(self, url, token, cfg):
-        if not self.enabled or not isinstance(cfg, dict) or not cfg.get('enabled'):
-            return
-        targets = cfg.get('targets')
-        if not isinstance(targets, list) or not targets:
-            return
-        clean = []
-        for t in targets[:36]:
-            if (isinstance(t, dict) and isinstance(t.get('name'), str)
-                    and isinstance(t.get('region'), str) and isinstance(t.get('city'), str)
-                    and isinstance(t.get('carrier'), str)):
-                clean.append(t)
-        if not clean:
-            return
-        interval = cfg.get('interval', SPEED_INTERVAL)
-        manual_only = interval == 0
-        if not manual_only and (type(interval) is not int or not 1800 <= interval <= 604800):
-            interval = SPEED_INTERVAL
-        duration = cfg.get('duration', 10)
-        if type(duration) is not int or not 3 <= duration <= 15:
-            duration = 10
-        trigger_at = cfg.get('trigger_at', 0)
-        if type(trigger_at) is not int:
-            trigger_at = 0
-        now_mono = time.monotonic()
-        now_epoch = int(time.time())
-        with self._lock:
-            if not self._seeded_schedule:
-                self._seeded_schedule = True
-                if manual_only:
-                    self._next_at = float('inf')
-                else:
-                    self._next_at = _compute_initial_due_mono(
-                        self._started_mono,
-                        now_epoch,
-                        SPEED_STARTUP_DELAY,
-                        interval,
-                        cfg.get('last_run_at', 0),
-                        cfg.get('stagger_sec', 0),
-                    )
-            triggered = trigger_at > self._last_trigger
-            if self._busy or (not triggered and (manual_only or now_mono < self._next_at)):
-                return
-            if triggered:
-                self._last_trigger = trigger_at
-            self._next_at = float('inf') if manual_only else (now_mono + interval)
-            self._busy = True
-        threading.Thread(
-            target=self._execute,
-            args=(url, token, clean, duration),
-            name='hop-speedtest',
-            daemon=True,
-        ).start()
+@_heavy()
+def run_speedtests(send, cfg):
+    """Test the chosen carriers one after another, reporting each as it is done."""
+    round_at = int(time.time())
+    for target in cfg['targets']:
+        rows = _speed_measure_target(target, duration=cfg['duration'])
+        send('/api/agent/speedtests', {'round_at': round_at, 'family': 'ipv4', 'items': rows})
 
 
 _IPQ_UA = (
@@ -3211,68 +3132,12 @@ def _collect_ip_quality(family, api_keys=None):
     }
 
 
-class IpQualityRunner:
-    """Background dual-stack IP quality inspector (periodic + admin-triggered)."""
-    def __init__(self, url):
-        self.enabled = url.startswith('https://') and sys.platform == 'linux'
-        self._lock = threading.Lock()
-        self._busy = False
-        self._started_mono = time.monotonic()
-        self._next_at = self._started_mono + IPQ_STARTUP_DELAY
-        self._seeded_schedule = False
-        self._last_trigger = 0
-
-    def _execute(self, url, token, api_keys):
-        try:
-            with _LowMemTaskGuard():
-                families = ['ipv4']
-                if detect_public_ipv6():
-                    families.append('ipv6')
-                for fam in families:
-                    try:
-                        report = _collect_ip_quality(fam, api_keys=api_keys)
-                        if not report:
-                            continue
-                        post(url, '/api/agent/ipquality', {'family': fam, 'report': report}, token=token)
-                    except Exception:
-                        pass
-        finally:
-            with self._lock:
-                self._busy = False
-
-    def run_if_due(self, url, token, cfg):
-        if not self.enabled or not isinstance(cfg, dict) or not cfg.get('enabled'):
-            return
-        interval = cfg.get('interval', IPQ_INTERVAL)
-        manual_only = (interval == 0)
-        if not manual_only and (type(interval) is not int or not 3600 <= interval <= 604800):
-            interval = IPQ_INTERVAL
-        trigger_at = cfg.get('trigger_at', 0)
-        if type(trigger_at) is not int:
-            trigger_at = 0
-        keys = cfg.get('keys') if isinstance(cfg.get('keys'), dict) else {}
-        now_mono = time.monotonic()
-        now_epoch = int(time.time())
-        with self._lock:
-            if not self._seeded_schedule:
-                self._seeded_schedule = True
-                self._next_at = float('inf') if manual_only else _compute_initial_due_mono(
-                    self._started_mono, now_epoch, IPQ_STARTUP_DELAY, interval,
-                    cfg.get('last_run_at', 0), cfg.get('stagger_sec', 0),
-                )
-            triggered = trigger_at > self._last_trigger
-            if self._busy or (not triggered and (manual_only or now_mono < self._next_at)):
-                return
-            if triggered:
-                self._last_trigger = trigger_at
-            self._next_at = float('inf') if manual_only else (now_mono + interval)
-            self._busy = True
-        threading.Thread(
-            target=self._execute,
-            args=(url, token, dict(keys)),
-            name='hop-ipquality',
-            daemon=True,
-        ).start()
+@_heavy()
+def run_ip_quality(send, cfg):
+    for family in ('ipv4', 'ipv6') if detect_public_ipv6() else ('ipv4',):
+        report = _collect_ip_quality(family, api_keys=cfg['keys'])
+        if report:
+            send('/api/agent/ipquality', {'family': family, 'report': report})
 
 
 def _bench_sysbench_cpu():
@@ -3527,7 +3392,6 @@ def _bench_disk():
 
 def _bench_find_geekbench(major):
     """Locate an installed Geekbench 5 or 6 executable on the host."""
-    names = (f'geekbench{major}', f'geekbench_x86_64') if major in (5, 6) else ()
     for n in (f'geekbench{major}',):
         p = shutil.which(n)
         if p and os.access(p, os.X_OK):
@@ -3594,310 +3458,185 @@ def _bench_geekbench(major, force=False):
     return None
 
 
-class BenchmarkRunner:
-    """Background daily hardware benchmark runner (Sysbench / Memory / Disk / Geekbench 5 & 6)."""
-    def __init__(self, url):
-        self.enabled = url.startswith('https://') and sys.platform == 'linux'
-        self._lock = threading.Lock()
-        self._busy = False
-        self._started_mono = time.monotonic()
-        self._next_at = self._started_mono + BENCH_STARTUP_DELAY
-        self._seeded_schedule = False
-        self._last_trigger = 0
-
-    def _execute(self, url, token, include_gb):
-        try:
-            with _LowMemTaskGuard():
-                payload = {'measured_at': int(time.time())}
-                sb = _bench_sysbench_cpu()
-                if sb:
-                    payload['sysbench'] = sb
-                mem = _bench_memory()
-                if mem:
-                    payload['memory'] = mem
-                disk = _bench_disk()
-                if disk:
-                    payload['disk'] = disk
-                for major, key in ((5, 'geekbench5'), (6, 'geekbench6')):
-                    gb = _bench_geekbench(major, force=include_gb)
-                    if gb:
-                        payload[key] = gb
-                if len(payload) > 1:
-                    post(url, '/api/agent/benchmarks', payload, token=token)
-        except Exception:
-            pass
-        finally:
-            with self._lock:
-                self._busy = False
-
-    def run_if_due(self, url, token, cfg):
-        if not self.enabled or not isinstance(cfg, dict) or not cfg.get('enabled'):
-            return
-        interval = cfg.get('interval', BENCH_INTERVAL)
-        manual_only = (interval == 0)
-        if not manual_only and (type(interval) is not int or not 3600 <= interval <= 604800):
-            interval = BENCH_INTERVAL
-        trigger_at = cfg.get('trigger_at', 0)
-        if type(trigger_at) is not int:
-            trigger_at = 0
-        include_gb = bool(cfg.get('include_geekbench', False))
-        now_mono = time.monotonic()
-        now_epoch = int(time.time())
-        with self._lock:
-            if not self._seeded_schedule:
-                self._seeded_schedule = True
-                self._next_at = float('inf') if manual_only else _compute_initial_due_mono(
-                    self._started_mono, now_epoch, BENCH_STARTUP_DELAY, interval,
-                    cfg.get('last_run_at', 0), cfg.get('stagger_sec', 0),
-                )
-            triggered = trigger_at > self._last_trigger
-            if self._busy or (not triggered and (manual_only or now_mono < self._next_at)):
-                return
-            if triggered:
-                self._last_trigger = trigger_at
-            self._next_at = float('inf') if manual_only else (now_mono + interval)
-            self._busy = True
-        threading.Thread(
-            target=self._execute,
-            args=(url, token, include_gb),
-            name='hop-benchmark',
-            daemon=True,
-        ).start()
+@_heavy()
+def run_benchmark(send, cfg):
+    payload = {'measured_at': int(time.time())}
+    for key, measure in (
+        ('sysbench', _bench_sysbench_cpu),
+        ('memory', _bench_memory),
+        ('disk', _bench_disk),
+        ('geekbench5', lambda: _bench_geekbench(5, force=cfg['include_geekbench'])),
+        ('geekbench6', lambda: _bench_geekbench(6, force=cfg['include_geekbench'])),
+    ):
+        result = measure()
+        if result:
+            payload[key] = result
+    if len(payload) > 1:
+        send('/api/agent/benchmarks', payload)
 
 
-class BgpRunner:
-    """Background dual-stack RIPEstat/RIS BGP topology & RPKI collector (host IP stays local)."""
-    def __init__(self, url):
-        self.enabled = url.startswith('https://') and sys.platform == 'linux'
-        self._lock = threading.Lock()
-        self._busy = False
-        self._started_mono = time.monotonic()
-        self._next_at = self._started_mono + BGP_STARTUP_DELAY
-        self._seeded_schedule = False
-        self._last_trigger = 0
-
-    @staticmethod
-    def _ripe_get(endpoint, params, max_bytes=4 * 1024 * 1024):
-        qs = urllib.parse.urlencode(params)
-        url = f'https://stat.ripe.net/data/{endpoint}/data.json?{qs}'
-        req = urllib.request.Request(
-            url,
-            headers={'Accept': 'application/json', 'User-Agent': f'HopAgent/{VERSION}'},
-        )
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-        with opener.open(req, timeout=10.0) as resp:
-            if resp.status != 200:
-                return None
-            raw = resp.read(max_bytes + 1)
-        if len(raw) > max_bytes:
+def _ripe_get(endpoint, params, max_bytes=4 * 1024 * 1024):
+    qs = urllib.parse.urlencode(params)
+    url = f'https://stat.ripe.net/data/{endpoint}/data.json?{qs}'
+    req = urllib.request.Request(
+        url,
+        headers={'Accept': 'application/json', 'User-Agent': f'HopAgent/{VERSION}'},
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    with opener.open(req, timeout=10.0) as resp:
+        if resp.status != 200:
             return None
-        obj = json.loads(raw.decode('utf-8', errors='replace'))
-        if not isinstance(obj, dict) or obj.get('status', 'ok') != 'ok' or not isinstance(obj.get('data'), dict):
-            return None
-        return obj['data']
-
-    @staticmethod
-    def _parse_asn(val):
-        if type(val) is int and 0 < val < 4294967295:
-            return val
-        if isinstance(val, str) and re.fullmatch(r'(?:AS)?[0-9]{1,10}', val, re.I):
-            n = int(re.sub(r'^AS', '', val, flags=re.I))
-            return n if 0 < n < 4294967295 else None
+        raw = resp.read(max_bytes + 1)
+    if len(raw) > max_bytes:
         return None
-
-    @staticmethod
-    def _parse_epoch(val):
-        if type(val) is int and 0 <= val <= 2**40:
-            return val
-        if isinstance(val, str) and 10 <= len(val) <= 40:
-            try:
-                d = dt.datetime.fromisoformat(val.replace('Z', '+00:00'))
-                if not d.tzinfo:
-                    d = d.replace(tzinfo=dt.timezone.utc)
-                return int(d.timestamp())
-            except (ValueError, OverflowError, OSError):
-                return None
+    obj = json.loads(raw.decode('utf-8', errors='replace'))
+    if not isinstance(obj, dict) or obj.get('status', 'ok') != 'ok' or not isinstance(obj.get('data'), dict):
         return None
+    return obj['data']
 
-    def _collect_family(self, ip_str, family):
+
+def _parse_asn(val):
+    if type(val) is int and 0 < val < 4294967295:
+        return val
+    if isinstance(val, str) and re.fullmatch(r'(?:AS)?[0-9]{1,10}', val, re.I):
+        n = int(re.sub(r'^AS', '', val, flags=re.I))
+        return n if 0 < n < 4294967295 else None
+    return None
+
+
+def _parse_epoch(val):
+    if type(val) is int and 0 <= val <= 2**40:
+        return val
+    if isinstance(val, str) and 10 <= len(val) <= 40:
         try:
-            ip_obj = ipaddress.ip_address(ip_str)
-        except ValueError:
+            d = dt.datetime.fromisoformat(val.replace('Z', '+00:00'))
+            if not d.tzinfo:
+                d = d.replace(tzinfo=dt.timezone.utc)
+            return int(d.timestamp())
+        except (ValueError, OverflowError, OSError):
             return None
-        want_ver = 4 if family == 'ipv4' else 6
-        if ip_obj.version != want_ver or not ip_obj.is_global:
-            return None
-        ni = self._ripe_get('network-info', {'resource': str(ip_obj)})
-        if not ni:
-            return None
-        raw_prefix = ni.get('prefix')
-        try:
-            net = ipaddress.ip_network(str(raw_prefix), strict=True)
-        except ValueError:
-            return None
-        if net.version != want_ver or net.prefixlen == 0 or ip_obj not in net:
-            return None
-        raw_asns = ni.get('asns')
-        if not isinstance(raw_asns, list):
-            return None
-        origins = sorted({a for x in raw_asns[:64] if (a := self._parse_asn(x)) is not None})[:8]
-        if not origins:
-            return None
-        host_route = net.prefixlen == net.max_prefixlen
-        out = {
-            'source': 'RIPEstat / RIS',
-            'family': family,
-            'status': 'partial',
-            'prefix': None if host_route else str(net),
-            'prefix_length': net.prefixlen,
-            'origins': origins,
-            'paths': [],
-            'rpki': {},
-            'observed_at': None,
-            'collectors': [],
-            'truncated': False,
-            'warnings': ['host_prefix_redacted'] if host_route else [],
-            'fetched_at': int(time.time()),
-        }
-        try:
-            lg_cap = 262_144 if _TINY_MEM_HOST else (1024 * 1024 if _LOW_MEM_HOST else 4 * 1024 * 1024)
-            lg = self._ripe_get('looking-glass', {'resource': str(net)}, max_bytes=lg_cap)
-            if lg is None and _LOW_MEM_HOST:
-                out['truncated'] = True
-                out['warnings'].append('looking_glass_capped_low_mem')
-            elif lg and isinstance(lg.get('rrcs'), list):
-                origin_set = set(origins)
-                paths, seen, collectors = [], set(), set()
-                latest = self._parse_epoch(lg.get('latest_time')) or self._parse_epoch(lg.get('lastest_time'))
-                scanned = 0
-                truncated = len(lg['rrcs']) > 128
-                for rrc in lg['rrcs'][:128]:
-                    if not isinstance(rrc, dict):
-                        continue
-                    col = rrc.get('rrc')
-                    if not isinstance(col, str) or not re.fullmatch(r'rrc[0-9]{2,3}', col, re.I):
-                        continue
-                    col = col.lower()
-                    peers = rrc.get('peers')
-                    if not isinstance(peers, list):
-                        continue
-                    for peer in peers:
-                        if len(paths) >= 256 or scanned >= 4096:
-                            truncated = True
-                            break
-                        scanned += 1
-                        if not isinstance(peer, dict) or str(peer.get('prefix') or '') != str(net):
-                            continue
-                        raw_p = peer.get('as_path')
-                        if isinstance(raw_p, str) and len(raw_p) <= 1024:
-                            raw_p = raw_p.split()
-                        if not isinstance(raw_p, list) or not 1 <= len(raw_p) <= 64:
-                            continue
-                        p = [self._parse_asn(a) for a in raw_p]
-                        if not all(p) or p[-1] not in origin_set:
-                            continue
-                        at = (self._parse_epoch(peer.get('latest_time'))
-                              or self._parse_epoch(peer.get('lastest_time'))
-                              or self._parse_epoch(peer.get('last_updated')))
-                        if at is not None and (latest is None or at > latest):
-                            latest = at
-                        key = (col, tuple(p))
-                        if key not in seen:
-                            seen.add(key)
-                            collectors.add(col)
-                            paths.append({'as_path': p, 'collector': col, 'observed_at': at})
-                    if truncated and len(paths) >= 256:
-                        break
-                out['paths'] = paths
-                out['collectors'] = sorted(collectors)
-                out['observed_at'] = latest
-                out['truncated'] = truncated
-                if paths:
-                    out['status'] = 'ok'
-                else:
-                    out['warnings'].append('no_observed_paths')
-        except Exception:
-            out['warnings'].append('looking_glass_unavailable')
-
-        for asn in origins:
-            try:
-                rv = self._ripe_get('rpki-validation', {'resource': str(asn), 'prefix': str(net)})
-                st = rv.get('status') if isinstance(rv, dict) else None
-                out['rpki'][str(asn)] = st if st in ('valid', 'invalid_asn', 'invalid_length', 'unknown') else 'unavailable'
-            except Exception:
-                out['rpki'][str(asn)] = 'unavailable'
-        if 'unavailable' in out['rpki'].values():
-            out['warnings'].append('rpki_partial')
-        return out
-
-    def _execute(self, url, token):
-        try:
-            with _LowMemTaskGuard():
-                for fam in ('ipv4', 'ipv6'):
-                    ip_str = _ipq_detect_public_ip(fam)
-                    if not ip_str:
-                        continue
-                    try:
-                        snap = self._collect_family(ip_str, fam)
-                        if snap and snap.get('origins'):
-                            post(url, '/api/agent/bgp', {'family': fam, 'report': snap}, token=token)
-                    except Exception:
-                        continue
-        finally:
-            with self._lock:
-                self._busy = False
-
-    def run_if_due(self, url, token, cfg):
-        if not self.enabled or not isinstance(cfg, dict) or not cfg.get('enabled'):
-            return
-        interval = cfg.get('interval', BGP_INTERVAL)
-        manual_only = (interval == 0)
-        if not manual_only and (type(interval) is not int or not 1800 <= interval <= 604800):
-            interval = BGP_INTERVAL
-        trigger_at = cfg.get('trigger_at', 0)
-        if type(trigger_at) is not int:
-            trigger_at = 0
-        now_mono = time.monotonic()
-        now_epoch = int(time.time())
-        with self._lock:
-            if not self._seeded_schedule:
-                self._seeded_schedule = True
-                self._next_at = float('inf') if manual_only else _compute_initial_due_mono(
-                    self._started_mono, now_epoch, BGP_STARTUP_DELAY, interval,
-                    cfg.get('last_run_at', 0), cfg.get('stagger_sec', 0),
-                )
-            triggered = trigger_at > self._last_trigger
-            if self._busy or (not triggered and (manual_only or now_mono < self._next_at)):
-                return
-            if triggered:
-                self._last_trigger = trigger_at
-            self._next_at = float('inf') if manual_only else (now_mono + interval)
-            self._busy = True
-        threading.Thread(
-            target=self._execute,
-            args=(url, token),
-            name='hop-bgp',
-            daemon=True,
-        ).start()
+    return None
 
 
-def _resolve_safe_ips(host, port, allow_loopback=False, try_ipv6=True):
-    """Resolve host to safe global IPv4/IPv6 addresses without probing."""
-    query_family = socket.AF_UNSPEC if try_ipv6 else socket.AF_INET
+def _collect_bgp(ip_str, family):
     try:
-        records = socket.getaddrinfo(host, port, query_family, socket.SOCK_STREAM, socket.IPPROTO_TCP)
-    except (OSError, UnicodeError):
-        return {}
-    ips = {}
-    for family, kind, _, _, addr in records:
-        if kind != socket.SOCK_STREAM:
-            continue
-        key = 'ipv4' if family == socket.AF_INET else ('ipv6' if family == socket.AF_INET6 else None)
-        if not key or key in ips or (key == 'ipv6' and not try_ipv6):
-            continue
-        if _safe_target_ip(addr[0], allow_loopback=allow_loopback):
-            ips[key] = addr[0]
-    return ips
+        ip_obj = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return None
+    want_ver = 4 if family == 'ipv4' else 6
+    if ip_obj.version != want_ver or not ip_obj.is_global:
+        return None
+    ni = _ripe_get('network-info', {'resource': str(ip_obj)})
+    if not ni:
+        return None
+    raw_prefix = ni.get('prefix')
+    try:
+        net = ipaddress.ip_network(str(raw_prefix), strict=True)
+    except ValueError:
+        return None
+    if net.version != want_ver or net.prefixlen == 0 or ip_obj not in net:
+        return None
+    raw_asns = ni.get('asns')
+    if not isinstance(raw_asns, list):
+        return None
+    origins = sorted({a for x in raw_asns[:64] if (a := _parse_asn(x)) is not None})[:8]
+    if not origins:
+        return None
+    host_route = net.prefixlen == net.max_prefixlen
+    out = {
+        'source': 'RIPEstat / RIS',
+        'family': family,
+        'status': 'partial',
+        'prefix': None if host_route else str(net),
+        'prefix_length': net.prefixlen,
+        'origins': origins,
+        'paths': [],
+        'rpki': {},
+        'observed_at': None,
+        'collectors': [],
+        'truncated': False,
+        'warnings': ['host_prefix_redacted'] if host_route else [],
+        'fetched_at': int(time.time()),
+    }
+    try:
+        lg_cap = 262_144 if _TINY_MEM_HOST else (1024 * 1024 if _LOW_MEM_HOST else 4 * 1024 * 1024)
+        lg = _ripe_get('looking-glass', {'resource': str(net)}, max_bytes=lg_cap)
+        if lg is None and _LOW_MEM_HOST:
+            out['truncated'] = True
+            out['warnings'].append('looking_glass_capped_low_mem')
+        elif lg and isinstance(lg.get('rrcs'), list):
+            origin_set = set(origins)
+            paths, seen, collectors = [], set(), set()
+            latest = _parse_epoch(lg.get('latest_time')) or _parse_epoch(lg.get('lastest_time'))
+            scanned = 0
+            truncated = len(lg['rrcs']) > 128
+            for rrc in lg['rrcs'][:128]:
+                if not isinstance(rrc, dict):
+                    continue
+                col = rrc.get('rrc')
+                if not isinstance(col, str) or not re.fullmatch(r'rrc[0-9]{2,3}', col, re.I):
+                    continue
+                col = col.lower()
+                peers = rrc.get('peers')
+                if not isinstance(peers, list):
+                    continue
+                for peer in peers:
+                    if len(paths) >= 256 or scanned >= 4096:
+                        truncated = True
+                        break
+                    scanned += 1
+                    if not isinstance(peer, dict) or str(peer.get('prefix') or '') != str(net):
+                        continue
+                    raw_p = peer.get('as_path')
+                    if isinstance(raw_p, str) and len(raw_p) <= 1024:
+                        raw_p = raw_p.split()
+                    if not isinstance(raw_p, list) or not 1 <= len(raw_p) <= 64:
+                        continue
+                    p = [_parse_asn(a) for a in raw_p]
+                    if not all(p) or p[-1] not in origin_set:
+                        continue
+                    at = (_parse_epoch(peer.get('latest_time'))
+                          or _parse_epoch(peer.get('lastest_time'))
+                          or _parse_epoch(peer.get('last_updated')))
+                    if at is not None and (latest is None or at > latest):
+                        latest = at
+                    key = (col, tuple(p))
+                    if key not in seen:
+                        seen.add(key)
+                        collectors.add(col)
+                        paths.append({'as_path': p, 'collector': col, 'observed_at': at})
+                if truncated and len(paths) >= 256:
+                    break
+            out['paths'] = paths
+            out['collectors'] = sorted(collectors)
+            out['observed_at'] = latest
+            out['truncated'] = truncated
+            if paths:
+                out['status'] = 'ok'
+            else:
+                out['warnings'].append('no_observed_paths')
+    except Exception:
+        out['warnings'].append('looking_glass_unavailable')
+
+    for asn in origins:
+        try:
+            rv = _ripe_get('rpki-validation', {'resource': str(asn), 'prefix': str(net)})
+            st = rv.get('status') if isinstance(rv, dict) else None
+            out['rpki'][str(asn)] = st if st in ('valid', 'invalid_asn', 'invalid_length', 'unknown') else 'unavailable'
+        except Exception:
+            out['rpki'][str(asn)] = 'unavailable'
+    if 'unavailable' in out['rpki'].values():
+        out['warnings'].append('rpki_partial')
+    return out
+
+
+@_heavy()
+def run_bgp(send, cfg):
+    for family in ('ipv4', 'ipv6'):
+        ip = _ipq_detect_public_ip(family)
+        report = _collect_bgp(ip, family) if ip else None
+        if report:
+            send('/api/agent/bgp', {'family': family, 'report': report})
 
 
 def _probe_icmp_target(host, allow_loopback=False, try_ipv6=True, probes=OBS_PROBES):
@@ -3948,414 +3687,105 @@ def _probe_icmp_target(host, allow_loopback=False, try_ipv6=True, probes=OBS_PRO
     return result, ips
 
 
-def _shutdown_pool_nowait(pool):
-    """Release the executor without waiting for workers stuck in getaddrinfo()."""
-    try:
-        pool.shutdown(wait=False, cancel_futures=True)
-    except TypeError:
-        pool.shutdown(wait=False)
+def _measure_latency(target, try_ipv6, allow_loopback):
+    if target.get('protocol') == 'icmp':
+        return _probe_icmp_target(target['host'], allow_loopback=allow_loopback, try_ipv6=try_ipv6)[0]
+    return _probe_tcp_target(target['host'], target['port'], allow_loopback=allow_loopback,
+                             try_ipv6=try_ipv6, probes=OBS_PROBES)[0]
 
 
-class ObservationRunner:
-    """Bounded TCP/ICMP latency runner for server-configured global and custom targets."""
-    def __init__(self, url):
-        self.allow_loopback = url.startswith('http://')
-        self.next_probe_at = float('-inf')
-        self.next_custom_at = {}
-        self._lock = threading.Lock()
-        self._busy = False
-        self._busy_since = 0.0
-        self._run_gen = 0
-        self.resolved_ips = {}
+class LatencyRunner:
+    """Measures the latency targets, each at its own interval."""
 
-    def _execute(self, url, token, clean, gen):
-        try:
-            now_epoch = int(time.time())
-            try_ipv6 = True if self.allow_loopback or sys.platform != 'linux' else detect_public_ipv6()
-            latencies = []
-            resolved_batch = {}
+    def __init__(self, send, allow_loopback):
+        self.send = send
+        self.allow_loopback = allow_loopback
+        self.background = Background('hop-latency', patience=PROBE_WATCHDOG_SECONDS)
+        self.due = {}
 
-            def measure_one(t):
-                if t.get('protocol') == 'icmp':
-                    res, ips = _probe_icmp_target(
-                        t['host'],
-                        allow_loopback=self.allow_loopback,
-                        try_ipv6=try_ipv6,
-                        probes=OBS_PROBES,
-                    )
-                else:
-                    res, ips = _probe_tcp_target(
-                        t['host'], t['port'],
-                        allow_loopback=self.allow_loopback,
-                        try_ipv6=try_ipv6,
-                        probes=OBS_PROBES,
-                    )
-                return t, res, ips
-
-            pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(8 if _LOW_MEM_HOST else 32, len(clean)))
-            try:
-                futs = [pool.submit(measure_one, t) for t in clean]
-                for fut in concurrent.futures.as_completed(futs, timeout=50):
-                    try:
-                        t, res, ips = fut.result()
-                    except Exception:
-                        continue
-                    if ips:
-                        resolved_batch[t['id']] = ips
-                    for fam in ('ipv4', 'ipv6'):
-                        st = res[fam]
-                        sample = {
-                            'target_id': t['id'],
-                            'family': fam,
-                            'status': st['status'],
-                            'rtt_ms': st['rtt_ms'],
-                            'measured_at': now_epoch,
-                        }
-                        if 'sent' in st:
-                            sample['sent'] = st['sent']
-                            sample['lost'] = st['lost']
-                        latencies.append(sample)
-            except concurrent.futures.TimeoutError:
-                pass
-            finally:
-                _shutdown_pool_nowait(pool)
-            if resolved_batch:
-                with self._lock:
-                    self.resolved_ips.update(resolved_batch)
-            if latencies:
-                try:
-                    post(
-                        url,
-                        '/api/agent/observations',
-                        {'latencies': latencies[:MAX_OBS_LATENCIES], 'traces': []},
-                        token=token,
-                    )
-                except AgentError:
-                    pass
-        finally:
-            with self._lock:
-                if self._run_gen == gen:
-                    self._busy = False
-                    self._busy_since = 0.0
-
-    def snapshot_ips(self):
-        with self._lock:
-            return dict(self.resolved_ips)
-
-    def run_if_due(self, url, token, targets, interval=OBS_PROBE_INTERVAL, blocking=False):
-        if not isinstance(targets, list) or not targets:
+    def poll(self, targets, interval, wait=False):
+        if self.background.busy():
             return
-        now_mono = time.monotonic()
-        with self._lock:
-            if self._busy and now_mono - self._busy_since < PROBE_WATCHDOG_SECONDS:
-                return
-            step = interval if isinstance(interval, int) and 5 <= interval <= 3600 else OBS_PROBE_INTERVAL
-            global_due = (now_mono + 0.75) >= self.next_probe_at
-            valid_global = []
-            valid_custom_due = []
-            active_custom_ids = set()
-            for t in targets[:MAX_OBS_TARGETS]:
-                if not isinstance(t, dict) or type(t.get('id')) is not int or not isinstance(t.get('host'), str):
-                    continue
-                proto = 'icmp' if t.get('protocol') == 'icmp' else 'tcp'
-                port = t.get('port', 0)
-                if proto == 'tcp':
-                    if type(port) is not int or not 1 <= port <= 65535:
-                        continue
-                else:
-                    if type(port) is not int or not 0 <= port <= 65535:
-                        continue
-                raw_iv = t.get('interval_sec')
-                has_own_iv = (
-                    t.get('category') == 'custom'
-                    or (type(raw_iv) is int and 5 <= raw_iv <= 3600 and raw_iv != step)
-                )
-                if has_own_iv:
-                    tid = t['id']
-                    active_custom_ids.add(tid)
-                    c_step = raw_iv if (type(raw_iv) is int and 5 <= raw_iv <= 3600) else 60
-                    due_at = self.next_custom_at.get(tid, float('-inf'))
-                    if (now_mono + 0.75) >= due_at:
-                        valid_custom_due.append((t, c_step, due_at))
-                elif global_due:
-                    valid_global.append(t)
-            for stale_id in [k for k in self.next_custom_at if k not in active_custom_ids]:
-                self.next_custom_at.pop(stale_id, None)
-            clean = valid_global + [t for t, _, _ in valid_custom_due]
-            if not clean:
-                return
-            if valid_global:
-                g_base = self.next_probe_at if (self.next_probe_at > 0 and now_mono - self.next_probe_at < step) else now_mono
-                self.next_probe_at = g_base + step
-            for t, c_step, prev_due in valid_custom_due:
-                c_base = prev_due if (prev_due > 0 and now_mono - prev_due < c_step) else now_mono
-                self.next_custom_at[t['id']] = c_base + c_step
-            self._run_gen += 1
-            gen = self._run_gen
-            self._busy = True
-            self._busy_since = now_mono
-        if blocking:
-            self._execute(url, token, clean, gen)
-        else:
-            threading.Thread(
-                target=self._execute,
-                args=(url, token, clean, gen),
-                name='hop-observations',
-                daemon=True,
-            ).start()
+        now = time.monotonic()
+        due, batch = {}, []
+        for target in targets[:MAX_OBS_TARGETS]:
+            if target.get('protocol') != 'icmp' and not 1 <= target['port'] <= 65535:
+                continue
+            step = target.get('interval_sec') or interval
+            at = self.due.get((target['id'], step), now)
+            if at <= now + 0.75:
+                batch.append(target)
+                # Keep the rhythm unless a whole turn was missed.
+                at = step + (at if now - at < step else now)
+            due[target['id'], step] = at
+        self.due = due
+        if batch:
+            self.background.start(self._measure, batch, wait=wait)
+
+    def _measure(self, batch):
+        measured_at = int(time.time())
+        try_ipv6 = self.allow_loopback or detect_public_ipv6()
+        jobs = {target['id']: functools.partial(_measure_latency, target, try_ipv6, self.allow_loopback) for target in batch}
+        rows = [{'target_id': target_id, 'family': family, **sample, 'measured_at': measured_at}
+                for target_id, samples in _run_all(jobs, workers=8 if _LOW_MEM_HOST else 32, timeout=50)
+                for family, sample in samples.items()]
+        if rows:
+            self.send('/api/agent/observations', {'latencies': rows[:MAX_OBS_LATENCIES], 'traces': []}, attempts=1)
 
 
-class RouteTraceRunner:
-    """Return/outbound route runner: NextTrace (geo + ECMP) with mtr fallback, startup delay,
-    periodic schedule, and admin triggers optionally scoped to provinces/carriers/protocols."""
-    def __init__(self, url):
-        self.allow_loopback = url.startswith('http://')
-        self.started_at = time.monotonic()
-        self.first_run_done = False
-        self._seeded_schedule = False
-        self.last_run_at = float('-inf')
-        self.last_trigger_at = 0
-        self._lock = threading.Lock()
-        self._busy = False
-        self._quick_busy = False
+@_heavy()
+def run_routes(geo, send, cfg):
+    """Trace the way from here to Chinese carriers, and from machines inside China to here."""
+    scope = cfg['trigger_filter']  # what a manual run is limited to
+    targets = [t for t in cfg['trace_targets']
+               if t['region'] in (scope.get('regions') or [t['region']]) and t['carrier'] in (scope.get('carriers') or [t['carrier']])]
+    protocols = scope.get('protocols') or cfg['protocols']
+    if cfg['include_outbound']:
+        outbound = threading.Thread(target=_trace_outbound, args=(send, targets, geo.value), name='hop-outbound', daemon=True)
+        outbound.start()
+        if _LOW_MEM_HOST:
+            outbound.join()
+    nexttrace = _ensure_nexttrace()
+    if not nexttrace and not (shutil.which('mtr') and _cap_net_raw_bounded()):
+        return
 
-    @staticmethod
-    def _normalize_filter(raw):
-        """Validate an admin-supplied scope filter ({regions, carriers, protocols})."""
-        if not isinstance(raw, dict):
-            return None
-        regions = [r for r in (raw.get('regions') or []) if isinstance(r, str) and 0 < len(r) <= 12][:40]
-        carriers = [c for c in (raw.get('carriers') or []) if c in ('电信', '联通', '移动', '教育网')]
-        protocols = [p for p in ('tcp', 'icmp') if p in (raw.get('protocols') or [])]
-        if not regions and not carriers and not protocols:
-            return None
-        return {'regions': set(regions), 'carriers': set(carriers), 'protocols': protocols}
+    def trace(ip, port, family):
+        traces = {}
+        if nexttrace:
+            # The ICMP pass also asks who runs each router; the TCP pass mostly meets the same ones.
+            named = _run_nexttrace(nexttrace, ip, port, protocol='icmp', with_geo=True)
+            traces['icmp'] = named
+            if 'tcp' in protocols:
+                traces['tcp'] = _run_nexttrace(nexttrace, ip, port, protocol='tcp')
+                _merge_hop_geo(traces['tcp'], named)
+        for protocol in protocols:
+            if not traces.get(protocol):
+                traces[protocol] = _run_mtr_trace(ip, port, family, protocol=protocol)
+            if not traces[protocol]:
+                time.sleep(1)
+                traces[protocol] = _run_mtr_trace(ip, port, family, protocol=protocol)
+        return {protocol: traces[protocol] for protocol in protocols if traces[protocol]}
 
-    def _execute(self, url, token, clean, cfg, cached_ips, self_geo, scope_filter=None, quick=False):
-        try:
-            with _LowMemTaskGuard():
-                self._execute_locked(url, token, clean, cfg, cached_ips, self_geo, scope_filter=scope_filter, quick=quick)
-        finally:
-            with self._lock:
-                if quick:
-                    self._quick_busy = False
-                else:
-                    self._busy = False
+    families = _families()
+    own_networks = _self_networks(*public_ips().values())
+    jobs = {(target['id'], family): functools.partial(trace, ip, target['port'], family)
+            for target in targets for family, ip in (_resolve(target['host'], target['port'], families) or {}).items()}
+    finished = []
 
-    def _execute_locked(self, url, token, clean, cfg, cached_ips, self_geo, scope_filter=None, quick=False):
-        try_ipv6 = True if self.allow_loopback or sys.platform != 'linux' else detect_public_ipv6()
-        protocols = [p for p in ('tcp', 'icmp') if p in (cfg.get('protocols') or ('tcp', 'icmp'))] or ['tcp', 'icmp']
-        include_outbound = bool(cfg.get('include_outbound', True))
-        if scope_filter and scope_filter['protocols']:
-            protocols = list(scope_filter['protocols'])
+    def report():
+        _enrich_and_strip_hops([hop for trace in finished for hop in trace['hops']], self_nets=own_networks)
+        send('/api/agent/observations', {'latencies': [], 'traces': finished})
 
-        def wanted(t):
-            if not scope_filter:
-                return True
-            if scope_filter['regions'] and str(t.get('region') or '') not in scope_filter['regions']:
-                return False
-            if scope_filter['carriers'] and str(t.get('carrier') or '') not in scope_filter['carriers']:
-                return False
-            return True
-
-        scoped = [t for t in clean if wanted(t)]
-        if not scoped:
-            return
-
-        if include_outbound and not self.allow_loopback and sys.platform == 'linux':
-            only_ids = {t['id'] for t in scoped} if scope_filter else None
-
-            def _run_outbound():
-                outbound = _collect_globalping_outbound(clean, self_geo=self_geo, only_targets=only_ids)
-                if outbound:
-                    for offset in range(0, len(outbound), 32):
-                        try:
-                            post(
-                                url,
-                                '/api/agent/observations',
-                                {'latencies': [], 'traces': outbound[offset:offset + 32]},
-                                token=token,
-                            )
-                        except AgentError:
-                            pass
-            if _LOW_MEM_HOST:
-                _run_outbound()
-                gc.collect()
-            else:
-                threading.Thread(target=_run_outbound, name='hop-outbound-mtr', daemon=True).start()
-
-        trace_targets = [t for t in scoped if t.get('trace_enabled')]
-        if not trace_targets or sys.platform != 'linux':
-            return
-        nt_bin = None if self.allow_loopback else _ensure_nexttrace()
-        has_mtr = bool(shutil.which('mtr')) and _cap_net_raw_bounded()
-        if not nt_bin and not has_mtr:
-            return
-
-        trace_jobs = []
-        for t in trace_targets:
-            ips = cached_ips.get(t['id']) or _resolve_safe_ips(
-                t['host'], t['port'], allow_loopback=self.allow_loopback, try_ipv6=try_ipv6
-            )
-            for fam in ('ipv4', 'ipv6'):
-                if fam not in ips:
-                    continue
-                trace_jobs.append((0, t['id'], ips[fam], t['port'], fam))
-
-        if not trace_jobs:
-            return
-        trace_jobs.sort(key=lambda x: (x[0], x[1], x[4]))
-        allow_geo = not self.allow_loopback
-        self_nets = _cached_self_networks() if allow_geo else []
-
-        def run_trace(job):
-            prio, tid, ip_addr, port, fam = job
-            results = {}
-            if nt_bin:
-                # Geo-rich ICMP pass for priority/scoped targets (NextTrace IP database);
-                # plain TCP SYN pass reuses the ICMP pass geo for the same routers.
-                geo_pass = prio == 0
-                if 'icmp' in protocols or geo_pass:
-                    icmp_hops = _run_nexttrace(nt_bin, ip_addr, port, protocol='icmp', with_geo=geo_pass)
-                    if icmp_hops:
-                        results['icmp'] = icmp_hops
-                if 'tcp' in protocols:
-                    tcp_hops = _run_nexttrace(nt_bin, ip_addr, port, protocol='tcp', with_geo=False)
-                    if tcp_hops:
-                        _merge_hop_geo(tcp_hops, results.get('icmp'))
-                        results['tcp'] = tcp_hops
-                if 'icmp' not in protocols:
-                    results.pop('icmp', None)
-            for proto in protocols:
-                if proto in results:
-                    continue
-                hops = _run_mtr_trace(ip_addr, port, fam, protocol=proto)
-                if not hops and prio == 0:
-                    time.sleep(1.0)
-                    hops = _run_mtr_trace(ip_addr, port, fam, protocol=proto)
-                if hops:
-                    results[proto] = hops
-            return [(tid, fam, proto, hops) for proto, hops in results.items()]
-
-        pending_traces = []
-
-        def flush_traces(items):
-            if not items:
-                return
-            all_h = [h for tr in items for h in tr['hops']]
-            _enrich_and_strip_hops(all_h, allow_geo=allow_geo, self_nets=self_nets)
-            for offset in range(0, len(items), 16):
-                try:
-                    post(
-                        url,
-                        '/api/agent/observations',
-                        {'latencies': [], 'traces': items[offset:offset + 16]},
-                        token=token,
-                    )
-                except AgentError:
-                    pass
-
-        workers = 1 if _LOW_MEM_HOST else (4 if nt_bin else 6)
-        batch_flush = 2 if (quick or scope_filter) else 8
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(trace_jobs))) as tpool:
-            tfuts = [tpool.submit(run_trace, j) for j in trace_jobs]
-            try:
-                for tfut in concurrent.futures.as_completed(tfuts, timeout=2400):
-                    try:
-                        rows = tfut.result()
-                    except Exception:
-                        continue
-                    for tid, fam, proto, hops in (rows or ()):
-                        pending_traces.append({
-                            'target_id': tid,
-                            'direction': 'return',
-                            'protocol': proto,
-                            'family': fam,
-                            'measured_at': int(time.time()),
-                            'hops': hops,
-                        })
-                    if len(pending_traces) >= batch_flush:
-                        flush_traces(pending_traces)
-                        pending_traces = []
-            except concurrent.futures.TimeoutError:
-                pass
-        if pending_traces:
-            flush_traces(pending_traces)
-
-    def run_if_due(self, url, token, targets, route_cfg=None, cached_ips=None, self_geo=None):
-        if not isinstance(targets, list) or not targets:
-            return
-        cfg = route_cfg if isinstance(route_cfg, dict) else {}
-        enabled = bool(cfg.get('enabled', True))
-        interval = cfg.get('interval', TRACE_INTERVAL)
-        if not isinstance(interval, int) or interval < 0:
-            interval = TRACE_INTERVAL
-        initial_delay = cfg.get('initial_delay', TRACE_STARTUP_DELAY)
-        if not isinstance(initial_delay, int) or initial_delay < 0:
-            initial_delay = TRACE_STARTUP_DELAY
-        trigger_at = cfg.get('trigger_at', 0)
-        if not isinstance(trigger_at, int) or trigger_at < 0:
-            trigger_at = 0
-        scope_filter = self._normalize_filter(cfg.get('trigger_filter'))
-
-        now_mono = time.monotonic()
-        now_epoch = int(time.time())
-        quick = False
-        with self._lock:
-            if not self._seeded_schedule and 'last_run_at' in cfg:
-                self._seeded_schedule = True
-                srv_last = cfg.get('last_run_at', 0)
-                stagger = cfg.get('stagger_sec', 0)
-                stagger = stagger if (type(stagger) is int and 0 <= stagger <= 3600) else 0
-                if type(srv_last) is int and srv_last > 0 and interval > 0:
-                    elapsed = max(0, now_epoch - srv_last)
-                    if elapsed < interval:
-                        self.first_run_done = True
-                        self.last_run_at = now_mono - elapsed + stagger
-                    else:
-                        self.started_at = now_mono + stagger
-            manual = trigger_at > self.last_trigger_at
-            if manual and scope_filter and self._busy and not self._quick_busy:
-                # A scoped quick test runs alongside a long full-scope round.
-                quick = True
-            elif self._busy:
-                return
-            due = False
-            if manual:
-                due = True
-            elif enabled:
-                if not self.first_run_done:
-                    due = (now_mono - self.started_at) >= initial_delay
-                elif interval > 0 and (now_mono - self.last_run_at) >= interval:
-                    due = True
-            if not due:
-                return
-            clean = []
-            for t in targets[:MAX_OBS_TARGETS]:
-                if (isinstance(t, dict) and type(t.get('id')) is int and isinstance(t.get('host'), str)
-                        and type(t.get('port')) is int and 1 <= t['port'] <= 65535):
-                    clean.append(t)
-            if not clean:
-                return
-            if manual:
-                self.last_trigger_at = trigger_at
-            if quick:
-                self._quick_busy = True
-            else:
-                if not (manual and scope_filter):
-                    self.first_run_done = True
-                    self.last_run_at = now_mono
-                self._busy = True
-        threading.Thread(
-            target=self._execute,
-            args=(url, token, clean, dict(cfg), dict(cached_ips or {}), self_geo),
-            kwargs={'scope_filter': scope_filter if manual else None, 'quick': quick},
-            name='hop-route-trace',
-            daemon=True,
-        ).start()
+    for (target_id, family), traces in _run_all(jobs, workers=1 if _LOW_MEM_HOST else 4 if nexttrace else 6, timeout=2400):
+        finished += [{'target_id': target_id, 'direction': 'return', 'protocol': protocol, 'family': family,
+                      'measured_at': int(time.time()), 'hops': hops} for protocol, hops in traces.items()]
+        if len(finished) >= (2 if scope else 8):
+            report()
+            finished = []
+    if finished:
+        report()
 
 
-PEER_PROBE_IP_INTERVAL = 1800
 PEER_PROBE_DEFAULT_TCP_PORTS = (443, 80, 22)
 _PING_RTT_RE = re.compile(r'time[=<]\s*(\d+(?:\.\d+)?)\s*ms', re.I)
 _PING_LOSS_RE = re.compile(r'(\d+(?:\.\d+)?)%\s*(?:packet\s+)?loss', re.I)
@@ -4496,161 +3926,51 @@ def measure_peer_probe(ip_addr, family, tcp_ports=PEER_PROBE_DEFAULT_TCP_PORTS, 
     return _tcp_fallback_probe_ip(str(ip_obj), family, ports=tcp_ports)
 
 
-class PublicIpWatcher:
-    """Non-blocking cached public IPv4/IPv6 reporter for on-demand peer probes."""
-
-    def __init__(self, url):
-        self.enabled = url.startswith('https://')
-        self._lock = threading.Lock()
-        self._busy = False
-        self._ips = None
-        self._next_at = float('-inf')
-
-    def _refresh(self):
-        detected = {}
-        try:
-            v4 = _ipq_detect_public_ip('ipv4')
-            if v4:
-                detected['ipv4'] = v4
-            if detect_public_ipv6():
-                v6 = _ipq_detect_public_ip('ipv6')
-                if v6:
-                    detected['ipv6'] = v6
-        except Exception:
-            pass
-        with self._lock:
-            if detected:
-                self._ips = detected
-                self._next_at = time.monotonic() + PEER_PROBE_IP_INTERVAL
-            else:
-                self._next_at = time.monotonic() + 120
-            self._busy = False
-
-    def current(self, blocking=False):
-        if not self.enabled:
-            env_v4 = os.environ.get('HOP_TEST_PUBLIC_IPV4', '').strip()
-            env_v6 = os.environ.get('HOP_TEST_PUBLIC_IPV6', '').strip()
-            out = {}
-            if env_v4:
-                out['ipv4'] = env_v4
-            if env_v6:
-                out['ipv6'] = env_v6
-            return out or None
-        now_mono = time.monotonic()
-        start = False
-        with self._lock:
-            if not self._busy and now_mono >= self._next_at:
-                self._busy = True
-                start = True
-            snap = dict(self._ips) if self._ips else None
-        if start:
-            if blocking:
-                self._refresh()
-                with self._lock:
-                    return dict(self._ips) if self._ips else None
-            threading.Thread(target=self._refresh, name='hop-public-ip', daemon=True).start()
-        return snap
-
-
 class PeerProbeRunner:
-    """Non-blocking runner for on-demand peer-to-peer ICMP/TCP latency tasks."""
+    """Measures the way to other machines when the panel asks for it."""
 
-    def __init__(self, url):
-        self.allow_loopback = url.startswith('http://')
-        self._lock = threading.Lock()
-        self._inflight = set()
+    def __init__(self, send, allow_loopback):
+        self.send = send
+        self.allow_loopback = allow_loopback
+        self.running = set()
 
-    def _execute(self, url, token, tasks):
-        ids = [t['probe_id'] for t in tasks]
+    def start(self, tasks, wait=False):
+        # The panel repeats a task until its result arrives.
+        tasks = {task['probe_id']: task for task in tasks[:12] if task['probe_id'] not in self.running}
+        if tasks:
+            self.running.update(tasks)
+            Background('hop-peer-probe').start(self._measure, tasks, wait=wait)
+
+    def _measure(self, tasks):
         try:
-            results = []
-
-            def run_one(t):
-                res = measure_peer_probe(
-                    t['ip'],
-                    t['family'],
-                    tcp_ports=t.get('tcp_ports') or PEER_PROBE_DEFAULT_TCP_PORTS,
-                    allow_loopback=self.allow_loopback,
-                )
-                return {
-                    'probe_id': t['probe_id'],
-                    'dst_id': t['dst_id'],
-                    'family': t['family'],
-                    **res,
-                }
-
-            pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(tasks)))
-            try:
-                futs = [pool.submit(run_one, t) for t in tasks]
-                for fut in concurrent.futures.as_completed(futs, timeout=18):
-                    try:
-                        results.append(fut.result())
-                    except Exception:
-                        continue
-            except concurrent.futures.TimeoutError:
-                pass
-            finally:
-                _shutdown_pool_nowait(pool)
+            jobs = {probe_id: functools.partial(measure_peer_probe, task['ip'], task['family'], task['tcp_ports'], self.allow_loopback)
+                    for probe_id, task in tasks.items()}
+            results = [{'probe_id': probe_id, 'dst_id': tasks[probe_id]['dst_id'], 'family': tasks[probe_id]['family'], **result}
+                       for probe_id, result in _run_all(jobs, workers=4, timeout=18)]
             if results:
-                try:
-                    post(url, '/api/agent/peer-probe', {'results': results[:16]}, token=token)
-                except AgentError:
-                    pass
+                self.send('/api/agent/peer-probe', {'results': results}, attempts=1)
         finally:
-            with self._lock:
-                for pid in ids:
-                    self._inflight.discard(pid)
-
-    def run_tasks(self, url, token, tasks, blocking=False):
-        if not isinstance(tasks, list) or not tasks:
-            return
-        clean = []
-        with self._lock:
-            for t in tasks[:12]:
-                if not isinstance(t, dict):
-                    continue
-                pid = t.get('probe_id')
-                dst_id = t.get('dst_id')
-                ip_addr = t.get('ip')
-                fam = t.get('family')
-                if (isinstance(pid, str) and pid and pid not in self._inflight
-                        and type(dst_id) is int and dst_id >= 1
-                        and isinstance(ip_addr, str) and fam in ('ipv4', 'ipv6')):
-                    self._inflight.add(pid)
-                    clean.append(t)
-        if not clean:
-            return
-        if blocking:
-            self._execute(url, token, clean)
-        else:
-            threading.Thread(
-                target=self._execute,
-                args=(url, token, clean),
-                name='hop-peer-probe',
-                daemon=True,
-            ).start()
+            self.running.difference_update(tasks)
 
 
-def heartbeat(url, token, metrics=None, probe=None, geo=None, public_ips=None, *, config_rev=None, include_meta=True):
+def public_ips():
+    """{family: address} this machine is reached at."""
+    return {family: ip for family in _families() if (ip := _ipq_detect_public_ip(family))}
+
+
+def heartbeat(url, token, metrics=None, extra=None, *, config_rev=None, include_meta=True):
     payload = {
         'agent_version': VERSION,
         'uptime_seconds': uptime_seconds(),
         'ipv6_configured': ipv6_configured(),
+        **(extra or {}),
     }
     if include_meta:
         payload.update(hostname=socket.gethostname(), hardware=HARDWARE, os=OS_LABEL)
-    if isinstance(config_rev, str) and config_rev:
+    if config_rev:
         payload['config_rev'] = config_rev
     if metrics is not None:
         payload['metrics'] = metrics.sample()
-    if probe is not None:
-        observed = probe.sample_if_due()
-        if observed is not None:
-            payload['management_probe'] = observed
-    if geo is not None:
-        payload['geo'] = geo
-    if public_ips:
-        payload['public_ips'] = public_ips
     result = post(url, '/api/agent/heartbeat', payload, token=token)
     if result.get('ok') is not True:
         raise AgentError('Server did not acknowledge the heartbeat.')
@@ -4724,117 +4044,17 @@ def _probe_block_point(name, host, port, family, allow_loopback=False):
     }
 
 
-class BlockCheckRunner:
-    """Periodic and on-demand dual-stack China IP/TCP block check runner."""
-
-    def __init__(self, url):
-        self.allow_loopback = url.startswith('http://')
-        self._started_mono = time.monotonic()
-        self.next_run_at = self._started_mono + (0 if self.allow_loopback else BLOCK_STARTUP_DELAY)
-        self._seeded_schedule = False
-        self.last_trigger_at = 0
-        self._lock = threading.Lock()
-        self._busy = False
-        self._busy_since = 0.0
-        self._run_gen = 0
-
-    def _execute(self, url, token, targets_v4, targets_v6, gen):
-        try:
-            try_v6 = True if self.allow_loopback or sys.platform != 'linux' else detect_public_ipv6()
-            jobs = []
-            for t in targets_v4:
-                jobs.append((4, t))
-            if try_v6:
-                for t in targets_v6:
-                    jobs.append((6, t))
-            if not jobs:
-                return
-            by_fam = {4: [], 6: []}
-            deadline = time.monotonic() + 35.0
-            pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(3 if _LOW_MEM_HOST else 8, len(jobs)))
-            try:
-                futs = [
-                    (fam, idx, pool.submit(
-                        _probe_block_point,
-                        t['name'], t['host'], int(t.get('port', 80)), fam,
-                        allow_loopback=self.allow_loopback,
-                    ))
-                    for idx, (fam, t) in enumerate(jobs)
-                ]
-                results_ord = []
-                for fam, idx, fut in futs:
-                    try:
-                        item = fut.result(timeout=max(0.1, deadline - time.monotonic()))
-                        results_ord.append((idx, fam, item))
-                    except Exception:
-                        continue
-            finally:
-                _shutdown_pool_nowait(pool)
-            results_ord.sort(key=lambda x: x[0])
-            for _, fam, item in results_ord:
-                by_fam[fam].append(item)
-            families = []
-            for fam in (4, 6):
-                if by_fam[fam]:
-                    families.append({'family': fam, 'targets': by_fam[fam]})
-            if families:
-                try:
-                    post(url, '/api/agent/block-check', {'families': families}, token=token)
-                except AgentError:
-                    pass
-        finally:
-            with self._lock:
-                if self._run_gen == gen:
-                    self._busy = False
-                    self._busy_since = 0.0
-
-    def run_if_due(self, url, token, cfg, blocking=False):
-        if not isinstance(cfg, dict):
-            return
-        now_mono = time.monotonic()
-        raw_v4 = cfg.get('targets_v4') if isinstance(cfg.get('targets_v4'), list) else []
-        raw_v6 = cfg.get('targets_v6') if isinstance(cfg.get('targets_v6'), list) else []
-        t4 = [t for t in raw_v4[:12] if isinstance(t, dict) and isinstance(t.get('name'), str) and isinstance(t.get('host'), str)]
-        t6 = [t for t in raw_v6[:12] if isinstance(t, dict) and isinstance(t.get('name'), str) and isinstance(t.get('host'), str)]
-        if not t4 and not t6:
-            return
-        with self._lock:
-            if self._busy and now_mono - self._busy_since < PROBE_WATCHDOG_SECONDS:
-                return
-            trig = cfg.get('trigger_at', 0)
-            forced = isinstance(trig, int) and trig > self.last_trigger_at
-            interval = cfg.get('interval', BLOCK_INTERVAL)
-            enabled = bool(cfg.get('enabled', True)) and isinstance(interval, int) and interval >= 3600
-            if not self._seeded_schedule and not self.allow_loopback:
-                self._seeded_schedule = True
-                self.next_run_at = _compute_initial_due_mono(
-                    self._started_mono, int(time.time()), BLOCK_STARTUP_DELAY,
-                    interval if (isinstance(interval, int) and interval >= 3600) else BLOCK_INTERVAL,
-                    cfg.get('last_run_at', 0), cfg.get('stagger_sec', 0),
-                )
-            if not forced:
-                # A stuck check must not defer recovery until the next daily run.
-                if not enabled or (not self._busy and now_mono < self.next_run_at):
-                    return
-            if forced:
-                self.last_trigger_at = trig
-            if enabled:
-                self.next_run_at = now_mono + interval
-            else:
-                self.next_run_at = now_mono + BLOCK_INTERVAL
-            self._run_gen += 1
-            gen = self._run_gen
-            self._busy = True
-            self._busy_since = now_mono
-        if blocking:
-            self._execute(url, token, t4, t6, gen)
-        else:
-            threading.Thread(
-                target=self._execute,
-                args=(url, token, t4, t6, gen),
-                name='hop-block-check',
-                daemon=True,
-            ).start()
+def run_block_check(allow_loopback, send, cfg):
+    """Check from here whether Chinese carriers can be reached."""
+    families = (4, 6) if allow_loopback or detect_public_ipv6() else (4,)
+    jobs = {(family, index): functools.partial(_probe_block_point, point['name'], point['host'], point['port'], family, allow_loopback)
+            for family in families for index, point in enumerate(cfg[f'targets_v{family}'])}
+    results = dict(_run_all(jobs, workers=3 if _LOW_MEM_HOST else 8, timeout=35))
+    reports = [{'family': family, 'targets': [results[key] for key in jobs if key[0] == family and key in results]}
+               for family in families]
+    reports = [report for report in reports if report['targets']]
+    if reports:
+        send('/api/agent/block-check', {'families': reports})
 
 
 def _parse_agent_semver(val):
@@ -5067,125 +4287,105 @@ class ForwardEnrollRunner:
                 self._busy = False
 
 
-_CFG_KEYS = ('targets', 'probe_interval', 'speed_config', 'ipquality_config',
-             'benchmark_config', 'bgp_config', 'route_config', 'block_config')
-
-
 def run(path, once):
     if sys.platform == 'linux':
-        try:
-            threading.stack_size(512 * 1024)
-        except (RuntimeError, ValueError):
-            pass
+        threading.stack_size(512 * 1024)
     url, token = load_state(path)
+    local = url.startswith('http://')  # only for a panel on this very machine, as in development
+    send = functools.partial(deliver, url, token)
     metrics = HostMetrics() if sys.platform == 'linux' else None
-    probe = ManagementProbe(url)
-    observer = ObservationRunner(url)
-    route_runner = RouteTraceRunner(url)
-    geo_watcher = GeoDiscoverer(url)
-    ip_watcher = PublicIpWatcher(url)
-    peer_runner = PeerProbeRunner(url)
-    speed_runner = SpeedtestRunner(url)
-    ipq_runner = IpQualityRunner(url)
-    bench_runner = BenchmarkRunner(url)
-    bgp_runner = BgpRunner(url)
-    block_runner = BlockCheckRunner(url)
-    ota_runner = SelfUpgradeRunner(url, path)
-    fwd_enroll_runner = ForwardEnrollRunner(url)
-    cur_interval = INTERVAL
-    delay = max(RETRY_MIN_DELAY, cur_interval)
-    current_rev = ''
-    cached_cfg = {}
-    force_meta = True
-    last_meta_mono = float('-inf')
-    last_hostname = last_sent_geo = last_sent_ips = None
+    geo = Refresher('hop-geo', fetch_geo_info, keep=GEO_INTERVAL, retry=900)
+    lookups = {'management_probe': Refresher('hop-panel-probe', functools.partial(probe_panel, url), keep=PROBE_INTERVAL, retry=PROBE_INTERVAL)}
+    if not local:
+        lookups['geo'] = geo
+        lookups['public_ips'] = Refresher('hop-public-ip', public_ips, keep=1800, retry=120)
+    latency = LatencyRunner(send, local)
+    peers = PeerProbeRunner(send, local)
+    checks = {
+        'speed_config': Check('hop-speedtest', run_speedtests, send, delay=45),
+        'ipquality_config': Check('hop-ipquality', run_ip_quality, send, delay=65),
+        'bgp_config': Check('hop-bgp', run_bgp, send, delay=85),
+        'block_config': Check('hop-block-check', functools.partial(run_block_check, local), send, delay=95,
+                              on_request=True, patience=PROBE_WATCHDOG_SECONDS),
+        'benchmark_config': Check('hop-benchmark', run_benchmark, send, delay=110),
+    }
+    routes, scoped_routes = (Check(name, functools.partial(run_routes, geo), send, delay=600, on_request=True)
+                             for name in ('hop-route-trace', 'hop-route-scoped'))
+    upgrade = SelfUpgradeRunner(url, path)
+    enroll = ForwardEnrollRunner(url)
+
+    def follow(config, tasks):
+        """Start whatever is due by the panel's settings, and the one-time tasks that came with this answer."""
+        if tasks.get('peer_probes'):
+            peers.start(tasks['peer_probes'], wait=once)
+        if config.get('targets'):
+            latency.poll(config['targets'], config['probe_interval'], wait=once)
+        if once:
+            return
+        if tasks.get('agent_upgrade'):
+            upgrade.maybe_upgrade(url, tasks['agent_upgrade'])
+        if tasks.get('forward_enroll'):
+            enroll.maybe_run(url, token, tasks['forward_enroll'])
+        for key, check in checks.items():
+            if config.get(key):
+                check.poll(config[key])
+        plan = config.get('route_config') or {}
+        if plan.get('trace_targets') and not local:
+            if plan['trigger_filter']:
+                # A manual run for some provinces or carriers does not wait for a full round to end.
+                scoped_routes.poll({**plan, 'enabled': False})
+                plan = {**plan, 'trigger_filter': {}, 'trigger_at': 0}
+            if not plan['last_run_at']:
+                # A new machine is traced once even when later runs are only on request.
+                plan = {**plan, 'interval': plan['interval'] or TRACE_INTERVAL, 'stagger_sec': 0}
+            routes.poll(plan)
+
+    interval = INTERVAL
+    delay = RETRY_MIN_DELAY
+    config, revision, sent = {}, '', {}
+    resync = True
+    described_at, described_as = 0, None
     while True:
-        cycle_start = time.monotonic()
+        started = time.monotonic()
         try:
-            cur_geo = geo_watcher.current(blocking=once)
-            cur_ips = ip_watcher.current(blocking=once)
-            cur_host = socket.gethostname()
-            send_meta = bool(once or force_meta or cycle_start - last_meta_mono >= 300.0 or cur_host != last_hostname)
-            geo_to_send = cur_geo if cur_geo is not None and (send_meta or cur_geo != last_sent_geo) else None
-            ips_to_send = cur_ips if cur_ips and (send_meta or cur_ips != last_sent_ips) else None
-            ack = heartbeat(
-                url, token, metrics, probe, geo_to_send, ips_to_send,
-                config_rev=None if send_meta else (current_rev or None), include_meta=send_meta,
-            )
-            if send_meta:
-                force_meta = False
-                last_meta_mono = cycle_start
-                last_hostname = cur_host
-            if geo_to_send is not None:
-                last_sent_geo = cur_geo
-            if ips_to_send:
-                last_sent_ips = dict(cur_ips)
+            known = {key: lookup.current(wait=once) for key, lookup in lookups.items()}
+            hostname = socket.gethostname()
+            describe = resync or started - described_at >= 300 or hostname != described_as
+            news = {key: value for key, value in known.items()
+                    if value and (value is not sent.get(key) or describe and key != 'management_probe')}
+            ack = heartbeat(url, token, metrics, news, config_rev=None if describe else revision, include_meta=describe)
+            sent.update(news)
+            if describe:
+                resync = False
+                described_at, described_as = started, hostname
             if ack.get('need_meta') is True:
-                force_meta = True
+                resync = True
             interval = ack.get('hb_interval')
-            cur_interval = interval if type(interval) is int and 1 <= interval <= 60 else INTERVAL
-
-            rev = ack.get('rev')
+            if type(interval) is not int or not 1 <= interval <= 60:
+                interval = INTERVAL
             if 'targets' in ack:
-                # Replace the whole snapshot so removed schedules cannot linger.
-                cached_cfg = {key: ack[key] for key in _CFG_KEYS if key in ack}
-                current_rev = rev if isinstance(rev, str) else ''
-            elif isinstance(rev, str) and current_rev and rev != current_rev:
-                current_rev = ''
-                force_meta = True
-
-            # One-shot work belongs only to the current ACK.
-            if not once and ack.get('agent_upgrade'):
-                ota_runner.maybe_upgrade(url, ack['agent_upgrade'])
-            if not once and ack.get('forward_enroll'):
-                fwd_enroll_runner.maybe_run(url, token, ack['forward_enroll'])
-            if ack.get('peer_probes'):
-                peer_runner.run_tasks(url, token, ack['peer_probes'], blocking=once)
-            obs_targets = cached_cfg.get('targets') or []
-            if obs_targets:
-                observer.run_if_due(
-                    url, token, obs_targets,
-                    cached_cfg.get('probe_interval', OBS_PROBE_INTERVAL),
-                    blocking=once,
-                )
-            if not once:
-                rcfg_cur = cached_cfg.get('route_config')
-                if isinstance(rcfg_cur, dict) and 'trace_targets' in rcfg_cur:
-                    r_targets = rcfg_cur.get('trace_targets') or []
-                elif isinstance(rcfg_cur, dict) and (rcfg_cur.get('enabled') or int(rcfg_cur.get('trigger_at') or 0) > 0):
-                    r_targets = obs_targets
-                else:
-                    r_targets = []
-                if r_targets:
-                    route_runner.run_if_due(
-                        url, token, r_targets,
-                        route_cfg=rcfg_cur,
-                        cached_ips=observer.snapshot_ips(),
-                        self_geo=cur_geo,
-                    )
-            if not once and cached_cfg.get('speed_config'):
-                speed_runner.run_if_due(url, token, cached_cfg['speed_config'])
-            if not once and cached_cfg.get('ipquality_config'):
-                ipq_runner.run_if_due(url, token, cached_cfg['ipquality_config'])
-            if not once and cached_cfg.get('benchmark_config'):
-                bench_runner.run_if_due(url, token, cached_cfg['benchmark_config'])
-            if not once and cached_cfg.get('bgp_config'):
-                bgp_runner.run_if_due(url, token, cached_cfg['bgp_config'])
-            if not once and cached_cfg.get('block_config'):
-                block_runner.run_if_due(url, token, cached_cfg['block_config'])
+                config, revision = ack, ack.get('rev', '')
+            elif revision and ack.get('rev', revision) != revision:
+                revision = ''
+                resync = True
+            try:
+                follow(config, ack)
+            except (AttributeError, LookupError, TypeError, ValueError) as err:
+                # A mistake in the panel's settings must not take the heartbeat down too.
+                print(f'Ignored invalid settings from the panel: {err!r}', file=sys.stderr, flush=True)
         except AgentError as err:
-            force_meta = True
+            resync = True
             if once or not err.retry:
                 raise
             print(f'{err} Retrying in {delay}s.', file=sys.stderr, flush=True)
             time.sleep(delay)
-            delay = min(MAX_BACKOFF, max(RETRY_MIN_DELAY, delay) * 2)
+            delay = min(MAX_BACKOFF, delay * 2)
         else:
             if once:
                 print('Heartbeat accepted.')
                 return
-            delay = max(RETRY_MIN_DELAY, cur_interval)
-            time.sleep(max(0, cur_interval - (time.monotonic() - cycle_start)))
+            delay = max(RETRY_MIN_DELAY, interval)
+            time.sleep(max(0, interval - (time.monotonic() - started)))
 
 
 def main():

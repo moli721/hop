@@ -166,17 +166,19 @@ class HeartbeatTests(unittest.TestCase):
         self.assertEqual(full, dict(common, hostname=socket.gethostname(), hardware=agent.HARDWARE, os=agent.OS_LABEL))
         self.assertEqual(slim, dict(common, config_rev='rev123'))
 
-    def run_ticks(self, replies, times, *, hosts=None, geos=None, ips=None):
-        names = ('HostMetrics', 'ManagementProbe', 'ObservationRunner', 'RouteTraceRunner',
-                 'GeoDiscoverer', 'PublicIpWatcher', 'PeerProbeRunner', 'SpeedtestRunner',
-                 'IpQualityRunner', 'BenchmarkRunner', 'BgpRunner', 'BlockCheckRunner', 'SelfUpgradeRunner')
-        runners = SimpleNamespace(**{name: Mock() for name in names})
-        runners.GeoDiscoverer.current.side_effect = geos or [None] * len(replies)
-        runners.PublicIpWatcher.current.side_effect = ips or [None] * len(replies)
+    def run_ticks(self, replies, times, *, hosts=None, geos=None, ips=None, probes=None):
+        """Run one heartbeat per reply; return the stand-ins for the background work, the heartbeats and the pauses."""
+        none = [None] * len(replies)
+        lookups = {'hop-geo': geos or none, 'hop-public-ip': ips or none, 'hop-panel-probe': probes or none}
+        checks = {}
+        workers = SimpleNamespace(LatencyRunner=Mock(), PeerProbeRunner=Mock(), SelfUpgradeRunner=Mock())
         clock = Mock()
         clock.monotonic.side_effect = times
         clock.sleep.side_effect = [None] * (len(replies) - 1) + [StopIteration]
-        with (patch.multiple(agent, **{name: Mock(return_value=runner) for name, runner in vars(runners).items()}),
+        with (patch.multiple(agent, **{name: Mock(return_value=worker) for name, worker in vars(workers).items()}),
+              patch.object(agent, 'HostMetrics'),
+              patch.object(agent, 'Refresher', lambda name, *args, **kwargs: Mock(current=Mock(side_effect=lookups[name]))),
+              patch.object(agent, 'Check', lambda name, *args, **kwargs: checks.setdefault(name, Mock())),
               patch.object(agent, 'load_state', return_value=('https://example.org', 'test')),
               patch.object(agent, 'heartbeat', side_effect=replies) as heartbeat,
               patch.object(agent.socket, 'gethostname', side_effect=hosts or ['node'] * len(replies)),
@@ -187,34 +189,53 @@ class HeartbeatTests(unittest.TestCase):
             agent.run(None, once=False)
         self.assertEqual(heartbeat.call_count, len(replies))
         self.assertEqual(clock.sleep.call_count, len(replies))
-        return runners, heartbeat.call_args_list, [c.args[0] for c in clock.sleep.call_args_list]
+        return vars(workers) | checks, heartbeat.call_args_list, [c.args[0] for c in clock.sleep.call_args_list]
 
     def test_slim_ack_reuses_schedules_but_not_one_shot_tasks(self):
         geo, ips = {'city': 'Taipei'}, {'ipv4': '192.0.2.1'}
         targets = [{'id': 7}]
+        plan = {'enabled': True, 'interval': 86400, 'trigger_at': 0, 'last_run_at': 5, 'trigger_filter': {}, 'trace_targets': targets}
         full = {'ok': True, 'targets': targets, 'probe_interval': 15, 'rev': 'r1',
                 'agent_upgrade': {'version': 'test'}, 'peer_probes': [{'id': 1}],
-                'route_config': {'enabled': True}, 'speed_config': {'enabled': True}}
+                'route_config': plan, 'speed_config': {'enabled': True}}
         slim = {'ok': True, 'rev': 'r1', 'hb_interval': 1}
-        runners, calls, sleeps = self.run_ticks(
+        workers, calls, sleeps = self.run_ticks(
             [full, slim, {'ok': True, 'targets': [], 'rev': 'r2'}],
             [0, 0.25, 1, 1.25, 2, 2.25], geos=[geo] * 3, ips=[ips] * 3,
         )
         self.assertEqual(sleeps, [0.75] * 3)
-        self.assertEqual(calls[0].args[4:], (geo, ips))
+        self.assertEqual(calls[0].args[3], {'geo': geo, 'public_ips': ips})
         self.assertEqual(calls[0].kwargs, {'config_rev': None, 'include_meta': True})
-        self.assertEqual(calls[1].args[4:], (None, None))
+        self.assertEqual(calls[1].args[3], {})
         self.assertEqual(calls[1].kwargs, {'config_rev': 'r1', 'include_meta': False})
-        observed = runners.ObservationRunner.run_if_due.call_args_list
-        self.assertEqual(len(observed), 2)
-        self.assertEqual(observed[1].args[2:], (targets, 15))
-        routes = runners.RouteTraceRunner.run_if_due.call_args_list
-        self.assertEqual(len(routes), 2)
-        self.assertEqual(routes[1].kwargs['self_geo'], geo)
-        self.assertEqual(routes[1].kwargs['route_cfg'], full['route_config'])
-        self.assertEqual(runners.SpeedtestRunner.run_if_due.call_count, 2)
-        runners.SelfUpgradeRunner.maybe_upgrade.assert_called_once()
-        runners.PeerProbeRunner.run_tasks.assert_called_once()
+        self.assertEqual([c.args for c in workers['LatencyRunner'].poll.call_args_list], [(targets, 15)] * 2)
+        self.assertEqual([c.args for c in workers['hop-route-trace'].poll.call_args_list], [(plan,)] * 2)
+        self.assertEqual(workers['hop-speedtest'].poll.call_count, 2)
+        workers['SelfUpgradeRunner'].maybe_upgrade.assert_called_once()
+        workers['PeerProbeRunner'].start.assert_called_once()
+
+    def test_route_plans(self):
+        plan = {'enabled': True, 'interval': 0, 'trigger_at': 9, 'last_run_at': 5, 'stagger_sec': 47,
+                'trigger_filter': {'regions': ['四川']}, 'trace_targets': [{'id': 7}]}
+        new = dict(plan, last_run_at=0, trigger_filter={})
+        workers, _, _ = self.run_ticks([{'ok': True, 'targets': [], 'route_config': p} for p in (plan, new)], [0] * 4)
+        # A manual run for one province goes beside the schedule and leaves it alone.
+        [scoped] = workers['hop-route-scoped'].poll.call_args_list
+        self.assertEqual(scoped.args[0], dict(plan, enabled=False))
+        full, first = [c.args[0] for c in workers['hop-route-trace'].poll.call_args_list]
+        self.assertEqual(full, dict(plan, trigger_filter={}, trigger_at=0))
+        # A machine that was never traced gets its first run even when the others are only on request.
+        self.assertEqual(first, dict(new, interval=86400, stagger_sec=0))
+
+    def test_invalid_settings_do_not_stop_the_heartbeat(self):
+        _, calls, _ = self.run_ticks([{'ok': True, 'targets': [], 'route_config': {'trace_targets': [1]}}] * 2, [0] * 4)
+        self.assertEqual(len(calls), 2)
+
+    def test_panel_probe_is_sent_once(self):
+        first, second = {'ipv4': {'status': 'ok', 'rtt_ms': 1}}, {'ipv4': {'status': 'ok', 'rtt_ms': 1}}
+        full = {'ok': True, 'targets': [], 'need_meta': True}
+        _, calls, _ = self.run_ticks([full] * 4, [0] * 8, probes=[None, first, first, second])
+        self.assertEqual([c.args[3].get('management_probe') for c in calls], [None, first, None, second])
 
     def test_resync_and_changed_watcher_values(self):
         first = {'ok': True, 'targets': [], 'rev': 'r1'}
@@ -228,9 +249,9 @@ class HeartbeatTests(unittest.TestCase):
         )
         self.assertEqual([c.kwargs['include_meta'] for c in calls], [True, False, True, False, True, True, True])
         self.assertEqual([c.kwargs['config_rev'] for c in calls], [None, 'r1', None, 'r2', None, None, None])
-        self.assertEqual(calls[1].args[4:], (geo, None))
-        self.assertEqual(calls[3].args[4:], (None, ips))
-        self.assertEqual(calls[4].args[4:], (geo, ips))
+        self.assertEqual(calls[1].args[3], {'geo': geo})
+        self.assertEqual(calls[3].args[3], {'public_ips': ips})
+        self.assertEqual(calls[4].args[3], {'geo': geo, 'public_ips': ips})
 
     def test_backoff_resets_after_recovery_and_interval_changes(self):
         full = {'ok': True, 'targets': [], 'rev': 'r1', 'hb_interval': 5}
@@ -334,200 +355,197 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(b['tx_total_bytes'], 2)
         self.assertEqual(b['memory_used_bytes'], 0)
         self.assertIsNone(b['root_disk_total_bytes'])
-        self.assertEqual(agent.SPEED_INTERVAL, 604800)
-        self.assertEqual(agent.TRACE_INTERVAL, 86400)
-        self.assertEqual(agent.BGP_INTERVAL, 86400)
-        self.assertEqual(agent.BLOCK_INTERVAL, 21600)
 
 
-class ProbeRunnerTests(unittest.TestCase):
-    url = 'http://127.0.0.1'
+class ScheduleTests(unittest.TestCase):
+    """Background work with a clock and threads the test controls."""
 
-    def test_observations_report_completed_target_without_waiting_for_stuck_worker(self):
-        runner = agent.ObservationRunner(self.url)
-        stuck = threading.Event()
+    def setUp(self):
+        self.now = 1000.0
+        self.started = []
+
+        def thread(target, args, **_):
+            run = Mock(is_alive=Mock(return_value=True))
+            run.start = lambda: self.started.append((run, target, args))
+            return run
+
+        for patcher in (patch.object(agent.threading, 'Thread', thread),
+                        patch.object(agent.time, 'monotonic', lambda: self.now),
+                        patch.object(agent.time, 'time', lambda: 1_800_000_000.0)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def finish(self):
+        """Run and end the thread started last."""
+        run, target, args = self.started[-1]
+        target(*args)
+        run.is_alive.return_value = False
+
+    def poll(self, check, now, **changes):
+        self.now = now
+        before = len(self.started)
+        check.poll({'enabled': True, 'interval': 3600, 'trigger_at': 0, 'last_run_at': 0, 'stagger_sec': 0, **changes})
+        return len(self.started) - before
+
+    def test_check_follows_the_panels_schedule(self):
+        check = agent.Check('test', Mock(), 'send', delay=60)
+        self.assertEqual([self.poll(check, t) for t in (1000, 1059, 1060, 1061)], [0, 0, 1, 0])
+        self.finish()
+        check.job.assert_called_once_with('send', {'enabled': True, 'interval': 3600, 'trigger_at': 0, 'last_run_at': 0, 'stagger_sec': 0})
+        self.assertEqual([self.poll(check, t) for t in (1062, 4659, 4660)], [0, 0, 1])
+        # Still running: not started again, however long it takes.
+        self.assertEqual(self.poll(check, 90000), 0)
+        # The last run is known to the panel, so a restarted agent does not repeat it.
+        check = agent.Check('test', Mock(), 'send', delay=60)
+        ran = {'last_run_at': 1_800_000_000 - 3000, 'stagger_sec': 7}
+        self.assertEqual([self.poll(check, t, **ran) for t in (1000, 1606, 1607)], [0, 0, 1])
+
+    def test_check_on_request(self):
+        check = agent.Check('test', Mock(), 'send', delay=60)
+        only = {'interval': 0}
+        self.assertEqual(self.poll(check, 1000, **only), 0)
+        self.assertEqual(self.poll(check, 9999999, **only), 0)
+        self.assertEqual(self.poll(check, 9999999, **only, trigger_at=5), 1)
+        # Asked again while running: starts once that run is over.
+        self.assertEqual(self.poll(check, 9999999, **only, trigger_at=6), 0)
+        self.finish()
+        self.assertEqual([self.poll(check, 9999999, **only, trigger_at=6) for _ in range(2)], [1, 0])
+        self.finish()
+        self.assertEqual(self.poll(check, 9999999, **only, trigger_at=6), 0)
+        # A new interval counts from now on, without a restart.
+        self.assertEqual([self.poll(check, t, trigger_at=6) for t in (20000000, 20000060)], [0, 1])
+
+    def test_switched_off_check(self):
+        off = {'enabled': False}
+        for on_request in (False, True):
+            check = agent.Check('test', Mock(), 'send', delay=60, on_request=on_request)
+            self.assertEqual(self.poll(check, 1000, **off), 0)
+            self.assertEqual(self.poll(check, 9000, **off), 0)
+            self.assertEqual(self.poll(check, 9000, **off, trigger_at=5), int(on_request))
+
+    def test_stuck_runs_are_replaced(self):
+        check = agent.Check('test', Mock(), 'send', delay=0, patience=150)
+        self.assertEqual([self.poll(check, t) for t in (1000, 1149, 1150, 1299)], [1, 0, 1, 0])
+        # The first run coming back after all does not count as the end of the second.
+        self.started[0][0].is_alive.return_value = False
+        self.assertEqual(self.poll(check, 1299), 0)
+        self.finish()
+        self.assertEqual([self.poll(check, t) for t in (1301, 4750)], [0, 1])
+
+    def test_refresher_keeps_the_last_answer(self):
+        lookup = Mock(side_effect=[{'a': 1}, None, OSError('no network'), {'a': 2}])
+        value = agent.Refresher('test', lookup, keep=100, retry=10)
+        self.assertIsNone(value.current())
+        self.assertIsNone(value.current())
+        self.assertEqual(len(self.started), 1)  # a lookup that hangs is never doubled
+        self.finish()
+        self.assertEqual(value.current(), {'a': 1})
+        for self.now, runs in ((1099, 1), (1100, 2)):
+            self.assertEqual(value.current(), {'a': 1})
+            self.assertEqual(len(self.started), runs)
+        self.finish()
+        for self.now, runs in ((1109, 2), (1110, 3)):
+            self.assertEqual(value.current(), {'a': 1})
+            self.assertEqual(len(self.started), runs)
+        with self.assertRaises(OSError):
+            self.finish()
+        self.started[-1][0].is_alive.return_value = False
+        self.now = 1119
+        value.current()
+        self.assertEqual(len(self.started), 3)
+        self.now = 1120
+        value.current()
+        self.finish()
+        self.assertEqual(value.current(), {'a': 2})
+
+    def test_latency_targets_keep_their_own_rhythm(self):
+        runner = agent.LatencyRunner(Mock(), True)
+        targets = [{'id': 1, 'host': 'a', 'port': 80, 'interval_sec': 60}, {'id': 2, 'host': 'b', 'port': 80, 'interval_sec': 5},
+                   {'id': 3, 'host': 'c', 'port': 0}]
+
+        def poll(now, targets=targets):
+            self.now = now
+            before = len(self.started)
+            runner.poll(targets, 60)
+            if len(self.started) == before:
+                return []
+            self.started[-1][0].is_alive.return_value = False
+            return [target['id'] for target in self.started[-1][2][0]]
+
+        self.assertEqual(poll(1000), [1, 2])
+        self.assertEqual([poll(t) for t in (1004, 1004.5, 1006, 1010, 1040, 1041)], [[], [2], [], [2], [2], []])
+        self.assertEqual([poll(t) for t in (1045, 1059, 1060.2)], [[2], [2], [1]])
+        self.assertEqual(poll(1061, [dict(targets[0], interval_sec=10)]), [1])
+
+    def test_latency_round_that_hangs(self):
+        runner = agent.LatencyRunner(Mock(), True)
+        target = {'id': 1, 'host': 'a', 'port': 80, 'interval_sec': 60}
+        for self.now, runs in ((1000, 1), (1149, 1), (1150, 2)):
+            runner.poll([target], 60)
+            self.assertEqual(len(self.started), runs)
+
+
+class RunAllTests(unittest.TestCase):
+    def test_leaves_out_what_fails_or_hangs(self):
         release = threading.Event()
-        targets = [{'id': 1, 'host': 'slow', 'port': 443}, {'id': 2, 'host': 'fast', 'port': 443}]
+        self.addCleanup(release.set)
+        started = time.monotonic()
+        jobs = {'hangs': lambda: release.wait(10), 'fails': lambda: 1 / 0, 'works': lambda: 5}
+        self.assertEqual(dict(agent._run_all(jobs, workers=3, timeout=0.2)), {'works': 5})
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertEqual(dict(agent._run_all({}, workers=3, timeout=0.2)), {})
 
-        def probe(host, port, **kwargs):
-            if host == 'slow':
-                stuck.set()
-                release.wait(10)
-            return {
-                'ipv4': {'status': 'ok', 'rtt_ms': 12.5},
-                'ipv6': {'status': 'unavailable', 'rtt_ms': None},
-            }, {'ipv4': '127.0.0.1'}
+    def test_peer_probe_ids_are_free_again_after_a_timeout(self):
+        runner = agent.PeerProbeRunner(Mock(), True)
+        tasks = [{'probe_id': pid, 'dst_id': 1, 'ip': '127.0.0.1', 'family': 'ipv4', 'tcp_ports': [80]} for pid in ('fast', 'slow')]
 
-        as_completed = agent.concurrent.futures.as_completed
-        try:
-            with (patch.object(agent, '_probe_tcp_target', side_effect=probe),
-                  patch.object(agent.concurrent.futures, 'as_completed',
-                               side_effect=lambda futs, timeout: as_completed(futs, timeout=0.2)),
-                  patch.object(agent, 'post') as post):
-                start = time.monotonic()
-                runner.run_if_due(self.url, 'token', targets, blocking=True)
-                elapsed = time.monotonic() - start
-            self.assertTrue(stuck.is_set())
-            self.assertLess(elapsed, 1.5)
-            self.assertFalse(runner._busy)
-            self.assertEqual(runner._busy_since, 0.0)
-            self.assertEqual(runner.snapshot_ips(), {2: {'ipv4': '127.0.0.1'}})
-            post.assert_called_once()
-            self.assertEqual(post.call_args.args[1], '/api/agent/observations')
-            samples = post.call_args.args[2]['latencies']
-            self.assertEqual([(s['target_id'], s['family'], s['rtt_ms']) for s in samples],
-                             [(2, 'ipv4', 12.5), (2, 'ipv6', None)])
-        finally:
-            release.set()
-
-    def test_watchdog_keeps_new_run_busy_when_old_run_returns(self):
-        target = {'id': 1, 'name': 'test', 'host': 'localhost', 'port': 443}
-        for runner, config in (
-            (agent.ObservationRunner(self.url), [target]),
-            (agent.BlockCheckRunner(self.url), {'targets_v4': [target]}),
-        ):
-            with self.subTest(runner=type(runner).__name__):
-                start = time.monotonic()
-                # A clock this test sets itself: worker threads left over from earlier tests may read
-                # time.monotonic while it is patched, and must not use up the times meant for run_if_due.
-                clock = [start]
-                with (patch.object(agent.threading, 'Thread') as thread,
-                      patch.object(agent.time, 'monotonic', side_effect=lambda: clock[0])):
-                    runner.run_if_due(self.url, 'token', config)
-                    first = thread.call_args.kwargs['args']
-                    clock[0] = start + 149
-                    runner.run_if_due(self.url, 'token', config)
-                    self.assertEqual(thread.call_count, 1)
-                    clock[0] = start + 150
-                    runner.run_if_due(self.url, 'token', config)
-                    self.assertEqual(thread.call_count, 2)
-                    second = thread.call_args.kwargs['args']
-                with (patch.object(agent, '_probe_tcp_target', side_effect=OSError),
-                      patch.object(agent, '_probe_block_point', return_value={}),
-                      patch.object(agent, 'post')):
-                    runner._execute(*first)
-                    self.assertTrue(runner._busy)
-                    self.assertEqual(runner._busy_since, start + 150)
-                    runner._execute(*second)
-                    self.assertFalse(runner._busy)
-                    self.assertEqual(runner._busy_since, 0.0)
-
-    def test_peer_timeout_reports_partial_results_and_releases_ids(self):
-        runner = agent.PeerProbeRunner(self.url)
-        tasks = [{'probe_id': pid, 'dst_id': 1, 'ip': '127.0.0.1', 'family': 'ipv4'}
-                 for pid in ('fast', 'slow')]
-
-        def complete_first(futs, timeout):
+        def measure(jobs, workers, timeout):
+            self.assertEqual(runner.running, {'fast', 'slow'})
             self.assertEqual(timeout, 18)
-            yield futs[0]
-            raise agent.concurrent.futures.TimeoutError
+            runner.start(tasks, wait=True)  # repeated by the panel meanwhile
+            yield 'fast', {'status': 'ok'}
 
-        with (patch.object(agent.concurrent.futures, 'ThreadPoolExecutor') as executor,
-              patch.object(agent.concurrent.futures, 'as_completed', side_effect=complete_first),
-              patch.object(agent, 'post') as post):
-            pool = executor.return_value
-            fast = Mock()
-            fast.result.return_value = {'probe_id': 'fast', 'status': 'ok'}
-            pool.submit.side_effect = [fast, Mock()]
-            runner.run_tasks(self.url, 'token', tasks, blocking=True)
-            pool.shutdown.assert_called_once_with(wait=False, cancel_futures=True)
-            self.assertFalse(runner._inflight)
-            self.assertEqual([item['probe_id'] for item in post.call_args.args[2]['results']], ['fast'])
-
-    def test_block_checks_share_one_deadline(self):
-        runner = agent.BlockCheckRunner(self.url)
-        targets = [{'name': name, 'host': 'localhost'} for name in ('slow', 'fast')]
-        slow, fast = Mock(), Mock()
-        slow.result.side_effect = agent.concurrent.futures.TimeoutError
-        fast.result.return_value = {'name': 'fast'}
-        start = float(int(time.monotonic()) + 10)
-        with (patch.object(agent.concurrent.futures, 'ThreadPoolExecutor') as executor,
-              patch.object(agent.time, 'monotonic', side_effect=[start, start, start + 1, start + 35]),
-              patch.object(agent, 'post') as post):
-            pool = executor.return_value
-            pool.submit.side_effect = [slow, fast]
-            runner.run_if_due(self.url, 'token', {'targets_v4': targets}, blocking=True)
-            slow.result.assert_called_once_with(timeout=34.0)
-            fast.result.assert_called_once_with(timeout=0.1)
-            pool.shutdown.assert_called_once_with(wait=False, cancel_futures=True)
-            self.assertEqual(post.call_args.args[2]['families'], [{'family': 4, 'targets': [{'name': 'fast'}]}])
-            self.assertFalse(runner._busy)
+        with patch.object(agent, '_run_all', side_effect=measure) as run_all:
+            runner.start(tasks, wait=True)
+        run_all.assert_called_once()
+        self.assertFalse(runner.running)
+        runner.send.assert_called_once_with(
+            '/api/agent/peer-probe', {'results': [{'probe_id': 'fast', 'dst_id': 1, 'family': 'ipv4', 'status': 'ok'}]}, attempts=1)
 
 
 class ProbeTests(unittest.TestCase):
-    def test_only_first_record_per_family_and_cadence(self):
-        p = agent.ManagementProbe('https://example.invalid:9443')
+    def test_panel_probe_uses_the_first_record_per_family(self):
         info = [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, '', (f'127.0.0.{i}', 9443)) for i in (1, 2)]
         info += [(socket.AF_INET6, socket.SOCK_STREAM, socket.IPPROTO_TCP, '', ('::1', 9443, 0, 0))]
-        v4, v6 = Mock(), Mock()
-        v6.connect.side_effect = OSError()
-        with (patch.object(agent, 'PROBE_TIMEOUT', 5),
-              patch.object(agent.time, 'monotonic', return_value=1) as clock,
-              patch.object(agent.socket, 'getaddrinfo', return_value=info) as dns,
-              patch.object(agent.socket, 'socket', side_effect=[contextlib.nullcontext(v4), contextlib.nullcontext(v6)]) as factory):
-            result = p.sample_if_due()
-            self.assertEqual(result, {'ipv4': {'status': 'ok', 'rtt_ms': 0}, 'ipv6': {'status': 'failed', 'rtt_ms': None}})
-            clock.return_value = 300
-            self.assertIsNone(p.sample_if_due())
+        with (patch.object(agent.socket, 'getaddrinfo', return_value=info) as dns,
+              patch.object(agent, '_tcp_rtt', side_effect=[1.23456, None]) as connect):
+            result = agent.probe_panel('https://example.invalid:9443')
+        self.assertEqual(result, {'ipv4': {'status': 'ok', 'rtt_ms': 1.235}, 'ipv6': {'status': 'failed', 'rtt_ms': None}})
         dns.assert_called_once_with('example.invalid', 9443, socket.AF_UNSPEC, socket.SOCK_STREAM, socket.IPPROTO_TCP)
-        self.assertEqual(factory.call_count, 2)
-        v4.connect.assert_called_once_with(('127.0.0.1', 9443))
-        v6.connect.assert_called_once_with(('::1', 9443, 0, 0))
-        v4.settimeout.assert_called_once_with(2.5)
+        self.assertEqual([c.args for c in connect.call_args_list], [('127.0.0.1', 9443, 2.5), ('::1', 9443, 2.5)])
 
     def test_failed_resolution_vs_missing_family(self):
-        p = agent.ManagementProbe('https://example.invalid')
         with patch.object(agent.socket, 'getaddrinfo', side_effect=socket.gaierror(socket.EAI_AGAIN, 'temporary DNS error')):
-            self.assertTrue(all(x['status'] == 'failed' for x in p.sample_if_due().values()))
-        p = agent.ManagementProbe('https://example.invalid')
+            self.assertTrue(all(x['status'] == 'failed' for x in agent.probe_panel('https://example.invalid').values()))
         with patch.object(agent.socket, 'getaddrinfo', return_value=[]):
-            self.assertTrue(all(x['status'] == 'unavailable' for x in p.sample_if_due().values()))
-
-    def test_dns_timeout_does_not_spawn_unbounded_resolvers(self):
-        release = threading.Event()
-        p = agent.ManagementProbe('https://example.invalid')
-        with patch.object(agent.socket, 'getaddrinfo', side_effect=lambda *args: release.wait(1) and []) as dns:
-            try:
-                self.assertIsNone(p.resolve(0.01))
-                self.assertIsNone(p.resolve(0.01))
-            finally:
-                release.set()
-                p.resolver.join(1)
-        self.assertEqual(dns.call_count, 1)
+            self.assertTrue(all(x['status'] == 'unavailable' for x in agent.probe_panel('https://example.invalid').values()))
 
     def test_real_loopback_tcp(self):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-            listener.bind(('127.0.0.1', 0))
-            listener.listen()
-            p = agent.ManagementProbe('http://127.0.0.1:' + str(listener.getsockname()[1]))
-            result = p.sample_if_due()
-            self.assertEqual(result['ipv4']['status'], 'ok')
-            self.assertGreaterEqual(result['ipv4']['rtt_ms'], 0)
-            self.assertEqual(result['ipv6'], {'status': 'unavailable', 'rtt_ms': None})
-            self.assertIsNone(p.sample_if_due())
-
-    def test_heartbeat_sends_only_new_probe(self):
-        metrics, probe = Mock(), Mock()
-        metrics.sample.return_value = {'cpu_percent': None}
-        sample = {'ipv4': {'status': 'ok', 'rtt_ms': 1}}
-        probe.sample_if_due.side_effect = [sample, None]
-        with patch.object(agent, 'post', return_value={'ok': True}) as post:
-            agent.heartbeat('http://127.0.0.1', 'test', metrics, probe)
-            agent.heartbeat('http://127.0.0.1', 'test', metrics, probe)
-        a, b = [c.args[2] for c in post.call_args_list]
-        self.assertEqual(a['management_probe'], sample)
-        self.assertNotIn('management_probe', b)
-        self.assertEqual(b['metrics'], {'cpu_percent': None})
+        with socket.create_server(('127.0.0.1', 0)) as listener:
+            result = agent.probe_panel('http://127.0.0.1:' + str(listener.getsockname()[1]))
+        self.assertEqual(result['ipv4']['status'], 'ok')
+        self.assertGreaterEqual(result['ipv4']['rtt_ms'], 0)
+        self.assertEqual(result['ipv6'], {'status': 'unavailable', 'rtt_ms': None})
 
     def test_detect_public_ipv6_handles_nat66_and_v4_only(self):
         ok_sock = Mock()
         with patch.object(agent.socket, 'socket', return_value=contextlib.nullcontext(ok_sock)):
-            self.assertTrue(agent.detect_public_ipv6(timeout=0.2))
-        ok_sock.connect.assert_called_once_with(('2606:4700:4700::1111', 443, 0, 0))
+            self.assertTrue(agent.detect_public_ipv6())
+        ok_sock.connect.assert_called_once_with(('2606:4700:4700::1111', 443))
         fail_sock = Mock()
         fail_sock.connect.side_effect = OSError('Network is unreachable')
         with patch.object(agent.socket, 'socket', return_value=contextlib.nullcontext(fail_sock)):
-            self.assertFalse(agent.detect_public_ipv6(timeout=0.2))
+            self.assertFalse(agent.detect_public_ipv6())
 
     def test_fetch_geo_info_parses_and_redacts_ip(self):
         fake_resp = Mock()
@@ -541,7 +559,6 @@ class ProbeTests(unittest.TestCase):
         self.assertAlmostEqual(info['lat'], 33.9192)
         self.assertAlmostEqual(info['lon'], -118.4165)
         self.assertNotIn('ip', info)
-        self.assertIsNone(agent.GeoDiscoverer('http://127.0.0.1:8080').current(blocking=True))
 
     def test_stream_cn_probes_and_low_mem_guards(self):
         import io
