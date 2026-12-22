@@ -37,35 +37,25 @@ def parse_route_options(value: object) -> dict[str, list[str]]:
         return {}
     if not isinstance(value, dict):
         raise Problem(400, '追踪范围参数格式无效')
-    regions_raw = value.get('regions') or []
-    carriers_raw = value.get('carriers') or []
-    protocols_raw = value.get('protocols') or []
-    if not all(isinstance(x, list) for x in (regions_raw, carriers_raw, protocols_raw)):
+    regions, carriers, protocols = (value.get(key) or [] for key in ('regions', 'carriers', 'protocols'))
+    if not all(isinstance(x, list) for x in (regions, carriers, protocols)):
         raise Problem(400, '追踪范围参数格式无效')
-    if not all(isinstance(x, str) for x in (*carriers_raw, *protocols_raw)):
+    if not all(isinstance(x, str) for x in (*carriers, *protocols)):
         raise Problem(400, '追踪范围参数格式无效')
-    if len(regions_raw) > 40:
+    if len(regions) > 40:
         raise Problem(400, '省份最多选择 40 个')
-    regions: list[str] = []
-    for r in regions_raw:
-        if not isinstance(r, str) or not ROUTE_REGION_RE.fullmatch(r.strip()):
-            raise Problem(400, '省份名称无效')
-        if r.strip() not in regions:
-            regions.append(r.strip())
-    carriers = [c for c in ROUTE_FILTER_CARRIERS if c in carriers_raw]
-    if len(carriers) != len({c for c in carriers_raw}):
+    if not all(isinstance(r, str) and ROUTE_REGION_RE.fullmatch(r.strip()) for r in regions):
+        raise Problem(400, '省份名称无效')
+    if not set(carriers) <= set(ROUTE_FILTER_CARRIERS):
         raise Problem(400, '运营商仅支持 电信 / 联通 / 移动 / 教育网')
-    protocols = [p for p in ('tcp', 'icmp') if p in protocols_raw]
-    if len(protocols) != len({p for p in protocols_raw}):
+    if not set(protocols) <= {'tcp', 'icmp'}:
         raise Problem(400, '协议仅支持 tcp / icmp')
-    out: dict[str, list[str]] = {}
-    if regions:
-        out['regions'] = regions
-    if carriers:
-        out['carriers'] = carriers
-    if protocols and len(protocols) < 2:
-        out['protocols'] = protocols
-    return out
+    options = {
+        'regions': list(dict.fromkeys(r.strip() for r in regions)),
+        'carriers': [c for c in ROUTE_FILTER_CARRIERS if c in carriers],
+        'protocols': list(set(protocols)) if len(set(protocols)) == 1 else [],
+    }
+    return {key: chosen for key, chosen in options.items() if chosen}
 
 
 def parse_target_node_ids(value: object, *, limit: int = 256) -> list[int]:
@@ -74,26 +64,20 @@ def parse_target_node_ids(value: object, *, limit: int = 256) -> list[int]:
         raise Problem(400, '请至少选择 1 台目标机器')
     if len(value) > limit:
         raise Problem(400, f'单次最多选择 {limit} 台机器')
-    out: list[int] = []
-    seen: set[int] = set()
-    for item in value:
-        if type(item) is not int or item < 1 or item > 10**14:
-            raise Problem(400, '节点编号格式无效')
-        if item not in seen:
-            seen.add(item)
-            out.append(item)
-    return out
+    if any(type(item) is not int or not 1 <= item <= 10**14 for item in value):
+        raise Problem(400, '节点编号格式无效')
+    return list(dict.fromkeys(value))
 
 
 def trigger_map_for_kind(server: HopServer, kind: str) -> dict[int, int]:
     """Return the in-memory trigger timestamp dictionary for a task kind."""
-    if kind == 'ipquality':
-        return server.ipquality_triggers
-    if kind == 'speedtest':
-        return server.speed_triggers
-    if kind == 'block':
-        return server.block_triggers
-    return server.route_triggers
+    return {
+        'ipquality': server.ipquality_triggers,
+        'speedtest': server.speed_triggers,
+        'block': server.block_triggers,
+        'bgp': server.bgp_triggers,
+        'route': server.route_triggers,
+    }[kind]
 
 
 def bump_node_trigger(trigger_map: dict[int, int], node_id: int, now: int) -> int:
@@ -119,21 +103,16 @@ def resolve_connected_node_ids(
             node_ids,
         ).fetchall()
     }
-    missing = [nid for nid in node_ids if nid not in rows]
-    if missing:
-        raise Problem(404, f'所选机器不存在（#{missing[0]}）')
-    unconnected = [rows[nid]['name'] or f'#{nid}' for nid in node_ids if not rows[nid]['agent_hash']]
-    if unconnected:
-        raise Problem(409, f'节点「{unconnected[0]}」尚未接入 Agent，无法执行')
-    if enforce_quota:
-        qmap = evaluate_quotas_batch(c, list(rows.values()), now_ts=now_ts)
-        exhausted = [
-            rows[nid]['name'] or f'#{nid}'
-            for nid in node_ids
-            if qmap.get(nid, {}).get('exhausted')
-        ]
-        if exhausted:
-            raise Problem(409, f'节点「{exhausted[0]}」本周期流量已耗尽并处于停测保护中，请先调整流量限额或重置周期流量')
+    for nid in node_ids:
+        if nid not in rows:
+            raise Problem(404, f'所选机器不存在（#{nid}）')
+    for nid in node_ids:
+        if not rows[nid]['agent_hash']:
+            raise Problem(409, f"节点「{rows[nid]['name'] or f'#{nid}'}」尚未接入 Agent，无法执行")
+    quotas = evaluate_quotas_batch(c, list(rows.values()), now_ts=now_ts) if enforce_quota else {}
+    for nid in node_ids:
+        if quotas.get(nid, {}).get('exhausted'):
+            raise Problem(409, f"节点「{rows[nid]['name'] or f'#{nid}'}」本周期流量已耗尽并处于停测保护中，请先调整流量限额或重置周期流量")
     return node_ids
 
 
@@ -152,44 +131,24 @@ def expire_and_prune_scheduled_tasks(c: sqlite3.Connection, now: int) -> None:
     )
 
 
+def _json_or_none(raw: str | None) -> object:
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError:
+        return None
+
+
 def serialize_scheduled_task(row: sqlite3.Row, now: int) -> dict[str, object]:
     """Convert a joined scheduled_tasks + nodes row into an admin API object."""
     seen = row['last_seen']
-    node_status = (
-        'pending'
-        if seen is None
-        else ('online' if row['agent_hash'] and now - seen < ONLINE_SECONDS else 'offline')
-    )
-    geo = None
-    if row['geo_json']:
-        try:
-            geo = json.loads(row['geo_json'])
-        except ValueError:
-            geo = None
-    opts: dict[str, object] = {}
-    try:
-        raw_opts = row['options_json']
-    except (IndexError, KeyError):
-        raw_opts = None
-    if raw_opts:
-        try:
-            loaded = json.loads(raw_opts)
-            if isinstance(loaded, dict):
-                opts = loaded
-        except ValueError:
-            opts = {}
+    online = row['agent_hash'] and seen is not None and now - seen < ONLINE_SECONDS
+    options = _json_or_none(row['options_json'])
     return {
-        'id': row['id'],
-        'kind': row['kind'],
-        'node_id': row['node_id'],
+        **{key: row[key] for key in ('id', 'kind', 'node_id', 'run_at', 'status', 'created_at', 'dispatched_at')},
         'node_name': row['node_name'] or f"#{row['node_id']}",
         'node_location': row['node_location'] or '',
         'node_group': row['node_group'] or '',
-        'node_geo': geo,
-        'node_status': node_status,
-        'run_at': row['run_at'],
-        'status': row['status'],
-        'created_at': row['created_at'],
-        'dispatched_at': row['dispatched_at'],
-        'options': opts,
+        'node_geo': _json_or_none(row['geo_json']),
+        'node_status': 'pending' if seen is None else 'online' if online else 'offline',
+        'options': options if isinstance(options, dict) else {},
     }

@@ -674,14 +674,15 @@ class ObservationUnitTests(unittest.TestCase):
         self.assertEqual(v_no_tool['kind'], block.BLOCK_NO_TOOL)
 
         # 2. Verify config validation constraints
+        current = {'enabled': True, 'interval': 21600, 'targets': []}
         too_many = [
             {'name': f'T{i}', 'host': f'198.51.100.{i + 1}', 'port': 443, 'enabled': True, 'enabled_v6': False}
             for i in range(13)
         ]
         with self.assertRaises(ValueError):
-            block.validate_block_config({'interval': 21600, 'targets': too_many})
+            block.validate_block_config({'interval': 21600, 'targets': too_many}, existing=current)
         with self.assertRaises(ValueError):
-            block.validate_block_config({'interval': 12345})
+            block.validate_block_config({'interval': 12345}, existing=current)
 
         # 3. Full server + Agent API + privacy & scheduled-task integration
         with tempfile.TemporaryDirectory() as td:

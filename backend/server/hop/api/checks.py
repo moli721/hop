@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from hop.api.request import Request
+from hop.api.request import Request, valid_or_400
 from hop.api.routes import route
 from hop.audit import audit
 from hop.catalogs.speed import (
@@ -32,7 +33,33 @@ from hop.monitoring.observations import normalize_trace_payload, record_route_tr
 from hop.monitoring.traffic_ledger import CN_PROVINCES
 
 
+def _connected_nodes(c: sqlite3.Connection) -> list[int]:
+    return [r['id'] for r in c.execute('SELECT id FROM nodes WHERE agent_hash IS NOT NULL')]
+
+
+def _chosen_nodes(body: dict, key: str = 'node_ids') -> list[int] | None:
+    return None if body.get(key) is None else parse_target_node_ids(body[key])
+
+
+def _nodes_to_check(c: sqlite3.Connection, chosen: list[int] | None, everywhere: object) -> list[int]:
+    if chosen is not None:
+        return resolve_connected_node_ids(c, chosen)
+    return _connected_nodes(c) if everywhere else []
+
+
 class ChecksApi(Request):
+    def _start_check(self, kind: str, node_ids: list[int], options: dict | None = None) -> int:
+        """Have the agents of these machines run a check at their next heartbeat."""
+        now = trigger_at = int(time.time())
+        triggers = trigger_map_for_kind(self.server, kind)
+        with self.server.live_lock:
+            for nid in node_ids:
+                trigger_at = bump_node_trigger(triggers, nid, now)
+                if kind == 'route':
+                    self.server.route_trigger_opts[nid] = options or {}
+        self.server.settings_changed()
+        return trigger_at
+
     @route('POST', '/api/admin/nodes/{id}/(bgp|ipquality)')
     def collect_report(self, node_id, kind):
         i=int(node_id)
@@ -57,8 +84,7 @@ class ChecksApi(Request):
             try: data=normalize_ipquality(body.get('report'),family)
             except (ValueError,OverflowError,RecursionError) as e: raise Problem(400,str(e)[:140]) from None
             if data['measured_at']>time.time()+300: raise Problem(400,'检测时间超出当前时间')
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
+        with self.transaction() as c:
             latest=c.execute('SELECT agent_hash FROM nodes WHERE id=?',(i,)).fetchone()
             if not latest or latest['agent_hash']!=node['agent_hash']: raise Problem(409,'节点接入身份已变化，请刷新')
             c.execute('INSERT INTO node_reports VALUES(?,?,?,?,?) ON CONFLICT(node_id,kind,family) DO UPDATE SET collected_at=excluded.collected_at,payload=excluded.payload',(i,kind,family,int(time.time()),json.dumps(data,ensure_ascii=False,allow_nan=False)))
@@ -74,13 +100,11 @@ class ChecksApi(Request):
         body=self.body(131072)
         tid=body.get('target_id')
         if type(tid) is not int or tid<1: raise Problem(400,'请选择有效的国内观测端点')
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
+        with self.transaction() as c:
             if not c.execute('SELECT 1 FROM nodes WHERE id=?',(i,)).fetchone(): raise Problem(404,'节点不存在')
             target=c.execute('SELECT id,category,region,carrier FROM observation_targets WHERE id=?',(tid,)).fetchone()
             if not target: raise Problem(404,'观测端点不存在')
-            try: norm=normalize_trace_payload(body)
-            except ValueError as e: raise Problem(400,str(e)) from None
+            norm=valid_or_400(normalize_trace_payload,body)
             record_route_trace(c, i, dict(target), norm)
             audit(c,'report_trace',i)
         self.server.bump_obs_version()
@@ -92,80 +116,24 @@ class ChecksApi(Request):
     def admin_node_reports(self, node_id):
         return self.node_reports(int(node_id),public=False)
 
-    @route('POST', '/api/admin/nodes/{id}/speedtest/trigger')
-    def trigger_speedtest(self, node_id):
-        self.body()
-        nid=int(node_id)
-        now=int(time.time())
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
-            resolve_connected_node_ids(c, [nid], now_ts=now, enforce_quota=True)
-            audit(c,'speedtest_trigger',nid)
-        with self.server.live_lock:
-            trig_ts=bump_node_trigger(self.server.speed_triggers, nid, now)
-        self.server.settings_changed()
-        return self.reply(200,{'ok':True,'trigger_at':trig_ts})
-
-    @route('POST', '/api/admin/nodes/{id}/ipquality/trigger')
-    def trigger_ipquality(self, node_id):
-        self.body()
-        nid=int(node_id)
-        now=int(time.time())
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
-            resolve_connected_node_ids(c, [nid], now_ts=now, enforce_quota=True)
-            audit(c,'ipquality_trigger',nid)
-        with self.server.live_lock:
-            trig_ts=bump_node_trigger(self.server.ipquality_triggers, nid, now)
-        self.server.settings_changed()
-        return self.reply(200,{'ok':True,'trigger_at':trig_ts})
-
-    @route('POST', '/api/admin/nodes/{id}/benchmark/trigger')
-    def trigger_benchmark(self, node_id):
+    @route('POST', '/api/admin/nodes/{id}/(speedtest|ipquality|benchmark|bgp|route)/trigger')
+    def trigger_check(self, node_id, kind):
         body=self.body()
+        options=parse_route_options(body.get('options')) if kind=='route' else {}
         nid=int(node_id)
         now=int(time.time())
-        inc_gb=bool(body.get('include_geekbench',False))
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
+        with self.transaction() as c:
             resolve_connected_node_ids(c, [nid], now_ts=now, enforce_quota=True)
-            audit(c,'benchmark_trigger',nid)
-        with self.server.live_lock:
-            last = self.server.benchmark_triggers.get(nid, {}).get('trigger_at', 0)
-            now = max(now, last + 1)
-            self.server.benchmark_triggers[nid]={'trigger_at':now,'include_geekbench':inc_gb}
-        self.server.settings_changed()
-        return self.reply(200,{'ok':True,'trigger_at':now})
-
-    @route('POST', '/api/admin/nodes/{id}/bgp/trigger')
-    def trigger_bgp(self, node_id):
-        self.body()
-        nid=int(node_id)
-        now=int(time.time())
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
-            resolve_connected_node_ids(c, [nid], now_ts=now, enforce_quota=True)
-            audit(c,'bgp_trigger',nid)
-        with self.server.live_lock:
-            now = bump_node_trigger(self.server.bgp_triggers, nid, now)
-        self.server.settings_changed()
-        return self.reply(200,{'ok':True,'trigger_at':now})
-
-    @route('POST', '/api/admin/nodes/{id}/route/trigger')
-    def trigger_route(self, node_id):
-        rbody=self.body()
-        route_opts=parse_route_options(rbody.get('options'))
-        nid=int(node_id)
-        now=int(time.time())
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
-            resolve_connected_node_ids(c, [nid], now_ts=now, enforce_quota=True)
-            audit(c,'route_trigger',nid)
-        with self.server.live_lock:
-            trig_ts=bump_node_trigger(self.server.route_triggers, nid, now)
-            self.server.route_trigger_opts[nid]=route_opts
-        self.server.settings_changed()
-        return self.reply(200,{'ok':True,'trigger_at':trig_ts})
+            audit(c,f'{kind}_trigger',nid)
+        if kind=='benchmark':
+            with self.server.live_lock:
+                last=self.server.benchmark_triggers.get(nid, {}).get('trigger_at', 0)
+                trigger_at=max(now, last+1)
+                self.server.benchmark_triggers[nid]={'trigger_at':trigger_at,'include_geekbench':bool(body.get('include_geekbench'))}
+            self.server.settings_changed()
+        else:
+            trigger_at=self._start_check(kind, [nid], options)
+        return self.reply(200,{'ok':True,'trigger_at':trigger_at})
 
     @route('POST', '/api/admin/tasks/run')
     def run_task(self):
@@ -174,20 +142,12 @@ class ChecksApi(Request):
         req_ids=parse_target_node_ids(body.get('node_ids'))
         task_opts=parse_route_options(body.get('options')) if kind=='route' else {}
         now=int(time.time())
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
+        with self.transaction() as c:
             valid_ids=resolve_connected_node_ids(c, req_ids, now_ts=now, enforce_quota=True)
             for nid in valid_ids:
                 audit(c, f'{kind}_trigger', nid)
-        tmap=trigger_map_for_kind(self.server, kind)
-        trig_ts=now
-        with self.server.live_lock:
-            for nid in valid_ids:
-                trig_ts=bump_node_trigger(tmap, nid, now)
-                if kind=='route':
-                    self.server.route_trigger_opts[nid]=task_opts
-        self.server.settings_changed()
-        return self.reply(200,{'ok':True,'kind':kind,'triggered':len(valid_ids),'node_ids':valid_ids,'trigger_at':trig_ts,'options':task_opts})
+        trigger_at=self._start_check(kind, valid_ids, task_opts)
+        return self.reply(200,{'ok':True,'kind':kind,'triggered':len(valid_ids),'node_ids':valid_ids,'trigger_at':trigger_at,'options':task_opts})
 
     @route('GET', '/api/admin/scheduled-tasks')
     def list_scheduled_tasks(self):
@@ -196,25 +156,25 @@ class ChecksApi(Request):
         if raw_kind and raw_kind not in SCHEDULED_TASK_KINDS:
             raise Problem(400,'任务类型筛选参数无效')
         now=int(time.time())
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
+        with self.transaction() as c:
             expire_and_prune_scheduled_tasks(c, now)
-            counts={k:0 for k in SCHEDULED_TASK_KINDS}
-            for cr in c.execute("SELECT kind, count(*) AS cnt FROM scheduled_tasks WHERE status='pending' GROUP BY kind").fetchall():
-                if cr['kind'] in counts:
-                    counts[cr['kind']]=cr['cnt']
-            base_sql=(
-                "SELECT s.id,s.kind,s.node_id,s.run_at,s.status,s.created_at,s.dispatched_at,s.options_json,"
-                "n.name AS node_name,n.location AS node_location,n.group_name AS node_group,"
-                "n.geo_json,n.last_seen,n.agent_hash "
-                "FROM scheduled_tasks s LEFT JOIN nodes n ON n.id=s.node_id "
+            counts=dict.fromkeys(SCHEDULED_TASK_KINDS, 0)
+            counts.update(c.execute("SELECT kind, count(*) FROM scheduled_tasks WHERE status='pending' GROUP BY kind").fetchall())
+            wanted,args=("AND s.kind=?",(raw_kind,)) if raw_kind else ('',())
+            p_rows,h_rows=(
+                c.execute(
+                    "SELECT s.id,s.kind,s.node_id,s.run_at,s.status,s.created_at,s.dispatched_at,s.options_json,"
+                    "n.name AS node_name,n.location AS node_location,n.group_name AS node_group,"
+                    "n.geo_json,n.last_seen,n.agent_hash "
+                    "FROM scheduled_tasks s LEFT JOIN nodes n ON n.id=s.node_id "
+                    f"WHERE s.status{which} {wanted} ORDER BY {order} LIMIT {limit}",
+                    args,
+                ).fetchall()
+                for which,order,limit in (
+                    ("='pending'",'s.run_at ASC,s.id ASC',200),
+                    ("!='pending'",'COALESCE(s.dispatched_at,s.run_at) DESC,s.id DESC',30 if raw_kind else 40),
+                )
             )
-            if raw_kind:
-                p_rows=c.execute(base_sql+"WHERE s.status='pending' AND s.kind=? ORDER BY s.run_at ASC,s.id ASC LIMIT 200",(raw_kind,)).fetchall()
-                h_rows=c.execute(base_sql+"WHERE s.status!='pending' AND s.kind=? ORDER BY COALESCE(s.dispatched_at,s.run_at) DESC,s.id DESC LIMIT 30",(raw_kind,)).fetchall()
-            else:
-                p_rows=c.execute(base_sql+"WHERE s.status='pending' ORDER BY s.run_at ASC,s.id ASC LIMIT 200").fetchall()
-                h_rows=c.execute(base_sql+"WHERE s.status!='pending' ORDER BY COALESCE(s.dispatched_at,s.run_at) DESC,s.id DESC LIMIT 40").fetchall()
         tasks=[serialize_scheduled_task(r, now) for r in (*p_rows, *h_rows)]
         return self.reply(200,{'tasks':tasks,'pending_counts':counts,'server_time':now})
 
@@ -262,12 +222,12 @@ class ChecksApi(Request):
     @route('POST', '/api/admin/scheduled-tasks/{id}/(cancel|delete)')
     def change_scheduled_task(self, task_id, action):
         self.body()
-        tid, st_action=int(task_id), action
+        tid=int(task_id)
         with self.server.node_mutation() as (c, prepare):
             row=c.execute('SELECT id,node_id,status FROM scheduled_tasks WHERE id=?',(tid,)).fetchone()
             if not row: raise Problem(404,'预约任务不存在')
             prepare(row['node_id'])
-            if st_action=='cancel':
+            if action=='cancel':
                 if row['status']!='pending':
                     raise Problem(409,'该预约任务已执行或已取消')
                 c.execute("UPDATE scheduled_tasks SET status='cancelled' WHERE id=?",(tid,))
@@ -294,65 +254,37 @@ class ChecksApi(Request):
     @route('POST', '/api/admin/block/config')
     def save_block_settings(self):
         body=self.body(65536)
-        allow_lb=self.server.public_url.startswith('http://')
-        trigger_all=bool(body.get('trigger_all',False))
-        raw_nids=body.get('node_ids')
-        target_nids=parse_target_node_ids(raw_nids) if raw_nids is not None else None
-        now=int(time.time())
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
-            existing=load_block_config(c)
-            try: cfg=validate_block_config(body,allow_loopback=allow_lb,existing=existing)
-            except ValueError as e: raise Problem(400,str(e)) from None
+        chosen=_chosen_nodes(body)
+        with self.transaction() as c:
+            cfg=valid_or_400(
+                validate_block_config, body, existing=load_block_config(c),
+                allow_loopback=self.server.public_url.startswith('http://'),
+            )
             save_block_config(c,cfg)
             audit(c,'block_config_save')
-            if target_nids is not None:
-                node_ids=resolve_connected_node_ids(c,target_nids)
-            elif trigger_all:
-                node_ids=[r['id'] for r in c.execute('SELECT id FROM nodes WHERE agent_hash IS NOT NULL')]
-            else:
-                node_ids=[]
-        if node_ids:
-            with self.server.live_lock:
-                for nid in node_ids:
-                    bump_node_trigger(self.server.block_triggers, nid, now)
-        self.server.settings_changed()
+            node_ids=_nodes_to_check(c,chosen,body.get('trigger_all'))
+        self._start_check('block',node_ids)
         return self.reply(200,{'ok':True,'config':cfg,'triggered':len(node_ids)})
 
     @route('POST', '/api/admin/block/trigger')
     def trigger_block_checks(self):
-        body=self.body()
-        raw_nids=body.get('node_ids')
-        target_nids=parse_target_node_ids(raw_nids) if raw_nids is not None else None
-        now=int(time.time())
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
-            if target_nids is not None:
-                node_ids=resolve_connected_node_ids(c,target_nids)
-            else:
-                node_ids=[r['id'] for r in c.execute('SELECT id FROM nodes WHERE agent_hash IS NOT NULL')]
+        chosen=_chosen_nodes(self.body())
+        with self.transaction() as c:
+            node_ids=_nodes_to_check(c,chosen,everywhere=True)
             audit(c,'block_trigger')
-        if node_ids:
-            with self.server.live_lock:
-                for nid in node_ids:
-                    bump_node_trigger(self.server.block_triggers, nid, now)
-        self.server.settings_changed()
+        self._start_check('block',node_ids)
         return self.reply(200,{'ok':True,'triggered':len(node_ids)})
 
     @route('POST', '/api/admin/nodes/{id}/block/trigger')
     def trigger_node_block_check(self, node_id):
         self.body()
-        nid=int(node_id); now=int(time.time())
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
+        nid=int(node_id)
+        with self.transaction() as c:
             node=c.execute('SELECT agent_hash FROM nodes WHERE id=?',(nid,)).fetchone()
             if not node: raise Problem(404,'机器不存在')
             if not node['agent_hash']: raise Problem(409,'该机器尚未接入 Agent，请先在 VPS 执行接入命令')
             audit(c,'block_trigger',nid)
-        with self.server.live_lock:
-            trig_ts=bump_node_trigger(self.server.block_triggers, nid, now)
-        self.server.settings_changed()
-        return self.reply(200,{'ok':True,'trigger_at':trig_ts})
+        return self.reply(200,{'ok':True,'trigger_at':self._start_check('block',[nid])})
 
     @route('GET', '/api/admin/route/config')
     def route_settings(self):
@@ -368,38 +300,17 @@ class ChecksApi(Request):
     @route('POST', '/api/admin/route/config')
     def save_route_settings(self):
         body=self.body()
-        trigger_all=bool(body.get('trigger_all',False))
-        legacy_direct_trigger = ('targets' not in body and 'node_ids' in body and 'trigger_all' not in body)
-        raw_trig_nids=body.get('trigger_node_ids')
-        explicit_trig_nids=parse_target_node_ids(raw_trig_nids) if raw_trig_nids is not None else None
-        now=int(time.time())
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
-            existing_rcfg=load_route_config(c)
-            try: cfg=validate_route_config(body, c=c, existing=existing_rcfg)
-            except ValueError as e: raise Problem(400,str(e)) from None
+        chosen=_chosen_nodes(body,'trigger_node_ids')
+        with self.transaction() as c:
+            cfg=valid_or_400(validate_route_config,body,c=c,existing=load_route_config(c))
             save_route_config(c,cfg)
             audit(c,'route_config_save')
-            if not cfg['targets']:
-                node_ids=[]
-            elif explicit_trig_nids is not None:
-                node_ids=resolve_connected_node_ids(c, explicit_trig_nids)
-            elif legacy_direct_trigger and cfg['node_ids']:
-                node_ids=resolve_connected_node_ids(c, list(cfg['node_ids']))  # type: ignore[arg-type]
-            elif trigger_all:
-                if cfg['node_ids']:
-                    ph=','.join('?' for _ in cfg['node_ids'])  # type: ignore[union-attr]
-                    node_ids=[r['id'] for r in c.execute(f'SELECT id FROM nodes WHERE agent_hash IS NOT NULL AND id IN ({ph})', tuple(cfg['node_ids']))]  # type: ignore[arg-type]
-                else:
-                    node_ids=[]
-            else:
-                node_ids=[]
-        if node_ids:
-            with self.server.live_lock:
-                for nid in node_ids:
-                    bump_node_trigger(self.server.route_triggers, nid, now)
-                    self.server.route_trigger_opts[nid]={}
-        self.server.settings_changed()
+            if chosen is None and 'node_ids' in body and not {'targets','trigger_all'} & body.keys():
+                chosen=cfg['node_ids'] or None  # older pages sent only the machines and meant "start now"
+            node_ids=_nodes_to_check(c,chosen,body.get('trigger_all')) if cfg['targets'] else []
+            if chosen is None:
+                node_ids=[nid for nid in node_ids if nid in cfg['node_ids']]
+        self._start_check('route',node_ids)
         return self.reply(200,{'ok':True,'config':cfg,'triggered':len(node_ids)})
 
     @route('GET', '/api/admin/ipquality/config')
@@ -411,28 +322,13 @@ class ChecksApi(Request):
     @route('POST', '/api/admin/ipquality/config')
     def save_ipquality_settings(self):
         body=self.body()
-        trigger_all=bool(body.get('trigger_all',False))
-        raw_nids=body.get('node_ids')
-        target_nids=parse_target_node_ids(raw_nids) if raw_nids is not None else None
-        now=int(time.time())
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
-            existing=load_ipq_config(c)
-            try: cfg=validate_and_merge_ipq_config(body,existing)
-            except ValueError as e: raise Problem(400,str(e)) from None
+        chosen=_chosen_nodes(body)
+        with self.transaction() as c:
+            cfg=valid_or_400(validate_and_merge_ipq_config,body,load_ipq_config(c))
             save_ipq_config(c,cfg)
             audit(c,'ipquality_config_save')
-            if target_nids is not None:
-                node_ids=resolve_connected_node_ids(c, target_nids)
-            elif trigger_all:
-                node_ids=[r['id'] for r in c.execute('SELECT id FROM nodes WHERE agent_hash IS NOT NULL')]
-            else:
-                node_ids=[]
-        if node_ids:
-            with self.server.live_lock:
-                for nid in node_ids:
-                    bump_node_trigger(self.server.ipquality_triggers, nid, now)
-        self.server.settings_changed()
+            node_ids=_nodes_to_check(c,chosen,body.get('trigger_all'))
+        self._start_check('ipquality',node_ids)
         return self.reply(200,{'ok':True,'config':mask_ipq_config(cfg),'triggered':len(node_ids)})
 
     @route('GET', '/api/admin/speed/config')
@@ -449,27 +345,11 @@ class ChecksApi(Request):
     @route('POST', '/api/admin/speed/config')
     def save_speed_settings(self):
         body=self.body()
-        try: cfg=validate_speed_config(body)
-        except ValueError as e: raise Problem(400,str(e)) from None
-        trigger_all=bool(body.get('trigger_all',False))
-        raw_nids=body.get('node_ids')
-        target_nids=parse_target_node_ids(raw_nids) if raw_nids is not None else None
-        now=int(time.time())
-        with self.server.connection() as c:
-            c.execute('BEGIN IMMEDIATE')
+        cfg=valid_or_400(validate_speed_config,body)
+        chosen=_chosen_nodes(body)
+        with self.transaction() as c:
             save_speed_config(c,cfg)
             audit(c,'speed_config_save')
-            if not cfg['targets']:
-                node_ids=[]
-            elif target_nids is not None:
-                node_ids=resolve_connected_node_ids(c, target_nids)
-            elif trigger_all:
-                node_ids=[r['id'] for r in c.execute('SELECT id FROM nodes WHERE agent_hash IS NOT NULL')]
-            else:
-                node_ids=[]
-        if node_ids:
-            with self.server.live_lock:
-                for nid in node_ids:
-                    bump_node_trigger(self.server.speed_triggers, nid, now)
-        self.server.settings_changed()
+            node_ids=_nodes_to_check(c,chosen,body.get('trigger_all')) if cfg['targets'] else []
+        self._start_check('speedtest',node_ids)
         return self.reply(200,{'ok':True,'config':cfg,'triggered':len(node_ids)})

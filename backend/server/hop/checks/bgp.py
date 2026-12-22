@@ -132,42 +132,48 @@ def _path(value):
     return path if all(path) else None
 
 
-def _routes(data, prefix, origins):
-    paths, seen, collectors = [], set(), set()
-    latest = _epoch(data.get('latest_time')) or _epoch(data.get('lastest_time'))
-    truncated = False
-    rrcs = data.get('rrcs', [])
-    if not isinstance(rrcs, list):
-        raise BGPSourceError('Invalid looking-glass response')
-    scanned = 0
+def _collector_name(value):
+    return value.lower() if isinstance(value, str) and re.fullmatch(r'rrc[0-9]{2,3}', value, re.I) else None
+
+
+def _distinct_routes(entries, origins, latest):
+    """Keep the valid, distinct routes to one of the origins, from (collector, AS path, time) entries."""
+    paths, seen, truncated = [], set(), False
+    for scanned, (collector, as_path, at) in enumerate(entries):
+        if len(paths) >= MAX_PATHS or scanned >= MAX_ROWS:
+            truncated = True
+            break
+        path = _path(as_path)
+        if not collector or not path or path[-1] not in origins:
+            continue
+        if at is not None and (latest is None or at > latest):
+            latest = at
+        if (collector, *path) not in seen:
+            seen.add((collector, *path))
+            paths.append({'as_path': path, 'collector': collector, 'observed_at': at})
+    appearances = Counter(asn for path in paths for asn in set(path['as_path']))
+    return {
+        'paths': paths,
+        'collectors': sorted({path['collector'] for path in paths}),
+        'observed_at': latest,
+        'top_asns': [
+            {'asn': asn, 'path_count': n}
+            for asn, n in sorted(appearances.items(), key=lambda item: (-item[1], item[0]))[:32]
+        ],
+    }, truncated
+
+
+def _glass_entries(rrcs, prefix):
     for rrc in rrcs[:128]:
-        if not isinstance(rrc, dict):
-            continue
-        collector = rrc.get('rrc')
-        if not isinstance(collector, str) or not re.fullmatch(r'rrc[0-9]{2,3}', collector, re.I):
-            continue
-        collector = collector.lower()
-        peers = rrc.get('peers')
-        if not isinstance(peers, list):
-            continue
-        for peer in peers:
-            if len(paths) >= MAX_PATHS or scanned >= MAX_ROWS:
-                return paths, sorted(collectors), latest, True
-            scanned += 1
-            if not isinstance(peer, dict) or (_prefix(peer.get('prefix')) != prefix):
-                continue
-            path = _path(peer.get('as_path'))
-            if not path or path[-1] not in origins:
-                continue
-            at = _epoch(peer.get('latest_time')) or _epoch(peer.get('lastest_time')) or _epoch(peer.get('last_updated'))
-            if at is not None and (latest is None or at > latest):
-                latest = at
-            key = (collector, tuple(path))
-            if key not in seen:
-                paths.append({'as_path': path, 'collector': collector, 'observed_at': at})
-                seen.add(key)
-                collectors.add(collector)
-    return paths, sorted(collectors), latest, truncated or len(rrcs) > 128
+        collector = _collector_name(rrc.get('rrc')) if isinstance(rrc, dict) else None
+        peers = rrc.get('peers') if collector else None
+        for peer in peers if isinstance(peers, list) else ():
+            if isinstance(peer, dict) and _prefix(peer.get('prefix')) == prefix:
+                # RIPEstat misspells latest_time in some answers.
+                at = _epoch(peer.get('latest_time')) or _epoch(peer.get('lastest_time')) or _epoch(peer.get('last_updated'))
+                yield collector, peer.get('as_path'), at
+            else:
+                yield None, None, None
 
 
 def collect_bgp(address, get=None):
@@ -206,13 +212,14 @@ def collect_bgp(address, get=None):
         out['warnings'].append('host_prefix_redacted')
     try:
         glass = _data(get, 'looking-glass', {'resource': str(net)})
-        paths, collectors, at, truncated = _routes(glass, net, set(out['origins']))
-        out.update(paths=paths, collectors=collectors, observed_at=at,
-                   truncated=out['truncated'] or truncated)
-        if paths:
+        rrcs = glass.get('rrcs', [])
+        if not isinstance(rrcs, list):
+            raise BGPSourceError('Invalid looking-glass response')
+        latest = _epoch(glass.get('latest_time')) or _epoch(glass.get('lastest_time'))
+        routes, truncated = _distinct_routes(_glass_entries(rrcs, net), out['origins'], latest)
+        out.update(routes, truncated=out['truncated'] or truncated or len(rrcs) > 128)
+        if out['paths']:
             out['status'] = 'ok'
-            appearances = Counter(a for path in paths for a in set(path['as_path']))
-            out['top_asns'] = [{'asn': a, 'path_count': n} for a, n in sorted(appearances.items(), key=lambda item: (-item[1], item[0]))[:32]]
         else:
             out['warnings'].append('no_observed_paths')
     except BGPSourceError:
@@ -233,7 +240,6 @@ def collect_bgp(address, get=None):
     return out
 
 
-_ALLOWED_STATUSES = frozenset(('ok', 'partial', 'unavailable'))
 _ALLOWED_RPKI = frozenset(('valid', 'invalid_asn', 'invalid_length', 'unknown', 'unavailable'))
 _ALLOWED_WARNINGS = frozenset((
     'network_info_unavailable', 'no_matching_prefix', 'no_origin_asn',
@@ -252,15 +258,8 @@ def normalize_bgp_report(raw: object, expected_family: str) -> dict:
     max_len = 32 if want_ver == 4 else 128
 
     raw_origins = raw.get('origins')
-    if not isinstance(raw_origins, list) or not raw_origins:
-        raise ValueError('BGP 报告缺少有效的起源 ASN')
-    origins: list[int] = []
-    seen_orig: set[int] = set()
-    for item in raw_origins[:MAX_ORIGINS]:
-        asn = _asn(item)
-        if asn is not None and asn not in seen_orig:
-            seen_orig.add(asn)
-            origins.append(asn)
+    origins = [_asn(item) for item in raw_origins[:MAX_ORIGINS]] if isinstance(raw_origins, list) else []
+    origins = list(dict.fromkeys(asn for asn in origins if asn is not None))
     if not origins:
         raise ValueError('BGP 报告缺少有效的起源 ASN')
 
@@ -282,29 +281,13 @@ def normalize_bgp_report(raw: object, expected_family: str) -> dict:
         raw_paths = []
     if not isinstance(raw_paths, list):
         raise ValueError('BGP 路径列表格式无效')
-    origin_set = set(origins)
-    paths: list[dict] = []
-    seen_paths: set[tuple[str, tuple[int, ...]]] = set()
-    collectors: set[str] = set()
-    latest_at = _epoch(raw.get('observed_at'))
-    for entry in raw_paths[:MAX_PATHS]:
-        if not isinstance(entry, dict):
-            continue
-        col = entry.get('collector')
-        if not isinstance(col, str) or not re.fullmatch(r'rrc[0-9]{2,3}', col, re.I):
-            continue
-        col = col.lower()
-        p = _path(entry.get('as_path'))
-        if not p or p[-1] not in origin_set:
-            continue
-        at = _epoch(entry.get('observed_at'))
-        if at is not None and (latest_at is None or at > latest_at):
-            latest_at = at
-        key = (col, tuple(p))
-        if key not in seen_paths:
-            seen_paths.add(key)
-            collectors.add(col)
-            paths.append({'as_path': p, 'collector': col, 'observed_at': at})
+    routes, _ = _distinct_routes(
+        (
+            (_collector_name(entry.get('collector')), entry.get('as_path'), _epoch(entry.get('observed_at')))
+            for entry in raw_paths[:MAX_PATHS] if isinstance(entry, dict)
+        ),
+        origins, _epoch(raw.get('observed_at')),
+    )
 
     rpki: dict[str, str] = {}
     raw_rpki = raw.get('rpki')
@@ -318,26 +301,16 @@ def normalize_bgp_report(raw: object, expected_family: str) -> dict:
     if prefix_len == max_len and 'host_prefix_redacted' not in warnings:
         warnings.append('host_prefix_redacted')
 
-    appearances = Counter(a for path in paths for a in set(path['as_path']))
-    top_asns = [
-        {'asn': a, 'path_count': n}
-        for a, n in sorted(appearances.items(), key=lambda item: (-item[1], item[0]))[:32]
-    ]
-    status = 'ok' if paths else 'partial'
-    fetched_at = _epoch(raw.get('fetched_at')) or int(time.time())
     return {
         'source': SOURCE,
         'family': expected_family,
-        'status': status if raw.get('status') in _ALLOWED_STATUSES else status,
+        'status': 'ok' if routes['paths'] else 'partial',
         'prefix': prefix_out,
         'prefix_length': prefix_len,
         'origins': origins,
-        'paths': paths,
+        **routes,
         'rpki': rpki,
-        'observed_at': latest_at,
-        'collectors': sorted(collectors),
         'truncated': bool(raw.get('truncated', False)) or len(raw_paths) > MAX_PATHS,
         'warnings': warnings,
-        'top_asns': top_asns,
-        'fetched_at': fetched_at,
+        'fetched_at': _epoch(raw.get('fetched_at')) or int(time.time()),
     }

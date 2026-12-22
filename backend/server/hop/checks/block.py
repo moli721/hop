@@ -6,6 +6,7 @@ import sqlite3
 from collections import defaultdict
 
 from hop.monitoring.observations import validate_host
+from hop.schema import read_setting, write_setting
 
 BLOCK_NONE = 'ok'
 BLOCK_PARTIAL = 'partial'
@@ -14,66 +15,41 @@ BLOCK_IP = 'ip_blocked'
 BLOCK_TCP_UNKNOWN = 'tcp_down'
 BLOCK_NO_TOOL = 'no_tool'
 
-BLOCK_KINDS = frozenset((
-    BLOCK_NONE, BLOCK_PARTIAL, BLOCK_TCP, BLOCK_IP, BLOCK_TCP_UNKNOWN, BLOCK_NO_TOOL,
-))
-BLOCKED_VERDICTS = frozenset((BLOCK_TCP, BLOCK_IP, BLOCK_TCP_UNKNOWN))
 BLOCK_ALLOWED_INTERVALS = frozenset((0, 3600, 10800, 21600, 43200, 86400))
 BLOCK_DEFAULT_INTERVAL = 21600
 BLOCK_MAX_PER_FAMILY = 12
 BLOCK_MAX_TARGETS_TOTAL = 40
-BLOCK_PROBES = 4
+
+
+def _test_point(name, host, host_v6, port, enabled=False, enabled_v6=False, preset=False) -> dict:
+    """One test point; it cannot be switched on for a family it has no address for."""
+    return {
+        'name': name, 'host': host, 'host_v6': host_v6, 'port': port,
+        'enabled': bool(enabled and host), 'enabled_v6': bool(enabled_v6 and host_v6), 'preset': preset,
+    }
 
 
 def block_presets() -> list[dict]:
     """Return built-in China carrier test points matching the forwarder's LatencyPresets."""
     carriers = (('电信', 'ct'), ('联通', 'cu'), ('移动', 'cm'))
-    out: list[dict] = [
-        # Chengdu over IPv4 and Sichuan over IPv6 are enabled by default and shown first.
-        {
-            'name': '成都电信', 'host': '118.123.218.132', 'host_v6': '',
-            'port': 443, 'enabled': True, 'enabled_v6': False, 'preset': True,
-        },
-        {
-            'name': '成都联通', 'host': '101.207.252.191', 'host_v6': '',
-            'port': 443, 'enabled': True, 'enabled_v6': False, 'preset': True,
-        },
-        {
-            'name': '成都移动', 'host': 'sc-chengdu-cm-v4.ip.zstaticcdn.com', 'host_v6': '',
-            'port': 443, 'enabled': True, 'enabled_v6': False, 'preset': True,
-        },
+    # Chengdu over IPv4 and Sichuan over IPv6 are enabled by default and shown first.
+    return [
+        _test_point('成都电信', '118.123.218.132', '', 443, enabled=True, preset=True),
+        _test_point('成都联通', '101.207.252.191', '', 443, enabled=True, preset=True),
+        _test_point('成都移动', 'sc-chengdu-cm-v4.ip.zstaticcdn.com', '', 443, enabled=True, preset=True),
+        *(
+            _test_point(f'四川{carrier}', '', f'sc-{code}-v6.ip.zstaticcdn.com', 80, enabled_v6=True, preset=True)
+            for carrier, code in carriers
+        ),
+        *(
+            _test_point(
+                f'{city}{carrier}', f'{area}-{code}-v4.ip.zstaticcdn.com', f'{area}-{code}-v6.ip.zstaticcdn.com', 80,
+                preset=True,
+            )
+            for city, area in (('北京', 'bj'), ('上海', 'sh'), ('广东', 'gd'))
+            for carrier, code in carriers
+        ),
     ]
-    for cname, kcode in carriers:
-        out.append({
-            'name': f'四川{cname}',
-            'host': '',
-            'host_v6': f'sc-{kcode}-v6.ip.zstaticcdn.com',
-            'port': 80,
-            'enabled': False,
-            'enabled_v6': True,
-            'preset': True,
-        })
-    for city, ccode in (('北京', 'bj'), ('上海', 'sh'), ('广东', 'gd')):
-        for cname, kcode in carriers:
-            out.append({
-                'name': f'{city}{cname}',
-                'host': f'{ccode}-{kcode}-v4.ip.zstaticcdn.com',
-                'host_v6': f'{ccode}-{kcode}-v6.ip.zstaticcdn.com',
-                'port': 80,
-                'enabled': False,
-                'enabled_v6': False,
-                'preset': True,
-            })
-    return out
-
-
-def default_block_config() -> dict:
-    """Return default block-check schedule and preset target list."""
-    return {
-        'enabled': True,
-        'interval': BLOCK_DEFAULT_INTERVAL,
-        'targets': block_presets(),
-    }
 
 
 def _clean_label(raw, limit: int = 60, *, required: bool = False, field: str = '名称') -> str:
@@ -87,163 +63,83 @@ def _clean_label(raw, limit: int = 60, *, required: bool = False, field: str = '
     return out
 
 
-def validate_block_config(body: dict, *, allow_loopback: bool = False, existing: dict | None = None) -> dict:
+def validate_block_config(body: dict, *, existing: dict, allow_loopback: bool = False) -> dict:
     """Validate and normalize block-check config payload (interval, enabled, targets)."""
-    base = existing if isinstance(existing, dict) else default_block_config()
-    enabled = bool(body.get('enabled', base.get('enabled', True)))
-    interval = body.get('interval', base.get('interval', BLOCK_DEFAULT_INTERVAL))
+    enabled = bool(body.get('enabled', existing['enabled']))
+    interval = body.get('interval', existing['interval'])
     if type(interval) is not int or interval not in BLOCK_ALLOWED_INTERVALS:
         raise ValueError('检测周期仅支持每 1/3/6/12/24 小时或仅手动触发')
-    if not enabled:
-        interval = 0
-
     raw_targets = body.get('targets')
     if raw_targets is None:
-        targets = list(base.get('targets') or block_presets())
+        targets = existing['targets']
     else:
         if not isinstance(raw_targets, list) or len(raw_targets) > BLOCK_MAX_TARGETS_TOTAL:
             raise ValueError(f'测试点数量超出限制（最多 {BLOCK_MAX_TARGETS_TOTAL} 个）')
-        preset_map = {p['name']: p for p in block_presets()}
-        seen_names: set[str] = set()
-        targets = []
-        en4 = en6 = 0
+        presets = {p['name']: p for p in block_presets()}
+        by_name: dict[str, dict] = {}
         for item in raw_targets:
             if not isinstance(item, dict):
                 raise ValueError('测试点项格式无效')
             name = _clean_label(item.get('name'), 60, required=True, field='测试点名称')
-            if name in seen_names:
+            if name in by_name:
                 raise ValueError(f'测试点名称重复：{name}')
-            seen_names.add(name)
-            p_def = preset_map.get(name)
-            if p_def is not None:
-                host = p_def['host']
-                host_v6 = p_def['host_v6']
-                port = p_def['port']
-                is_preset = True
-            else:
-                raw_h4 = _clean_label(item.get('host'), 253, field='IPv4 地址')
-                raw_h6 = _clean_label(item.get('host_v6'), 253, field='IPv6 地址')
-                if not raw_h4 and not raw_h6:
-                    raise ValueError(f'测试点「{name}」需至少填写 IPv4 或 IPv6 地址')
-                host = validate_host(raw_h4, allow_loopback=allow_loopback) if raw_h4 else ''
-                host_v6 = validate_host(raw_h6, allow_loopback=allow_loopback) if raw_h6 else ''
-                port = item.get('port', 80)
-                if type(port) is not int or not 1 <= port <= 65535:
-                    raise ValueError(f'测试点「{name}」端口必须为 1–65535 的整数')
-                is_preset = False
-            e4 = bool(item.get('enabled', False)) and bool(host)
-            e6 = bool(item.get('enabled_v6', False)) and bool(host_v6)
-            if e4:
-                en4 += 1
-            if e6:
-                en6 += 1
-            targets.append({
-                'name': name,
-                'host': host,
-                'host_v6': host_v6,
-                'port': port,
-                'enabled': e4,
-                'enabled_v6': e6,
-                'preset': is_preset,
-            })
-        if en4 > BLOCK_MAX_PER_FAMILY or en6 > BLOCK_MAX_PER_FAMILY:
+            on = item.get('enabled'), item.get('enabled_v6')
+            if name in presets:
+                preset = presets[name]
+                by_name[name] = _test_point(name, preset['host'], preset['host_v6'], preset['port'], *on, preset=True)
+                continue
+            host = _clean_label(item.get('host'), 253, field='IPv4 地址')
+            host_v6 = _clean_label(item.get('host_v6'), 253, field='IPv6 地址')
+            if not host and not host_v6:
+                raise ValueError(f'测试点「{name}」需至少填写 IPv4 或 IPv6 地址')
+            host, host_v6 = (h and validate_host(h, allow_loopback=allow_loopback) for h in (host, host_v6))
+            port = item.get('port', 80)
+            if type(port) is not int or not 1 <= port <= 65535:
+                raise ValueError(f'测试点「{name}」端口必须为 1–65535 的整数')
+            by_name[name] = _test_point(name, host, host_v6, port, *on)
+        targets = list(by_name.values())
+        if max(sum(t[key] for t in targets) for key in ('enabled', 'enabled_v6')) > BLOCK_MAX_PER_FAMILY:
             raise ValueError(f'IPv4 与 IPv6 各自最多启用 {BLOCK_MAX_PER_FAMILY} 个测试点')
-
-    return {
-        'enabled': enabled,
-        'interval': interval,
-        'targets': targets,
-    }
+    return {'enabled': enabled, 'interval': interval if enabled else 0, 'targets': targets}
 
 
 def load_block_config(c: sqlite3.Connection) -> dict:
     """Load block-check config from app_settings, merging preset defaults cleanly."""
-    presets = block_presets()
-    preset_map = {p['name']: p for p in presets}
-    row = c.execute("SELECT value FROM app_settings WHERE key='block_config'").fetchone()
-    if not row:
-        return default_block_config()
-    try:
-        saved = json.loads(row['value'])
-    except (ValueError, TypeError):
-        return default_block_config()
-    if not isinstance(saved, dict):
-        return default_block_config()
-    interval = saved.get('interval', BLOCK_DEFAULT_INTERVAL)
+    saved = read_setting(c, 'block_config')
+    interval = saved.get('interval')
     if type(interval) is not int or interval not in BLOCK_ALLOWED_INTERVALS:
         interval = BLOCK_DEFAULT_INTERVAL
-    enabled = bool(saved.get('enabled', True))
-    raw_targets = saved.get('targets')
-    if not isinstance(raw_targets, list) or not raw_targets:
-        return {'enabled': enabled, 'interval': interval, 'targets': presets}
-
-    by_name = {
-        t['name']: t for t in raw_targets
-        if isinstance(t, dict) and isinstance(t.get('name'), str) and t['name'].strip()
-    }
-    merged: list[dict] = []
-    for p in presets:
-        s = by_name.get(p['name'])
-        if s is not None:
-            merged.append({
-                **p,
-                'enabled': bool(s.get('enabled', False)) and bool(p['host']),
-                'enabled_v6': bool(s.get('enabled_v6', False)) and bool(p['host_v6']),
-            })
-        else:
-            merged.append({**p, 'enabled': False, 'enabled_v6': False})
-    for t in raw_targets:
-        if not isinstance(t, dict):
-            continue
-        name = t.get('name', '').strip() if isinstance(t.get('name'), str) else ''
-        if not name or name in preset_map:
-            continue
-        host = t.get('host', '') if isinstance(t.get('host'), str) else ''
-        host_v6 = t.get('host_v6', '') if isinstance(t.get('host_v6'), str) else ''
-        port = t.get('port', 80)
-        if not (host or host_v6) or type(port) is not int or not 1 <= port <= 65535:
-            continue
-        merged.append({
-            'name': name,
-            'host': host,
-            'host_v6': host_v6,
-            'port': port,
-            'enabled': bool(t.get('enabled', False)) and bool(host),
-            'enabled_v6': bool(t.get('enabled_v6', False)) and bool(host_v6),
-            'preset': False,
-        })
-    return {'enabled': enabled, 'interval': interval, 'targets': merged}
+    targets = block_presets()
+    if isinstance(saved.get('targets'), list) and saved['targets']:
+        points = [t for t in saved['targets'] if isinstance(t, dict) and isinstance(t.get('name'), str)]
+        by_name = {t['name']: t for t in points}
+        for preset in targets:
+            choice = by_name.get(preset['name'], {})
+            preset['enabled'] = bool(choice.get('enabled') and preset['host'])
+            preset['enabled_v6'] = bool(choice.get('enabled_v6') and preset['host_v6'])
+        preset_names = {'', *(p['name'] for p in targets)}
+        for t in points:
+            name = t['name'].strip()
+            host, host_v6 = (t[key] if isinstance(t.get(key), str) else '' for key in ('host', 'host_v6'))
+            port = t.get('port', 80)
+            if name not in preset_names and (host or host_v6) and type(port) is int and 1 <= port <= 65535:
+                targets.append(_test_point(name, host, host_v6, port, t.get('enabled'), t.get('enabled_v6')))
+    return {'enabled': bool(saved.get('enabled', True)), 'interval': interval, 'targets': targets}
 
 
 def save_block_config(c: sqlite3.Connection, cfg: dict) -> None:
-    """Persist block-check config to app_settings."""
-    blob = json.dumps(cfg, ensure_ascii=False, separators=(',', ':'))
-    c.execute(
-        "INSERT INTO app_settings(key,value) VALUES('block_config',?) "
-        'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-        (blob,),
-    )
+    write_setting(c, 'block_config', cfg)
 
 
 def block_targets_for_agent(cfg: dict) -> tuple[list[dict], list[dict]]:
     """Build active IPv4 & IPv6 target lists for Agent execution (with preset fallback)."""
-    targets = cfg.get('targets') or block_presets()
-    v4: list[dict] = []
-    v6: list[dict] = []
-    for t in targets:
-        if t.get('enabled') and t.get('host'):
-            v4.append({'name': t['name'], 'host': t['host'], 'port': int(t.get('port', 80))})
-        if t.get('enabled_v6') and t.get('host_v6'):
-            v6.append({'name': t['name'], 'host': t['host_v6'], 'port': int(t.get('port', 80))})
-    if not v4:
-        for p in block_presets():
-            if p['enabled'] and p['host']:
-                v4.append({'name': p['name'], 'host': p['host'], 'port': p['port']})
-    if not v6:
-        for p in block_presets():
-            if p['enabled_v6'] and p['host_v6']:
-                v6.append({'name': p['name'], 'host': p['host_v6'], 'port': p['port']})
-    return v4[:BLOCK_MAX_PER_FAMILY], v6[:BLOCK_MAX_PER_FAMILY]
+    def switched_on(targets, enabled, host):
+        return [{'name': t['name'], 'host': t[host], 'port': t['port']} for t in targets if t[enabled]][:BLOCK_MAX_PER_FAMILY]
+    v4, v6 = (
+        switched_on(cfg['targets'], *keys) or switched_on(block_presets(), *keys)
+        for keys in (('enabled', 'host'), ('enabled_v6', 'host_v6'))
+    )
+    return v4, v6
 
 
 def judge_block_family(family: int, targets: list[dict]) -> dict:
@@ -349,20 +245,16 @@ def validate_block_report(body: dict) -> list[dict]:
 def replace_node_block_checks(c: sqlite3.Connection, node_id: int, families: list[dict], checked_at: int) -> None:
     """Atomically replace a node's block-check results across families."""
     c.execute('DELETE FROM block_checks WHERE node_id=?', (node_id,))
-    for fam in families:
-        c.execute(
-            'INSERT INTO block_checks(node_id,family,kind,label,note,targets_json,checked_at) '
-            'VALUES(?,?,?,?,?,?,?)',
+    c.executemany(
+        'INSERT INTO block_checks(node_id,family,kind,label,note,targets_json,checked_at) VALUES(?,?,?,?,?,?,?)',
+        [
             (
-                node_id,
-                int(fam['family']),
-                fam['kind'],
-                fam['label'],
-                fam.get('note', ''),
-                json.dumps(fam['targets'], ensure_ascii=False, separators=(',', ':')),
-                checked_at,
-            ),
-        )
+                node_id, fam['family'], fam['kind'], fam['label'], fam['note'],
+                json.dumps(fam['targets'], ensure_ascii=False, separators=(',', ':')), checked_at,
+            )
+            for fam in families
+        ],
+    )
 
 
 def query_block_summaries(
@@ -372,55 +264,29 @@ def query_block_summaries(
     public: bool = True,
 ) -> dict[int, list[dict]]:
     """Query latest block-check states grouped by node_id; strips target IPs/ports for public API."""
-    if node_ids is not None:
-        if not node_ids:
-            return {}
-        ph = ','.join('?' for _ in node_ids)
-        rows = c.execute(
-            f'SELECT node_id,family,kind,label,note,targets_json,checked_at '
-            f'FROM block_checks WHERE node_id IN ({ph}) ORDER BY node_id, family',
-            (*node_ids,),
-        ).fetchall()
-    else:
-        rows = c.execute(
-            'SELECT node_id,family,kind,label,note,targets_json,checked_at '
-            'FROM block_checks ORDER BY node_id, family'
-        ).fetchall()
-
+    where = '' if node_ids is None else f"WHERE node_id IN ({','.join('?' for _ in node_ids)})"
+    rows = c.execute(
+        'SELECT node_id,family,kind,label,note,targets_json,checked_at '
+        f'FROM block_checks {where} ORDER BY node_id, family',
+        node_ids or (),
+    ).fetchall()
     grouped: dict[int, list[dict]] = defaultdict(list)
     for r in rows:
         try:
-            raw_targets = json.loads(r['targets_json']) if r['targets_json'] else []
-        except (ValueError, TypeError):
-            raw_targets = []
-        if public:
-            targets_out = [
-                {
-                    'name': t.get('name', ''),
-                    'icmp_loss': t.get('icmp_loss'),
-                    'tcp_ok': int(t.get('tcp_ok') or 0),
-                    'tcp_total': int(t.get('tcp_total') or 0),
-                }
-                for t in raw_targets if isinstance(t, dict)
-            ]
-        else:
-            targets_out = [
-                {
-                    'name': t.get('name', ''),
-                    'ip': t.get('ip', ''),
-                    'port': int(t.get('port') or 0),
-                    'icmp_loss': t.get('icmp_loss'),
-                    'tcp_ok': int(t.get('tcp_ok') or 0),
-                    'tcp_total': int(t.get('tcp_total') or 0),
-                }
-                for t in raw_targets if isinstance(t, dict)
-            ]
+            targets = json.loads(r['targets_json'] or '[]')
+        except ValueError:
+            targets = []
         grouped[r['node_id']].append({
-            'family': int(r['family']),
-            'kind': r['kind'],
-            'label': r['label'],
-            'note': r['note'] or '',
-            'checked_at': int(r['checked_at']),
-            'targets': targets_out,
+            **{key: r[key] for key in ('family', 'kind', 'label', 'note', 'checked_at')},
+            'targets': [
+                {
+                    'name': t.get('name', ''),
+                    'icmp_loss': t.get('icmp_loss'),
+                    'tcp_ok': int(t.get('tcp_ok') or 0),
+                    'tcp_total': int(t.get('tcp_total') or 0),
+                    **({} if public else {'ip': t.get('ip', ''), 'port': int(t.get('port') or 0)}),
+                }
+                for t in targets if isinstance(t, dict)
+            ],
         })
     return dict(grouped)
