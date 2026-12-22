@@ -364,8 +364,10 @@ def _run_all(jobs, workers, timeout):
     except concurrent.futures.TimeoutError:
         pass
     finally:
+        for future in futures:
+            future.cancel()
         # Without waiting: a stuck name lookup cannot be interrupted.
-        pool.shutdown(wait=False, cancel_futures=True)
+        pool.shutdown(wait=False)
 
 
 def check_id(value):
@@ -552,15 +554,15 @@ def _cgroup_memory_bounds(root='/sys/fs/cgroup'):
 
 def detect_os_label():
     """Distribution and kernel, such as 'Alpine 3.24 (6.12.1-0-lts)'."""
-    try:
-        info = platform.freedesktop_os_release()
-    except (OSError, ValueError):
-        return f'{platform.system()} {platform.release()}'
-    distro, version = info['ID'].lower(), info.get('VERSION_ID', '')
-    name = {'alpine': 'Alpine', 'debian': 'Debian', 'ubuntu': 'Ubuntu'}.get(distro, info['NAME'])
+    release = _read('/etc/os-release') or _read('/usr/lib/os-release')
+    info = {key: value.strip() for key, _, value in re.findall(r'''^\s*(\w+)\s*=[ \t]*(["']?)(.*)\2[ \t]*$''', release, re.M)}
+    distro, version = info.get('ID', '').lower(), info.get('VERSION_ID', '')
+    name = {'alpine': 'Alpine', 'debian': 'Debian', 'ubuntu': 'Ubuntu'}.get(distro, info.get('NAME', ''))
     if distro == 'alpine':
         version = '.'.join(version.split('.')[:2])
-    label = f'{name} {version}' if version and version not in name else info['PRETTY_NAME']
+    label = f'{name} {version}' if name and version and version not in name else info.get('PRETTY_NAME') or info.get('NAME', '')
+    if not label:
+        return f'{platform.system()} {platform.release()}'
     return f"{' '.join(label.split())} ({platform.release()})"[:150]
 
 
@@ -598,7 +600,8 @@ def discover_hardware():
     if model:
         out['cpu_model'] = ' '.join(model[1].split())[:150]
     sizes = {'memory_bytes': memory_usage()[1], 'root_disk_bytes': root_disk_usage()[1]}
-    return out | {key: size for key, size in sizes.items() if size}
+    out.update({key: size for key, size in sizes.items() if size})
+    return out
 
 
 HARDWARE = discover_hardware()
@@ -1000,8 +1003,8 @@ def _ensure_nexttrace():
             return None
         path, partial = f'{folder}/{name}', f'{folder}/{name}.part'
         try:
-            with (_open(f'https://github.com/nxtrace/NTrace-core/releases/download/v{NEXTTRACE_VERSION}/nexttrace-tiny_linux_{arch}',
-                        timeout=60) as response, open(partial, 'wb') as fp):
+            url = f'https://github.com/nxtrace/NTrace-core/releases/download/v{NEXTTRACE_VERSION}/nexttrace-tiny_linux_{arch}'
+            with _open(url, timeout=60) as response, open(partial, 'wb') as fp:
                 while fp.tell() < 64 * 1024 * 1024 and (chunk := response.read(65536)):
                     fp.write(chunk)
             if _sha256_file(partial) == _NEXTTRACE_SHA256[arch]:
@@ -1745,7 +1748,7 @@ def _ipq_parse_dns_a_answers(resp):
 
 def _ipq_dns_query_a(name, server, timeout=1.5):
     """Whether a blocklist has an entry: 'listed', 'clean', or None when it does not tell."""
-    query_id = random.randbytes(2)
+    query_id = os.urandom(2)
     labels = b''.join(bytes([len(label)]) + label.encode('ascii') for label in name.split('.'))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.settimeout(timeout)

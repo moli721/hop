@@ -307,13 +307,13 @@ class MetricsTests(unittest.TestCase):
             (cg / 'cpu.max').write_text('200000 100000\n')
             self.assertEqual(agent._cgroup_vcpu_limit(cg), 2)
             for release, label in (
-                ({'NAME': 'Alpine Linux', 'ID': 'alpine', 'VERSION_ID': '3.24.3', 'PRETTY_NAME': 'Alpine Linux v3.24'}, 'Alpine 3.24'),
-                ({'NAME': 'Debian GNU/Linux', 'ID': 'debian', 'VERSION_ID': '12', 'PRETTY_NAME': 'Debian GNU/Linux 12 (bookworm)'}, 'Debian 12'),
-                ({'NAME': 'Rocky Linux', 'ID': 'rocky', 'VERSION_ID': '9.4', 'PRETTY_NAME': 'Rocky Linux 9.4 (Blue Onyx)'}, 'Rocky Linux 9.4'),
-                ({'NAME': 'Arch Linux', 'ID': 'arch', 'PRETTY_NAME': 'Arch Linux'}, 'Arch Linux'),
+                ('NAME="Alpine Linux"\nID=alpine\nVERSION_ID=3.24.3\nPRETTY_NAME="Alpine Linux v3.24"\n', 'Alpine 3.24'),
+                ('PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nNAME="Debian GNU/Linux"\nVERSION_ID="12"\nID=debian\n', 'Debian 12'),
+                ('NAME="Rocky Linux"\nID="rocky"\nVERSION_ID="9.4"\nPRETTY_NAME="Rocky Linux 9.4 (Blue Onyx)"\n', 'Rocky Linux 9.4'),
+                ("NAME='Arch Linux'\n# rolling\nPRETTY_NAME='Arch Linux'\nID=arch\n", 'Arch Linux'),
             ):
-                with (patch.object(agent.platform, 'freedesktop_os_release', return_value=release),
-                      patch.object(agent.platform, 'release', return_value='7.0.14-26-pve')):
+                with patch.object(agent, '_read', return_value=release), \
+                        patch.object(agent.platform, 'release', return_value='7.0.14-26-pve'):
                     self.assertEqual(agent.detect_os_label(), label + ' (7.0.14-26-pve)')
             lavg = pathlib.Path(tmp) / 'loadavg'
             lavg.write_text('0.42 0.18 0.09 1/128 4321\n')
