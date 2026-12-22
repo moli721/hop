@@ -395,59 +395,25 @@ def build_agent_observation_targets(
     targets: list[dict],
     *,
     node_id: int,
-    cn_cfg: dict[str, object] | None = None,
+    cn_cfg: dict[str, object],
     intl_enabled: bool = False,
 ) -> list[dict]:
-    """Build dual-track observation targets for a node from unified Latency Tasks config.
+    """The latency targets one machine measures.
 
-    - Custom / mesh targets: already bound via target_nodes SQL filter, always delivered.
-    - CN 3-carrier targets: delivered (all 93 national targets) ONLY when this node is checked
-      in cn_cfg['node_ids'] AND at least one item is checked in cn_cfg['items']. Checked items
-      receive high-frequency interval_sec (e.g. 5s) when configured, while remaining national
-      provinces silently run at the standard 60s cadence so temporary province switching in the
-      public UI always has data.
-    - International targets: delivered ONLY when this node is chosen for international latency (intl_enabled).
+    - Custom / mesh targets are already limited to this machine by the query and always delivered.
+    - Mainland targets are delivered, all 93 of them, only when this machine is chosen and at least one
+      line is shown. The shown lines run at the chosen interval, the others at 60 s so that switching
+      the province on the page always finds data.
+    - International targets are delivered only to the machines chosen for them.
     """
-    cn_items: set[str] = set()
-    cn_nodes: set[int] = set()
-    cn_fast_iv = 60
-    if isinstance(cn_cfg, dict):
-        raw_items = cn_cfg.get('items')
-        if isinstance(raw_items, (list, tuple, set)):
-            cn_items = {str(x) for x in raw_items if isinstance(x, str) and x}
-        raw_nids = cn_cfg.get('node_ids')
-        if isinstance(raw_nids, (list, tuple, set)):
-            for x in raw_nids:
-                if type(x) is int and x > 0:
-                    cn_nodes.add(x)
-        raw_iv = cn_cfg.get('interval_sec')
-        if type(raw_iv) is int and raw_iv in CN_INTERVAL_CHOICES and raw_iv < 60:
-            cn_fast_iv = raw_iv
-
-    cn_active = bool(cn_items) and (int(node_id) in cn_nodes)
-    allow_intl = bool(intl_enabled)
-
-    out: list[dict] = []
+    cn_active = cn_cfg['items'] and node_id in cn_cfg['node_ids']
+    out = []
     for t in targets:
-        cat = t.get('category')
-        if cat == 'cn':
-            if not cn_active:
-                continue
-            item_key = f"{t.get('region') or ''}{t.get('carrier') or ''}"
-            if cn_fast_iv < 60 and item_key in cn_items:
-                tc = dict(t)
-                tc['interval_sec'] = cn_fast_iv
-                out.append(tc)
-            elif t.get('interval_sec') and int(t['interval_sec']) != 60:
-                tc = dict(t)
-                tc['interval_sec'] = 60
-                out.append(tc)
-            else:
-                out.append(t)
-        elif cat == 'intl':
-            if allow_intl:
-                out.append(t)
-        elif cat in ('custom', 'mesh'):
+        if t['category'] == 'cn':
+            if cn_active:
+                shown = t['region'] + t['carrier'] in cn_cfg['items']
+                out.append({**t, 'interval_sec': cn_cfg['interval_sec'] if shown else 60})
+        elif t['category'] != 'intl' or intl_enabled:
             out.append(t)
     return out
 

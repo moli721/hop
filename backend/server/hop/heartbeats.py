@@ -11,12 +11,10 @@ from collections import deque
 
 from hop.audit import audit
 from hop.catalogs.speed import SPEED_DURATION, load_speed_config, speed_targets_payload
-from hop.checks.block import BLOCK_DEFAULT_INTERVAL, block_targets_for_agent, load_block_config
+from hop.checks.block import block_targets_for_agent, load_block_config
 from hop.checks.ipquality import load_ipq_config
 from hop.checks.route_settings import load_route_config
-from hop.checks.tasks import (
-    SCHEDULED_TASK_KINDS, SCHEDULE_GRACE_SECONDS, bump_node_trigger, trigger_map_for_kind,
-)
+from hop.checks.tasks import SCHEDULE_GRACE_SECONDS, bump_node_trigger, trigger_map_for_kind
 from hop.errors import Problem
 from hop.monitoring.latency_settings import load_cn_latency_display, load_intl_latency_config
 from hop.monitoring.observations import MAX_TARGETS
@@ -38,6 +36,19 @@ HEARTBEAT_FLUSH_INTERVAL = 15
 BUCKET_SECONDS = 300
 OBS_BUCKET_SECONDS = 60
 HISTORY_SECONDS = 90 * 86400
+
+
+# What the pages show about a machine: when one of these changes, they are told at once.
+PUBLIC_COLUMNS = ('hardware_json', 'geo_json', 'ipv6_configured', 'expires_at', 'group_name', 'published')
+
+
+def _merged_route_options(tasks) -> dict:
+    """One scope that covers every due route task; what any of them leaves open stays open."""
+    scopes = [json.loads(task['options_json'] or '{}') for task in tasks if task['kind'] == 'route']
+    return {
+        key: list(dict.fromkeys(value for scope in scopes for value in scope[key]))
+        for key in ('regions', 'carriers', 'protocols') if scopes and all(scope.get(key) for scope in scopes)
+    }
 
 
 class Heartbeats:
@@ -198,118 +209,76 @@ class Heartbeats:
                 raise Problem(401, '此机器的凭据无效或已撤销')
             nid = row['id']
             changed_version = version is not None and version != row['agent_version']
-            prev_v6_egress = resolve_ipv6_egress(row)
-            public_state_changed = (row['last_seen'] is None or now - row['last_seen'] >= ONLINE_SECONDS
-                                    or (hw is not None and hw != row['hardware_json'])
-                                    or (geo is not None and geo != row['geo_json'])
-                                    or (ipv6 is not None and ipv6 != row['ipv6_configured']))
             c.execute(
                 'UPDATE nodes SET last_seen=?,hostname=COALESCE(?,hostname),os=COALESCE(?,os),'
                 'agent_version=COALESCE(?,agent_version),uptime_seconds=?,ipv6_configured=COALESCE(?,ipv6_configured),'
                 'hardware_json=COALESCE(?,hardware_json),geo_json=COALESCE(?,geo_json) WHERE id=?',
                 (*fields, hw, geo, nid),
             )
-            next_exp = compute_auto_renew_date(row['expires_at'], row['auto_renew'], row['renew_cycle'], row['price'], fields[0])
-            if next_exp and next_exp != row['expires_at']:
-                c.execute('UPDATE nodes SET expires_at=?, last_auto_renew_at=? WHERE id=?', (next_exp, fields[0], row['id']))
-                audit(c, 'auto_renew', row['id'], target_name=row['name'], detail=f"{row['expires_at']} → {next_exp}")
-                public_state_changed = True
+            next_exp = compute_auto_renew_date(row['expires_at'], row['auto_renew'], row['renew_cycle'], row['price'], now)
+            if next_exp:
+                c.execute('UPDATE nodes SET expires_at=?, last_auto_renew_at=? WHERE id=?', (next_exp, now, nid))
+                audit(c, 'auto_renew', nid, target_name=row['name'], detail=f"{row['expires_at']} → {next_exp}")
             if has_pub_ips:
                 c.execute(
                     'UPDATE nodes SET public_ipv4=COALESCE(?,public_ipv4), '
                     'public_ipv6=CASE WHEN ? IS NOT NULL THEN ? WHEN ?=0 THEN NULL ELSE public_ipv6 END, '
                     'public_ip_at=? WHERE id=?',
-                    (pub_v4, pub_v6, pub_v6, 0 if ipv6 is False else 1, fields[0], row['id']),
+                    (pub_v4, pub_v6, pub_v6, 0 if ipv6 is False else 1, now, nid),
                 )
-                next_v6_egress = True if (pub_v6 or (ipv6 is not False and row['public_ipv6'])) else False
-                if next_v6_egress != prev_v6_egress:
-                    public_state_changed = True
             elif ipv6 is False:
-                c.execute('UPDATE nodes SET public_ipv6=NULL WHERE id=?', (row['id'],))
-                if prev_v6_egress is not False:
-                    public_state_changed = True
+                c.execute('UPDATE nodes SET public_ipv6=NULL WHERE id=?', (nid,))
             if not row['group_name'] and not row['group_manual'] and geo is not None:
-                try:
-                    auto_grp=auto_group_from_geo(json.loads(geo), row['location'])
-                except Exception:
-                    auto_grp=''
-                if auto_grp:
-                    c.execute('UPDATE nodes SET group_name=? WHERE id=?',(auto_grp,row['id']))
-                    public_state_changed = True
+                c.execute('UPDATE nodes SET group_name=? WHERE id=?', (auto_group_from_geo(json.loads(geo), row['location']), nid))
             will_auto_publish = bool(row['auto_publish'] and not row['published'])
             if will_auto_publish:
-                c.execute('UPDATE nodes SET published=1,auto_publish=0 WHERE id=?',(row['id'],))
-                audit(c,'publish',row['id'],target_name=row['name'],detail='首次心跳自动发布')
-                public_state_changed = True
+                c.execute('UPDATE nodes SET published=1,auto_publish=0 WHERE id=?', (nid,))
+                audit(c, 'publish', nid, target_name=row['name'], detail='首次心跳自动发布')
             for k,blob in (('metrics',metrics),('management_probe',probe)):
-                if blob is not None: c.execute(f'UPDATE nodes SET {k}_json=?,{k}_at=? WHERE id=?',(blob,fields[0],row['id']))
+                if blob is not None: c.execute(f'UPDATE nodes SET {k}_json=?,{k}_at=? WHERE id=?',(blob,now,nid))
             if body.get('metrics') is not None:
-                record_heartbeat_traffic(c, row, body.get('metrics'), fields[0], uptime_seconds=uptime)
+                record_heartbeat_traffic(c, row, body['metrics'], now, uptime_seconds=uptime)
             self._write_history(c, nid, now, uptime, ipv6 if ipv6 is not None else row['ipv6_configured'],
                                 metrics, probe, now if metrics is not None else None,
                                 now if probe is not None else None)
             if self._history_bucket != bucket:
                 c.execute('DELETE FROM heartbeats WHERE bucket<?', (bucket - HISTORY_SECONDS,))
                 c.execute('DELETE FROM telemetry_history WHERE bucket<?', (bucket - HISTORY_SECONDS,))
-            hb_now=fields[0]
             c.execute(
                 "UPDATE scheduled_tasks SET status='expired' WHERE node_id=? AND status='pending' AND run_at<?",
-                (row['id'], hb_now - SCHEDULE_GRACE_SECONDS),
+                (nid, now - SCHEDULE_GRACE_SECONDS),
             )
-            due_rows=c.execute(
-                "SELECT id,kind,options_json FROM scheduled_tasks WHERE node_id=? AND status='pending' AND run_at<=? ORDER BY run_at,id",
-                (row['id'], hb_now),
+            due = c.execute(
+                "SELECT id,kind,options_json FROM scheduled_tasks "
+                "WHERE node_id=? AND status='pending' AND run_at<=? ORDER BY run_at,id",
+                (nid, now),
             ).fetchall()
-            due_kinds=set()
-            due_route_opts=None
-            if due_rows:
-                due_ids=[r['id'] for r in due_rows]
-                due_kinds={r['kind'] for r in due_rows}
-                for dr in due_rows:
-                    if dr['kind']=='route':
-                        try:
-                            loaded=json.loads(dr['options_json']) if dr['options_json'] else {}
-                        except ValueError:
-                            loaded={}
-                        if not isinstance(loaded,dict) or not loaded:
-                            due_route_opts={}
-                        elif due_route_opts is None:
-                            due_route_opts=loaded
-                        elif due_route_opts:
-                            merged={}
-                            for key in ('regions','carriers','protocols'):
-                                a=due_route_opts.get(key) or []
-                                b=loaded.get(key) or []
-                                if a and b:
-                                    merged[key]=list(dict.fromkeys([*a,*b]))
-                            due_route_opts=merged
-                ph=','.join('?' for _ in due_ids)
-                c.execute(
-                    f"UPDATE scheduled_tasks SET status='dispatched',dispatched_at=? WHERE id IN ({ph})",
-                    (hb_now, *due_ids),
-                )
-                for dk in sorted(due_kinds):
-                    audit(c, f'scheduled_{dk}_dispatch', row['id'])
+            c.executemany(
+                "UPDATE scheduled_tasks SET status='dispatched',dispatched_at=? WHERE id=?",
+                [(now, task['id']) for task in due],
+            )
+            due_kinds = sorted({task['kind'] for task in due})
+            for kind in due_kinds:
+                audit(c, f'scheduled_{kind}_dispatch', nid)
             next_task = c.execute(
                 "SELECT min(run_at) FROM scheduled_tasks WHERE node_id=? AND status='pending'", (nid,)
             ).fetchone()[0]
-            row = dict(c.execute('SELECT * FROM nodes WHERE id=?', (nid,)).fetchone())
+            before, row = row, dict(c.execute('SELECT * FROM nodes WHERE id=?', (nid,)).fetchone())
             hb_quota = evaluate_quotas_batch(c, [row], now_ts=now).get(nid)
             settings = self._read_settings(c, row)
         # The old cursor and pending deltas are now durable, even if response construction fails.
         if previous:
             self._evict_runtime(nid)
         self._history_bucket = bucket
-        is_quota_exhausted = bool(hb_quota and hb_quota['exhausted'])
-        if is_quota_exhausted:
-            self.clear_node_peer_state(row['id'])
+        paused = bool(hb_quota and hb_quota['exhausted'])
+        if paused:
+            self.clear_node_peer_state(nid)
         with self.live_lock:
-            if not is_quota_exhausted:
-                for dk in due_kinds:
-                    if dk in SCHEDULED_TASK_KINDS:
-                        bump_node_trigger(trigger_map_for_kind(self, dk), row['id'], hb_now)
+            if not paused:
+                for kind in due_kinds:
+                    bump_node_trigger(trigger_map_for_kind(self, kind), nid, now)
                 if 'route' in due_kinds:
-                    self.route_trigger_opts[row['id']]=due_route_opts or {}
+                    self.route_trigger_opts[nid] = _merged_route_options(due)
             if due_kinds or will_auto_publish or changed_version:
                 self.settings_version += 1
                 cfg_ver = (cfg_ver[0], cfg_ver[1] + 1)
@@ -330,7 +299,9 @@ class Heartbeats:
                 self.node_runtime[nid] = row
                 self._agent_nodes[agent] = nid
             self.traffic_cache = self.admin_traffic_cache = None
-        if public_state_changed:
+        if (before['last_seen'] is None or now - before['last_seen'] >= ONLINE_SECONDS
+                or any(before[key] != row[key] for key in PUBLIC_COLUMNS)
+                or resolve_ipv6_egress(before) != resolve_ipv6_egress(row)):
             self.invalidate_public_nodes(clear_reports=will_auto_publish)
             self.node_changed(nid)
         if changed_version:
@@ -347,184 +318,113 @@ class Heartbeats:
             'ORDER BY t.sort_order, t.id LIMIT ?',
             (row['id'], row['id'], MAX_TARGETS),
         )]
-        scfg=load_speed_config(c)
-        icfg=load_ipq_config(c)
-        rcfg=load_route_config(c)
-        bcfg=load_block_config(c)
-        cn_cfg=load_cn_latency_display(c)
-        intl_cfg=load_intl_latency_config(c)
         ota_row=c.execute("SELECT value FROM app_settings WHERE key='agent.ota_global_trigger'").fetchone()
-        global_ota_ts=int(ota_row['value']) if (ota_row and str(ota_row['value']).isdigit()) else 0
-        return targets, scfg, icfg, rcfg, bcfg, cn_cfg, intl_cfg, global_ota_ts, load_report_interval(c)
+        return (
+            targets, load_speed_config(c), load_ipq_config(c), load_route_config(c), load_block_config(c),
+            load_cn_latency_display(c), load_intl_latency_config(c), int(ota_row[0]) if ota_row else 0,
+            load_report_interval(c),
+        )
 
     def _heartbeat_config(self, row, quota, settings):
+        """What the agent does from now on; a machine that used up its traffic measures nothing."""
         targets, scfg, icfg, rcfg, bcfg, cn_cfg, intl_cfg, global_ota_ts, report_iv = settings
-        node_tests_cfg = parse_tests_config(row['tests_config_json'])
-        is_quota_exhausted = bool(quota and quota['exhausted'])
-        now_ts = int(time.time())
+        nid = row['id']
+        paused = bool(quota and quota['exhausted'])
+        tests = parse_tests_config(row['tests_config_json'])
+        version = parse_semver(row['agent_version'])
         with self.live_lock:
-            route_trigger_filter=dict(self.route_trigger_opts.get(row['id']) or {})
-            trigger_at=self.speed_triggers.get(row['id'],0)
-            ipq_trigger_at=self.ipquality_triggers.get(row['id'],0)
-            b_trig=self.benchmark_triggers.get(row['id']) or {}
-            bgp_trigger_at=self.bgp_triggers.get(row['id'],0)
-            route_trigger_at=self.route_triggers.get(row['id'],0)
-            block_trigger_at=self.block_triggers.get(row['id'],0)
-            node_last_runs={k:d.get(row['id'],0) for k,d in self.last_task_runs.items()}
-            rep_ver=row['agent_version'] or ''
-            if rep_ver and self.latest_agent_version and parse_semver(rep_ver)>=parse_semver(self.latest_agent_version):
-                self.agent_upgrade_triggers.pop(row['id'], None)
-                upg_trigger_at=0
-            else:
-                upg_trigger_at=max(self.agent_upgrade_triggers.get(row['id'],0), global_ota_ts)
-            raw_ft = self.forward_enroll_tasks.get(row['id'])
-            if raw_ft and int(raw_ft.get('expires_at', 0)) <= now_ts and raw_ft.get('status') in ('queued', 'dispatched'):
-                self.forward_enroll_tasks.pop(row['id'], None)
-                raw_ft = None
-            fwd_task = dict(raw_ft) if raw_ft else None
-        is_https=self.public_url.startswith('https://')
-        stagger_sec=((int(row['id'])*47)%540) if is_https else 0
-        if is_quota_exhausted:
-            targets=[]
-            any_lat_on = False
-            speed_cfg={'enabled':False,'interval':scfg['interval'],'duration':SPEED_DURATION,'trigger_at':0,'last_run_at':node_last_runs['speedtest'],'stagger_sec':stagger_sec,'targets':[]}
-            ipq_cfg={'enabled':False,'interval':icfg['interval'],'trigger_at':0,'last_run_at':node_last_runs['ipquality'],'stagger_sec':stagger_sec,'keys':{}}
-            bench_cfg={'enabled':False,'interval':0 if node_last_runs['benchmark'] else 604800,'trigger_at':0,'last_run_at':node_last_runs['benchmark'],'stagger_sec':stagger_sec,'include_geekbench':False}
-            bgp_cfg={'enabled':False,'interval':86400,'trigger_at':0,'last_run_at':node_last_runs['bgp'],'stagger_sec':stagger_sec}
-            route_cfg={
-                'enabled':False,'interval':int(rcfg['interval']),'initial_delay':int(rcfg['initial_delay']),
-                'include_outbound':bool(rcfg['include_outbound']),'protocols':list(rcfg['protocols']),
-                'trigger_at':0,'last_run_at':node_last_runs['route'],'stagger_sec':stagger_sec,'trigger_filter':{},
+            triggers = {
+                kind: trigger_map_for_kind(self, kind).get(nid, 0)
+                for kind in ('speedtest', 'ipquality', 'bgp', 'route', 'block')
             }
-            block_cfg={'enabled':False,'interval':int(bcfg.get('interval', BLOCK_DEFAULT_INTERVAL)),'trigger_at':0,'last_run_at':node_last_runs['block'],'stagger_sec':stagger_sec,'targets_v4':[],'targets_v6':[]}
-        else:
-            raw_cn_trace_targets = [
-                {
-                    'id': t['id'],
-                    'category': t['category'],
-                    'region': t['region'],
-                    'carrier': t['carrier'],
-                    'host': t['host'],
-                    'port': t['port'],
-                    'trace_enabled': bool(t['trace_enabled']),
-                }
-                for t in targets
-                if t.get('category') == 'cn' and t.get('trace_enabled')
-            ]
-            targets = build_agent_observation_targets(
-                targets,
-                node_id=int(row['id']),
-                cn_cfg=cn_cfg,
-                intl_enabled=int(row['id']) in intl_cfg['node_ids'],
-            )
-            any_lat_on = True
-            ipq_on = bool(node_tests_cfg['ipquality'])
-            bench_on = bool(node_tests_cfg['benchmark'])
-            bgp_on = bool(node_tests_cfg['bgp'])
-            block_on = bool(node_tests_cfg['block'])
-            route_node_set = {int(x) for x in (rcfg.get('node_ids') or []) if type(x) is int}
-            route_target_set = set(rcfg.get('targets') or [])
-            selected_cn_trace_targets = [
-                t for t in raw_cn_trace_targets
-                if f"{t.get('region')}:{t.get('carrier')}" in route_target_set
-            ]
-            trace_pool = (
-                raw_cn_trace_targets
-                if (route_trigger_at > 0 and route_trigger_filter)
-                else selected_cn_trace_targets
-            )
-            node_in_route = int(row['id']) in route_node_set
-            route_auto_on = bool(rcfg['enabled']) and node_in_route and bool(selected_cn_trace_targets)
-            speed_targets = speed_targets_payload(scfg['targets'])
-            speed_cfg={
-                'enabled': is_https and scfg['enabled'] and bool(speed_targets),
-                'interval': scfg['interval'],
-                'duration': SPEED_DURATION,
-                'trigger_at': trigger_at,
-                'last_run_at': node_last_runs['speedtest'],
+            benchmark = self.benchmark_triggers.get(nid) or {}
+            triggers['benchmark'] = benchmark.get('trigger_at', 0)
+            trace_filter = {} if paused else dict(self.route_trigger_opts.get(nid) or {})
+            last_runs = {kind: runs.get(nid, 0) for kind, runs in self.last_task_runs.items()}
+            upgrade_at = max(self.agent_upgrade_triggers.get(nid, 0), global_ota_ts)
+            if row['agent_version'] and self.latest_agent_version and version >= parse_semver(self.latest_agent_version):
+                self.agent_upgrade_triggers.pop(nid, None)
+                upgrade_at = 0
+            attach = self.forward_enroll_tasks.get(nid)
+            waiting = attach and attach.get('status') in ('queued', 'dispatched')
+            if waiting and attach.get('expires_at', 0) <= time.time():
+                del self.forward_enroll_tasks[nid]
+                waiting = False
+            attach = dict(attach) if waiting else None
+        is_https = self.public_url.startswith('https://')
+        stagger_sec = nid * 47 % 540 if is_https else 0
+        allowed = {kind: tests.get(kind, True) and not paused for kind in last_runs}
+
+        def check(kind, enabled, interval, **options):
+            return {
+                'enabled': bool(enabled and allowed[kind]),
+                'interval': interval,
+                'trigger_at': triggers[kind] if allowed[kind] else 0,
+                'last_run_at': last_runs[kind],
                 'stagger_sec': stagger_sec,
-                'targets': speed_targets,
+                **options,
             }
-            ipq_keys={k:v for k,v in (icfg.get('keys') or {}).items() if v} if (is_https and ipq_on) else {}
-            ipq_cfg={
-                'enabled': is_https and icfg['enabled'] and ipq_on,
-                'interval': icfg['interval'],
-                'trigger_at': ipq_trigger_at if ipq_on else 0,
-                'last_run_at': node_last_runs['ipquality'],
-                'stagger_sec': stagger_sec,
-                'keys': ipq_keys,
+
+        speed_targets = [] if paused else speed_targets_payload(scfg['targets'])
+        block_v4, block_v6 = block_targets_for_agent(bcfg) if allowed['block'] else ([], [])
+        traceable = [] if paused else [
+            {
+                **{key: t[key] for key in ('id', 'category', 'region', 'carrier', 'host', 'port')},
+                'trace_enabled': True,
             }
-            bench_cfg={
-                'enabled': is_https and bench_on,
-                # Hardware rarely changes: benchmark once after the machine joins, then only on request.
-                'interval': 0 if node_last_runs['benchmark'] else 604800,
-                'trigger_at': int(b_trig.get('trigger_at',0)) if bench_on else 0,
-                'last_run_at': node_last_runs['benchmark'],
-                'stagger_sec': stagger_sec,
-                'include_geekbench': bool(b_trig.get('include_geekbench',False)) if bench_on else False,
-            }
-            bgp_cfg={
-                'enabled': is_https and bgp_on,
-                'interval': 86400,
-                'trigger_at': bgp_trigger_at if bgp_on else 0,
-                'last_run_at': node_last_runs['bgp'],
-                'stagger_sec': stagger_sec,
-            }
-            eff_route_trigger = route_trigger_at if (trace_pool or not raw_cn_trace_targets) else 0
-            route_cfg={
-                'enabled': route_auto_on,
-                'interval': int(rcfg['interval']),
-                'initial_delay': int(rcfg['initial_delay']),
-                'include_outbound': bool(rcfg['include_outbound']),
-                'protocols': list(rcfg['protocols']),
-                'trigger_at': eff_route_trigger,
-                'last_run_at': node_last_runs['route'],
-                'stagger_sec': stagger_sec,
-                'trigger_filter': route_trigger_filter,
-            }
-            if trace_pool and (route_auto_on or eff_route_trigger > 0):
-                route_cfg['trace_targets'] = trace_pool
-            bt_v4, bt_v6 = block_targets_for_agent(bcfg) if block_on else ([], [])
-            block_cfg={
-                'enabled': bool(bcfg.get('enabled', True)) and block_on,
-                'interval': int(bcfg.get('interval', BLOCK_DEFAULT_INTERVAL)),
-                'trigger_at': block_trigger_at if block_on else 0,
-                'last_run_at': node_last_runs['block'],
-                'stagger_sec': stagger_sec,
-                'targets_v4': bt_v4,
-                'targets_v6': bt_v6,
-            }
-        hb_reply = {
-            'targets': targets, 'probe_interval': OBS_BUCKET_SECONDS,
-            'speed_config': speed_cfg, 'ipquality_config': ipq_cfg, 'benchmark_config': bench_cfg,
-            'bgp_config': bgp_cfg, 'route_config': route_cfg, 'block_config': block_cfg,
+            for t in targets if t['category'] == 'cn' and t['trace_enabled']
+        ]
+        chosen = [t for t in traceable if f"{t['region']}:{t['carrier']}" in rcfg['targets']]
+        # A trace asked for with its own scope may go to lines that are not on the schedule.
+        trace_pool = traceable if triggers['route'] and trace_filter else chosen
+        route_cfg = check(
+            'route', rcfg['enabled'] and nid in rcfg['node_ids'] and chosen, rcfg['interval'],
+            initial_delay=rcfg['initial_delay'], include_outbound=rcfg['include_outbound'],
+            protocols=rcfg['protocols'], trigger_filter=trace_filter,
+        )
+        if traceable and not trace_pool:
+            route_cfg['trigger_at'] = 0
+        if trace_pool and (route_cfg['enabled'] or route_cfg['trigger_at']):
+            route_cfg['trace_targets'] = trace_pool
+        config = {
+            'targets': [] if paused else build_agent_observation_targets(
+                targets, node_id=nid, cn_cfg=cn_cfg, intl_enabled=nid in intl_cfg['node_ids'],
+            ),
+            'probe_interval': OBS_BUCKET_SECONDS,
+            'speed_config': check(
+                'speedtest', is_https and scfg['enabled'] and speed_targets, scfg['interval'],
+                duration=SPEED_DURATION, targets=speed_targets,
+            ),
+            'ipquality_config': check(
+                'ipquality', is_https and icfg['enabled'], icfg['interval'],
+                keys={k: v for k, v in icfg['keys'].items() if v} if is_https and allowed['ipquality'] else {},
+            ),
+            # Hardware rarely changes: benchmark once after the machine joins, then only on request.
+            'benchmark_config': check(
+                'benchmark', is_https, 0 if last_runs['benchmark'] else 604800,
+                include_geekbench=bool(allowed['benchmark'] and benchmark.get('include_geekbench')),
+            ),
+            'bgp_config': check('bgp', is_https, 86400),
+            'route_config': route_cfg,
+            'block_config': check('block', bcfg['enabled'], bcfg['interval'], targets_v4=block_v4, targets_v6=block_v6),
         }
-        if upg_trigger_at and self.latest_agent_version and self.latest_agent_sha256:
-            hb_reply['agent_upgrade']={
+        if upgrade_at and self.latest_agent_version and self.latest_agent_sha256:
+            config['agent_upgrade'] = {
                 'target_version': self.latest_agent_version,
                 'sha256': self.latest_agent_sha256,
-                'trigger_at': upg_trigger_at,
+                'trigger_at': upgrade_at,
             }
-        if fwd_task and fwd_task.get('status') in ('queued', 'dispatched'):
-            wait_ota = bool(
-                is_https
-                and upg_trigger_at
-                and self.latest_agent_version
-                and (not rep_ver or parse_semver(rep_ver) < (2, 13, 0))
-            )
-            if not wait_ota:
-                hb_reply['forward_enroll'] = {
-                    'panel_url': str(fwd_task['panel_url']),
-                    'token': str(fwd_task['token']),
-                    'trigger_at': int(fwd_task['trigger_at']),
-                }
-                with self.live_lock:
-                    cur_ft = self.forward_enroll_tasks.get(row['id'])
-                    if cur_ft and cur_ft.get('token') == fwd_task.get('token') and cur_ft.get('status') == 'queued':
-                        cur_ft['status'] = 'dispatched'
-        canonical = json.dumps(hb_reply, sort_keys=True, separators=(',', ':')).encode('utf-8')
-        return dict(config=hb_reply, rev=hashlib.sha256(canonical).hexdigest()[:16],
-                    hb_interval=max(5, report_iv) if is_quota_exhausted else report_iv, allow_peer=any_lat_on)
+        # Agents before 2.13 cannot attach the forwarder: let the upgrade go first.
+        upgrade_first = is_https and upgrade_at and self.latest_agent_version and version < (2, 13, 0)
+        if attach and not upgrade_first:
+            config['forward_enroll'] = {key: attach[key] for key in ('panel_url', 'token', 'trigger_at')}
+            with self.live_lock:
+                current = self.forward_enroll_tasks.get(nid)
+                if current and current.get('token') == attach['token'] and current.get('status') == 'queued':
+                    current['status'] = 'dispatched'
+        canonical = json.dumps(config, sort_keys=True, separators=(',', ':')).encode('utf-8')
+        return dict(config=config, rev=hashlib.sha256(canonical).hexdigest()[:16],
+                    hb_interval=max(5, report_iv) if paused else report_iv, allow_peer=not paused)
 
     def _node_snapshot(self, c, *, admin=False, ordered=False):
         """Pin a WAL snapshot before copying the matching uncommitted daily counters."""
@@ -551,8 +451,9 @@ class Heartbeats:
                         live[nid] = [pts[-1]]
                     if nid in self.live_latencies:
                         latencies[nid] = self.live_latencies[nid]
-        sort_cfg = load_node_sort_config(c) if ordered else None
+        sort_cfg = None
         if ordered:
+            sort_cfg = load_node_sort_config(c)
             rows = sort_node_rows(rows, sort_cfg)
         ids = [r['id'] for r in rows]
         now = int(time.time())
@@ -564,12 +465,8 @@ class Heartbeats:
         admin = channel == 'admin'
         with self.connection() as c:
             rows, _, traffic, quotas, latencies = self._node_snapshot(c, admin=admin)
-            cn_cfg = None if admin else load_cn_latency_display(c)
-            intl_cfg = None if admin else load_intl_latency_config(c)
-        cn_disp = cn_cfg['items'] if cn_cfg else []
-        cn_node_set = set(cn_cfg['node_ids']) if cn_cfg else set()
-        cn_iv_val = int(cn_cfg['interval_sec']) if cn_cfg else 60
-        intl_set = set(intl_cfg['node_ids']) if intl_cfg else set()
+            cn_cfg = load_cn_latency_display(c)
+            intl_nodes = load_intl_latency_config(c)['node_ids']
         now = int(time.time())
         today = datetime.datetime.fromtimestamp(now, BEIJING_TZ).date()
         items = []
@@ -603,11 +500,10 @@ class Heartbeats:
                 if row['metrics_at'] is not None and any(rate is not None for rate in rates):
                     item['bw_point'] = [row['metrics_at'], *rates]
             else:
-                cn_on = bool(cn_disp) and (nid in cn_node_set)
-                item['cn_enabled'] = cn_on
-                item['intl_enabled'] = nid in intl_set
-                if cn_on and cn_iv_val < 60:
-                    item['cn_probe_interval'] = cn_iv_val
+                item['cn_enabled'] = bool(cn_cfg['items']) and nid in cn_cfg['node_ids']
+                item['intl_enabled'] = nid in intl_nodes
+                if item['cn_enabled'] and cn_cfg['interval_sec'] < 60:
+                    item['cn_probe_interval'] = cn_cfg['interval_sec']
                 if quota := public_traffic_quota(quotas.get(nid), today):
                     item['traffic_quota'] = quota
                 if nid in latencies:
@@ -617,6 +513,6 @@ class Heartbeats:
         if admin:
             payload['latest_agent_version'] = self.latest_agent_version
         else:
-            payload['cn_display'] = cn_disp
-            payload['intl_enabled'] = any(item['id'] in intl_set for item in items)
+            payload['cn_display'] = cn_cfg['items']
+            payload['intl_enabled'] = any(item['intl_enabled'] for item in items)
         return payload
