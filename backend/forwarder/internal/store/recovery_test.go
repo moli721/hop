@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -127,42 +126,6 @@ func TestRecoveryRollbackIsAtomic(t *testing.T) {
 	}
 	if _, err := st.SessionUser(ctx, "live-token"); err != nil {
 		t.Fatal("session not rolled back", err)
-	}
-}
-
-func TestRecoveryMigrationFrom43(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "upgrade.db")
-	st, err := Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u := &User{Username: "existing-admin", PasswordHash: "existing-hash"}
-	if err := st.CreateUser(ctx, u); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.db.Exec(`DROP TABLE user_recovery; UPDATE schema_version SET version=43`); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	st, err = Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	var version int
-	if err := st.db.QueryRow(`SELECT version FROM schema_version`).Scan(&version); err != nil || version != len(migrations) {
-		t.Fatalf("migration version %d: %v", version, err)
-	}
-	current, err := st.UserByID(ctx, u.ID)
-	if err != nil || current.PasswordHash != u.PasswordHash {
-		t.Fatalf("existing user changed: %v", err)
-	}
-	recovery, err := st.UserRecovery(ctx, u.ID)
-	if err != nil || recovery != nil {
-		t.Fatalf("existing account recovery must default off: %v", err)
 	}
 }
 

@@ -67,16 +67,15 @@ func TestRouteNameIsUniquePerFamily(t *testing.T) {
 	}
 }
 
-// 放开名称唯一要重建 routes 表。子表都挂着 ON DELETE CASCADE，重建时外键若是
-// 开着，DROP TABLE 会把每条链路的跳和流量一并删光 —— 升级后链路还在，路径和
-// 累计流量却没了。所以要用升级前就有数据的库来验证。
-func TestRebuildingRoutesKeepsHopsAndTraffic(t *testing.T) {
+// 迁移会重建表。子表都挂着 ON DELETE CASCADE，做错了会把每条链路的跳和流量
+// 一并删光，所以要用升级前就有数据的库来验证。
+func TestUpgradeKeepsHopsAndTraffic(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "forwarder.db")
 
 	full := migrations
 	t.Cleanup(func() { migrations = full })
-	migrations = full[:len(full)-1]
+	migrations = nil
 
 	old, err := Open(ctx, path)
 	if err != nil {
@@ -121,6 +120,6 @@ func TestRebuildingRoutesKeepsHopsAndTraffic(t *testing.T) {
 		t.Errorf("升级后的库仍然不许 v6 与 v4 同名: %v", err)
 	}
 	if err := st.CreateRoute(ctx, routeNamed(node.ID, "别的", "old", 10003, false)); !errors.Is(err, ErrConflict) {
-		t.Errorf("重建后 slug 唯一索引丢了，两条链路会共用同一个服务名: %v", err)
+		t.Errorf("升级后 slug 唯一索引丢了，两条链路会共用同一个服务名: %v", err)
 	}
 }

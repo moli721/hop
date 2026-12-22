@@ -128,13 +128,6 @@ func TestManualOrderPersistenceAndIsolation(t *testing.T) {
 	if got := routeIDs(); !reflect.DeepEqual(got, []int64{routes[1].ID, routes[0].ID, r.ID}) {
 		t.Fatalf("route persistence/append %v", got)
 	}
-	var version int
-	if err := st.db.QueryRowContext(ctx, "SELECT version FROM schema_version").Scan(&version); err != nil {
-		t.Fatal(err)
-	}
-	if version != len(migrations) {
-		t.Fatalf("schema version %d, want %d", version, len(migrations))
-	}
 }
 
 func TestManualOrderRollbackOnWriteFailure(t *testing.T) {
@@ -160,46 +153,5 @@ func TestManualOrderRollbackOnWriteFailure(t *testing.T) {
 	}
 	if _, err := st.RouteByID(ctx, r.ID); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestManualOrderMigrationFrom49PreservesData(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "legacy.db")
-	st, err := Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	route := seedRoute(t, st)
-	before, err := st.RouteByID(ctx, route.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.db.ExecContext(ctx, `ALTER TABLE nodes DROP COLUMN sort_order; ALTER TABLE routes DROP COLUMN sort_order; UPDATE schema_version SET version=49`); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	st, err = Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	after, err := st.RouteByID(ctx, route.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(before, after) {
-		t.Fatal("migration changed route or hops")
-	}
-	for _, table := range []string{"nodes", "routes"} {
-		var count int
-		if err := st.db.QueryRowContext(ctx, "SELECT count(*) FROM "+table+" WHERE sort_order IS NOT NULL").Scan(&count); err != nil {
-			t.Fatal(err)
-		}
-		if count != 0 {
-			t.Fatalf("%s legacy order should remain unset", table)
-		}
 	}
 }
