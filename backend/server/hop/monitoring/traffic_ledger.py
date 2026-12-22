@@ -111,34 +111,10 @@ def format_bytes_human(num_bytes: int | float) -> str:
     return f'{int(val)} B'
 
 
-def ensure_traffic_columns_and_backfill(c: sqlite3.Connection) -> None:
-    """Add node columns idempotently and backfill existing history once (caller holds transaction)."""
-    cols = {r[1] for r in c.execute('PRAGMA table_info(nodes)').fetchall()}
-    for col_name, col_type in (
-        ('traffic_config_json', 'TEXT'),
-        ('tests_config_json', 'TEXT'),
-        ('net_rx_cursor', 'INTEGER'),
-        ('net_tx_cursor', 'INTEGER'),
-        ('net_cursor_at', 'INTEGER'),
-    ):
-        if col_name not in cols:
-            c.execute(f'ALTER TABLE nodes ADD COLUMN {col_name} {col_type}')
-
-    done = c.execute(
-        "SELECT value FROM app_settings WHERE key='traffic_daily_backfilled_v1'"
-    ).fetchone()
-    if not done:
-        has_rows = c.execute('SELECT 1 FROM node_traffic_daily LIMIT 1').fetchone()
-        if not has_rows:
-            _backfill_from_telemetry_history(c)
-        c.execute(
-            "INSERT INTO app_settings(key,value) VALUES('traffic_daily_backfilled_v1','1') "
-            'ON CONFLICT(key) DO UPDATE SET value=excluded.value'
-        )
-
-
-def _backfill_from_telemetry_history(c: sqlite3.Connection) -> None:
-    """Seed node_traffic_daily from existing 5-minute telemetry_history buckets without data loss."""
+def backfill_from_telemetry_history(c: sqlite3.Connection) -> None:
+    """Seed an empty ledger from existing 5-minute telemetry_history buckets without data loss."""
+    if c.execute('SELECT 1 FROM node_traffic_daily LIMIT 1').fetchone():
+        return
     now = int(time.time())
     by_node: dict[int, dict[str, dict]] = {}
     for r in c.execute(
@@ -154,7 +130,8 @@ def _backfill_from_telemetry_history(c: sqlite3.Connection) -> None:
         )
     for nid, daily in by_node.items():
         flush_accrued_traffic(
-            c, nid, None, {day: v for day, v in daily.items() if v['rx_bytes'] or v['tx_bytes']},
+            c, nid, None,
+            {date: {**day, 'updated_at': now} for date, day in daily.items() if day['rx_bytes'] or day['tx_bytes']},
         )
 
 

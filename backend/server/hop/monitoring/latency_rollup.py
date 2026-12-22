@@ -14,6 +14,8 @@ from collections import defaultdict
 from itertools import groupby
 from operator import itemgetter
 
+from hop.schema import write_setting
+
 RAW_RETENTION_SECONDS = 3 * 86400
 ROLLUP_5M_RETENTION_SECONDS = 30 * 86400
 ROLLUP_1H_RETENTION_SECONDS = 365 * 86400
@@ -86,13 +88,6 @@ def get_watermark(conn: sqlite3.Connection, key: str) -> int | None:
         return None
 
 
-def _set_watermark(conn: sqlite3.Connection, key: str, value: int) -> None:
-    conn.execute(
-        'INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-        (key, str(value)),
-    )
-
-
 def _roll_tier(db_connect, src: str, samples: str, dst: str, key: str, step: int, now: int) -> int:
     """Aggregate completed buckets outside write locks, then commit micro-batches in milliseconds."""
     select_sql = f'''
@@ -111,7 +106,7 @@ GROUP BY target_id,node_id,family,b'''
             wm = c.execute(f'SELECT min(bucket) FROM {src}').fetchone()[0]
             if wm is None:
                 c.execute('BEGIN IMMEDIATE')
-                _set_watermark(c, key, end)
+                write_setting(c, key, str(end))
                 return 0
     # The last finished bucket is rolled once more, for samples that arrived late.
     cur = max(0, min(wm, end - step)) // step * step
@@ -123,7 +118,7 @@ GROUP BY target_id,node_id,family,b'''
         with db_connect() as c:
             c.execute('BEGIN IMMEDIATE')
             c.executemany(insert_sql, rows)
-            _set_watermark(c, key, chunk_end)
+            write_setting(c, key, str(chunk_end))
         rolled += len(rows)
         cur = chunk_end
         if len(rows) >= 500:

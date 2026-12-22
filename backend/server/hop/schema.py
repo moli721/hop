@@ -106,13 +106,26 @@ def write_setting(c: sqlite3.Connection, key: str, value: dict | str) -> None:
     )
 
 
+def add_columns(c: sqlite3.Connection, table: str, columns: dict[str, str]) -> set[str]:
+    """Give an older table the columns it lacks; return the ones that were added."""
+    present = {r[1] for r in c.execute(f'PRAGMA table_info({table})')}
+    missing = {name: kind for name, kind in columns.items() if name not in present}
+    for name, kind in missing.items():
+        c.execute(f'ALTER TABLE {table} ADD COLUMN {name} {kind}')
+    return set(missing)
+
+
 def ensure_audit_columns(c: sqlite3.Connection) -> None:
     """Idempotently add target_name and detail columns to audit_events on existing DBs."""
-    cols = {r[1] for r in c.execute('PRAGMA table_info(audit_events)').fetchall()}
-    if 'target_name' not in cols:
-        c.execute("ALTER TABLE audit_events ADD COLUMN target_name TEXT NOT NULL DEFAULT ''")
-    if 'detail' not in cols:
-        c.execute("ALTER TABLE audit_events ADD COLUMN detail TEXT NOT NULL DEFAULT ''")
+    add_columns(c, 'audit_events', {'target_name': "TEXT NOT NULL DEFAULT ''", 'detail': "TEXT NOT NULL DEFAULT ''"})
+
+
+def first_time(c: sqlite3.Connection, key: str) -> bool:
+    """Whether a one-time conversion still has to run; it counts as done from here on."""
+    if c.execute('SELECT 1 FROM app_settings WHERE key=?', (key,)).fetchone():
+        return False
+    write_setting(c, key, '1')
+    return True
 
 
 def stored_node_ids(c: sqlite3.Connection, value: object) -> list[int]:
