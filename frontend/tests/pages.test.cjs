@@ -56,10 +56,11 @@ async function main(){
     assert(Buffer.from(await response.arrayBuffer()).equals(fs.readFileSync(path.join(ROOT,'frontend',file))),href+' bytes');
    }
   };
-  // The page counts as the one in use, so moving the focus sends its events.
-  await Promise.all([call('Runtime.enable'),call('Network.enable'),call('Log.enable'),call('Emulation.setFocusEmulationEnabled',{enabled:true})]);
+  await Promise.all([call('Runtime.enable'),call('Network.enable'),call('Log.enable')]);
   // Every control in turn has the focus while the page is drawn again; afterwards its replacement must have it.
-  const checkFocusKept=async(label,root,redraw,sessionId)=>{
+  const checkFocusKept=async(label,root,redraw)=>{
+   // The page counts as the one in use meanwhile: only then does moving the focus send its events.
+   await call('Emulation.setFocusEmulationEnabled',{enabled:true});
    const {tried,lost}=await ev(`(async()=>{
     const all=()=>[...document.querySelectorAll('${root} :is(button,a[href],input,[tabindex="0"]):not(:disabled)')].filter(el=>el.getClientRects().length);
     const name=el=>el.localName+[...el.attributes].filter(a=>/^(id|href|data-.+)$/.test(a.name)).map(a=>'['+a.name+'='+a.value+']').join('')+' '+el.textContent.trim().replace(/[\\d.:]+/g,'#').slice(0,40);
@@ -77,7 +78,8 @@ async function main(){
     }
     document.activeElement.blur();
     return {tried:count,lost};
-   })()`,sessionId);
+   })()`);
+   await call('Emulation.setFocusEmulationEnabled',{enabled:false});
    assert(tried>0,label+' has controls');
    assert.deepEqual(lost,[],label+' must keep the keyboard focus');
    console.log('PASS '+label+' keeps the keyboard focus on '+tried+' controls');
