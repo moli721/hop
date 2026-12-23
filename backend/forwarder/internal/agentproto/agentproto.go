@@ -5,6 +5,8 @@
 package agentproto
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"time"
 
 	"github.com/moli721/hop/backend/forwarder/internal/model"
@@ -28,7 +30,7 @@ const (
 	WriteTimeout = 10 * time.Second
 	// DefaultReportInterval is how often an agent pushes metrics unless the
 	// panel says otherwise.
-	DefaultReportInterval = 3 * time.Second
+	DefaultReportInterval = 30 * time.Second
 )
 
 // Message types.
@@ -145,10 +147,13 @@ type PeersReport struct {
 // a restarted agent or a panel that falls back to SSH loses nothing.
 type AuditRequest struct {
 	// ConfigLimit caps each config file returned, ReadLimit each log read.
-	ConfigLimit int                `json:"config_limit"`
-	ReadLimit   int                `json:"read_limit"`
-	Files       []AuditFileRead    `json:"files,omitempty"`
-	Journals    []AuditJournalRead `json:"journals,omitempty"`
+	ConfigLimit int `json:"config_limit"`
+	ReadLimit   int `json:"read_limit"`
+	// Known are the digests of the config files the panel still holds from
+	// the last round. The agent names those instead of sending them again.
+	Known    []string           `json:"known_configs,omitempty"`
+	Files    []AuditFileRead    `json:"files,omitempty"`
+	Journals []AuditJournalRead `json:"journals,omitempty"`
 }
 
 // AuditFileRead reads a log file. Without a cursor it only reports where the
@@ -207,11 +212,19 @@ type AuditProc struct {
 	Missing []string `json:"missing,omitempty"`
 }
 
-// AuditConfig is one config file a process loads.
+// AuditConfig is one config file a process loads. Data is left out when
+// Digest is one the request listed as known.
 type AuditConfig struct {
 	Path    string `json:"path"`
 	FromDir bool   `json:"from_dir"`
-	Data    string `json:"data"`
+	Digest  string `json:"digest,omitempty"`
+	Data    string `json:"data,omitempty"`
+}
+
+// ConfigDigest names a config file by its content.
+func ConfigDigest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // AuditConfigArg is one -c file or -C directory.

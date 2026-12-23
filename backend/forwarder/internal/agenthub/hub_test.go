@@ -80,7 +80,7 @@ func connect(t *testing.T, url string) *websocket.Conn {
 	if err := wsjson.Read(ctx, conn, &welcome); err != nil {
 		t.Fatal(err)
 	}
-	if welcome.Type != agentproto.TypeWelcome || welcome.Welcome.PanelVersion != "1.2.3" || welcome.Welcome.ReportInterval != 3 {
+	if welcome.Type != agentproto.TypeWelcome || welcome.Welcome.PanelVersion != "1.2.3" || welcome.Welcome.ReportInterval != 30 {
 		t.Fatalf("welcome = %+v", welcome)
 	}
 	return conn

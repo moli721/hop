@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,7 +25,7 @@ import (
 const (
 	// journalTail keeps the newest lines of a journal read, like the script's
 	// tail: a backlog beyond it is skipped rather than held in memory.
-	journalTail    = 5000
+	journalTail    = 10000
 	journalTimeout = 8 * time.Second
 	// managedLogDir is the only place a log is ever emptied: the panel's own
 	// nodes log there, and nothing but the audit reads those logs. The panel
@@ -46,7 +47,7 @@ func New() *Reader { return &Reader{ProcDir: "/proc", TruncatableDir: managedLog
 // Run performs one round.
 func (r *Reader) Run(ctx context.Context, req agentproto.AuditRequest) *agentproto.AuditReport {
 	rep := &agentproto.AuditReport{
-		Procs:    r.discover(req.ConfigLimit),
+		Procs:    r.discover(req.ConfigLimit, req.Known),
 		Files:    make(map[string]agentproto.AuditFile, len(req.Files)),
 		Journals: make(map[string]agentproto.AuditJournal, len(req.Journals)),
 	}
@@ -59,7 +60,7 @@ func (r *Reader) Run(ctx context.Context, req agentproto.AuditRequest) *agentpro
 	return rep
 }
 
-func (r *Reader) discover(configLimit int) []agentproto.AuditProc {
+func (r *Reader) discover(configLimit int, known []string) []agentproto.AuditProc {
 	entries, err := os.ReadDir(r.ProcDir)
 	if err != nil {
 		return nil
@@ -82,7 +83,7 @@ func (r *Reader) discover(configLimit int) []agentproto.AuditProc {
 		if err != nil {
 			continue
 		}
-		procs = append(procs, inspect(dir, e.Name(), kind, cmdline, configLimit))
+		procs = append(procs, inspect(dir, e.Name(), kind, cmdline, configLimit, known))
 	}
 	return procs
 }
@@ -111,7 +112,7 @@ func isPID(name string) bool {
 	return true
 }
 
-func inspect(dir, pid, kind string, cmdline []byte, configLimit int) agentproto.AuditProc {
+func inspect(dir, pid, kind string, cmdline []byte, configLimit int, known []string) agentproto.AuditProc {
 	p := agentproto.AuditProc{Kind: kind, PID: pid}
 	p.Cwd, _ = os.Readlink(filepath.Join(dir, "cwd"))
 	p.Exe, _ = os.Readlink(filepath.Join(dir, "exe"))
@@ -131,7 +132,11 @@ func inspect(dir, pid, kind string, cmdline []byte, configLimit int) agentproto.
 			return
 		}
 		data, _ := readFrom(full, 0, configLimit)
-		p.Configs = append(p.Configs, agentproto.AuditConfig{Path: full, FromDir: fromDir, Data: string(data)})
+		cfg := agentproto.AuditConfig{Path: full, FromDir: fromDir, Digest: agentproto.ConfigDigest(data)}
+		if !slices.Contains(known, cfg.Digest) {
+			cfg.Data = string(data)
+		}
+		p.Configs = append(p.Configs, cfg)
 	}
 	directory := func(name string) {
 		full := resolve(p.Cwd, name)

@@ -71,7 +71,7 @@ function v6Title(n: Node): string {
 }
 
 // 和服务端判定 agent 掉线的窗口一致：超过它，SSH 采样就接手了。
-const AGENT_FRESH_MS = 15_000;
+const AGENT_FRESH_MS = 75_000;
 
 function agentTag(m: NodeMetrics | undefined, agent: NodeAgent | undefined) {
   if (agent?.upgrade_error) {
@@ -79,7 +79,7 @@ function agentTag(m: NodeMetrics | undefined, agent: NodeAgent | undefined) {
   }
   if (m?.source !== "agent" || Date.now() - Date.parse(m.collected_at) > AGENT_FRESH_MS) return null;
   const version = agent?.version ? `agent ${agent.version}，` : "";
-  return <span className="tag ok" title={`${version}数据每 3 秒推送`}>实时</span>;
+  return <span className="tag ok" title={`${version}数据每 30 秒推送`}>实时</span>;
 }
 
 function statusTag(n: Node) {
@@ -200,9 +200,8 @@ export function Nodes({ initialCreateInput, onCreateDraftConsumed }: { initialCr
     void load();
   }, []);
 
-  // 后台每 10 秒采一次资源并据此判定在线，有 agent 时 3 秒。取失败不弹横幅：一次
+  // 后台每 10 秒采一次资源并据此判定在线。取失败不弹横幅：一次
   // 轮询失败会把用户正在做的事盖掉，而屏幕上的旧数字仍然是对的。
-  const pollEvery = Object.keys(agents).length > 0 ? 3000 : 10000;
   useEffect(() => {
     const timer = setInterval(() => {
       const version = order.readVersion();
@@ -213,9 +212,9 @@ export function Nodes({ initialCreateInput, onCreateDraftConsumed }: { initialCr
           setAgents(installed ?? {});
         })
         .catch(() => {});
-    }, pollEvery);
+    }, 10000);
     return () => clearInterval(timer);
-  }, [pollEvery]);
+  }, []);
 
   async function runProbe(node: Node) {
     setBusyId(node.id);

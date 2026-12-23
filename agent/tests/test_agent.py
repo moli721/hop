@@ -336,6 +336,15 @@ class MetricsTests(unittest.TestCase):
             p = pathlib.Path(tmp) / 'dev'
             p.write_text('header\nheader\nlo: 99 0 0 0 0 0 0 0 100\neth0: 200 0 0 0 0 0 0 0 300\n')
             self.assertEqual(agent.net_counters(p), {'eth0': (200, 300)})
+            # What a container sends crosses its veth and the bridge before it leaves by the real card.
+            p.write_text('header\nheader\n' + ''.join(f'{name}: {n} 0 0 0 0 0 0 0 {n}\n' for name, n in (
+                ('eth0', 5), ('docker0', 3), ('veth1', 3), ('wg0', 2))))
+            root = pathlib.Path(tmp) / 'net'
+            for part in ('eth0', 'docker0/bridge', 'veth1/brport', 'wg0'):
+                (root / part).mkdir(parents=True)
+            self.assertEqual(agent.net_counters(p, root), {'eth0': (5, 5), 'wg0': (2, 2)})
+            (root / 'eth0/device').mkdir()
+            self.assertEqual(agent.net_counters(p, root), {'eth0': (5, 5)})
         self.assertEqual(agent.net_delta(None, {'eth0': (2, 3)}, 30), (None, None))
         self.assertEqual(agent.net_delta({'eth0': (100, 300), 'eth1': (0, 0)}, {'eth0': (100, 290), 'eth1': (30, 30)}, 30), (1, None))
         self.assertEqual(agent.net_delta({'eth0': (1, 1)}, {'eth0': (1, 1)}, 30), (0, 0))

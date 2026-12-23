@@ -23,9 +23,9 @@ import (
 )
 
 // agentFreshness is how recent an agent's last report must be for the SSH
-// sampler to leave its reading alone. A few missed reports, not one, mark the
+// sampler to leave its reading alone. Two missed reports, not one, mark the
 // agent as gone and hand the node back to SSH sampling.
-const agentFreshness = 15 * time.Second
+const agentFreshness = 75 * time.Second
 
 // agentConnectWait bounds how long an install waits for the agent to connect,
 // which is the only proof that the node can reach the panel.

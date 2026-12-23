@@ -172,6 +172,9 @@ func (a *agent) session(parent context.Context) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
+		if err := send(ctx, conn, agentproto.Message{Type: agentproto.TypeMetrics, Metrics: a.collector.Sample()}); err != nil {
+			return fmt.Errorf("send metrics: %w", err)
+		}
 		select {
 		case <-ctx.Done():
 			err := context.Cause(ctx)
@@ -180,9 +183,6 @@ func (a *agent) session(parent context.Context) error {
 			}
 			return err
 		case <-ticker.C:
-			if err := send(ctx, conn, agentproto.Message{Type: agentproto.TypeMetrics, Metrics: a.collector.Sample()}); err != nil {
-				return fmt.Errorf("send metrics: %w", err)
-			}
 		}
 	}
 }

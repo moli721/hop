@@ -92,7 +92,7 @@ func discoverBoth(t *testing.T, bin, comm string, args ...string) *procReport {
 	}
 	want := findProc(parseAuditOutput(string(out)).procs, pid)
 	report := agentaudit.New().Run(context.Background(), agentproto.AuditRequest{ConfigLimit: configReadLimit})
-	got := findProc(outputFromReport(report).procs, pid)
+	got := findProc(outputFromReport(report, nil).procs, pid)
 	if want == nil || got == nil {
 		t.Fatalf("没找到进程 %s: 脚本 %v agent %v", pid, want != nil, got != nil)
 	}
@@ -121,7 +121,7 @@ func TestLiveXrayDiscovery(t *testing.T) {
 	if os.Getenv("HOP_FORWARDER_LIVE_XRAY") == "" {
 		t.Skip("HOP_FORWARDER_LIVE_XRAY not set")
 	}
-	out := outputFromReport(agentaudit.New().Run(context.Background(), agentproto.AuditRequest{ConfigLimit: configReadLimit}))
+	out := outputFromReport(agentaudit.New().Run(context.Background(), agentproto.AuditRequest{ConfigLimit: configReadLimit}), nil)
 	for _, p := range out.procs {
 		if p.kind != agentproto.KindXray {
 			continue
