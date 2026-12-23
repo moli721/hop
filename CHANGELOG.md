@@ -2,6 +2,13 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [3.2.1] - 2026-12-23
+
+Agent 2.17.1. Machines update by themselves.
+
+### Fixed
+- Some routes to China Mobile were named CMIN2 although they use CMI, and real CMIN2 routers could be shown as CMI. The agent had the address ranges of the two networks mixed up; it uses them where the lookup of a router brings no network. Names already recorded are corrected with the next trace, which may show up as one change of route.
+
 ## [3.2.0] - 2026-12-23
 
 Each machine now has one set of ticks for what it checks, and you can change it in two places: in the form of the machine, or on the card of a check. Both show and change the same ticks. Every machine keeps what it did before, except that the speed test, which used to run on all of them, stays on only where IP quality, BGP or the benchmark is on too.

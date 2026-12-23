@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 import warnings
 
-VERSION = "2.17.0"
+VERSION = "2.17.1"
 INTERVAL = 1
 RETRY_MIN_DELAY = 2
 PROBE_INTERVAL = 300
@@ -58,8 +58,9 @@ _CN_BACKBONE_PREFIXES = (
     (ipaddress.ip_network('219.158.0.0/16'), 4837),
     (ipaddress.ip_network('218.105.0.0/16'), 9929),
     (ipaddress.ip_network('210.51.0.0/16'), 9929),
-    (ipaddress.ip_network('223.120.0.0/16'), 58453),
-    (ipaddress.ip_network('223.121.0.0/16'), 58807),
+    (ipaddress.ip_network('223.120.0.0/17'), 58453),
+    (ipaddress.ip_network('223.120.128.0/17'), 58807),  # CMIN2
+    (ipaddress.ip_network('223.121.0.0/16'), 58453),
     (ipaddress.ip_network('221.183.0.0/16'), 9808),
     (ipaddress.ip_network('111.24.0.0/14'), 9808),
 )

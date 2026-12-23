@@ -83,7 +83,8 @@ class SpeedCatalogTests(unittest.TestCase):
         self.assertEqual(agent._infer_hop_asn('', '219.158.3.1'), 4837)
         self.assertEqual(agent._infer_hop_asn('', '218.105.2.1'), 9929)
         self.assertEqual(agent._infer_hop_asn('', '223.120.2.1'), 58453)
-        self.assertEqual(agent._infer_hop_asn('', '223.121.2.1'), 58807)
+        self.assertEqual(agent._infer_hop_asn('', '223.120.129.1'), 58807)
+        self.assertEqual(agent._infer_hop_asn('', '223.121.3.9'), 58453)
         self.assertIsNone(agent._infer_hop_asn('AS???', '???'))
 
         # First carrier entered wins (163 handed off to Unicom stays 163)
@@ -92,6 +93,8 @@ class SpeedCatalogTests(unittest.TestCase):
         self.assertEqual(observations.infer_route_label([{'asn': 4809}, {'asn': 4809}]), 'CN2 GIA')
         self.assertEqual(observations.infer_route_label([{'asn': 4134}, {'asn': 4809}]), 'CN2 GT')
         self.assertEqual(observations.infer_route_label([{'asn': 58807}, {'asn': 9808}]), 'CMIN2')
+        through_cmi = [{'asn': agent._infer_hop_asn('', ip)} for ip in ('223.121.3.9', '223.120.22.65', '221.183.89.182')]
+        self.assertEqual(observations.infer_route_label(through_cmi), 'CMI')
 
     def test_hop_geo_formatting_and_route_change_recovery(self):
         geo = agent._format_hop_geo_entry({
