@@ -70,7 +70,7 @@ The program does the same with nearly a quarter less code. Nothing you use has b
 
 ## [2.0.0] - 2026-12-22
 
-Upgrading from 1.x takes one extra step. Run [`deploy/upgrade-from-v1.sh`](deploy/upgrade-from-v1.sh) as root, first on the server running Hop and then on every other machine that forwards traffic; [the upgrade guide](docs/guide/backup-and-upgrade.md) has the commands. It backs up first and keeps all data, nodes, subscription links and traffic counts. Forwarding and proxy nodes disconnect for a few seconds while it runs.
+Upgrading from 1.x takes one extra step. Run [`deploy/upgrade-from-v1.sh`](https://github.com/moli721/hop/blob/v2.2.0/deploy/upgrade-from-v1.sh) as root, first on the server running Hop and then on every other machine that forwards traffic; [the upgrade guide](docs/guide/backup-and-upgrade.md) has the commands. It backs up first and keeps all data, nodes, subscription links and traffic counts. Forwarding and proxy nodes disconnect for a few seconds while it runs.
 
 ### Changed
 - Everything is called Hop now. The forwarding part is no longer a separate program with its own name: it is Hop's forwarding service, and its services, folders and settings on your machines are named `hop-forwarder`. Settings that started with `PULSE_` or `FLUXLITE_` start with `HOP_`.
