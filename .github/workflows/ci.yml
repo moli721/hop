@@ -94,9 +94,26 @@ jobs:
           go vet ./...
           go test ./...
 
+  machine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Build the image
+        run: docker build --target app -t hop:test .
+
+      - name: Add this machine to it, use it and take it out again
+        run: |
+          command -v nginx || sudo apt-get install -y nginx
+          sudo env "PATH=$PATH" node deploy/machine.test.mjs hop:test
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, forwarder]
+    needs: [test, forwarder, machine]
     runs-on: ubuntu-latest
     permissions:
       contents: write
