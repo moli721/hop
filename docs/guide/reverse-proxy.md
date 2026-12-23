@@ -38,7 +38,7 @@ location / {
     proxy_read_timeout 3600s;
 }
 
-location ~ ^/(api/nodes/stream|api/admin/stream|fl/api/events)$ {
+location ~ ^/(api/nodes/stream|api/admin/stream|api/admin/forwarding/events)$ {
     proxy_pass http://127.0.0.1:18080;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
@@ -73,7 +73,7 @@ HOP_ADMIN_URL=https://hop-admin.example.com
 这样设置后，前台不再显示后台入口，后台也只接受从新网址来的操作。但在公开的网址后面加 `/admin`，仍然能打开登录页。要完全挡住，在公开域名的配置里再加一段：
 
 ```nginx
-location ~ ^/(admin|admin\.js|admin\.css|api/admin|fl)(/|$) {
+location ~ ^/(admin|admin\.js|admin\.css|api/admin)(/|$) {
     return 404;
 }
 ```

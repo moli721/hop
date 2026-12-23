@@ -25,8 +25,8 @@ Hop is a modified version of [kukumi1/pulse-observatory](https://github.com/kuku
 - **The public pages and the admin live at one address.** The admin is at `/admin`, reached through the arrow at the top right of the public pages; signing out returns to them.
 - **International latency can be switched on per machine.**
 - **Lighter default schedule.** Machines report every 3 seconds by default (like Komari, adjustable in the admin); automatic speed tests and IP quality checks run weekly, BGP daily, and the benchmark runs once when a machine joins and afterwards only on request.
-- **The forwarding and node pages share the same look.** This part is based on [FluxLite](https://github.com/kukumi1/fluxlite), another program by the original author, and is now Hop's own forwarding service in this repository.
-- **Its own image, built without the original author's releases.** The panel and the forwarding service are both built from the source in this repository.
+- **The forwarding and node pages share the same look.** This part is based on [FluxLite](https://github.com/kukumi1/fluxlite), another program by the original author, and is now fully part of Hop: one login, one list of machines and one database.
+- **Its own image, built without the original author's releases.** Everything is built from the source in this repository.
 
 ## Screenshots
 
@@ -68,7 +68,7 @@ docker compose pull
 docker compose up -d
 ```
 
-All data is in the `hop-data` folder and survives upgrades. Going from 1.x to 2.0 takes one more step: run [deploy/upgrade-from-v1.sh](deploy/upgrade-from-v1.sh) as root, first on the server running Hop with the folder that holds `docker-compose.yml` as its argument, then without an argument on every other machine that forwards traffic. It backs up first and keeps all data and settings.
+All data is in the `hop-data` folder and survives upgrades. Before going to 3.0, update to 2.1.0 first: set `image` in `docker-compose.yml` to `ghcr.io/moli721/hop:v2.1.0`, start it once, then change it back to `latest`.
 
 > **Back up the master key**: `hop-data/forwarder/master.key` encrypts the machines' SSH login details and node keys. Without it they cannot be decrypted again, so keep a copy somewhere else.
 
@@ -82,11 +82,11 @@ Put environment variables in the `.env` file next to `docker-compose.yml`, one p
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `HOP_PUBLIC_URL` | `http://127.0.0.1:18080` | The public address, used in the commands that connect machines |
-| `HOP_ADMIN_URL` | empty | Empty keeps the admin at `/admin` on the same address. With a separate admin address, the public pages no longer show the way in and the admin accepts actions only from that address; to make the public address refuse the admin completely, also block `/admin`, `/api/admin` and `/fl` in your reverse proxy |
+| `HOP_ADMIN_URL` | empty | Empty keeps the admin at `/admin` on the same address. With a separate admin address, the public pages no longer show the way in and the admin accepts actions only from that address; to make the public address refuse the admin completely, also block `/admin` and `/api/admin` in your reverse proxy |
 | `HOP_ENABLE_FORWARDER` | `true` | Turns forwarding and nodes on; `false` keeps monitoring only |
 | `HOP_HOST_BIND` | `127.0.0.1:18080` | The address and port the panel listens on |
 
-- **Reverse proxy**: forward the single port `127.0.0.1:18080`. Allow WebSocket (`Upgrade` / `Connection` headers) and turn off buffering for `/api/nodes/stream`, `/api/admin/stream` and `/fl/api/events`, or live data will not update. See [deploy/Caddyfile](deploy/Caddyfile) and [the proxy guide](docs/guide/reverse-proxy.md) for full examples.
+- **Reverse proxy**: forward the single port `127.0.0.1:18080`. Allow WebSocket (`Upgrade` / `Connection` headers) and turn off buffering for `/api/nodes/stream`, `/api/admin/stream` and `/api/admin/forwarding/events`, or live data will not update. See [the proxy guide](docs/guide/reverse-proxy.md) for full examples.
 - **Forgot the admin password**:
 
   ```bash
@@ -123,7 +123,7 @@ Put environment variables in the `.env` file next to `docker-compose.yml`, one p
 | **Comparison and chaining** | Compare up to 5 machines side by side; the network page chains machines and adds up the latency of the whole path |
 | **Port forwarding** | Multi-hop TCP / UDP forwarding (based on Realm), including NAT machines and IPv6 |
 | **Proxy nodes and subscriptions** | sing-box nodes in 8 protocols, subscription links for common clients, and a traffic audit |
-| **Web SSH** | A browser terminal for your machines, with an optional second password |
+| **Web SSH** | A browser terminal for your machines; it asks for your password once more after each login |
 | **Alerts** | Sent to Telegram or a webhook when a machine goes offline, nears expiry, has its IP blocked, changes route or runs out of traffic |
 | **AI operations (MCP)** | Lets Claude Code, Codex, Cursor and similar tools look up routes, set up forwarding or, when you allow it, sign in to machines to investigate |
 
@@ -152,22 +152,22 @@ Read them online, with search, at [hop-panel.vercel.app](https://hop-panel.verce
 | [Proxy nodes and subscriptions](docs/guide/proxy-nodes.md) | 8 protocols, bulk actions, subscription formats |
 | [Alerts and Telegram](docs/guide/alerts.md) | Alert types, webhooks, the Telegram bot |
 | [AI operations](docs/guide/mcp.md) | Connecting Claude Code, Codex and Cursor |
-| [Backup and upgrade](docs/guide/backup-and-upgrade.md) | What to back up, how to restore, upgrading from 1.x |
-| [Architecture](docs/guide/architecture.md) | How the programs work together and where the code is |
+| [Backup and upgrade](docs/guide/backup-and-upgrade.md) | What to back up, how to restore, how to upgrade |
+| [Architecture](docs/guide/architecture.md) | How it works inside and where the code is |
 
 ## Where the code is
 
 | Folder | Contents |
 | --- | --- |
-| [backend/server](backend/server) | Backend: the panel's API, data and alerts (Python) |
-| [backend/forwarder](backend/forwarder) | Backend: forwarding, proxy nodes and subscriptions (Go) |
+| [backend/server](backend/server) | Backend: API, data and alerts (Python) |
+| [backend/forwarder](backend/forwarder) | The backend's forwarding module: signs in to machines, deploys and counts traffic (Go) |
 | [frontend](frontend) | Frontend: `site` is the public site, `admin` the admin, `forwarding` the forwarding and node pages inside it |
 | [agent](agent) | The monitoring program installed on every machine, and its install scripts |
-| [deploy](deploy) | Container start-up, reverse proxy examples and the upgrade script |
+| [deploy](deploy) | Container start-up and reverse proxy examples |
 | [docs](docs) | The website and the documentation |
 
 ## License and credits
 
 - Hop is a modified version of [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observatory), released under [Apache-2.0](LICENSE). What changed is listed above and in the commit history.
-- The forwarding service is based on [FluxLite](https://github.com/kukumi1/fluxlite) v0.32.1 by the same author (Apache-2.0); its source is in [backend/forwarder](backend/forwarder) and [frontend/forwarding](frontend/forwarding). Hop has changed its name, its web pages, and how proxy node quotas, usage resets and subscriptions work. Map and flag data come from [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/), [DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) and [Flagcdn](https://flagcdn.com/). Some layouts were inspired by [Komari](https://github.com/komari-monitor/komari) and [PickMyVPS](https://www.pickmyvps.com/); none of their code is used.
+- The forwarding module is based on [FluxLite](https://github.com/kukumi1/fluxlite) v0.32.1 by the same author (Apache-2.0); its source is in [backend/forwarder](backend/forwarder) and [frontend/forwarding](frontend/forwarding). Hop has changed its name, its web pages, and how proxy node quotas, usage resets and subscriptions work. Map and flag data come from [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/), [DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) and [Flagcdn](https://flagcdn.com/). Some layouts were inspired by [Komari](https://github.com/komari-monitor/komari) and [PickMyVPS](https://www.pickmyvps.com/); none of their code is used.
 - For personal learning, server observation and lawful network operations only. Follow the laws where you live.

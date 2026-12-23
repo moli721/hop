@@ -14,33 +14,20 @@ docker compose up -d
 
 每个版本改了什么，见[更新日志](https://github.com/moli721/hop/blob/main/CHANGELOG.md)。
 
-## 从 1.x 升级到 2.0
+## 从 2.1 升级到 3.0
 
-2.0 把容器、数据文件、环境变量和机器上的服务都换成了 Hop 自己的名字，所以这一次不能只拉镜像，要用脚本升级。数据和设置都会保留，动手之前脚本会先备份。
+3.0 把转发并进了面板：一次登录、一份机器清单、一个数据库。升级命令不变，第一次启动时会自动把数据搬好，原来的数据库先存一份到 `hop-data/backups`，文件名里带 `before-3.0`。
 
-先在面板所在的服务器上，用 root 运行（最后一项是放 `docker-compose.yml` 的文件夹）：
+升级前确认面板已经是 2.1.0。更早的版本会拒绝启动并说明原因，数据不会动。先把 `docker-compose.yml` 里的 `image` 改成 `ghcr.io/moli721/hop:v2.1.0`，启动一次，再改回 `latest` 升级。
 
-```bash
-curl -fsSLO https://raw.githubusercontent.com/moli721/hop/main/deploy/upgrade-from-v1.sh
-bash upgrade-from-v1.sh /root/hop
-```
+升级后有这几处要留意：
 
-面板恢复之后，再到其他每台机器上各运行一次，不用带文件夹：
+- **反向代理**：配置里写过 `/fl/api/events` 的，改成 `/api/admin/forwarding/events`；其他带 `/fl` 的规则可以删掉。见[域名与反向代理](./reverse-proxy)。
+- **订阅链接**：地址里有 `/fl/sub/` 的旧链接会失效，把 `/fl` 去掉就行，或者在「客户端订阅」里重新复制。`/sub/` 开头的不受影响。
+- **网页终端**：解锁用的就是后台登录密码，原来单独的转发密码不再使用。
+- **转发的 Telegram 通知**：改用「告警通知」里填的那个机器人。要在 Telegram 里管理转发，去「系统设置」打开对应的开关。
 
-```bash
-curl -fsSLO https://raw.githubusercontent.com/moli721/hop/main/deploy/upgrade-from-v1.sh
-bash upgrade-from-v1.sh
-```
-
-升级时那台机器的转发和代理会断开几秒。只装了监控的机器可以不跑，Agent 照常上报。
-
-升级后有三处要留意：
-
-- 后台要重新登录一次，浏览器里记住的显示偏好会恢复默认。
-- 用 AI 工具连过面板的，工具名从 `pulse_` 开头变成了 `hop_` 开头，重新连接一次即可。
-- 自己接收告警并校验签名的，请求头从 `X-Pulse-Signature` 变成了 `X-Hop-Signature`。
-
-脚本只支持用 systemd 的系统。Alpine 机器请先卸载，再在后台重新接入。
+各台机器上正在运行的转发和节点不会断。
 
 ## 要备份哪些文件
 
@@ -49,8 +36,7 @@ bash upgrade-from-v1.sh
 | 文件 | 内容 |
 | --- | --- |
 | `forwarder/master.key` | 解开机器登录信息和节点密钥用的主密钥 |
-| `hop.sqlite3` | 机器、监控历史、流量记录、后台设置 |
-| `forwarder/forwarder.db` | 转发链路、代理节点、订阅 |
+| `hop.sqlite3` | 其他所有数据：机器、监控历史、流量记录、转发链路、代理节点、订阅、后台设置 |
 
 `master.key` 不会变，但也不会出现在下面的自动备份里。装好面板后就把它复制到别的地方存一份：
 
@@ -58,21 +44,21 @@ bash upgrade-from-v1.sh
 scp root@服务器IP:/root/hop/hop-data/forwarder/master.key ./hop-master.key
 ```
 
-路径按你实际安装的位置改。没有它，就算有 `forwarder.db`，也读不出机器的登录信息。
+路径按你实际安装的位置改。没有它，就算有数据库，也读不出机器的登录信息。
 
 ## 自动备份
 
-后台「系统设置」→「数据备份」。默认每 24 小时备份一次，保留最近 7 份，存在服务器的 `hop-data/backups` 里，两个数据库都会备份。
+后台「系统设置」→「数据备份」。默认每 24 小时备份一次，保留最近 7 份，存在服务器的 `hop-data/backups` 里。
 
 ![数据备份的设置和备份列表](/screenshots/hop-backup.webp)
 
 这些备份和面板在同一台服务器上，服务器坏了会一起丢，所以要定期存一份到别处。
 
-点「下载备份」下载到的只有 `hop.sqlite3`，不包括转发、节点和订阅。要完整的，直接把服务器上的 `hop-data/backups` 复制走。
+点「下载备份」，下载到的就是完整的 `hop.sqlite3`。和 `master.key` 放在一起保存。
 
 ## 恢复
 
-自动备份的文件名里带有时间。`hop-backup-` 开头的是 `hop.sqlite3`，`hop-forwarder-backup-` 开头的是 `forwarder.db`，恢复时用同一个时间的两份。
+自动备份的文件名以 `hop-backup-` 开头，带有备份的时间。选一份恢复：
 
 ```bash
 cd hop
@@ -80,9 +66,7 @@ docker compose down
 cp -r hop-data hop-data-old
 
 rm -f hop-data/hop.sqlite3-wal hop-data/hop.sqlite3-shm
-rm -f hop-data/forwarder/forwarder.db-wal hop-data/forwarder/forwarder.db-shm
-gunzip -c 主数据库备份.sqlite3.gz > hop-data/hop.sqlite3
-gunzip -c 转发数据库备份.sqlite3.gz > hop-data/forwarder/forwarder.db
+gunzip -c 选好的备份.sqlite3.gz > hop-data/hop.sqlite3
 
 docker compose up -d
 ```

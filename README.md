@@ -25,8 +25,8 @@ Hop 基于 [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observat
 - **前台和后台用同一个地址。** 后台在 `/admin`，前台右上角的箭头就是入口；退出后台回到前台。
 - **国际延迟可以按机器单独开关。**
 - **默认检测频率更低，省流量。** 机器默认每 3 秒上报一次（和 Komari 一样，后台可调）；自动测速和 IP 质量每周一次，BGP 每天一次，性能跑分只在机器接入时跑一次，之后手动触发。
-- **「转发与节点」几页换成了同样的样子。** 这部分基于原作者的另一个程序 [FluxLite](https://github.com/kukumi1/fluxlite)，已经并入本仓库，成为 Hop 的转发服务。
-- **有自己的镜像，构建不依赖原作者。** 面板和转发服务都从本仓库的源码构建，不下载原作者发布的镜像。
+- **「转发与节点」几页换成了同样的样子。** 这部分基于原作者的另一个程序 [FluxLite](https://github.com/kukumi1/fluxlite)，已经完整并进 Hop，共用一次登录、一份机器清单和一个数据库。
+- **有自己的镜像，构建不依赖原作者。** 全部从本仓库的源码构建，不下载原作者发布的镜像。
 
 ## 界面预览
 
@@ -68,7 +68,7 @@ docker compose pull
 docker compose up -d
 ```
 
-数据都在 `hop-data` 文件夹里，升级不会丢。从 1.x 升级到 2.0 要多一步，见[备份与升级](docs/guide/backup-and-upgrade.md)。
+数据都在 `hop-data` 文件夹里，升级不会丢。升级到 3.0 之前要先升到 2.1.0，见[备份与升级](docs/guide/backup-and-upgrade.md)。
 
 > **务必备份主密钥**：`hop-data/forwarder/master.key` 用来加密机器的 SSH 登录信息和节点密钥。丢了它，这些信息就再也解不开，请另外存一份。
 
@@ -82,11 +82,11 @@ docker compose up -d
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `HOP_PUBLIC_URL` | `http://127.0.0.1:18080` | 对外的网址，生成机器接入命令时会用到 |
-| `HOP_ADMIN_URL` | 空 | 留空时后台就在同一个网址的 `/admin`。填一个单独的后台网址后，前台不再显示后台入口，后台也只接受从这个网址来的操作；要让公开网址完全打不开后台，还需要在反向代理里拦掉 `/admin`、`/api/admin`、`/fl` |
+| `HOP_ADMIN_URL` | 空 | 留空时后台就在同一个网址的 `/admin`。填一个单独的后台网址后，前台不再显示后台入口，后台也只接受从这个网址来的操作；要让公开网址完全打不开后台，还需要在反向代理里拦掉 `/admin` 和 `/api/admin` |
 | `HOP_ENABLE_FORWARDER` | `true` | 是否开启转发与节点功能；设为 `false` 只保留监控 |
 | `HOP_HOST_BIND` | `127.0.0.1:18080` | 面板在服务器上监听的地址和端口 |
 
-- **反向代理**：只需要转发 `127.0.0.1:18080` 这一个端口。要打开 WebSocket（`Upgrade` / `Connection` 请求头），并对 `/api/nodes/stream`、`/api/admin/stream`、`/fl/api/events` 关闭缓冲，否则实时数据不会刷新。完整示例见 [deploy/Caddyfile](deploy/Caddyfile) 和[域名与反向代理](docs/guide/reverse-proxy.md)。
+- **反向代理**：只需要转发 `127.0.0.1:18080` 这一个端口。要打开 WebSocket（`Upgrade` / `Connection` 请求头），并对 `/api/nodes/stream`、`/api/admin/stream`、`/api/admin/forwarding/events` 关闭缓冲，否则实时数据不会刷新。完整示例见[域名与反向代理](docs/guide/reverse-proxy.md)。
 - **忘了管理员密码**：
 
   ```bash
@@ -123,7 +123,7 @@ docker compose up -d
 | **机器对比与组网** | 最多 5 台机器并排比较配置、负载和延迟；组网页把几台机器串起来，算出整条线路的延迟 |
 | **端口转发** | 多跳 TCP / UDP 转发（基于 Realm），支持 NAT 机器和 IPv6 |
 | **代理节点与订阅** | 8 种协议的 sing-box 节点，一键生成常见客户端的订阅链接，带流量审计 |
-| **网页 SSH** | 在浏览器里登录机器终端，可以设二次密码 |
+| **网页 SSH** | 在浏览器里登录机器终端，每次登录后台后要再输一次密码才能用 |
 | **告警** | 机器离线、快到期、IP 被封、线路变化、流量超额时，发到 Telegram 或 Webhook |
 | **AI 运维（MCP）** | 让 Claude Code、Codex、Cursor 等工具查询线路、编排转发，或在你允许时登录机器排查问题 |
 
@@ -152,22 +152,22 @@ claude mcp add --transport http hop "https://hop.example.com/api/admin/mcp" \
 | [代理节点与订阅](docs/guide/proxy-nodes.md) | 8 种协议、批量操作、订阅格式 |
 | [告警与 Telegram](docs/guide/alerts.md) | 告警类型、自己的接口、Telegram 机器人 |
 | [让 AI 帮忙运维](docs/guide/mcp.md) | 连接 Claude Code、Codex、Cursor |
-| [备份与升级](docs/guide/backup-and-upgrade.md) | 备份哪些文件、怎么恢复、从 1.x 升级 |
-| [架构说明](docs/guide/architecture.md) | 程序怎么配合、代码放在哪 |
+| [备份与升级](docs/guide/backup-and-upgrade.md) | 备份哪些文件、怎么恢复、怎么升级 |
+| [架构说明](docs/guide/architecture.md) | 内部怎么工作、代码放在哪 |
 
 ## 代码结构
 
 | 目录 | 内容 |
 | --- | --- |
-| [backend/server](backend/server) | 后端：面板的接口、数据和告警（Python） |
-| [backend/forwarder](backend/forwarder) | 后端：转发、代理节点和订阅（Go） |
+| [backend/server](backend/server) | 后端：接口、数据、告警（Python） |
+| [backend/forwarder](backend/forwarder) | 后端的转发模块：登录机器、下发配置、统计流量（Go） |
 | [frontend](frontend) | 前端：`site` 是公开前台，`admin` 是后台，`forwarding` 是后台里的转发与节点页面 |
 | [agent](agent) | 装在每台机器上的监控程序和安装脚本 |
-| [deploy](deploy) | 容器启动脚本、反向代理示例、升级脚本 |
+| [deploy](deploy) | 容器启动脚本、反向代理示例 |
 | [docs](docs) | 官网和使用文档 |
 
 ## 许可与致谢
 
 - Hop 基于 [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observatory) 修改，按 [Apache-2.0](LICENSE) 协议开源。改了哪些地方见上面的「和原项目的区别」和提交记录。
-- 转发服务基于同一作者的 [FluxLite](https://github.com/kukumi1/fluxlite) v0.32.1（Apache-2.0），源码在 [backend/forwarder](backend/forwarder) 和 [frontend/forwarding](frontend/forwarding)；Hop 改了名字、网页，以及代理节点的额度、清零流量和订阅。地图和旗帜素材来自 [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、[DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) 和 [Flagcdn](https://flagcdn.com/)。部分布局参考了 [Komari](https://github.com/komari-monitor/komari) 和 [PickMyVPS](https://www.pickmyvps.com/)，没有使用它们的代码。
+- 转发模块基于同一作者的 [FluxLite](https://github.com/kukumi1/fluxlite) v0.32.1（Apache-2.0），源码在 [backend/forwarder](backend/forwarder) 和 [frontend/forwarding](frontend/forwarding)；Hop 改了名字、网页，以及代理节点的额度、清零流量和订阅。地图和旗帜素材来自 [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、[DataV GeoAtlas](https://datav.aliyun.com/portal/school/atlas/area_selector) 和 [Flagcdn](https://flagcdn.com/)。部分布局参考了 [Komari](https://github.com/komari-monitor/komari) 和 [PickMyVPS](https://www.pickmyvps.com/)，没有使用它们的代码。
 - 仅供个人学习、服务器观测和合法的网络运维使用，请遵守当地法律法规。

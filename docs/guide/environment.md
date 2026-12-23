@@ -27,7 +27,7 @@ HOP_HOST_BIND=127.0.0.1:18080
 | `HOP_ADMIN_USER` | `admin` | 第一次启动时创建的管理员账号 |
 | `HOP_ADMIN_PASSWORD` | 随机生成 | 第一次启动时的管理员密码，8 到 128 位 |
 | `HOP_DB` | `/data/hop.sqlite3` | 主数据库在容器里的位置 |
-| `HOP_FORWARDER_DATA_DIR` | `/data/forwarder` | 转发数据和主密钥在容器里的位置 |
+| `HOP_FORWARDER_DATA_DIR` | `/data/forwarder` | 主密钥，以及转发要用的程序和 IP 归属数据在容器里的位置 |
 
 账号和密码只在第一次启动时有用。之后要改，去后台的「个人中心」。
 

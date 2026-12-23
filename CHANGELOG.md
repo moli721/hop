@@ -2,6 +2,34 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [3.0.0] - 2026-12-23
+
+Forwarding is now simply a part of Hop. It used to be a second program with its own accounts, its own list of machines and its own database.
+
+Upgrade from 2.1.0 with the usual two commands. The first start moves everything over and keeps a copy of the old databases in `hop-data/backups`. Older versions have to go to 2.1.0 first; 3.0 refuses to start on them and leaves the data alone. [The upgrade guide](docs/guide/backup-and-upgrade.md) lists what to check afterwards: a reverse proxy with rules for `/fl`, and subscription links that contain `/fl/sub/`, need a small change.
+
+### Changed
+- One login, one list of machines and one database for everything. Renaming, sorting or deleting a machine applies everywhere at once.
+- The forwarding pages are part of the admin instead of a page inside the page.
+- Adding a machine takes one command, whatever you choose in the dialog. Changing the options no longer replaces the command.
+- The web terminal is unlocked with your admin password, and open terminals close when you sign out.
+- Forwarding messages are sent by the Telegram bot set up under alerts. There is no second bot to connect. Managing forwarding from Telegram is a switch of its own and is off until you turn it on.
+- One backup file contains everything except the master key.
+- For AI tools, a machine has one number, `node_id`, in every tool.
+
+### Removed
+- The separate forwarding account with its own password, two-step verification and recovery, and its login page.
+- Linking, unlinking and matching machines between monitoring and forwarding. There is nothing left to match.
+- Turning on forwarding through the monitoring agent. The agent has no permission to install programs, so this never worked on a normal installation. Run the command shown or let Hop sign in over SSH.
+- Upgrading directly from 1.x, and the settings `HOP_FORWARDER_BRIDGE_URL`, `HOP_FORWARDER_BRIDGE_SECRET`, `HOP_FORWARDER_PUBLIC_URL`, `HOP_FORWARDER_DB`, `HOP_FORWARDER_MASTER_KEY` and `HOP_FORWARDER_MASTER_KEY_FILE`.
+
+### Fixed
+- The panel inside Telegram opens and loads its data.
+- Saving a settings card that had failed to load no longer replaces the stored settings with blanks.
+- Changing a proxy node through an AI tool keeps its speed limit. It used to become eight times as high.
+- The traffic a machine had already used before it was added counts once, not again in every billing period.
+- A visitor can no longer make up the address that the forwarding log and login limits see.
+
 ## [2.1.0] - 2026-12-22
 
 The program does the same with nearly a quarter less code. Nothing you use has been removed. Upgrading needs no extra steps, also from 1.4 to 1.7 once you have followed [the 2.0 upgrade guide](docs/guide/backup-and-upgrade.md). Update the agent on your machines from the Machines page afterwards.

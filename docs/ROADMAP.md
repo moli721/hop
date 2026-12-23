@@ -2,14 +2,14 @@
 
 ## 设计取舍
 
-- **探针核心、原生 MCP Server 与受控 Agent 零第三方 Python 包依赖**：探针控制面、内置 `Streamable HTTP` / `stdio` MCP 协议层与 `agent.py` 完全基于 Python 3.11+ 标准库构建，无需 `pip` 编译任何 C 扩展或维护虚拟环境；内置转发服务采用 `CGO_ENABLED=0` 静态编译 Go 二进制与静态 `musl` 版 Realm，使得无论是 128 MB 内存的 Alpine LXC/NAT 容器还是主流 Debian/Ubuntu 主机都能做到“拷上去就能稳定运行数年”。
+- **探针核心、原生 MCP Server 与受控 Agent 零第三方 Python 包依赖**：探针控制面、内置 `Streamable HTTP` / `stdio` MCP 协议层与 `agent.py` 完全基于 Python 3.11+ 标准库构建，无需 `pip` 编译任何 C 扩展或维护虚拟环境；转发模块采用 `CGO_ENABLED=0` 静态编译 Go 二进制与静态 `musl` 版 Realm，使得无论是 128 MB 内存的 Alpine LXC/NAT 容器还是主流 Debian/Ubuntu 主机都能做到“拷上去就能稳定运行数年”。
 - **数据面与控制面彻底解耦**：控制面板与两个轻量 Agent 仅负责配置编排、状态采样与只读日志审计，不充当转发数据中继；面板升级重启甚至彻底停机，都不会影响受控节点上已在运行的 Realm 转发链路与 sing-box 代理服务。
 - **公开展示零敏感数据序列化**：公开前台与 SSE 流不设任何登录框或管理入口，在服务端序列化层彻底剥离真实 IP、主机名、探测目标地址、机器到期时间及转发关联数据，防止探针大屏泄露个人资产拓扑。
 
 ## 已知限制
 
 - 控制端用 Docker 部署在 Linux 主机上；受控端支持主流 Linux 发行版（`systemd` 与 Alpine `OpenRC`），暂未提供 Windows Server 原生受控端服务封装。
-- 控制端基于 SQLite WAL 双库单机垂直扩展，单实例可轻松承载数十至上百台 1 秒级实时心跳节点与数百条转发链路，暂不面向多主跨地域分布式数据库场景设计。
+- 控制端基于单个 SQLite（WAL）数据库单机垂直扩展，单实例可轻松承载数十至上百台 1 秒级实时心跳节点与数百条转发链路，暂不面向多主跨地域分布式数据库场景设计。
 
 ## 后续规划
 
