@@ -148,7 +148,7 @@ function renderOverviewLoadChart(list) {
     };
     const bars = isDual ? [bar(cx - gap / 2 - barW, cpu, 'ov-bar-cpu'), bar(cx + gap / 2, mem, 'ov-bar-mem')]
       : [bar(cx - barW / 2, mode === 'cpu' ? cpu : mem, 'ov-bar-' + mode)];
-    const g = svgEl('g', { class: 'ov-bar-group', tabindex: 0, role: 'button', 'aria-label': `${n.name} CPU ${cpu.toFixed(1)}% 内存 ${mem.toFixed(1)}%` },
+    const g = svgEl('g', { class: 'ov-bar-group', 'data-ov-load-of': n.id, tabindex: 0, role: 'button', 'aria-label': `${n.name} CPU ${cpu.toFixed(1)}% 内存 ${mem.toFixed(1)}%` },
       svgEl('rect', { class: 'ov-bar-hit', x: (cx - hitW / 2).toFixed(1), y: T, width: hitW.toFixed(1), height: plotHeight, rx: 6 }), ...bars,
       chartText(cx.toFixed(1), CHART.H - 10, 'middle', n.name.length > maxChars ? n.name.slice(0, maxChars - 1) + '…' : n.name));
     const showTip = ev => {
@@ -263,6 +263,7 @@ function renderOverviewTrafficRank(list) {
   }).sort((a, b) => b.value - a.value || a.n.id - b.n.id).slice(0, 6);
   const max = Math.max(...top.map(item => item.value), 1);
   $('ov-traffic-list').replaceChildren(...top.map(({ n, traffic, value }, idx) => h('button.ov-tr-item', {
+    'data-ov-traffic-of': n.id,
     title: useLive ? `${n.name} · 实时吞吐 ${fmtRate(value)}`
       : `${n.name} · ${win === 'total' ? '历史总量' : '今日'} ↓ ${fmtBytes(traffic[win + 'Rx'])} · ↑ ${fmtBytes(traffic[win + 'Tx'])}`,
     click: () => openTrafficLedger(n.id),
@@ -405,7 +406,7 @@ function renderOverviewRegions(list) {
     arc.addEventListener('click', s.act);
     return arc;
   });
-  const regionRow = (s, tone) => h('button.ov-region-row' + (tone === undefined ? '.is-sub' : ''), { click: s.act, 'aria-expanded': s.node ? undefined : ui.ovRegionMore },
+  const regionRow = (s, tone) => h('button.ov-region-row' + (tone === undefined ? '.is-sub' : ''), { 'data-ov-region': s.node ? s.code : 'more', click: s.act, 'aria-expanded': s.node ? undefined : ui.ovRegionMore },
     h('span.ov-region-l',
       tone !== undefined && svgEl('svg', { class: 'ov-region-swatch', viewBox: '0 0 8 8', 'aria-hidden': 'true' }, svgEl('circle', { class: 'ov-tone-' + tone, cx: 4, cy: 4, r: 4 })),
       s.node && buildFlagElement(s.node), h('span.ov-region-name', s.label)),

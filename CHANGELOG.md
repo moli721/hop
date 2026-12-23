@@ -2,6 +2,11 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [3.0.1] - 2026-12-23
+
+### Fixed
+- Using Hop with the keyboard: when live readings refresh the page, the control you are on keeps the focus. Before, the focus went back to the top of the page every few seconds. The same now holds after pressing a button that redraws the page, choosing from a menu, or closing a dialog, in the public pages and in the admin.
+
 ## [3.0.0] - 2026-12-23
 
 Forwarding is now simply a part of Hop. It used to be a second program with its own accounts, its own list of machines and its own database.

@@ -219,10 +219,8 @@ function patchCompareOptions(resetScroll){
  const list=$('cmp-pop-list');
  if(!list)return;
  const top=resetScroll?0:list.scrollTop;
- const focused=list.contains(document.activeElement)?document.activeElement.dataset.cmpPick:null;
  list.innerHTML=compareOptions();
  list.scrollTop=top;
- if(focused)list.querySelector(`[data-cmp-pick="${focused}"]`)?.focus({preventScroll:true});
 }
 
 

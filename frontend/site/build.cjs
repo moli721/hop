@@ -89,6 +89,7 @@ try {
   for (const dir of ['css', 'js', 'data'].map((name) => path.join(local, name))) {
     for (const file of fs.readdirSync(dir)) emitAsset(dir, assetsDir, file);
   }
+  emitAsset(path.dirname(local), assetsDir, 'keep-focus.js');
   const hashes = new Map();
   for (const name of fs.readdirSync(assetsDir)) {
     hashes.set(name, shortHash(path.join(assetsDir, name)));

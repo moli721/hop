@@ -56,7 +56,32 @@ async function main(){
     assert(Buffer.from(await response.arrayBuffer()).equals(fs.readFileSync(path.join(ROOT,'frontend',file))),href+' bytes');
    }
   };
-  await Promise.all([call('Runtime.enable'),call('Network.enable'),call('Log.enable')]);
+  // The page counts as the one in use, so moving the focus sends its events.
+  await Promise.all([call('Runtime.enable'),call('Network.enable'),call('Log.enable'),call('Emulation.setFocusEmulationEnabled',{enabled:true})]);
+  // Every control in turn has the focus while the page is drawn again; afterwards its replacement must have it.
+  const checkFocusKept=async(label,root,redraw,sessionId)=>{
+   const {tried,lost}=await ev(`(async()=>{
+    const all=()=>[...document.querySelectorAll('${root} :is(button,a[href],input,[tabindex="0"]):not(:disabled)')].filter(el=>el.getClientRects().length);
+    const name=el=>el.localName+[...el.attributes].filter(a=>/^(id|href|data-.+)$/.test(a.name)).map(a=>'['+a.name+'='+a.value+']').join('')+' '+el.textContent.trim().replace(/[\\d.:]+/g,'#').slice(0,40);
+    const lost=[],count=all().length;
+    for(let i=0;i<count;i++){
+     const el=all()[i];
+     if(!el)break;
+     el.focus({preventScroll:true});
+     if(document.activeElement!==el)continue;
+     const before=name(el);
+     ${redraw};
+     await new Promise(r=>setTimeout(r));
+     const now=document.activeElement;
+     if(name(now)!==before || all().indexOf(now)!==i)lost.push(before+' -> '+name(now).slice(0,80));
+    }
+    document.activeElement.blur();
+    return {tried:count,lost};
+   })()`,sessionId);
+   assert(tried>0,label+' has controls');
+   assert.deepEqual(lost,[],label+' must keep the keyboard focus');
+   console.log('PASS '+label+' keeps the keyboard focus on '+tried+' controls');
+  };
   const publicStreamOpen="typeof publicStream!=='undefined' && sseActive && publicStream?.readyState===EventSource.OPEN && new URL(publicStream.url).pathname==='/api/nodes/stream'";
   const checkLive=async(label,post,condition,events)=>{
    const reqStart=requests.length, eventStart=streamEvents.length, start=Date.now();
@@ -103,6 +128,7 @@ async function main(){
     ui.overviewData.bandwidth[${id}].at(-1)?.[1]===131072 && ui.ovBwModel?.pts.at(-1)?.tx===98304 &&
     ui.ovBwModel?.pts.at(-1)?.rx===131072 && document.querySelector('#ov-kpi-grid').textContent.includes('↓ 128K/s') && document.querySelector('#ov-kpi-grid').textContent.includes('37.6%')`,['admin_live']);
   assert(await ev("document.querySelectorAll('#view-overview [style]').length===0 && !document.querySelector('#ov-live-dot.is-err,#ov-live-dot.is-paused')"));
+  await checkFocusKept('admin overview','#view-overview','renderOverviewDashboard()');
   await ev("document.querySelector('[data-ov-load-mode=cpu]').click()");
   await until(()=>ev("document.querySelector('[data-ov-load-mode=cpu]').classList.contains('on')"));
   await ev("document.querySelector('[data-ov-traffic-win=total]').click()");
@@ -973,6 +999,11 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
    assert(await ev("!document.querySelector('.detail-node-pop')"));
   }
   await call('Emulation.clearDeviceMetricsOverride');
+  for(const tab of await ev("[...document.querySelectorAll('[data-detail-tab]')].map(b=>b.dataset.detailTab)")){
+   await detailClick(`[data-detail-tab="${tab}"]`);
+   await wait(300);
+   await checkFocusKept('machine page '+tab,'#live-app','render()');
+  }
   await detailClick('[data-detail-tab=规格]');
   await openDetailPicker();
   // Pressed and checked in one go: the next live reading draws the page again.

@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import NamedTuple
 
-from hop.paths import ADMIN_DIR, ADMIN_SCRIPTS, FORWARDING_DIST, RESET_PASSWORD_COMMAND, STATIC_FILES
+from hop.paths import ADMIN_DIR, ADMIN_SCRIPTS, FORWARDING_DIST, KEEP_FOCUS_SCRIPT, RESET_PASSWORD_COMMAND, STATIC_FILES
 
 FORWARDING_SCRIPT = '/forwarding/forwarding.js'
 _BUNDLE_KINDS = {
@@ -31,7 +31,8 @@ def _bundle(directory: Path, address: str) -> dict[str, tuple[bytes, str]]:
 def load_static_files(public_url: str, admin_url: str) -> StaticFiles:
     """Read every file once; everything is keyed by the address it is served at."""
     files = {url: file.read_bytes() for url, file in STATIC_FILES.items()}
-    files['/admin.js'] = b'\n'.join((ADMIN_DIR / 'js' / f'{name}.js').read_bytes() for name in ADMIN_SCRIPTS)
+    files['/admin.js'] = b'\n'.join(
+        file.read_bytes() for file in (*(ADMIN_DIR / 'js' / f'{name}.js' for name in ADMIN_SCRIPTS), KEEP_FOCUS_SCRIPT))
     # Without a build of the forwarding pages everything else still works.
     bundle = _bundle(FORWARDING_DIST / 'assets', '/forwarding/assets')
     for url, name in ((FORWARDING_SCRIPT, 'forwarding.js'), ('/telegram', 'telegram.html')):

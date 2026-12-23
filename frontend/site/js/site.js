@@ -1466,7 +1466,7 @@ const otherClicks={
  jumpRoute(v){const [id,region,carrier,family]=v.split('|');LiveObs.openRouteFor(region,carrier,family);openNodeTab(id,'路由');},
  jumpCustom(v){LiveObs.openCustomLatency();openNodeTab(v,'延迟');},
  jumpBlock(v){openNodeTab(v,'IP 质量',()=>live$('live-block-card')?.scrollIntoView({behavior:'smooth',block:'start'}));},
- historyRangeSelect(v){currentRange=v;render();document.querySelector(`[data-history-range-select="${v}"]`)?.focus();},
+ historyRangeSelect(v){currentRange=v;render();},
  retryReports(){live$('public-reports').innerHTML='<p>正在读取报告…</p>';fillReports();},
  retryBench(v){benchState.error=false;paintBenchBox();fillBenchmarks(Number(v));},
  reportFamily(v){reportState.family=v;paintReportsBox();},
