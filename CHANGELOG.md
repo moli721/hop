@@ -2,6 +2,11 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [3.3.1] - 2026-12-23
+
+### Changed
+- The IP quality report is back to its earlier form: the dark report sheet, with a switch to the card view. The one-card layout of 3.3.0 is gone.
+
 ## [3.3.0] - 2026-12-23
 
 ### Changed

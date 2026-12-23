@@ -504,7 +504,6 @@ function clearLoadHover(){
 }
 /* A card made of a head and sections that run edge to edge, split by hairlines. */
 const sheet=({title,note,right='',attrs=''},body)=>`<section class="card live-card sheet"${attrs}><header class="sheet-head"><div><h3>${title}</h3><p class="sheet-note">${note}</p></div>${right}</header>${body}</section>`;
-const sheetSection=(title,body)=>body?`<section class="sheet-sec"><h4>${title}</h4>${body}</section>`:'';
 function loadCoverage(entry,range){
  const end=entry?.end||Math.floor(Date.now()/1000);
  return `${dayClockText(end-rangeDelta[range])} – ${dayClockText(end)} · ${drawnSamples(entry).length} 个采样点`;
@@ -546,7 +545,7 @@ async function requestHistory(id,range,force=false,silent=false){
 }
 const KNOWN_ASNS={174:['Cogent','tier1'],209:['CenturyLink','tier1'],701:['Verizon','tier1'],1299:['Arelion','tier1'],2914:['NTT','tier1'],3257:['GTT','tier1'],3320:['DTAG','tier1'],3356:['Lumen','tier1'],3491:['PCCW','tier1'],5511:['Orange','tier1'],6453:['TATA','tier1'],6461:['Zayo','tier1'],6762:['Sparkle','tier1'],6830:['Liberty','tier1'],7018:['AT&T','tier1'],12956:['Telxius','tier1'],6939:['HE','transit'],13335:['Cloudflare','transit'],15169:['Google','transit'],16509:['Amazon','transit'],8075:['Microsoft','transit'],4134:['ChinaTelecom','transit'],4809:['CN2','transit'],4837:['ChinaUnicom','transit'],9808:['ChinaMobile','transit'],58453:['CMI','transit'],23764:['CTGNet','transit'],9929:['CUII','transit']};
 const isTier1=asn=>KNOWN_ASNS[asn]?.[1]==='tier1';
-const reportState={nodeId:null,kind:null,family:'ipv4',items:[],bgpZoom:1,bgpPan:{x:0,y:0,drag:null},bgpGraph:null};
+const reportState={nodeId:null,kind:null,family:'ipv4',ipqView:'terminal',items:[],bgpZoom:1,bgpPan:{x:0,y:0,drag:null},bgpGraph:null};
 const benchState={nodeId:null,data:null,error:false,tab:'',diskBlock:'4k',diskMode:'throughput'};
 function reportFamilyTabs(items,kind){
  const avail=new Set(items.filter(r=>r.kind===kind).map(r=>r.family));
@@ -653,7 +652,7 @@ function renderBgpView(items){
  return `<section class="card live-card live-bgp-card"><div class="card-h"><div><h3>全球 BGP 路径快照</h3>${meta}</div><div class="right">${switcher}</div></div>${stage}${d.status==='partial'?'<p class="live-sample-note">仅返回部分公开数据：已核实前缀与起源 AS，暂无更多公开传播路径。</p>':''}${graph.prunedTier1?'<p class="live-sample-note">主图聚焦展示源网络 → 中转 → Tier 1 骨干传播结构，末梢采集网络与完整路径见下方折叠详情。</p>':''}<details class="live-acc"><summary>观测详情 <span class="live-acc-meta">${liveEsc(d.prefix??'隐藏单地址前缀')} · ${(d.collectors||[]).length} 采集器 · ${graph.total} 条路径${graph.directPeers.length?` · ${graph.directPeers.length} 直连对等`:''}</span><span class="live-rpki ${rpkiTone}">${rpkiText}</span></summary><div class="live-acc-body"><dl class="live-kvs live-kvs-gap">${kv('数据来源',d.source||'RIPEstat / RIS')}${kv('宣告前缀',d.prefix??'隐藏单地址前缀')}${kv('起源 AS',(d.origins||[]).map(a=>'AS'+a).join(' / ')||'—')}${kv('RPKI 校验',rpki.map(([k,v])=>'AS'+k+' '+v).join(' · ')||'—')}${kv('观测时间',dateLabel(d.observed_at))}${kv('管理站获取时间',dateLabel(current.collected_at))}${kv('采集器',(d.collectors||[]).join(', ')||'—')}</dl>${chips('未经过 Tier 1 的直连对等观测',graph.directPeers)}${chips('高频出现 AS',(d.top_asns||[]).slice(0,18).map(x=>[x.asn,x.path_count]))}</div></details><details class="live-acc"><summary>公开 AS 路径列表 <span class="live-acc-meta">${graph.total} 条（顺序：观测对等端 → 起源 AS）</span></summary><div class="live-acc-body">${graph.total?`<ul class="live-bgp-list">${(d.paths||[]).map(p=>`<li>${liveEsc(p.collector)} · ${liveEsc((p.as_path||[]).map(a=>'AS'+a).join(' → '))}</li>`).join('')}</ul>`:'<p class="muted tiny">暂无公开观测路径。</p>'}</div></details></section>`;
 }
 function ipqNormalizeScore(s){if(!s||typeof s.value!=='number')return null;return Math.max(0,Math.min(100,s.value));}
-const ipqGrade=score=>score<=10?['极低风险','good']:score<=25?['低风险','good']:score<=60?['中等风险','warn']:['高风险','bad'];
+function ipqScoreGrade(pct){if(pct<=10)return ['极低','good'];if(pct<=25)return ['低','good'];if(pct<=60)return ['中','warn'];return ['高','bad'];}
 function ipqTypeZh(t){
  if(!t)return '';
  const s=String(t).trim().toLowerCase();
@@ -671,6 +670,11 @@ function ipqTypeTone(zh){
  if(zh==='移动')return 'info';
  if(zh==='教育')return 'info';
  return 'neutral';
+}
+function ipqFlag(cc){
+ const c=String(cc||'').trim().toLowerCase();
+ if(!c)return '';
+ return liveFlagSvg(c,'ipq-flag',18,12)||`<span class="ipq-flag-code">${liveEsc(c.toUpperCase())}</span>`;
 }
 function ipqMediaDisplay(st){
  const s=String(st||'').trim();
@@ -693,68 +697,105 @@ function ipqMediaTypeZh(t){
  return s;
 }
 const IPQ_FACTORS=[['Proxy','代理'],['Tor','Tor'],['VPN','VPN'],['Server','数据中心'],['Abuser','滥用'],['Robot','机器人']];
-const IPQ_MARKS={flag:'标记',safe:'未标记',na:'未提供'};
+const IPQ_MARKS={flag:'已标记',safe:'未标记',na:'无数据'};
 const IPQ_MEDIA={TikTok:'TikTok',DisneyPlus:'Disney+',Netflix:'Netflix',YouTube:'YouTube',Youtube:'YouTube',AmazonPrimeVideo:'Prime Video',Reddit:'Reddit',ChatGPT:'ChatGPT',Claude:'Claude',Gemini:'Gemini',GoogleSearch:'Google Search',Spotify:'Spotify'};
 const IPQ_PLATFORMS={YouTube:'YouTube',iQIYI:'iQIYI',Bing:'Bing',Apple:'Apple',GooglePlay:'Google Play',Steam:'Steam',NetflixCDN:'Netflix CDN'};
-/* The report reads top down: the verdict, what it means for use, then what each database said. */
+/* One report in two dresses: the dark terminal sheet (ipqt-) and the light cards (ipq-). Both are
+   put together from the same tags, rows, tables and sections. */
 function renderIpQualityView(items){
- const current=items.find(r=>r.kind==='ipquality'&&r.family===reportState.family), switcher=reportFamilyTabs(items,'ipquality');
+ const current=items.find(r=>r.kind==='ipquality'&&r.family===reportState.family), term=reportState.ipqView==='terminal';
+ const switcher=`<div class="ipq-head-ctrls">${segment('data-ipq-view',[['terminal','报告视图'],['card','卡片视图']],reportState.ipqView,'视图模式')}${reportFamilyTabs(items,'ipquality')}</div>`;
  if(!current)return card('IP 质量',`<div class="live-unavailable"><span>⌁</span><h3>还没有 ${reportFamLabel()} 质量报告</h3><p>首次检测完成后显示。</p></div>`,switcher);
- const d=current.data||{}, info=d.info||{}, extra=d.extra||{}, factors=d.factors||{}, rawMedia=d.media||{}, blacklist=d.dns_blacklist||{}, mail=d.mail||{};
- const pill=(text,tone='neutral')=>`<span class="ipq-pill ${tone}">${liveEsc(text)}</span>`;
- const dim=text=>`<span class="ipq-dim">${liveEsc(text)}</span>`;
- const row=(name,value)=>`<div class="ipq-row"><dt>${liveEsc(name)}</dt><dd>${value}</dd></div>`;
- const list=(title,rows)=>sheetSection(title,rows.length?`<dl class="ipq-list">${rows.join('')}</dl>`:'');
- const facts=pairs=>pairs.filter(([,v])=>v).map(([name,v])=>row(name,`<b>${liveEsc(v)}</b>`));
+ const d=current.data||{}, info=d.info||{}, extra=d.extra||{}, factors=d.factors||{}, rawMedia=d.media||{}, blacklist=d.dns_blacklist||{}, port25=d.mail?.Port25;
+ const scores=Object.entries(d.scores||{}).filter(([,v])=>v!==null&&v!==undefined);
+ const nums=scores.map(([,v])=>ipqNormalizeScore(v)).filter(x=>x!==null), worst=Math.max(...nums);
+ const average=nums.length&&Math.round(nums.reduce((a,b)=>a+b,0)/nums.length);
+ const [verdict,risk]=!nums.length?['暂无评分','none']:worst<=10?['极低风险','low']:worst<=25?['低风险','low']:worst<=60?['中等风险','mid']:['高风险','high'];
+ const usage=ipqTypeZh(info.ip_type||Object.values(d.usage_types||{})[0]||'');
+ const listed=Number(blacklist.Blacklisted||0), checked=Number(blacklist.Total||0), hasBlacklist=blacklist.Total!==undefined&&blacklist.Total!==null;
+ const time=dayClockText(d.measured_at||current.collected_at), asn=info.asn?'AS'+liveEsc(info.asn):'';
+
+ const p=term?'ipqt':'ipq';
+ const dim=text=>`<span class="${term?'ipqt-dim':'ipq-subnote'}">${text}</span>`;
+ const tag=(text,tone)=>`<span class="${term?'ipqt-badge':'ipq-pill'} ${tone}">${liveEsc(text)}</span>`;
+ const typeTag=zh=>term?`<span class="ipqt-type-tag ${ipqTypeTone(zh)}">${liveEsc(zh)}</span>`:tag(zh,ipqTypeTone(zh));
+ const section=(title,body)=>`<div class="${p}-sec"><div class="${p}-sec-${term?'h':'t'}">${title}</div>${body}</div>`;
+ const row=(name,value,cls='')=>term?`<div class="ipqt-kv"><span>${liveEsc(name)}</span>${value}</div>`:`<div class="ipq-pair-row"><span class="ipq-pair-k">${liveEsc(name)}</span><span class="ipq-pair-v${cls}">${value}</span></div>`;
+ const grid=rows=>`<div class="${term?'ipqt-media-grid':'ipq-pair-grid'}">${rows.join('')}</div>`;
+ const strong=text=>`<strong>${liveEsc(text||'—')}</strong>`;
+ const place=(country,text)=>term?`<div class="ipqt-geo-v">${ipqFlag(country)}${strong(text)}</div>`:`${ipqFlag(country)}<span class="ipq-geo-txt">${liveEsc(text||'—')}</span>`;
  // Rows are [name, cell(column)].
- const table=(columns,rows)=>`<div class="live-scroll"><table class="ipq-matrix"><thead><tr><th></th>${columns.map(c=>`<th>${liveEsc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(([name,cell])=>`<tr><th scope="row">${name}</th>${columns.map(c=>`<td>${cell(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+ const table=(cls,corner,columns,rows)=>`<div class="live-scroll"><table class="${cls}"><thead><tr><th>${term?corner:''}</th>${columns.map(c=>`<th>${liveEsc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(([name,cell])=>`<tr><td>${name}</td>${columns.map(c=>`<td>${cell(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 
- const scores=Object.entries(d.scores||{}).map(([name,v])=>({name,score:ipqNormalizeScore(v),text:`${v?.value}${v?.unit||''}`})).filter(s=>s.score!==null);
- const [verdict,tone]=scores.length?ipqGrade(Math.max(...scores.map(s=>s.score))):['暂无评分','neutral'];
- const grades=new Map();
- for(const s of scores){const [grade]=ipqGrade(s.score);grades.set(grade,(grades.get(grade)||0)+1);}
- const home=info.country, registered=info.registered_country;
- const kinds=[home&&registered&&(home===registered?pill('原生 IP','good'):pill('广播 IP','warn')),extra.anycast===true&&pill('Anycast','warn'),`<span class="ipq-fam">${reportFamLabel()}</span>`].filter(Boolean).join('');
- const banner=`<div class="ipq-banner"><div><strong class="${tone}">${verdict}</strong><span>${scores.length?`${scores.length} 家评分 · ${[...grades].map(([grade,n])=>`${grade} ${n}`).join(' · ')}`:'没有数据库给出风险分'}</span></div><div><div class="ipq-kinds">${kinds}</div><span>${[registered&&`注册地 ${liveEsc(registered)}`,home&&`实际位置 ${liveEsc(home)}`].filter(Boolean).join(' · ')}</span></div></div>`;
-
- const mediaRow=([name,{status,country,type}])=>row(name,pill(...ipqMediaDisplay(status))+dim([country,ipqMediaTypeZh(type)].filter(Boolean).join(' · ')));
+ const native=!info.country||!info.registered_country?'':info.country===info.registered_country?tag('原生 IP','good'):tag('广播 IP',term?'bad':'warn');
+ const mail=port25===true?tag('开放','good'):port25===false?tag('阻断','neutral'):dim('未知');
+ const typeProviders=[...new Set([d.usage_types,d.company_types].flatMap(t=>Object.keys(t||{})))];
+ const typeCell=types=>c=>{const zh=ipqTypeZh(types?.[c]);return zh?typeTag(zh):dim('—');};
+ const types=typeProviders.length?section(term?'三、IP 类型统计':'IP 类型属性',table(term?'ipqt-tbl':'ipq-matrix','数据源',typeProviders,[['使用类型',typeCell(d.usage_types)],['公司类型',typeCell(d.company_types)]])):'';
+ const score=([name,v])=>{
+  const pct=ipqNormalizeScore(v)??0, [grade,tone]=ipqScoreGrade(pct), value=liveEsc(`${v.value}${v.unit||''}`);
+  return `<div class="${p}-score-row"><span class="${p}-score-${term?'k':'name'}">${liveEsc(name)}</span><div class="ipq-bar${term?' ipqt-bar':''}"><svg class="ipq-sbar" aria-hidden="true"><rect class="${p}-sbar-bg" width="100%" height="6" rx="3"/><rect class="${p}-sbar-fg ${pct>60?'high':pct>25?'mid':'low'}" width="${Math.max(2,Math.round(pct))}%" height="6" rx="3"/></svg></div>${term?`<span class="ipqt-score-v ${tone}">${value} <em>${grade}</em></span>`:`${tag(grade,tone)}<span class="ipq-score-val">${value}</span>`}</div>`;
+ };
+ const scoreList=scores.length?section(term?'四、风控评分':'风控评分',`<div class="${term?'ipqt-score-list':'ipq-score-grid'}">${scores.map(score).join('')}</div>`):'';
+ const factorProviders=[...new Set(['CountryCode',...IPQ_FACTORS.map(([k])=>k)].flatMap(k=>Object.keys(factors[k]||{})))];
+ const geoSources=Object.keys(d.geo_sources||{}).length?d.geo_sources:Object.fromEntries(Object.entries(factors.CountryCode||{}).map(([k,country])=>[k,{country}]));
+ const mark=cls=>`<span class="ipq-sq ${cls}" title="${IPQ_MARKS[cls]}" aria-label="${IPQ_MARKS[cls]}"></span>`;
+ const factorCell=v=>term?(v===true?'<span class="ipqt-yes">是</span>':v===false?'<span class="ipqt-no">否</span>':dim('—')):mark(v===true?'flag':v===false?'safe':'na');
+ const factorRows=IPQ_FACTORS.map(([k,label])=>[label,c=>factorCell(factors[k]?.[c])]);
+ if(term)factorRows.unshift(['地区',c=>{const cc=factors.CountryCode?.[c]||geoSources[c]?.country;return cc?`<span class="ipqt-cc">[${liveEsc(cc)}]</span>`:dim('—');}]);
+ const legend=term?'':'<div class="ipq-legend"><span><i class="ipq-sq flag"></i>标记</span><span><i class="ipq-sq safe"></i>未标记</span><span><i class="ipq-sq na"></i>无数据</span></div>';
+ const factorTable=factorProviders.length?section(term?'五、风控因子':'风控因子',table(term?'ipq-matrix ipqt-tbl':'ipq-matrix','库',factorProviders,factorRows)+legend):'';
+ const mediaRow=([name,{status,country,type}])=>{
+  const kind=liveEsc(ipqMediaTypeZh(type)), cc=liveEsc(country||''), state=tag(...ipqMediaDisplay(status));
+  return row(name,term
+   ?`<div>${state}${cc?` <span class="ipqt-cc">${cc}</span>`:''}${kind?` <em class="ipqt-dim">${kind}</em>`:''}</div>`
+   :`${state}${cc?`<span class="ipq-cc">${cc}</span>`:''}${kind?dim(kind):''}`);
+ };
  const media=new Map();
  for(const k of [...Object.keys(IPQ_MEDIA),...Object.keys(rawMedia)]){const name=IPQ_MEDIA[k]||k;if(rawMedia[k]&&!media.has(name))media.set(name,rawMedia[k]);}
- const local=Object.entries(d.local_media||{}).filter(([,v])=>v?.status).map(([k,{name,status,country}])=>[name||k,{status,country}]);
- const scoreRows=scores.map(({name,score,text})=>{
-  const [grade,tone]=ipqGrade(score);
-  return `<div class="ipq-score"><span>${liveEsc(name)}</span><svg aria-hidden="true"><rect class="track" width="100%" height="6" rx="3"/>${score?`<rect class="${tone}" width="${Math.max(1,Math.round(score))}%" height="6" rx="3"/>`:''}</svg>${pill(grade,tone)}<b>${liveEsc(text)}</b></div>`;
- }).join('');
- const judges=[...new Set(IPQ_FACTORS.flatMap(([k])=>Object.keys(factors[k]||{})))];
- const mark=v=>{const kind=v===true?'flag':v===false?'safe':'na';return `<i class="ipq-sq ${kind}" role="img" title="${IPQ_MARKS[kind]}" aria-label="${IPQ_MARKS[kind]}"></i>`;};
- const factorTable=judges.length?table(judges,IPQ_FACTORS.map(([k,label])=>[label,c=>mark(factors[k]?.[c])]))+`<div class="ipq-legend">${Object.entries(IPQ_MARKS).map(([kind,text])=>`<span><i class="ipq-sq ${kind}"></i>${text}</span>`).join('')}</div>`:'';
+ const mediaRows=[...media].map(mediaRow);
+ const localRows=Object.entries(d.local_media||{}).filter(([,v])=>v?.status).map(([k,{name,status,country}])=>mediaRow([name||k,{status,country}]));
  const platforms=Object.entries(IPQ_PLATFORMS).map(([k,name])=>[name,d.platform_regions?.[k]]).filter(([,v])=>v);
+ const geoRows=Object.entries(geoSources).filter(([,v])=>v?.country||v?.city).map(([name,g])=>row(name,place(g.country,g.city||g.country)));
+ const geo=geoRows.length?section(term?'七、IP 地理归属':'IP 地理归属',grid(geoRows)):'';
+ const sheet=(cls,body)=>`<section class="card live-card ipq-card${cls}"><div class="card-h"><div><h3>IP 质量</h3><div class="live-bgp-sub">更新于 ${time} · ${/Agent$/.test(d.source||'')?'自动检测':'IPQuality 导入'}</div></div><div class="right">${switcher}</div></div>${body}</section>`;
 
- const {Total:total,Clean:clean=0,Blacklisted:listed=0}=blacklist, silent=total-clean-listed-(blacklist.Marked||0);
- const sendable=v=>v?pill('可连','good'):pill('阻断','bad');
- const mailboxes=Object.entries(mail).filter(([k,v])=>k!=='Port25'&&typeof v==='boolean');
- const hits=(Array.isArray(extra.blacklist_hits)?extra.blacklist_hits:[]).filter(h=>h.listed);
- const mailRows=[
-  typeof mail.Port25==='boolean'&&row('TCP 25',sendable(mail.Port25)),
-  isNum(total)&&row('邮件黑名单',(listed?pill(`${listed} 个列入`,'bad'):pill('未列入','good'))+dim(`查了 ${total} 个 · 正常 ${clean}${silent>0?` · 没回应 ${silent}`:''}`)),
-  mailboxes.length&&row('收件测试',mailboxes.map(([k,v])=>pill(`${k} ${v?'可连':'阻断'}`,v?'good':'bad')).join('')),
-  hits.length&&row('列入的名单',hits.map(h=>pill(h.name,'bad')).join('')),
- ].filter(Boolean);
- const typers=[...new Set([d.usage_types,d.company_types].flatMap(t=>Object.keys(t||{})))];
- const typeCell=types=>c=>{const zh=ipqTypeZh(types?.[c]);return zh?pill(zh,ipqTypeTone(zh)):dim('—');};
- const located=Object.entries(Object.keys(d.geo_sources||{}).length?d.geo_sources:Object.fromEntries(Object.entries(factors.CountryCode||{}).map(([k,country])=>[k,{country}]))).filter(([,g])=>g?.country||g?.city);
- const place=({country,city})=>(country?country===home||!home?pill(country):pill(`非本地（${country}）`,'warn'):'')+(city?dim(city):'');
+ if(!term){
+  const about=[usage&&`使用类型 ${usage}`,info.registered_country?`注册国家 ${info.registered_country}`:info.country&&`定位国家 ${info.country}`].filter(Boolean).join(' · ');
+  const list=(title,rows)=>rows.length?section(title,grid(rows)):'';
+  const dnsbl=hasBlacklist?tag(listed>0?`黑名单 ${listed}`:'洁净 0',listed>0?'bad':'good')+dim(`总数 ${checked} · 正常 ${Number(blacklist.Clean||0)}`):dim('未检测');
+  return sheet('',`<div class="ipq-banner ${risk}"><div class="ipq-verdict ${risk}"><strong>${verdict}</strong><span>${nums.length?`${nums.length} 家数据库 · 综合评分 ${average}`:'多源安全巡检 · 暂无数值评分'}</span></div><div class="ipq-banner-r"><div class="ipq-tags">${native}${tag(current.family.toUpperCase(),'neutral')}</div>${about?`<div class="ipq-banner-meta">${liveEsc(about)}</div>`:''}</div></div>`
+   +section('基础信息',`<div class="ipq-kv2"><div class="ipq-kv-row"><span>ASN</span><strong>${asn||'—'}</strong></div><div class="ipq-kv-row"><span>组织</span>${strong(info.organization)}</div></div>`)
+   +list('流媒体与 AI 解锁',mediaRows)+list('本地特色流媒体',localRows)+scoreList+factorTable
+   +list('平台地区识别',platforms.map(([name,v])=>row(name,liveEsc(v),' ipq-mono')))
+   +(port25!==undefined||hasBlacklist?section('邮件能力',grid([row('TCP 25',mail),row('DNSBL',dnsbl)])):'')+types+geo);
+ }
 
- return sheet({title:'IP 质量',note:`最新报告 · ${dayClockText(d.measured_at||current.collected_at)}${/Agent$/.test(d.source||'')?'':' · IPQuality 导入'}`,right:switcher},banner
-  +list('基础信息',facts([['ASN',info.asn&&`AS${info.asn}`],['组织',info.organization],['位置',[home,info.city].filter(Boolean).join(' · ')],['时区',extra.timezone],['域名',extra.as_domain],['注册机构',extra.rir],['举报记录',isNum(extra.total_reports)&&`${extra.total_reports} 次`]]))
-  +list('流媒体与 AI 解锁',[...media].map(mediaRow))
-  +list('本地流媒体',local.map(mediaRow))
-  +sheetSection('风险评分',scoreRows)
-  +sheetSection('风险因子',factorTable)
-  +list('平台认定地区',platforms.map(([name,v])=>row(name,pill(v))))
-  +list('邮件能力',mailRows)
-  +sheetSection('IP 类型',typers.length?table(typers,[['使用类型',typeCell(d.usage_types)],['公司类型',typeCell(d.company_types)]]):'')
-  +list('定位库对照',located.map(([name,g])=>row(name,place(g)))));
+ const netflix=rawMedia.Netflix, hits=Array.isArray(extra.blacklist_hits)?extra.blacklist_hits:[];
+ const share=checked>0?Math.min(100,Math.round(listed/checked*100)):0;
+ const basics=[
+  row('自治系统号',`<strong class="ipqt-accent">${asn||'—'}</strong>`),
+  row('组织',strong(info.organization)),
+  row('定位地区',place(info.country,[info.country&&`[${info.country}]`,info.city].filter(Boolean).join(' '))),
+  row('注册国家',place(info.registered_country,info.registered_country&&`[${info.registered_country}]`)),
+  row('时区',strong(extra.timezone)),
+  row('IP 类型',`<div>${native||dim('—')}${usage?` ${typeTag(usage)}`:''}</div>`),
+  row('综合评估',`<div>${tag(verdict,{none:'neutral',low:'good',mid:'warn',high:'bad'}[risk])}${nums.length?` <em class="ipqt-dim">${nums.length} 库均分 ${average}</em>`:''}</div>`),
+ ];
+ const extras=[
+  row('Netflix 地区',`<div class="ipqt-geo-v">${netflix?`${ipqFlag(netflix.country||info.country)}<span class="ipqt-cc">[${liveEsc(netflix.country||info.country||'—')}]</span> ${tag(...ipqMediaDisplay(netflix.status))}`:dim('—')}</div>`),
+  row('AS 域名',strong(extra.as_domain)),
+  row('注册机构',strong(extra.rir)),
+  row('Anycast',strong(extra.anycast===true?'是':extra.anycast===false?'否':'')),
+  row('TCP 25 邮件',`<div>${mail}</div>`),
+  row('黑名单状态',`<div class="ipqt-bl-stat">${hasBlacklist?`<svg class="ipqt-bl-svg" aria-hidden="true"><rect class="ipqt-bl-ok" width="100%" height="7" rx="3.5"/>${share>0?`<rect class="ipqt-bl-hit" width="${Math.max(4,share)}%" height="7" rx="3.5"/>`:''}</svg><strong class="${listed>0?'ipqt-yes':'ipqt-no'}">${listed}/${checked}</strong>`:dim('未检测')}</div>`),
+ ];
+ if(extra.total_reports!==undefined)extras.push(row('Abuse 举报数',strong(String(extra.total_reports))));
+ if(hits.length)extras.push(`<div class="ipqt-bl-wrap">${dim('权威黑名单')}<div class="ipqt-bl-tags">${hits.map(h=>`<span class="ipqt-bl-chip ${h.listed?'hit':'clean'}">${liveEsc(h.name)}</span>`).join('')}</div></div>`);
+ const column=(title,rows)=>`<div class="ipqt-col"><div class="ipqt-sec-h">${title}</div>${rows.join('')}</div>`;
+ const chips=platforms.length?`<div class="ipqt-plat-row">${platforms.map(([name,v])=>`<span class="ipqt-plat-chip"><em>${name}</em><b>${liveEsc(v)}</b></span>`).join('')}</div>`:'';
+ const unlocks=mediaRows.length||localRows.length||chips?section('六、流媒体解锁与平台地区识别',grid([...mediaRows,...localRows])+chips):'';
+ return sheet(' ipq-term-wrap',`<div class="ipqt-shell"><div class="ipqt-topbar"><span class="ipqt-dots"><i class="d-r"></i><i class="d-y"></i><i class="d-g"></i></span><span class="ipqt-title">IP 质量体检报告 · ${asn||'NODE'} · ${current.family.toUpperCase()}</span><span class="ipqt-ver">${liveEsc(d.version||'HopAgent')}</span></div><div class="ipqt-body"><div class="ipqt-top2">${column('一、基础信息',basics)}${column('二、附加信息',extras)}</div>${types}${scoreList}${factorTable}${unlocks}${geo}<div class="ipqt-foot">报告时间：${time} · 节点公网 IP 已脱敏隐藏</div></div></div>`);
 }
 function benchFmtNum(v, dec=0){
  if(typeof v!=='number'||!Number.isFinite(v))return '—';
@@ -1450,6 +1491,7 @@ const otherClicks={
  retryReports(){live$('public-reports').innerHTML='<p>正在读取报告…</p>';fillReports();},
  retryBench(v){benchState.error=false;paintBenchBox();fillBenchmarks(Number(v));},
  reportFamily(v){reportState.family=v;paintReportsBox();},
+ ipqView(v){reportState.ipqView=v;paintReportsBox();},
  benchTab(v){benchState.tab=v;paintBenchBox();},
  benchBlock(v){benchState.diskBlock=v;paintBenchBox();},
  benchDmode(v){benchState.diskMode=v;paintBenchBox();},
