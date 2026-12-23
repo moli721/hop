@@ -221,7 +221,7 @@ class UpgradeTests(unittest.TestCase):
         ):
             with self.subTest(broken=broken):
                 self.edit(file, broken)
-                refused('先升级到 2.1.0')
+                refused('先升级到 2.2.0')
                 self.edit(file, mended)
         self.edit(self.db, f'PRAGMA user_version={SCHEMA_VERSION + 1}')
         refused('更新的 Hop 版本')

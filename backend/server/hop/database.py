@@ -21,6 +21,6 @@ def prepare_database(db: Path) -> None:
         if c.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
             return upgrade_from_2_1(db, c)
         if (db.parent / 'pulse.sqlite3').exists():
-            raise UpgradeRefused('这里是 Hop 1.x 的数据。请先升级到 2.1.0，再升级到 3.0。')
+            raise UpgradeRefused('这里是 Hop 1.x 的数据。请先升级到 2.2.0，再升级到 3.0。')
         c.execute('PRAGMA journal_mode=WAL')
         c.executescript(f'BEGIN IMMEDIATE;{SCHEMA}{COUNTERS}PRAGMA user_version={SCHEMA_VERSION};COMMIT;')

@@ -187,15 +187,15 @@ func (w *Watcher) sampleSingBoxStatus(ctx context.Context) {
 }
 
 // connAuditInterval is how often node and landing logs are read for the
-// traffic audit. Each read only fetches what was appended since the last one,
-// so a short interval costs one small SSH command per machine.
-const connAuditInterval = 3 * time.Second
+// traffic audit. Each read fetches all that was appended since the last one, so
+// the interval decides only how soon a record shows up.
+const connAuditInterval = 30 * time.Second
 
 // onlinePeersInterval is how often route entries are asked who is
 // connected. An answer is two kernel tables read by the agent, and a
 // connection shorter than this may be missed, which the online window makes
 // up for: a client stays listed for minutes after it was last seen.
-const onlinePeersInterval = 5 * time.Second
+const onlinePeersInterval = 30 * time.Second
 
 func (w *Watcher) collectOnlinePeers(ctx context.Context) {
 	if err := w.svc.CollectOnlinePeers(ctx); err != nil {
@@ -220,8 +220,11 @@ func (w *Watcher) reinstallAgents(ctx context.Context) {
 }
 
 func (w *Watcher) collectConnAudit(ctx context.Context) {
-	if err := w.svc.CollectConnAudit(ctx); err != nil {
-		w.log.Debug("traffic audit collection failed", "error", err)
+	for behind := true; behind && ctx.Err() == nil; {
+		var err error
+		if behind, err = w.svc.CollectConnAudit(ctx); err != nil {
+			w.log.Debug("traffic audit collection failed", "error", err)
+		}
 	}
 }
 

@@ -390,12 +390,16 @@ async function main(){
   await until(()=>ev("!!document.querySelector('.psel-pop .psel-opt')"));
   await ev("Array.from(document.querySelectorAll('.psel-pop .psel-opt')).find(b=>b.textContent.includes('每 5 秒')).click()");
   await ev("document.querySelector('[data-cn-prov=\"江苏\"]').click()");
-  await until(()=>ev("document.querySelector('#cn-display-count')?.textContent.includes('运行中') && document.querySelector('#cn-display-count')?.textContent.includes('每 5 秒高频检测') && document.querySelector('#nav-latency-badge')?.textContent==='4'"));
+  await until(()=>ev("document.querySelector('#cn-display-count')?.textContent.includes('运行中') && document.querySelector('#cn-display-count')?.textContent.includes('每 5 秒检测') && document.querySelector('#nav-latency-badge')?.textContent==='4'"));
   await until(async()=>{const r=await api('/api/admin/latency/cn-display'); return r.items.join(',')==='江苏电信,江苏联通,江苏移动' && r.node_ids.join(',')===String(id) && r.interval_sec===5;});
   // International latency runs on the machines picked here; clearing them stops it (with undo).
   await ev(`document.querySelector('#intl-node-chips [data-intl-node-id="${id}"]').click()`);
   await until(()=>ev("document.querySelector('#intl-latency-badge')?.textContent==='运行中 · 1 台机器' && document.querySelector('#nav-latency-badge')?.textContent==='5'"));
   await until(async()=>(await api('/api/admin/latency/intl-config')).node_ids.join(',')===String(id));
+  await ev("document.querySelector('[data-psel-btn=\"intl-interval\"]').click()");
+  await until(()=>ev("!!document.querySelector('.psel-pop .psel-opt')"));
+  await ev("Array.from(document.querySelectorAll('.psel-pop .psel-opt')).find(b=>b.textContent.includes('每 10 分钟')).click()");
+  await until(async()=>(await api('/api/admin/latency/intl-config')).interval_sec===600);
   await ev("document.querySelector('[data-intl-node-pick=none]').click()");
   await until(()=>ev("document.querySelector('#intl-latency-badge')?.textContent==='已关闭' && document.querySelector('#nav-latency-badge')?.textContent==='4'"));
   await until(async()=>(await api('/api/admin/latency/intl-config')).node_ids.length===0);
@@ -624,10 +628,11 @@ async function main(){
   await api('/api/agent/observations',{latencies:[{target_id:cnTarget.id,family:'ipv4',status:'ok',rtt_ms:18.4,measured_at:obsNow},{target_id:intlTarget.id,family:'ipv4',status:'ok',rtt_ms:42.5,measured_at:obsNow},{target_id:customTask.id,family:'ipv4',status:'ok',rtt_ms:28.5,sent:3,lost:0,measured_at:obsNow-120},{target_id:customTask.id,family:'ipv4',status:'ok',rtt_ms:29.1,sent:3,lost:0,measured_at:obsNow}],traces:[{target_id:cnTarget.id,protocol:'tcp',family:'ipv4',hops:[{hop:1,ip:'59.43.1.1',hostname:'core1.cn2.example.net',whois:'CN2-GIA',asn:4809,org:'中国电信 CN2',location:'广州',loss_pct:0,last_ms:18.4,avg_ms:18.4,best_ms:18.0,wrst_ms:19.1},{hop:2,asn:4809,org:'中国电信 CN2',location:'上海',loss_pct:0,last_ms:21.2,avg_ms:21.2,best_ms:20.8,wrst_ms:21.9}]}]},token);
   await navigate('/');
   await ev("location.hash='probe'");
-  await until(()=>ev("document.querySelector('[data-row-id]')?.textContent.includes('现场测试 VPS')"));
-  // Verify zero-CN & zero-Intl default when only custom task is bound: home auto-selects Custom scope, hides CN/Intl scopes & hides Intl tab on node detail
-  assert.deepEqual(await ev("[state.scope, !!document.querySelector('[data-setting=scope]'), document.querySelector('.home-custom-pill')?.textContent.includes('FAC-TW')]"), ['自定义', false, true]);
-  await ev("document.querySelector('.lu-node-name').click()");
+  await until(()=>ev("document.querySelector('[data-km-node]')?.textContent.includes('现场测试 VPS')"));
+  assert.deepEqual(await ev("[...document.querySelectorAll('[data-live-nav]')].map(a=>a.textContent+(a.classList.contains('on')?' on':''))"),['监控 on','对比','组网'],'An old #probe link opens the board');
+  // Only a custom task is bound: its line is on the card, the domestic province and family switches are not in the bar
+  assert.deepEqual(await ev("[document.querySelector('.km-pline-name')?.textContent, !!document.querySelector('[data-km-menu=prov]'), !!document.querySelector('[data-km-family]')]"), ['FAC-TW', false, false]);
+  await ev("document.querySelector('.km-ctitle').click()");
   await until(()=>ev("!!document.querySelector('#ov-lat-card')"));
   assert.deepEqual(await ev("[!!document.querySelector('[data-detail-tab=国际]'), !!document.querySelector('[data-ov-lat-mode$=\":cn\"]'), document.querySelector('#ov-lat-card')?.dataset.ovMode]"), [false, false, 'custom']);
   // Test >6 checked CN items on node: overview card caps at 6 columns while latency tab displays all checked items
@@ -640,19 +645,21 @@ async function main(){
   await api('/api/admin/latency/cn-display',{items:['四川电信','四川联通','四川移动'],node_ids:[id],interval_sec:5});
   await api('/api/admin/latency/intl-config',{node_ids:[id]});
   await navigate('/');
-  await ev("location.hash='probe'");
-  await until(()=>ev("document.querySelector('[data-row-id]')?.textContent.includes('现场测试 VPS') && state.cnDisplay.length===3 && state.intlEnabled===true"));
-  await ev("if(state.scope!=='国内')document.querySelector('[data-setting=scope][data-value=国内]')?.click()");
-  await until(()=>ev("document.querySelector('[data-row-id]')?.textContent.includes('18.4 ms') && document.querySelectorAll('[data-lat-cell]').length===3"));
-  // Visitor temporary province dropdown switch on home page & restore default
-  await ev("document.querySelector('[data-toggle-menu=prov]').click()");
-  await until(()=>ev("!!document.querySelector('.home-prov-pop [data-home-pick-prov=\"北京\"]')"));
-  await ev("document.querySelector('.home-prov-pop [data-home-pick-prov=\"北京\"]').click()");
-  await until(()=>ev("state.tempSite==='北京'"));
-  await ev("document.querySelector('[data-toggle-menu=prov]').click()");
-  await until(()=>ev("!!document.querySelector('.home-prov-pop [data-home-pick-prov=\"\"]')"));
-  await ev("document.querySelector('.home-prov-pop [data-home-pick-prov=\"\"]').click()");
-  await until(()=>ev("state.tempSite==='' && document.querySelector('[data-row-id]')?.textContent.includes('18.4 ms')"));
+  await until(()=>ev("document.querySelector('[data-km-node]')?.textContent.includes('现场测试 VPS') && state.cnDisplay.length===3 && state.intlEnabled===true"));
+  // The machine shows its custom task until the visitor asks for the domestic lines
+  await ev("document.querySelector('[data-km-menu=lat]').click()");
+  await ev("document.querySelector('[data-km-custom-mode=cn]').click()");
+  const ctLine="document.querySelector('.km-pline[data-jump-route]')";
+  await until(()=>ev(`${ctLine}?.querySelector('.km-pline-name').textContent==='四川电信CN2 GIA' && ${ctLine}.querySelector('.km-pline-ms').textContent==='18ms' && document.querySelectorAll('.km-pline').length===3`));
+  // Visitor temporary province switch & restore default
+  await ev("document.querySelector('[data-km-menu=prov]').click()");
+  await until(()=>ev("!!document.querySelector('.km-prov-pop [data-km-pick-prov=\"北京\"]')"));
+  await ev("document.querySelector('.km-prov-pop [data-km-pick-prov=\"北京\"]').click()");
+  await until(()=>ev("state.tempSite==='北京' && document.querySelector('.km-pline-name').textContent==='北京电信'"));
+  await ev("document.querySelector('[data-km-menu=prov]').click()");
+  await until(()=>ev("!!document.querySelector('.km-prov-pop [data-km-pick-prov=\"\"]')"));
+  await ev("document.querySelector('.km-prov-pop [data-km-pick-prov=\"\"]').click()");
+  await until(()=>ev("state.tempSite==='' && document.querySelector('.km-pline-name').textContent==='四川电信CN2 GIA'"));
   assert(await ev("document.documentElement.dataset.theme==='dark' && document.querySelector('[data-theme-toggle]').getAttribute('aria-pressed')==='true'"));
   await ev("document.querySelector('[data-theme-toggle]').click()");
   assert(await ev("document.documentElement.dataset.theme==='light' && document.querySelector('[data-theme-toggle]').getAttribute('aria-pressed')==='false'"));
@@ -663,11 +670,11 @@ async function main(){
   await checkBrand('Hop · VPS 网络观测');
   assert(await ev("!!document.querySelector('.logo svg.logo-mark') && !!document.querySelector('.logo svg.logo-word') && document.querySelector('.logo').getAttribute('aria-label')==='Hop' && !document.querySelector('.live-footer') && !document.body.textContent.includes('折线')"));
   assert(await ev("[...document.querySelectorAll('a[href*=\"/admin\"]')].map(a=>a.getAttribute('href')).join()==='/admin' && document.querySelector('.topright [data-live-admin]')?.getAttribute('aria-label')==='管理后台' && !document.body.textContent.includes('真实观测') && !document.body.textContent.includes('线上目录') && !document.body.textContent.includes('前往后台管理') && !document.body.textContent.includes('机器管理')"));
-  // Verify home custom latency scope pill & jump into node detail custom Ping chart
-  assert(await ev("!!document.querySelector('[data-setting=scope][data-value=自定义]')"));
-  await ev("document.querySelector('[data-setting=scope][data-value=自定义]').click()");
-  await until(()=>ev("document.querySelector('.home-custom-pill')?.textContent.includes('FAC-TW') && document.querySelector('.home-custom-pill')?.textContent.includes('29.1 ms') && !document.body.textContent.includes('127.0.0.1')"));
-  await ev("document.querySelector('.home-custom-pill').click()");
+  // The custom task's line opens its chart on the machine page
+  await ev("document.querySelector('[data-km-menu=lat]').click()");
+  await ev("document.querySelector('[data-km-custom-mode=custom]').click()");
+  await until(()=>ev("document.querySelector('[data-jump-custom]')?.textContent.includes('FAC-TW') && document.querySelector('[data-jump-custom] .km-pline-ms').textContent==='29ms' && !document.body.textContent.includes('127.0.0.1')"));
+  await ev("document.querySelector('[data-jump-custom]').click()");
   await until(()=>ev("location.hash.startsWith('#node/') && state.tab==='延迟' && document.querySelector('#live-obs-pane [data-obs-custom-toggle]')!==null && document.querySelector('#mon-chart-svg')!==null && document.querySelector('#live-obs-pane').textContent.includes('FAC-TW') && document.querySelector('#live-obs-pane [data-obs-lat-source=cn]')!==null"));
   const checkLatency30d=async scope=>{
    assert.equal(await ev("document.querySelectorAll('.mon-range-tabs [data-obs-lat-range]').length"),5,scope+' latency tab count');
@@ -685,151 +692,45 @@ async function main(){
   await until(()=>ev("document.querySelector('#live-obs-pane')?.textContent.includes('18.4ms') && !!document.querySelector('#obs-cnmap-stage')"));
   await checkLatency30d('cn');
   await navigate('/');
-  await ev("location.hash='probe'");
-  await until(()=>ev("!!document.querySelector('[data-setting=scope][data-value=国内]')"));
-  await ev("document.querySelector('[data-setting=scope][data-value=国内]').click()");
-  await until(()=>ev("document.querySelector('[data-row-id]')?.textContent.includes('18.4 ms')"));
+  await until(()=>ev("!!document.querySelector('[data-km-menu=lat]')"));
+  await ev("document.querySelector('[data-km-menu=lat]').click()");
+  await ev("document.querySelector('[data-km-custom-mode=cn]').click()");
+  await until(()=>ev(`!!${ctLine}`));
   assert(await ev("Object.keys(flagAssets).length>=50 && flag({location:'ES',geo:{country_code:'ES'}}).includes('class=\"live-flag\"') && !flag({location:'ES',geo:{country_code:'ES'}}).includes('live-flag-fallback')"));
-  assert(await ev("document.querySelector('[data-row-id]').textContent.includes('18.4 ms') && document.querySelector('[data-row-id]').textContent.includes('CN2 GIA') && document.querySelector('[data-row-id]').textContent.includes('€9.9 / 月') && !document.querySelector('[data-row-id] .live-exp-pill') && !document.body.textContent.includes('到期时间') && !document.body.textContent.includes('近7天') && !!document.querySelector('[data-row-id] .live-blk-pill.is-bad') && document.querySelector('[data-row-id]').textContent.includes('TCP 阻断') && !document.body.textContent.includes('198.51.100.88') && !document.body.textContent.includes('44321')"));
-  await ev("document.querySelector('[data-row-id] [data-jump-block]').click()");
+  assert(await ev("(()=>{const card=document.querySelector('[data-km-node]').textContent, page=document.body.textContent;return card.includes('€9.9/月') && ['到期时间','近7天','折线','198.51.100.88','44321'].every(text=>!page.includes(text)) && !!document.querySelector('[data-km-node] .live-blk-pill.is-bad') && card.includes('TCP 阻断') && !document.querySelector('[data-km-node] .live-blk-pill.is-ok');})()"),'The card shows the price and what is wrong with the IP, never the expiry date or an address');
+  await ev("document.querySelector('[data-km-node] [data-jump-block]').click()");
   await until(()=>ev("location.hash.startsWith('#node/') && state.tab==='IP 质量' && !!document.querySelector('#live-block-card') && document.querySelector('#live-block-card').textContent.includes('TCP 阻断') && document.querySelector('#live-block-card').textContent.includes('成都电信') && document.querySelector('#live-block-card').textContent.includes('0 / 4')"));
   assert(await ev("document.querySelectorAll('#live-block-card [style]').length===0 && !document.querySelector('#live-block-card').textContent.includes('198.51.100.88') && !document.querySelector('#live-block-card').textContent.includes('44321') && !document.querySelector('#live-block-card').textContent.includes('2001:db8::66')"));
   await navigate('/');
-  await ev("location.hash='probe'");
-  await until(()=>ev("document.querySelector('[data-row-id]')?.textContent.includes('18.4 ms')"));
-  assert(await ev("!document.querySelector('#live-kpi-strip,.kpi-card,.probe-deck') && !!document.querySelector('.gr #gr-state') && document.querySelectorAll('.gr [style]').length===0"),'Probe page shows the summary panel instead of the overview cards');
-  await ev("location.hash='probe'");
-  await until(()=>ev(publicStreamOpen+" && !loading && location.hash==='#probe' && !!document.querySelector('tr [data-lat-cell=cu]')"));
-  const checkProbeLayout=async width=>{
-   // The map re-places its labels on the next frames after a resize.
-   await ev("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(r,120))))");
-   const layout=await ev(`(()=>{
-    const panel=document.querySelector('.gr');
-    const main=panel.querySelector('.gr-main').getBoundingClientRect(),side=panel.querySelector('.gr-status').getBoundingClientRect();
-    const stage=panel.querySelector('.dmap-stage').getBoundingClientRect();
-    const clipped=[...panel.querySelectorAll('.dmap-pin:not(.is-quiet) .dmap-tag')].filter(el=>{
-     const rect=el.getBoundingClientRect();
-     return rect.left<stage.left-1 || rect.right>stage.right+1 || rect.top<stage.top-1 || rect.bottom>stage.bottom+1;
-    }).map(el=>el.textContent);
-    return {
-     viewport:innerWidth,overflow:document.documentElement.scrollWidth>innerWidth || panel.scrollWidth>panel.clientWidth,
-     clipped,aligned:innerWidth>900?main.right<=side.left+1:main.bottom<=side.top+1,
-     styles:document.querySelectorAll('#live-app [style],.lu-directory [style]').length,
-     forbidden:/折线|真实观测|线上目录|前往后台管理|机器管理|到期时间|近7天/.test(document.body.textContent) ||
-      !!document.querySelector('#live-app a[href*="/admin"]')
-    };
-   })()`);
-   assert.deepEqual(layout,{viewport:width,overflow:false,clipped:[],aligned:true,styles:0,forbidden:false});
-  };
-  for(const width of [320,375,430,640,641,768,900,901,1280,1920,1440]){
-   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
-   await checkProbeLayout(width);
+  await until(()=>ev(publicStreamOpen+` && !loading && !!${ctLine}`));
+  for(const layout of ['mini','list','standard','detail']){
+   await ev(`document.querySelector('[data-km-layout=${layout}]').click()`);
+   for(const width of [320,375,640,768,901,1280,1920]){
+    await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+    assert.deepEqual(await ev(`({viewport:innerWidth,overflow:document.documentElement.scrollWidth>innerWidth,styles:document.querySelectorAll('#live-app [style]').length,
+     cut:[...document.querySelectorAll('.km-pline-head,.km-chead-main,.km-cbadges')].filter(el=>el.scrollWidth>el.clientWidth+1).length})`),{viewport:width,overflow:false,styles:0,cut:0},layout+' at '+width);
+   }
   }
-  assert(await ev(`(()=>{
-   const panel=document.querySelector('.gr');
-   return ['实时脉冲','自建节点','网络探针','仅供参考'].every(label=>document.querySelector('.probe-head').textContent.includes(label)) &&
-    !panel.querySelector('[data-pick-country]') && document.querySelector('#gr-count').textContent==='1 国 1 地' &&
-    document.querySelector('#gr-state .gr-big b')?.textContent==='1/1' &&
-    document.querySelector('#gr-state .gr-note')?.textContent.includes('一切正常') &&
-    !document.querySelector('.gr .lu-viewpoint') && !!document.querySelector('.lu-directory .live-directory-head .lu-viewpoint [data-setting=family]') &&
-    Math.round(placeLatency.get(probeFastPlace))===18;
-  })()`),'Probe panel heading, live counts, fastest place and the measuring point inside the list');
-  assert(await ev(`(()=>{
-   const state=document.querySelector('#gr-state'),count=document.querySelector('#gr-count');
-   try{setStreamActive(false);}finally{setStreamActive(true);}
-   return state===document.querySelector('#gr-state') && count===document.querySelector('#gr-count') && count.textContent==='1 国 1 地';
-  })()`),'Stream fallback and recovery keep the panel in place');
-  assert(await ev(`(()=>{
-   const saved={nodes:state.nodes,scope:state.scope,site:state.site,family:state.family,window:state.window};
-   const fast=()=>probeFastPlace&&Math.round(placeLatency.get(probeFastPlace))+' ms';
-   const node=(id,ms)=>({id,name:'N'+id,status:'online',location:'US',cn_enabled:true,
-    network_summary:{cn:{四川:{电信:{ipv4:{all:{last_ms:ms},peak:{median_ms:201}}}}},
-     intl:{EU:{ipv6:{median_ms:121}}},custom:[{target_id:5,last_ms:32}]}});
-   try{
-    Object.assign(state,{nodes:[node(1,43.2),node(2,112.8)],scope:'国内',site:'四川',family:'IPv4',window:'全天'});
-    patchProbePanel();
-    if(fast()!=='43 ms'||document.querySelector('#gr-state .gr-big i')?.textContent!=='/2')return false;
-    state.nodes[0].status='offline';patchProbePanel();
-    if(fast()!=='113 ms')return false;
-    state.window='晚高峰';patchProbePanel();
-    if(fast()!=='201 ms')return false;
-    state.window='全天';state.family='IPv6';patchProbePanel();
-    if(probeFastPlace!=='')return false;
-    state.scope='国际';patchProbePanel();
-    if(fast()!=='121 ms')return false;
-    state.nodes[1].last_live_latency={intl:{EU:{ipv6:{last_ms:62,loss:3}}}};
-    patchProbePanel();
-    if(fast()!=='62 ms')return false;
-    state.scope='自定义';patchProbePanel();
-    return fast()==='32 ms';
-   }finally{Object.assign(state,saved);patchProbePanel();}
-  })()`),'Map marks the fastest online place for the measuring point, sample window and family');
-
-  await ev(`window.__deckRef=document.querySelector('.gr .dmap-ctl button');
-   window.__sizeRef=document.querySelector('#gr-count');
-   window.__probeRow=document.querySelector('tr[data-row-id]');
-   window.__deckRef.focus({preventScroll:true});
+  await call('Emulation.clearDeviceMetricsOverride');
+  await ev(`window.__card=document.querySelector('[data-km-node]');document.querySelector('[data-km-layout=detail]').focus({preventScroll:true});
    publicStream.dispatchEvent(new MessageEvent('live',{data:JSON.stringify({nodes:[{id:${id},status:'offline'}]})}))`);
-  await until(()=>ev("probeFastPlace===''"));
-  await checkLive('probe latency SSE',()=>Promise.all([
+  await until(()=>ev("document.querySelector('[data-km-slot=top-online-val] strong').textContent==='0' && document.querySelector('[data-km-slot=top-online-head]').textContent.includes('1 台离线')"));
+  await checkLive('board latency SSE',()=>Promise.all([
    api('/api/agent/heartbeat',{metrics:{cpu_percent:42.5,cpu_steal_percent:0.4,cpu_iowait_percent:1.2,memory_used_bytes:500,memory_total_bytes:2000,rx_bytes_per_second:512000,tx_bytes_per_second:256000}},token),
    api('/api/agent/observations',{latencies:[{target_id:cuTarget.id,family:'ipv4',status:'ok',rtt_ms:12.7,measured_at:Math.floor(Date.now()/1000)}]},token)
-  ]),`document.querySelector('[data-lat-cell=cu]')?.textContent.includes('12.7 ms') &&
-   Math.round(placeLatency.get(probeFastPlace))===13`,['live','latency']);
-  assert(await ev(`__deckRef===document.querySelector('.gr .dmap-ctl button') &&
-   __sizeRef===document.querySelector('#gr-count') && __sizeRef.textContent==='1 国 1 地' &&
-   __probeRow===document.querySelector('tr[data-row-id]') && document.activeElement===__deckRef`),'SSE must preserve the map controls, focus, count and row');
-  await checkProbeLayout(1440);
-  // Mobile touch viewport (390x844): panel stacks above the map without overflow
-  await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:3,mobile:true});
-  await call('Emulation.setTouchEmulationEnabled',{enabled:true});
-  await checkProbeLayout(390);
-  assert(await ev("(()=>{const r=document.querySelector('.gr-map').getBoundingClientRect();return r.top>=0 && r.top<innerHeight/2;})()"),'Mobile map must start on the first screen');
-  await call('Emulation.setTouchEmulationEnabled',{enabled:false});
-  await call('Emulation.clearDeviceMetricsOverride');
-  assert(await ev("!!document.querySelector('#live-globe') && !document.querySelector('[href*=\"/demo\"]') && !document.querySelector('.live-table thead').textContent.includes('最近心跳') && !document.querySelector('.live-table thead').textContent.includes('IPv6 配置') && document.querySelectorAll('.lu-directory select').length===0 && state.sort==='default' && !!document.querySelector('.live-quick-bar [data-pick-country=\"country:us\"]')"));
-  // Public sort menu: default -> manual -> reset default, plus table header asc/desc/default cycle & country quick filter
-  await ev("document.querySelector('[data-toggle-menu=sort]').click()");
-  await until(()=>ev("!!document.querySelector('.sort-pop [data-pick-sort=default]') && !!document.querySelector('.sort-pop [data-pick-sort=manual]') && !!document.querySelector('.sort-pop [data-toggle-sort-dir]')"));
-  await ev("document.querySelector('.sort-pop [data-pick-sort=manual]').click()");
-  await until(()=>ev("state.sort==='manual' && !!document.querySelector('.live-drag-bar') && !!document.querySelector('.lu-directory .sort-grip')"));
-  await ev("document.querySelector('.live-drag-bar [data-reset-manual]').click()");
-  await until(()=>ev("state.sort==='default' && !document.querySelector('.live-drag-bar')"));
-  await ev("document.querySelector('[data-th-sort=price]').click()");
-  await until(()=>ev("state.sort==='price' && state.sortDir==='asc'"));
-  await ev("document.querySelector('[data-th-sort=price]').click()");
-  await until(()=>ev("state.sort==='price' && state.sortDir==='desc'"));
-  await ev("document.querySelector('[data-th-sort=price]').click()");
-  await until(()=>ev("state.sort==='default'"));
-  await ev("document.querySelector('.live-quick-bar [data-pick-country=\"country:us\"]').click()");
-  await until(()=>ev("state.location==='country:us' && document.querySelector('.live-quick-bar [data-pick-country=\"country:us\"]').classList.contains('on') && document.querySelectorAll('[data-row-id]').length===1 && globePose.targetZoom>1"));
-  await ev("document.querySelector('.live-quick-bar [data-clear-tax]').click()");
-  await until(()=>ev("state.location==='' && globePose.targetZoom===1 && document.querySelector('.live-quick-bar [data-clear-tax]').classList.contains('on')"));
-  // Verify redesigned card view (tri-carrier boxes, sparklines, route pills, zero inline styles)
-  await ev("document.querySelector('[data-toggle-menu=view]').click()");
-  await until(()=>ev("!!document.querySelector('[data-pick-view=card]')"));
-  await ev("document.querySelector('[data-pick-view=card]').click()");
-  await until(()=>ev("state.view==='card' && !!document.querySelector('.lc-card .lc-tri-grid') && !!document.querySelector('.lc-card .lc-spark') && !!document.querySelector('.lc-card .lc-route-pill.is-premium') && !document.querySelector('.lc-card .live-exp-pill') && document.querySelector('.lc-card .lc-price').textContent.includes('€9.9') && document.querySelectorAll('.lc-card [style]').length===0"));
-  await call('Page.reload');
-  await until(()=>ev("typeof state!=='undefined' && state.view==='card' && !!document.querySelector('.lc-card .lc-tri-grid')"));
-  await ev("document.querySelector('[data-toggle-menu=view]').click()");
-  await until(()=>ev("!!document.querySelector('[data-pick-view=table]')"));
-  await ev("document.querySelector('[data-pick-view=table]').click()");
-  await until(()=>ev("state.view==='table' && !!document.querySelector('.live-table')"));
-  await ev("document.querySelector('[data-row-id] [data-jump-route]').click()");
+  ]),`document.querySelector('.km-pline[title^="四川联通"] .km-pline-ms')?.textContent==='13ms' && document.querySelector('[data-km-slot=top-online-val] strong').textContent==='1'`,['live','latency']);
+  assert(await ev("__card===document.querySelector('[data-km-node]') && document.activeElement?.dataset.kmLayout==='detail'"),'Live updates must keep the card and the focus');
+  assert.deepEqual(await ev("[{location:'US'},{location:'美国'},{location:'US / Los Angeles'},{location:'未知机房'}].map(n=>nodePlace(n)?.label??null)"),['美国','美国','洛杉矶',null]);
+  await ev(`${ctLine}.click()`);
   await until(()=>ev("location.hash.endsWith('/routes') && state.tab==='路由' && document.getElementById('live-obs-pane')?.textContent.includes('AS4809') && document.getElementById('live-obs-pane')?.textContent.includes('59.43.1.1')"));
   await call('Page.reload');
   await until(()=>ev("typeof state!=='undefined' && location.hash.endsWith('/routes') && state.tab==='路由' && document.getElementById('live-obs-pane')?.textContent.includes('AS4809')"));
   await navigate('/');
-  await ev("location.hash='probe'");
-  await until(()=>ev("document.querySelector('[data-row-id]')?.textContent.includes('现场测试 VPS')"));
-  const pin="document.querySelector('#live-globe-markers [data-map-location=\"country:us\"]')";
-  await until(()=>ev(`!!${pin}`));
-  assert(await ev(`${pin}.title.includes('美国')&&${pin}.title.includes('机房城市未填写')`));
-  assert(await ev("nodePlace({location:'US'}).key==='country:us' && nodePlace({location:'美国'}).key==='country:us' && nodePlace({location:'US / Los Angeles'}).key==='city:洛杉矶' && nodePlace({location:'未知机房'})===null"));
-  await ev(`${pin}.click()`);
-  await until(()=>ev("state.location==='country:us' && document.querySelectorAll('[data-row-id]').length===1"));
-  await ev("document.querySelector('.lu-node-name').click()");
+  await until(()=>ev(`!!${ctLine}`));
+  await ev("document.querySelector('[data-km-menu=lat]').click()");
+  await ev("document.querySelector('[data-km-custom-mode=auto]').click()");
+  await until(()=>ev("document.querySelector('.km-pline-name').textContent==='FAC-TW'"));
+  await ev("document.querySelector('.km-ctitle').click()");
   await until(()=>ev("!!document.querySelector('[data-detail-tab=性能]') && document.querySelector('[data-live-metrics]')?.textContent.includes('42.5%') && document.querySelector('#ov-lat-card')?.dataset.ovMode==='custom' && document.querySelector('#ov-lat-card')?.textContent.includes('FAC-TW') && document.querySelector('#ov-lat-card')?.textContent.includes('29')"));
   await api('/api/agent/heartbeat',{metrics:{cpu_percent:0,cpu_steal_percent:0.4,cpu_iowait_percent:1.2,memory_used_bytes:0,memory_total_bytes:2000}},token);
   await until(()=>ev("document.querySelector('#live-metrics-card [data-live-metrics]')?.textContent.includes('0.0%')"));
@@ -945,6 +846,9 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await until(()=>ev("document.querySelector('#live-bench-box')?.textContent.includes('40,000')"));
   assert(await ev("document.querySelector('#live-perf-steal').textContent.includes('0.4%') && document.querySelector('#live-perf-iowait').textContent.includes('1.2%')"));
   await until(()=>ev(publicStreamOpen));
+  await until(()=>ev(`historyStore.get('${id}:1h')?.samples.length>0`));
+  await ev("document.querySelector('[data-history-range-select=live]').click()");
+  await until(()=>ev(`Array.isArray(historyStore.get('${id}:live')?.samples) && document.querySelectorAll('#live-history-body[data-history-range=live] svg.load-svg').length===6`));
   await checkLive('six live performance charts SSE',()=>api('/api/agent/heartbeat',{metrics:{
    cpu_percent:51.7,cpu_steal_percent:0.4,cpu_iowait_percent:1.2,memory_used_bytes:512,memory_total_bytes:1024
   }},token),`historyStore.get('${id}:live')?.samples.at(-1)?.metrics?.cpu_percent===51.7 &&
@@ -957,7 +861,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await navigate('/');
   await until(()=>ev("!!document.querySelector('#km-monitor-root') && document.querySelectorAll('[data-km-node]').length>0"));
   assert(await ev("!document.querySelector('script[src*=\"province-map.js\"]') && !!document.documentElement.dataset.provinceMap && document.querySelector('script[src*=\"site.js?v=\"]')!==null"), 'Expected versioned assets & lazy province-map');
-  await ev("location.hash='probe'");
+  await ev("document.querySelector('.km-ctitle').click()");
   await until(()=>ev("document.querySelector('[data-compare]')!==null"));
   await ev("document.querySelector('[data-compare]').click();location.hash='compare'");
   await until(()=>ev("document.querySelector('#live-app')?.textContent.includes('AS906') && document.querySelector('#live-app')?.textContent.includes('AS3462') && document.querySelector('#live-app')?.textContent.includes('18.4 ms') && document.querySelector('#live-app')?.textContent.includes('€9.9 / 月') && !document.querySelector('#live-app')?.textContent.includes('到期时间')"));
@@ -1131,7 +1035,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   const sgOnly=`document.querySelectorAll('#cmp-pop-list [data-cmp-pick]').length===1 &&
    document.querySelector('#cmp-pop-list [data-cmp-pick]').textContent.includes('SG-Landing')`;
   const allOptions="document.querySelectorAll('#cmp-pop-list [data-cmp-pick]').length===2";
-  await cmpClick('[data-cmp-loc="country:sg"]');
+  await cmpClick('[data-cmp-loc="sg"]');
   assert(await ev(`${unfocusedPicker} && ${sgOnly}`),'Country filter must narrow the list in place');
   await cmpClick('[data-cmp-filter]');
   assert(await ev(`${unfocusedPicker} && ${allOptions}`),'All nodes must return without focusing search');
@@ -1433,7 +1337,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   ]),`window.__monitorCard.isConnected && window.__monitorCard.querySelector('[data-km-slot=net]').textContent.includes('384KB/s') &&
     window.__monitorCard.querySelector('[data-km-slot=pulses] .km-pline[title*="84.2 ms"] .km-pline-ms')?.textContent.includes('84ms')`,['live','latency']);
   assert(await ev("document.querySelectorAll('#live-app [style]').length===0"));
-  // Region filter pill + jump to node detail & smart '← 返回监控' link + remembered homeView on bare '/'
+  // Region filter pill + jump to node detail and back
   await ev("document.querySelector('[data-km-region=SG]').click()");
   await until(()=>ev("document.querySelectorAll('[data-km-node]').length===1 && document.querySelector('#km-board-body').textContent.includes('SG-Landing')"));
   await ev("document.querySelector('[data-km-region=\"\"]').click()");
@@ -1443,8 +1347,8 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await ev("document.querySelector('.live-detail-head a.muted').click()");
   await until(()=>ev("location.hash==='#monitor' && !!document.querySelector('#km-monitor-root')"));
   await navigate('/');
-  await until(()=>ev("!!document.querySelector('#km-monitor-root') && state.homeView==='monitor'"));
-  // Mobile 390x844 & Tablet 768x1024 responsive check on #monitor & #probe popups (must never clip left/right viewport edges)
+  await until(()=>ev("!!document.querySelector('#km-monitor-root')"));
+  // Mobile 390x844 & Tablet 768x1024 responsive check on #monitor popups (must never clip left/right viewport edges)
   await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:3,mobile:true});
   assert(await ev("(()=>{const cards=[...document.querySelectorAll('#km-top-summary .km-top-card')];return cards.length===4 && Math.abs(cards[0].getBoundingClientRect().top-cards[1].getBoundingClientRect().top)<2 && cards[2].getBoundingClientRect().top>cards[0].getBoundingClientRect().bottom && document.querySelectorAll('#live-app [style]').length===0;})()"), 'Mobile monitor summary must render 2x2 grid without inline styles');
   await ev("document.querySelector('[data-km-menu=prov]').click()");
@@ -1461,35 +1365,10 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await until(()=>ev("!!document.querySelector('.km-prov-pop')"));
   assert(await ev("(()=>{const r=document.querySelector('.km-prov-pop').getBoundingClientRect(); return r.left>=8 && r.right<=768-8 && document.querySelectorAll('#live-app [style]').length===0;})()"), 'Tablet 768px #monitor province dropdown must never overflow viewport');
   await ev("document.querySelector('[data-km-menu=prov]').click()");
-  // Mobile 375x812 #probe dropdowns (province, sort, filter, view) & Card mode right-edge non-clipping check
-  await call('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:3,mobile:true});
-  await ev("document.querySelector('[data-live-nav=probe]').click()");
-  await until(()=>ev("location.hash==='#probe' && state.homeView==='probe' && !!document.querySelector('#live-globe')"));
-  await ev("document.querySelector('[data-toggle-menu=prov]').click()");
-  await until(()=>ev("!!document.querySelector('.home-prov-pop')"));
-  assert(await ev("(()=>{const r=document.querySelector('.home-prov-pop').getBoundingClientRect(); return r.left>=8 && r.right<=375-8 && document.querySelectorAll('.lu-directory [style]').length===0;})()"), 'Mobile #probe province dropdown must fit inside viewport');
-  await ev("document.querySelector('[data-toggle-menu=sort]').click()");
-  await until(()=>ev("!!document.querySelector('.sort-pop')"));
-  assert(await ev("(()=>{const r=document.querySelector('.sort-pop').getBoundingClientRect(); return r.left>=8 && r.right<=375-8;})()"), 'Mobile #probe sort dropdown must fit inside viewport');
-  await ev("document.querySelector('[data-toggle-menu=filter]').click()");
-  await until(()=>ev("!!document.querySelector('.flt-pop')"));
-  assert(await ev("(()=>{const pop=document.querySelector('.flt-pop'), r=pop.getBoundingClientRect(), c1=pop.querySelector('.hp-chip').getBoundingClientRect(); return r.left>=8 && r.right<=375-8 && c1.left>=r.left && c1.right<=r.right;})()"), 'Mobile #probe filter dropdown & first chip must fit 100% inside viewport without left clipping');
-  await ev("document.querySelector('[data-toggle-menu=view]').click()");
-  await until(()=>ev("!!document.querySelector('.view-pop')"));
-  assert(await ev("(()=>{const r=document.querySelector('.view-pop').getBoundingClientRect(); return r.left>=8 && r.right<=375-8;})()"), 'Mobile #probe view menu must fit inside viewport');
-  await ev("document.querySelector('[data-pick-view=card]').click()");
-  await until(()=>ev("document.querySelectorAll('.lu-node-card.lc-card').length>=2"));
-  assert(await ev("(()=>{const vw=375, docOk=document.documentElement.scrollWidth<=vw; const cards=[...document.querySelectorAll('.lu-node-card.lc-card')]; const cardsOk=cards.every(card=>{const cr=card.getBoundingClientRect(); if(cr.left<8||cr.right>vw-8)return false; const subEls=card.querySelectorAll('.lc-head-ops,.lc-tri-box,.lc-tri-legend,.lc-res-brief,.lc-hw-line,.lc-detail-link'); return [...subEls].every(el=>{const er=el.getBoundingClientRect(); return er.left>=cr.left-0.5 && er.right<=cr.right+0.5 && er.right<=vw-8;});}); return docOk && cardsOk && document.querySelectorAll('.lu-directory [style]').length===0;})()"), 'Mobile 375px #probe card mode must never overflow or clip right edge');
-  await ev("document.querySelector('[data-toggle-menu=view]').click()");
-  await until(()=>ev("!!document.querySelector('.view-pop')"));
-  await ev("document.querySelector('[data-pick-view=table]').click()");
-  await until(()=>ev("!!document.querySelector('.lu-table')"));
   await call('Emulation.clearDeviceMetricsOverride');
-  await until(()=>ev(publicStreamOpen+" && !loading && document.querySelector('#gr-state .gr-big i')?.textContent==='/2'"));
-  await ev("window.__sizeRef=document.querySelector('#gr-count');window.__deckRef=document.querySelector('.gr .dmap-ctl button');__deckRef.focus({preventScroll:true})");
+  await until(()=>ev(publicStreamOpen+" && !loading && document.querySelector('[data-km-slot=top-online-val] small').textContent==='/ 2'"));
   await api(`/api/admin/nodes/${id2}/publish`,{published:false});
-  await until(()=>ev("document.querySelector('#gr-state .gr-big i')?.textContent==='/1'"));
-  assert(await ev("__sizeRef.isConnected && document.activeElement===__deckRef"),'Membership changes must preserve the panel elements and focus');
+  await until(()=>ev("document.querySelector('[data-km-slot=top-online-val] small').textContent==='/ 1' && document.querySelectorAll('[data-km-node]').length===1"));
   await api(node+'/publish',{published:false});
   await navigate('/');
   await until(()=>ev("document.querySelector('#live-app')?.textContent.includes('还没有公开的机器')"));

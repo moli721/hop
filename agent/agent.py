@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 import warnings
 
-VERSION = "2.16.0"
+VERSION = "2.17.0"
 INTERVAL = 1
 RETRY_MIN_DELAY = 2
 PROBE_INTERVAL = 300
@@ -661,7 +661,15 @@ def load_average_1m(path='/proc/loadavg'):
     return round(load, 2) if 0 <= load <= 65536 else None
 
 
-def net_counters(path='/proc/net/dev'):
+def _outward(names, root='/sys/class/net'):
+    """The interfaces traffic leaves the machine by; what containers use has already passed one of these."""
+    def has(name, part):
+        return os.path.exists(f'{root}/{name}/{part}')
+    # A machine that is itself a container has no card, only bridges and what is plugged into them to leave out.
+    return [n for n in names if has(n, 'device')] or [n for n in names if not has(n, 'bridge') and not has(n, 'brport')]
+
+
+def net_counters(path='/proc/net/dev', root='/sys/class/net'):
     """{interface: (received, sent)} in bytes since boot, or None."""
     lines = _read(path).splitlines()
     if len(lines) < 2:
@@ -675,7 +683,7 @@ def net_counters(path='/proc/net/dev'):
                 result[name.strip()] = (int(values[0]), int(values[8]))
     except (IndexError, ValueError):
         return None
-    return result
+    return {name: result[name] for name in _outward(result, root)}
 
 
 def net_delta(before, after, elapsed):

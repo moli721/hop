@@ -244,7 +244,7 @@ func TestAuditFileReadThroughShellAndAgent(t *testing.T) {
 	t.Run("agent", func(t *testing.T) {
 		testAuditFileRead(t, func(t *testing.T, dir string, m *machineAudit) *auditOutput {
 			r := &agentaudit.Reader{ProcDir: t.TempDir(), TruncatableDir: dir + "/"}
-			return outputFromReport(r.Run(context.Background(), auditRequest(m)))
+			return outputFromReport(r.Run(context.Background(), auditRequest(m)), m.configs)
 		})
 	})
 }
@@ -347,5 +347,54 @@ func TestReadJournalStartsAtEndAndFollowsCursor(t *testing.T) {
 	}
 	if !strings.Contains(auditCommand(&machineAudit{sources: map[string]*logSource{"u:x": {unit: "x", cursor: "c9"}}}), "--after-cursor='c9'") {
 		t.Error("已知的 journald 应从游标之后读")
+	}
+}
+
+// 配置没变时 agent 只报摘要，面板用上一轮留下的内容；变了就带回新内容。
+func TestAgentSendsAConfigOnlyWhenItChanged(t *testing.T) {
+	proc := t.TempDir()
+	dir := filepath.Join(proc, "7")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(t.TempDir(), "config.json")
+	put := func(name, content string) {
+		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(filepath.Join(dir, "comm"), "sing-box\n")
+	put(filepath.Join(dir, "cmdline"), "sing-box\x00run\x00-c\x00"+config+"\x00")
+
+	r := &agentaudit.Reader{ProcDir: proc}
+	m := &machineAudit{}
+	round := func(content string) (sent string) {
+		put(config, content)
+		report := r.Run(context.Background(), auditRequest(m))
+		out := outputFromReport(report, m.configs)
+		if got := string(out.procs[0].configs[0].Data); got != content {
+			t.Fatalf("面板得到的配置 = %q，应为 %q", got, content)
+		}
+		m.configs = heldConfigs(out.procs)
+		return report.Procs[0].Configs[0].Data
+	}
+	for i, step := range []struct{ content, sent string }{{"{1}", "{1}"}, {"{1}", ""}, {"{2}", "{2}"}, {"{2}", ""}} {
+		if sent := round(step.content); sent != step.sent {
+			t.Errorf("第 %d 轮传了 %q，应为 %q", i+1, sent, step.sent)
+		}
+	}
+}
+
+// 一轮读不完的日志要接着读，读到末尾才停。
+func TestAuditReadSaysWhenALogHoldsMore(t *testing.T) {
+	src := &logSource{file: &fileCursor{inode: "1"}, corr: audit.NewCorrelator()}
+	for _, step := range []struct {
+		data   string
+		size   int64
+		behind bool
+	}{{"ab\ncd", 9, true}, {"cd\nef\n", 9, false}, {"gh", 11, false}, {strings.Repeat("x", 4), 99, false}} {
+		if readFile(src, &fileChunk{stat: true, inode: "1", size: step.size, data: step.data}); src.behind != step.behind {
+			t.Errorf("%+v: behind = %v", step, src.behind)
+		}
 	}
 }

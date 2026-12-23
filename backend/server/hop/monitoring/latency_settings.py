@@ -9,6 +9,10 @@ from hop.schema import read_setting, stored_node_ids, write_setting
 
 CN_DISPLAY_SETTING_KEY = 'cn_latency_display'
 INTL_LATENCY_SETTING_KEY = 'intl_latency_config'
+# How often the international nodes may be measured. All of them, over both families, are some
+# 240 KB a round for one machine.
+INTL_INTERVAL_CHOICES = (60, 300, 600, 1800)
+INTL_DEFAULT_INTERVAL = 300
 CN_DISPLAY_CARRIERS: tuple[str, ...] = ('电信', '联通', '移动')
 ALL_CN_DISPLAY_ITEMS: tuple[str, ...] = tuple(
     f'{prov}{car}' for prov in CN_PROVINCES for car in CN_DISPLAY_CARRIERS
@@ -62,7 +66,7 @@ def validate_cn_latency_display(c: sqlite3.Connection, body: dict, existing: dic
         raise ValueError('三网探测频率仅支持 5 / 10 / 15 / 30 / 60 秒')
     if _too_many_fast(cfg['items'], cfg['interval_sec']):
         raise ValueError(
-            f'秒级高频模式（5–30 秒）最多同时勾选 {MAX_FAST_CN_PROVINCES} 个省份（其余全国省份仍由后台每 60 秒自动静默检测）；如需默认展示更多省份请将频率设为每 60 秒'
+            f'秒级高频模式（5–30 秒）最多同时勾选 {MAX_FAST_CN_PROVINCES} 个省份；如需默认展示更多省份请将频率设为每 60 秒'
         )
     return cfg
 
@@ -71,15 +75,22 @@ def save_cn_latency_display(c: sqlite3.Connection, cfg: dict[str, object]) -> No
     write_setting(c, CN_DISPLAY_SETTING_KEY, cfg)
 
 
-def load_intl_latency_config(c: sqlite3.Connection) -> dict[str, list[int]]:
-    """Machines that measure the international nodes; an empty list means the feature is off."""
-    nids = read_setting(c, INTL_LATENCY_SETTING_KEY).get('node_ids')
-    return {'node_ids': sorted({x for x in nids if type(x) is int and x > 0}) if isinstance(nids, list) else []}
+def load_intl_latency_config(c: sqlite3.Connection) -> dict[str, object]:
+    """Machines that measure the international nodes, and how often; no machine means the feature is off."""
+    raw = read_setting(c, INTL_LATENCY_SETTING_KEY)
+    nids, interval = raw.get('node_ids'), raw.get('interval_sec')
+    return {
+        'node_ids': sorted({x for x in nids if type(x) is int and x > 0}) if isinstance(nids, list) else [],
+        'interval_sec': interval if interval in INTL_INTERVAL_CHOICES else INTL_DEFAULT_INTERVAL,
+    }
 
 
-def validate_intl_latency_config(c: sqlite3.Connection, body: dict) -> dict[str, list[int]]:
-    return {'node_ids': _chosen_node_ids(c, body.get('node_ids'))}
+def validate_intl_latency_config(c: sqlite3.Connection, body: dict, existing: dict[str, object]) -> dict[str, object]:
+    interval = body.get('interval_sec', existing['interval_sec'])
+    if type(interval) is not int or interval not in INTL_INTERVAL_CHOICES:
+        raise ValueError('国际节点检测间隔仅支持 1 / 5 / 10 / 30 分钟')
+    return {'node_ids': _chosen_node_ids(c, body.get('node_ids')), 'interval_sec': interval}
 
 
-def save_intl_latency_config(c: sqlite3.Connection, cfg: dict[str, list[int]]) -> None:
+def save_intl_latency_config(c: sqlite3.Connection, cfg: dict[str, object]) -> None:
     write_setting(c, INTL_LATENCY_SETTING_KEY, cfg)

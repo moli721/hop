@@ -470,19 +470,18 @@ class OpsFeaturesTest(unittest.TestCase):
         # Dynamic site branding API updates /api/nodes immediately
         code_b0, _, raw_b0 = _req(self.base_url, '/api/admin/branding', cookie=self.cookie)
         self.assertEqual(code_b0, 200)
-        self.assertEqual(json.loads(raw_b0)['branding']['deck_title'], '实时脉冲')
+        self.assertEqual(json.loads(raw_b0)['branding'], {'site_name': 'Hop'})
         code_b1, _, raw_b1 = _req(
             self.base_url,
             '/api/admin/branding',
             method='POST',
             cookie=self.cookie,
-            body={'site_name': '测试观测站', 'deck_enabled': True, 'deck_title': '站点公告', 'deck_tag1': '全球节点', 'deck_tag2': '延迟监控', 'deck_bubble': '实时更新'},
+            body={'site_name': '测试观测站'},
         )
         self.assertEqual(code_b1, 200)
         self.assertEqual(json.loads(raw_b1)['branding']['site_name'], '测试观测站')
         _, _, pub_after_brand = _req(self.base_url, '/api/nodes')
         self.assertEqual(json.loads(pub_after_brand)['site']['site_name'], '测试观测站')
-        self.assertEqual(json.loads(pub_after_brand)['site']['deck_tag1'], '全球节点')
 
         # Auto-backup runner respects interval and runs once when due
         ran1 = maybe_run_scheduled_backup(self.db_path, self.srv.connection, now=1800000000)

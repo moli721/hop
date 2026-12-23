@@ -93,7 +93,7 @@ class SettingsApi(Request):
     def save_branding(self):
         body=self.body(8192)
         with self.transaction() as c:
-            next_site=valid_or_400(validate_site_branding, body, load_site_branding(c))
+            next_site=valid_or_400(validate_site_branding, body)
             save_site_branding(c, next_site)
             audit(c,'branding_save',detail=str(next_site['site_name']))
         with self.server.live_lock:

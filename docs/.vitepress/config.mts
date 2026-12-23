@@ -32,7 +32,7 @@ export default defineConfig({
       {
         text: "看机器",
         items: [
-          { text: "监控与探针页", link: "/guide/monitor" },
+          { text: "监控页", link: "/guide/monitor" },
           { text: "延迟检测", link: "/guide/latency" },
           { text: "测速与路由", link: "/guide/speed-and-route" },
           { text: "流量与费用", link: "/guide/traffic-and-cost" },

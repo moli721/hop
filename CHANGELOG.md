@@ -6,7 +6,7 @@ All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率
 
 Forwarding is now simply a part of Hop. It used to be a second program with its own accounts, its own list of machines and its own database.
 
-Upgrade from 2.1.0 with the usual two commands. The first start moves everything over and keeps a copy of the old databases in `hop-data/backups`. Older versions have to go to 2.1.0 first; 3.0 refuses to start on them and leaves the data alone. [The upgrade guide](docs/guide/backup-and-upgrade.md) lists what to check afterwards: a reverse proxy with rules for `/fl`, and subscription links that contain `/fl/sub/`, need a small change.
+Upgrade from 2.1.0 or 2.2.0 with the usual two commands. The first start moves everything over and keeps a copy of the old databases in `hop-data/backups`. Older versions have to go to 2.2.0 first; 3.0 refuses to start on them and leaves the data alone. [The upgrade guide](docs/guide/backup-and-upgrade.md) lists what to check afterwards: a reverse proxy with rules for `/fl`, and subscription links that contain `/fl/sub/`, need a small change.
 
 ### Changed
 - One login, one list of machines and one database for everything. Renaming, sorting or deleting a machine applies everywhere at once.
@@ -15,7 +15,7 @@ Upgrade from 2.1.0 with the usual two commands. The first start moves everything
 - The web terminal is unlocked with your admin password, and open terminals close when you sign out.
 - Forwarding messages are sent by the Telegram bot set up under alerts. There is no second bot to connect. Managing forwarding from Telegram is a switch of its own and is off until you turn it on.
 - One backup file contains everything except the master key.
-- A machine that forwards reports its CPU, memory and disk once, through the monitoring agent. The forwarding part used to collect the same figures again every three seconds.
+- A machine that forwards reports its CPU, memory and disk once, through the monitoring agent. The forwarding part used to collect the same figures again.
 - For AI tools, a machine has one number, `node_id`, in every tool.
 
 ### Removed
@@ -30,6 +30,23 @@ Upgrade from 2.1.0 with the usual two commands. The first start moves everything
 - Changing a proxy node through an AI tool keeps its speed limit. It used to become eight times as high.
 - The traffic a machine had already used before it was added counts once, not again in every billing period.
 - A visitor can no longer make up the address that the forwarding log and login limits see.
+
+## [2.2.0] - 2026-12-23
+
+Upgrading needs no extra steps. Update the agent on your machines from the Machines page afterwards: the correction of the traffic count is in the agent.
+
+### Changed
+- The Probe page is gone and Monitor does its job. Next to each carrier's latency Monitor now names the line it takes, such as CN2 GIA or CMIN2, and a machine whose address is blocked says so under its name. Old links to the Probe page open Monitor.
+- The load charts of a machine open on the last hour with one point a minute, the average of that minute. The longer ranges draw averages too. Point at the processor and network charts to see the highest value of that moment. "Live" shows every reading of the last ten minutes.
+- You can choose how often international latency is measured: every 1, 5, 10 or 30 minutes. The default is now 5 minutes instead of 1, which uses about a fifth of the traffic.
+- The forwarding service on your machines reports every 30 seconds instead of every 3, and receives its settings only when they change.
+
+### Removed
+- With the Probe page: its map, its table with the evening-peak filter, arranging machines by hand, and the settings for the texts at its top.
+
+### Fixed
+- Traffic is counted at the machine's real network card only. On a machine running Docker or forwarding, the same data used to be counted two or three times. Totals recorded before the update stay as they are.
+- The page for the latency of the three carriers no longer says that provinces you have not picked are measured when they are switched off.
 
 ## [2.1.0] - 2026-12-22
 

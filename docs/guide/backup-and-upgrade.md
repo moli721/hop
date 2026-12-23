@@ -14,11 +14,11 @@ docker compose up -d
 
 每个版本改了什么，见[更新日志](https://github.com/moli721/hop/blob/main/CHANGELOG.md)。
 
-## 从 2.1 升级到 3.0
+## 从 2.x 升级到 3.0
 
 3.0 把转发并进了面板：一次登录、一份机器清单、一个数据库。升级命令不变，第一次启动时会自动把数据搬好，原来的数据库先存一份到 `hop-data/backups`，文件名里带 `before-3.0`。
 
-升级前确认面板已经是 2.1.0。更早的版本会拒绝启动并说明原因，数据不会动。先把 `docker-compose.yml` 里的 `image` 改成 `ghcr.io/moli721/hop:v2.1.0`，启动一次，再改回 `latest` 升级。
+升级前确认面板已经是 2.2.0（2.1.0 也可以）。更早的版本会拒绝启动并说明原因，数据不会动。先把 `docker-compose.yml` 里的 `image` 改成 `ghcr.io/moli721/hop:v2.2.0`，启动一次，再改回 `latest` 升级。
 
 升级后有这几处要留意：
 

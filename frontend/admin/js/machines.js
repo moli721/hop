@@ -87,7 +87,7 @@ function nodeRow(n, i, items) {
         expiry && h('span.exp-tag' + (expiry.cls && '.' + expiry.cls), { title: expiry.title }, expiry.label),
         quotaTag(n), forwardingTag(n), testsTag(n),
         ui.cnDisplaySelected.size > 0 && ui.cnDisplayNodes.has(n.id) && h('span.tests-tag.is-fast',
-          { title: `已加入全国三网延迟检测（重点省份每 ${ui.cnDisplayInterval} 秒采集，其余全国省份每 60 秒静默采集）` }, `三网已启用 · ${ui.cnDisplayInterval}s`))))),
+          { title: `已加入全国三网延迟检测（已勾选省份每 ${ui.cnDisplayInterval} 秒检测一次）` }, `三网已启用 · ${ui.cnDisplayInterval}s`))))),
     h('td.cell-group', h('span.group-pill' + (group ? '' : '.is-empty'), group || '未分组')),
     h('td.cell-hb', h('div.hb-stack', badge(n.status), h('span.hb-time', n.connected && n.status === 'pending' ? '等待首次上报（约 5–15 秒）' : time(n.last_seen)))),
     h('td.cell-agent',

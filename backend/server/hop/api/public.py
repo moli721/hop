@@ -14,8 +14,9 @@ from hop.catalogs.speed import build_node_speedtests, load_speed_config
 from hop.checks.benchmark import query_node_benchmarks
 from hop.checks.block import query_block_summaries
 from hop.errors import Problem
-from hop.heartbeats import BUCKET_SECONDS, LIVE_TELEMETRY_LIMIT
+from hop.heartbeats import BUCKET_SECONDS
 from hop.monitoring.latency_settings import load_cn_latency_display, load_intl_latency_config
+from hop.monitoring.load_history import per_minute
 from hop.monitoring.observations import (
     RANGE_WINDOWS, build_compare_latency, build_node_latency_detail, build_node_route_changes,
     build_node_routes, build_region_pulses,
@@ -240,7 +241,7 @@ class PublicApi(Request):
 
     @route('GET', '/api/nodes/{id}/metrics')
     def node_metrics(self, node_id):
-        windows={'live':3600,'1h':3600,'4h':14400,'24h':86400,'7d':7*86400,'30d':30*86400}
+        windows={'live':600,'1h':3600,'4h':14400,'24h':86400,'7d':7*86400,'30d':30*86400}
         req_name=_choice(self.query_args(),'range','24h',windows,'观测范围无效')
         now=int(time.time())
         window=windows[req_name]
@@ -249,14 +250,16 @@ class PublicApi(Request):
             c.execute('BEGIN')
             _require_published(c,i)
             samples=[dict(seen_at=r['metrics_at'] or r['management_probe_at'],metrics_at=r['metrics_at'],management_probe_at=r['management_probe_at'],**telemetry_data(r)) for r in c.execute('SELECT metrics_json,management_probe_json,metrics_at,management_probe_at FROM telemetry_history WHERE node_id=? AND bucket>=? ORDER BY bucket LIMIT 8641',(i,now-window))]
-        if req_name=='live':
-            cutoff=now-window
+        if req_name in ('live','1h'):
             with self.server.live_lock:
-                live_pts=[p for p in self.server.live_telemetry.get(i,[]) if p['seen_at']>=cutoff]
-            if live_pts:
-                merged={p['seen_at']:p for p in samples if p['seen_at'] is not None and p['seen_at']>=cutoff}
-                for p in live_pts: merged[p['seen_at']]=p
-                samples=[merged[k] for k in sorted(merged)][-LIVE_TELEMETRY_LIMIT:]
+                live_pts=[p for p in self.server.live_telemetry.get(i,[]) if p['seen_at']>=now-window]
+        if req_name=='1h':
+            minutes=per_minute(live_pts)
+            # What is in memory starts anew with the server; the stored history covers the time before.
+            since=minutes[0]['seen_at'] if minutes else now
+            return self.reply(200,{'samples':[p for p in samples if now-window<=(p['seen_at'] or 0)<since]+minutes,'step_seconds':60})
+        if req_name=='live':
+            samples=live_pts
             gaps = [b['seen_at'] - a['seen_at'] for a, b in zip(samples, samples[1:])]
             step = 1 if gaps and median(gaps) <= 2 else 5
             return self.reply(200,{'samples':samples,'step_seconds':step})

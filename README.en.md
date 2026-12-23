@@ -21,7 +21,7 @@ Hop is a modified version of [kukumi1/pulse-observatory](https://github.com/kuku
 
 - **A new name and icon.**
 - **The public pages and the admin share one redesigned look.** Light grey background and white cards; the chosen item is black (white in dark mode), green only means online, and orange and red appear only for problems. Light and dark modes are both included.
-- **The monitor page is the home page.** Four cards at the top give the overall picture; open "累计流量" (total traffic) or "每月费用" (monthly cost) to see each machine.
+- **The monitor page is the home page, and the original probe page is part of it.** Four cards at the top give the overall picture; open "累计流量" (total traffic) or "每月费用" (monthly cost) to see each machine.
 - **The public pages and the admin live at one address.** The admin is at `/admin`, reached through the arrow at the top right of the public pages; signing out returns to them.
 - **International latency can be switched on per machine.**
 - **Lighter default schedule.** Machines report every 3 seconds by default (like Komari, adjustable in the admin); automatic speed tests and IP quality checks run weekly, BGP daily, and the benchmark runs once when a machine joins and afterwards only on request.
@@ -32,9 +32,9 @@ Hop is a modified version of [kukumi1/pulse-observatory](https://github.com/kuku
 
 The screenshots use local demo data.
 
-| Probe: where machines are and which are online | One machine: latency, speed tests, routes and more |
+| Network: the latency of several machines in a row | One machine: latency, speed tests, routes and more |
 | :---: | :---: |
-| ![Probe](.github/assets/probe.webp) | ![Machine detail](.github/assets/node.webp) |
+| ![Network](.github/assets/network.webp) | ![Machine detail](.github/assets/node.webp) |
 | **Machine comparison (dark mode)** | **Admin (dark mode)** |
 | ![Machine comparison](.github/assets/compare.webp) | ![Admin](.github/assets/admin.webp) |
 
@@ -68,7 +68,7 @@ docker compose pull
 docker compose up -d
 ```
 
-All data is in the `hop-data` folder and survives upgrades. Before going to 3.0, update to 2.1.0 first: set `image` in `docker-compose.yml` to `ghcr.io/moli721/hop:v2.1.0`, start it once, then change it back to `latest`.
+All data is in the `hop-data` folder and survives upgrades. Before going to 3.0, update to 2.2.0 first: set `image` in `docker-compose.yml` to `ghcr.io/moli721/hop:v2.2.0`, start it once, then change it back to `latest`.
 
 > **Back up the master key**: `hop-data/forwarder/master.key` encrypts the machines' SSH login details and node keys. Without it they cannot be decrypted again, so keep a copy somewhere else.
 
@@ -115,9 +115,9 @@ Put environment variables in the `.env` file next to `docker-compose.yml`, one p
 
 | Feature | What it does |
 | --- | --- |
-| **Live monitoring** | CPU, memory, disk and upload/download refreshed every 3 seconds by default (adjustable from 1 to 60 seconds in the admin); the monitor page has detailed, standard, mini and list layouts |
+| **Live monitoring** | CPU, memory, disk and upload/download refreshed every 3 seconds by default (adjustable from 1 to 60 seconds in the admin); the monitor page has detailed, standard, mini and list layouts and names the line each carrier takes |
 | **Machine detail** | Overview, specs, latency, speed tests, outbound and return routes, BGP, IP quality, benchmarks |
-| **Latency checks** | Latency from Chinese provinces on all three carriers, international latency (per machine), and your own targets |
+| **Latency checks** | Latency from Chinese provinces on all three carriers, international latency (per machine, at an interval you choose), and your own targets |
 | **Speed tests and routes** | Carrier speed tests from chosen provinces; hop-by-hop routes in both directions that recognise CN2 GIA, 9929, CMIN2 and similar lines |
 | **Traffic and cost** | Daily upload and download totals with a monthly allowance; monthly cost per machine, with foreign prices converted to CNY |
 | **Comparison and chaining** | Compare up to 5 machines side by side; the network page chains machines and adds up the latency of the whole path |
@@ -147,7 +147,7 @@ Read them online, with search, at [hop-panel.vercel.app](https://hop-panel.verce
 | Document | Contents |
 | --- | --- |
 | [Install](docs/guide/install.md) | Installing the panel, the password, [reverse proxy](docs/guide/reverse-proxy.md), [adding machines](docs/guide/add-machine.md) |
-| [Monitor and probe pages](docs/guide/monitor.md) | How to read the pages, plus [latency](docs/guide/latency.md), [speed and routes](docs/guide/speed-and-route.md), [traffic and cost](docs/guide/traffic-and-cost.md) |
+| [The monitor page](docs/guide/monitor.md) | How to read the pages, plus [latency](docs/guide/latency.md), [speed and routes](docs/guide/speed-and-route.md), [traffic and cost](docs/guide/traffic-and-cost.md) |
 | [Port forwarding](docs/guide/port-forwarding.md) | Multi-hop forwarding, port allocation, traffic audit, [web terminal](docs/guide/web-terminal.md) |
 | [Proxy nodes and subscriptions](docs/guide/proxy-nodes.md) | 8 protocols, bulk actions, subscription formats |
 | [Alerts and Telegram](docs/guide/alerts.md) | Alert types, webhooks, the Telegram bot |

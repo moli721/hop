@@ -279,7 +279,7 @@
       const slot = n.network_summary?.cn?.[region]?.[carrier]?.[family], route = slot?.route_label;
       const fetched = km.regionPulses.get(`${region}|${family}`)?.data?.[n.id]?.[carrier];
       return line(name, slot?.all, slot?.pulses?.length ? slot.pulses : fetched, slot?.spark,
-        route ? { note: route, jump: `data-jump-route="${n.id}|${esc(region)}|${carrier}|${family}"` } : {});
+        route ? { route, jump: `data-jump-route="${n.id}|${esc(region)}|${carrier}|${family}"` } : {});
     });
   }
 
@@ -297,7 +297,7 @@
       ms: best.ms,
       failRate: losses.length ? losses.reduce((sum, v) => sum + v, 0) / losses.length : null,
       pulses: best.pulses,
-      tip: lines.map(l => `${l.label}: ${l.ms !== null ? `${Math.round(l.ms)}ms` : '—'}${l.failRate !== null ? ` (${fmtLoss(l.failRate)})` : ''}`).join(' · '),
+      tip: lines.map(l => `${l.label}${l.route ? ` ${l.route}` : ''}: ${l.ms !== null ? `${Math.round(l.ms)}ms` : '—'}${l.failRate !== null ? ` (${fmtLoss(l.failRate)})` : ''}`).join(' · '),
     };
   }
 
@@ -563,10 +563,10 @@
     }
     return `<div class="km-pulse-stack" data-km-slot="pulses">${lines.map(l => {
       const measured = l.ms !== null, loss = fmtLoss(l.failRate);
-      const tip = `${l.label}${l.note ? ` · ${l.note}` : ''}：延迟 ${measured ? `${l.ms.toFixed(1)} ms` : '未采集'} · 丢包 ${loss}`;
+      const tip = `${l.label}${l.route || l.note ? ` · ${l.route || l.note}` : ''}：延迟 ${measured ? `${l.ms.toFixed(1)} ms` : '未采集'} · 丢包 ${loss}`;
       const body = `
         <div class="km-pline-head">
-          <span class="km-pline-name">${esc(l.label)}</span>
+          <span class="km-pline-name">${esc(l.label)}${l.route ? `<small>${esc(l.route)}</small>` : ''}</span>
           <span class="km-pline-ms ${rttTone(l.ms, l.failRate)}"><b>${measured ? Math.round(l.ms) : '—'}</b>${measured ? '<small>ms</small>' : ''}</span>
           <span class="km-pline-loss ${lossTone(l.failRate)}">${loss}</span>
         </div>
@@ -579,6 +579,7 @@
   }
 
   const STATUS = { online: ['is-online', '在线运行中'], offline: ['is-offline', '节点离线'], pending: ['is-pending', '等待心跳'] };
+  const blockSlot = n => `<span class="km-off-slot" data-km-slot="block">${blockPillsHtml(n, true)}</span>`;
   const offlineSlot = n => `<span class="km-off-slot" data-km-slot="offline">${offlineTag(n)}</span>`;
 
   /* The shell of all three cards: header with badges, hardware, then the layout's own blocks. */
@@ -600,7 +601,7 @@
           <span class="km-st-ring ${cls}" data-km-slot="status-ring" title="${tip}" aria-label="${tip}"><i></i></span>
         </div>
       </div>
-      <div class="km-cbadges">${badges}</div>
+      <div class="km-cbadges">${badges}${blockSlot(n)}</div>
     </div>
       <div class="km-hw-grid${specs ? ' has-specs' : ''}" data-km-slot="hw">${hw}</div>
       ${blocks}
@@ -698,6 +699,7 @@
           <div class="km-tnode-top"><i class="km-st-dot ${STATUS[n.status][0]}" data-km-slot="status-dot"></i>${flag(n)}<strong>${esc(n.name)}</strong>${offlineSlot(n)}</div>
           <div class="km-tnode-tags">${pricePill(n)}${regionTag(n)}</div>
         </a>
+        ${blockSlot(n)}
       </td>
       <td class="km-td-os"><div class="km-os-cell">${renderDistroIconSvg(os)}<span>${esc(os)}</span></div></td>
       ${meters}
@@ -830,5 +832,5 @@
     return wasOpen;
   }
 
-  window.LiveMonitor = { state: km, render, patchLive, clicks, closeOutside, handleInput, closeMenus, appendLiveRegionPulse };
+  window.LiveMonitor = { state: km, render, patchLive, bestLine, clicks, closeOutside, handleInput, closeMenus, appendLiveRegionPulse };
 })();

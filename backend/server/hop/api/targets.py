@@ -159,7 +159,7 @@ class TargetsApi(Request):
             cfg=load_intl_latency_config(c)
             intl_cnt=c.execute("SELECT count(*) FROM observation_targets WHERE category='intl' AND enabled=1").fetchone()[0]
         return self.reply(200,{
-            'node_ids': cfg['node_ids'],
+            **cfg,
             'target_count': intl_cnt,
         })
 
@@ -167,11 +167,11 @@ class TargetsApi(Request):
     def save_intl_latency_settings(self):
         body=self.body()
         with self.transaction() as c:
-            cfg=valid_or_400(validate_intl_latency_config,c,body)
+            cfg=valid_or_400(validate_intl_latency_config,c,body,load_intl_latency_config(c))
             save_intl_latency_config(c,cfg)
-            audit(c,'intl_latency_config_save',detail=f"{len(cfg['node_ids'])} 台机器" if cfg['node_ids'] else '关闭')
+            audit(c,'intl_latency_config_save',detail=f"{len(cfg['node_ids'])} 台机器，每 {cfg['interval_sec']//60} 分钟" if cfg['node_ids'] else '关闭')
         self.server.targets_changed()
-        return self.reply(200,{'ok':True,'node_ids':cfg['node_ids']})
+        return self.reply(200,{'ok':True,**cfg})
 
     @route('GET', '/api/admin/targets')
     def list_targets(self):

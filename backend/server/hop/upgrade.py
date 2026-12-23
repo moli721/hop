@@ -123,7 +123,7 @@ def _check_main_database(c: sqlite3.Connection) -> None:
         done = {row[0] for row in c.execute('SELECT key FROM app_settings')}
         complete = done.issuperset(MARKERS)
     if not complete:
-        raise UpgradeRefused('这份数据来自 2.1.0 以前的版本。请先升级到 2.1.0 并启动一次，再升级到 3.0。')
+        raise UpgradeRefused('这份数据来自 2.1.0 以前的版本。请先升级到 2.2.0 并启动一次，再升级到 3.0。')
 
 
 def _check_forwarder_database(old: Path) -> None:
@@ -133,7 +133,7 @@ def _check_forwarder_database(old: Path) -> None:
     except sqlite3.DatabaseError as exc:
         raise UpgradeRefused(f'转发服务的数据读不出来（{old}）：{exc}') from exc
     if version != (FORWARDER_VERSION,):
-        raise UpgradeRefused('转发服务的数据来自 2.1.0 以前的版本。请先升级到 2.1.0 并启动一次，再升级到 3.0。')
+        raise UpgradeRefused('转发服务的数据来自 2.1.0 以前的版本。请先升级到 2.2.0 并启动一次，再升级到 3.0。')
 
 
 def _keep_master_key(old: Path, file: Path) -> None:

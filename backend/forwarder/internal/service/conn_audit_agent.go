@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
 	"github.com/moli721/hop/backend/forwarder/internal/audit"
@@ -17,10 +19,10 @@ const connAuditAgentReadLimit = 256 << 10
 // readMachine is one machine's audit round: through its agent when one is
 // connected, else over SSH. Both yield the same facts and advance the same
 // cursors, so a machine can switch between them from one round to the next.
-func (s *Service) readMachine(ctx context.Context, node *model.Node, cmd string, req agentproto.AuditRequest) (*auditOutput, error) {
+func (s *Service) readMachine(ctx context.Context, node *model.Node, cmd string, req agentproto.AuditRequest, held map[string][]byte) (*auditOutput, error) {
 	if s.agents != nil {
 		if _, ok := s.agents.hub.Session(node.ID); ok {
-			out, err := s.auditThroughAgent(ctx, node.ID, req)
+			out, err := s.auditThroughAgent(ctx, node.ID, req, held)
 			if err == nil {
 				s.closeAuditClient(node.ID)
 				return out, nil
@@ -35,7 +37,7 @@ func (s *Service) readMachine(ctx context.Context, node *model.Node, cmd string,
 	return parseAuditOutput(out), nil
 }
 
-func (s *Service) auditThroughAgent(ctx context.Context, nodeID int64, req agentproto.AuditRequest) (*auditOutput, error) {
+func (s *Service) auditThroughAgent(ctx context.Context, nodeID int64, req agentproto.AuditRequest, held map[string][]byte) (*auditOutput, error) {
 	ctx, cancel := context.WithTimeout(ctx, connAuditTimeout)
 	defer cancel()
 	res, err := s.agents.hub.Send(ctx, nodeID, agentproto.Command{Name: agentproto.CommandAudit, Audit: &req})
@@ -45,7 +47,7 @@ func (s *Service) auditThroughAgent(ctx context.Context, nodeID int64, req agent
 	if !res.OK || res.Audit == nil {
 		return nil, fmt.Errorf("agent answered: %s", cmp.Or(res.Error, "no audit report"))
 	}
-	return outputFromReport(res.Audit), nil
+	return outputFromReport(res.Audit, held), nil
 }
 
 // closeAuditClient drops the audit's SSH connection to a machine its agent
@@ -63,7 +65,8 @@ func (s *Service) closeAuditClient(nodeID int64) {
 // auditRequest is the agent's counterpart of auditCommand: every log found
 // last round, from where its last read stopped. It runs under the audit lock.
 func auditRequest(m *machineAudit) agentproto.AuditRequest {
-	req := agentproto.AuditRequest{ConfigLimit: configReadLimit, ReadLimit: connAuditAgentReadLimit}
+	req := agentproto.AuditRequest{ConfigLimit: configReadLimit, ReadLimit: connAuditAgentReadLimit,
+		Known: slices.Sorted(maps.Keys(m.configs))}
 	for id, src := range m.sources {
 		if src.unit != "" {
 			req.Journals = append(req.Journals, agentproto.AuditJournalRead{ID: id, Unit: src.unit, Cursor: src.cursor})
@@ -79,9 +82,21 @@ func auditRequest(m *machineAudit) agentproto.AuditRequest {
 	return req
 }
 
+// heldConfigs is the content of the config files a round found, by digest: what
+// the agent need not send again next round.
+func heldConfigs(procs []*procReport) map[string][]byte {
+	held := map[string][]byte{}
+	for _, p := range procs {
+		for _, c := range p.configs {
+			held[agentproto.ConfigDigest(c.Data)] = c.Data
+		}
+	}
+	return held
+}
+
 // outputFromReport turns an agent's report into what parseAuditOutput makes
-// of the script's output.
-func outputFromReport(r *agentproto.AuditReport) *auditOutput {
+// of the script's output. held is what the request listed as known.
+func outputFromReport(r *agentproto.AuditReport, held map[string][]byte) *auditOutput {
 	out := &auditOutput{
 		discovered: true,
 		files:      make(map[string]*fileChunk, len(r.Files)),
@@ -99,7 +114,11 @@ func outputFromReport(r *agentproto.AuditReport) *auditOutput {
 			missing:  p.Missing,
 		}
 		for _, c := range p.Configs {
-			proc.configs = append(proc.configs, audit.ConfigFile{Path: c.Path, FromDir: c.FromDir, Data: []byte(c.Data)})
+			data, ok := held[c.Digest]
+			if !ok {
+				data = []byte(c.Data)
+			}
+			proc.configs = append(proc.configs, audit.ConfigFile{Path: c.Path, FromDir: c.FromDir, Data: data})
 		}
 		for _, a := range p.Args {
 			proc.args = append(proc.args, configArg{dir: a.Dir, path: a.Path})

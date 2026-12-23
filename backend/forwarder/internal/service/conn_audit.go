@@ -69,8 +69,10 @@ type logSource struct {
 	truncatable bool
 	file        *fileCursor
 	cursor      string
-	corr        *audit.Correlator
-	nodes       []*auditNode
+	// behind is set when the last read stopped at its limit, not at the end.
+	behind bool
+	corr   *audit.Correlator
+	nodes  []*auditNode
 	// xray is set for an xray access log, with what its config says about
 	// the outbounds its lines name.
 	xray *audit.XrayConfig
@@ -124,8 +126,11 @@ type machineAudit struct {
 	// their cursors while finding them afresh.
 	sources map[string]*logSource
 	// fixed holds the process configs whose log level the panel has tried to
-	// raise, so a failing fix is not retried every few seconds.
+	// raise, so a failing fix is not retried each round.
 	fixed map[string]bool
+	// configs are the config files found last round, by digest. The map is
+	// replaced each round, never changed, so a read under way may use it.
+	configs map[string][]byte
 }
 
 // connAudit is the traffic audit's state. All of it is in memory: the list is
@@ -209,15 +214,16 @@ func (s *Service) TrafficAuditMachines() []string {
 }
 
 // CollectConnAudit reads every online machine once: which sing-box and xray
-// inbounds it runs and what their logs gained since the last read.
-func (s *Service) CollectConnAudit(ctx context.Context) error {
+// inbounds it runs and what their logs gained since the last read. behind
+// reports that a log holds more than one read may bring.
+func (s *Service) CollectConnAudit(ctx context.Context) (behind bool, err error) {
 	nodes, err := s.store.ListNodes(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	users, err := s.store.ListSingBoxUsers(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	byID := make(map[int64]*model.Node, len(nodes))
 	var machines []*model.Node
@@ -249,6 +255,9 @@ func (s *Service) CollectConnAudit(ctx context.Context) error {
 	for _, n := range machines {
 		if out := outputs[n.ID]; out != nil {
 			fixes = append(fixes, a.apply(n, out, managed, now)...)
+			for _, src := range a.machine(n.ID).sources {
+				behind = behind || src.behind
+			}
 		}
 	}
 	changed := a.recorded != before
@@ -268,14 +277,14 @@ func (s *Service) CollectConnAudit(ctx context.Context) error {
 			s.log.Info("sing-box log level raised to info", "node", f.node.Name, "config", f.key)
 		}
 	}
-	return nil
+	return behind, nil
 }
 
 // readMachines reads each machine through its agent, or else runs its
 // command on the audit's own SSH connection.
 //
 // Not the shared pool: a command that outlives its deadline closes the whole
-// connection it ran on, and this runs every few seconds. On the pool, one slow
+// connection it ran on, and this runs all the time. On the pool, one slow
 // machine would keep tearing down the connection that route sampling and
 // traffic collection are using at the same moment.
 func (s *Service) readMachines(ctx context.Context, machines []*model.Node) map[int64]*auditOutput {
@@ -283,11 +292,13 @@ func (s *Service) readMachines(ctx context.Context, machines []*model.Node) map[
 	a.mu.Lock()
 	cmds := make(map[int64]string, len(machines))
 	reqs := make(map[int64]agentproto.AuditRequest, len(machines))
+	held := make(map[int64]map[string][]byte, len(machines))
 	keep := make(map[int64]bool, len(machines))
 	for _, n := range machines {
 		keep[n.ID] = true
 		cmds[n.ID] = auditCommand(a.machine(n.ID))
 		reqs[n.ID] = auditRequest(a.machine(n.ID))
+		held[n.ID] = a.machine(n.ID).configs
 	}
 	for id, m := range a.machines {
 		if !keep[id] {
@@ -311,7 +322,7 @@ func (s *Service) readMachines(ctx context.Context, machines []*model.Node) map[
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			out, err := s.readMachine(ctx, n, cmds[n.ID], reqs[n.ID])
+			out, err := s.readMachine(ctx, n, cmds[n.ID], reqs[n.ID], held[n.ID])
 			if err != nil {
 				s.log.Debug("traffic audit read failed", "node", n.Name, "error", err)
 				return
@@ -366,8 +377,7 @@ func (s *Service) runAudit(ctx context.Context, node *model.Node, cmd string) (s
 //
 // Processes are found by /proc/*/comm rather than pgrep: busybox's pgrep -x
 // matches nothing on some Alpine machines. The name is read with the read
-// builtin: this loop visits every process on the machine every few seconds,
-// and a $(cat) per process was most of the CPU the panel cost a small node.
+// builtin: this loop visits every process on the machine each round, and a $(cat) per process was most of the CPU the panel cost a small node.
 const discoverScript = `echo "$M DISC"
 cfgfile() { p=$2; case "$p" in /*) ;; *) p="$cwd/$p";; esac
 if [ -f "$p" ]; then echo "$M CFG $1 $p"; head -c ` + "%d" + ` "$p" 2>/dev/null; echo; echo "$M CFGEND"; else echo "$M CFGMISS $p"; fi; }
@@ -422,7 +432,7 @@ func auditCommand(m *machineAudit) string {
 				after = "--after-cursor=" + shellQuote(src.cursor)
 			}
 			fmt.Fprintf(&b, "echo \"$M UNIT\" %s\nout=$(journalctl -u %s %s -o short-iso-precise --show-cursor --no-pager 2>/dev/null); rc=$?\n"+
-				"printf '%%s\\n' \"$out\" | tail -n 5000; echo \"$M RC $rc\"\n", shellQuote(id), shellQuote(src.unit), after)
+				"printf '%%s\\n' \"$out\" | tail -n 10000; echo \"$M RC $rc\"\n", shellQuote(id), shellQuote(src.unit), after)
 			continue
 		}
 		fmt.Fprintf(&b, "echo \"$M FILE\" %s\nf=%s\n", shellQuote(id), shellQuote(src.path))
@@ -815,7 +825,7 @@ func (a *connAudit) rediscover(node *model.Node, m *machineAudit, procs []*procR
 			src.nodes = append(src.nodes, n)
 		}
 	}
-	m.sources = sources
+	m.sources, m.configs = sources, heldConfigs(procs)
 	return fixes
 }
 
@@ -877,6 +887,7 @@ func readFile(src *logSource, chunk *fileChunk) []audit.Conn {
 	if chunk == nil || !chunk.stat {
 		return nil
 	}
+	src.behind = false
 	cur := src.file
 	if cur == nil {
 		src.file = &fileCursor{inode: chunk.inode, offset: chunk.size}
@@ -888,6 +899,7 @@ func readFile(src *logSource, chunk *fileChunk) []audit.Conn {
 	}
 	consumed := strings.LastIndexByte(chunk.data, '\n') + 1
 	cur.inode, cur.offset = chunk.inode, base+int64(consumed)
+	src.behind = consumed > 0 && chunk.size-base > int64(len(chunk.data))
 	cur.truncate = src.truncatable && cur.offset == chunk.size && chunk.size > connAuditTruncateAt
 	return src.feed(strings.Split(chunk.data[:consumed], "\n"), time.Now())
 }
