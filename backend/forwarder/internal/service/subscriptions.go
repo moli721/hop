@@ -17,7 +17,7 @@ import (
 	"github.com/moli721/hop/backend/forwarder/internal/subscription"
 )
 
-var ErrSubscriptionPolicy = errors.New("subscription policy denies this operation")
+var ErrSubscriptionPolicy = errors.New("订阅只管理链接，不能改节点的额度和期限")
 
 type SubscriptionInput struct {
 	Name    string
@@ -45,12 +45,12 @@ func newSubscriptionToken() (string, []byte, error) {
 // validNodeSelection is 1..100 distinct node IDs, as a collection holds.
 func validNodeSelection(ids []int64) error {
 	if len(ids) < 1 || len(ids) > 100 {
-		return errors.New("require 1..100 existing node IDs without group policy")
+		return errors.New("请选择 1–100 个代理节点")
 	}
 	seen := make(map[int64]bool, len(ids))
 	for _, id := range ids {
 		if id <= 0 || seen[id] {
-			return errors.New("invalid or duplicate node selection")
+			return errors.New("所选代理节点无效或重复")
 		}
 		seen[id] = true
 	}
@@ -163,18 +163,20 @@ func (s *Service) RenderSubscription(ctx context.Context, id int64, token, forma
 		if e != nil {
 			return subscription.Result{}, store.ErrNotFound
 		}
-		b, e := s.ExportSingBoxBundle(ctx, m.UserID, strings.Trim(n.Host, "[]"))
-		if e != nil {
-			return subscription.Result{}, store.ErrNotFound
-		}
-		link, _ := b["link"].(string)
-		config, _ := b["config"].(json.RawMessage)
-		if config == nil {
-			if raw, ok := b["config"].([]byte); ok {
-				config = raw
+		at := entryOf(u, n)
+		for i, host := range at.subscribed(u, n) {
+			shown := *u
+			if i > 0 {
+				shown.Name += " [IPv6]"
 			}
+			b, e := s.exportSingBox(&shown, host, at.port)
+			if e != nil {
+				return subscription.Result{}, store.ErrNotFound
+			}
+			link, _ := b["link"].(string)
+			config, _ := b["config"].(json.RawMessage)
+			nodes = append(nodes, subscription.Node{Name: u.Name + " / " + n.Name + " / " + string(u.Protocol), Link: link, Config: config, Copy: i > 0})
 		}
-		nodes = append(nodes, subscription.Node{Name: u.Name + " / " + n.Name + " / " + string(u.Protocol), Link: link, Config: config})
 	}
 	usage := collectionUsage(members)
 	// With no node left to serve, the link still answers: one placeholder
@@ -261,8 +263,8 @@ func collectionUsage(users []*model.SingBoxUser) subscription.Usage {
 	return usage
 }
 
-var ErrSubscriptionLinkUnavailable = errors.New("subscription link unavailable")
-var ErrSubscriptionLinkCorrupt = errors.New("subscription link cannot be decrypted or verified")
+var ErrSubscriptionLinkUnavailable = errors.New("看不到这个订阅的链接，请重置后使用新链接")
+var ErrSubscriptionLinkCorrupt = errors.New("订阅链接无法解开，请重置后使用新链接")
 
 func (s *Service) sealSubscriptionToken(token string) ([]byte, error) {
 	if s.sealer == nil {

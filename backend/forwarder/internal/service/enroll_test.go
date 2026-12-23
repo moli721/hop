@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,20 +11,23 @@ import (
 	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 )
 
 func newReinstallService(t *testing.T) *Service {
 	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "forwarder.db"))
+	st, err := store.Open(context.Background(), storetest.Path(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { st.Close() })
 	// The applier is deliberately left nil: these tests assert on paths that
 	// must never dial a machine, so touching it is a panic rather than a
-	// silently-passing test. The logger is real because DeleteRoute reports
+	// silently-passing test. The logger is real because deleteRoute reports
 	// leftovers through it.
-	return &Service{store: st, log: slog.Default()}
+	s := &Service{store: st, log: slog.Default()}
+	s.jobs = newRouteJobs(s)
+	return s
 }
 
 func seedReinstallNode(t *testing.T, s *Service) *model.Node {
@@ -45,18 +47,18 @@ func seedReinstallNode(t *testing.T, s *Service) *model.Node {
 		InitSystem:   model.InitSystemd,
 		RealmVersion: "2.9.4",
 	}
-	if err := s.store.CreateNode(context.Background(), n); err != nil {
+	if err := storetest.CreateNode(context.Background(), s.store, n); err != nil {
 		t.Fatalf("seed node: %v", err)
 	}
 	return n
 }
 
-func reinstallToken(target *int64) *store.EnrollToken {
+func reinstallToken(node int64) *store.EnrollToken {
 	return &store.EnrollToken{
 		Token: "tok",
 		// Deliberately different from the node's own values: a ticket can be
 		// minutes old and the operator may have corrected the address since.
-		Name:          "券里的旧名字",
+		NodeID:        node,
 		Host:          "198.51.100.1",
 		SSHPort:       2222,
 		SSHUser:       "someone",
@@ -65,8 +67,16 @@ func reinstallToken(target *int64) *store.EnrollToken {
 		PrivateKey:    []byte("new-sealed-key"),
 		AuthorizedKey: "ssh-ed25519 AAAANEW hop-forwarder",
 		ExpiresAt:     time.Now().UTC().Add(time.Hour),
-		TargetNodeID:  target,
 	}
+}
+
+func addMachine(t *testing.T, s *Service, name string) int64 {
+	t.Helper()
+	id, err := storetest.AddMachine(t.Context(), s.store, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 
 var reinstallReport = EnrollReport{
@@ -97,17 +107,13 @@ func TestApplyEnrollmentReusesTargetNodeAndKeepsRoutes(t *testing.T) {
 		t.Fatalf("seed route: %v", err)
 	}
 
-	got, reinstalled, err := s.applyEnrollment(ctx, reinstallToken(&node.ID), reinstallReport, model.InitOpenRC)
+	reinstalled, err := s.applyEnrollment(ctx, reinstallToken(node.ID), reinstallReport, model.InitOpenRC)
 	if err != nil {
 		t.Fatalf("applyEnrollment: %v", err)
 	}
 	if !reinstalled {
 		t.Error("带目标节点的券应当被标记为重装")
 	}
-	if got.ID != node.ID {
-		t.Fatalf("节点 id 变了 (%d -> %d)，链路会全部指向一个坏节点", node.ID, got.ID)
-	}
-
 	nodes, err := s.store.ListNodes(ctx)
 	if err != nil {
 		t.Fatalf("list nodes: %v", err)
@@ -151,28 +157,23 @@ func TestApplyEnrollmentReusesTargetNodeAndKeepsRoutes(t *testing.T) {
 	}
 }
 
-// The ordinary path must stay untouched: a ticket with no target creates a
-// node, and nothing about reinstall leaks into it.
-func TestApplyEnrollmentCreatesNodeWhenTicketHasNoTarget(t *testing.T) {
-	ctx := context.Background()
+// The ordinary path must stay untouched: a machine without forwarding gets a
+// record of its own under the id it has in Hop.
+func TestApplyEnrollmentTurnsForwardingOn(t *testing.T) {
 	s := newReinstallService(t)
+	id := addMachine(t, s, "new")
 
-	got, reinstalled, err := s.applyEnrollment(ctx, reinstallToken(nil), reinstallReport, model.InitOpenRC)
-	if err != nil {
-		t.Fatalf("applyEnrollment: %v", err)
+	reinstalled, err := s.applyEnrollment(t.Context(), reinstallToken(id), reinstallReport, model.InitOpenRC)
+	if err != nil || reinstalled {
+		t.Fatalf("reinstalled %v, %v", reinstalled, err)
 	}
-	if reinstalled {
-		t.Error("没有目标节点的券不该被当成重装")
-	}
-	if got.ID == 0 {
-		t.Fatal("新节点没有拿到 id")
-	}
-	if got.Host != "198.51.100.1" || got.SSHPort != 2222 {
-		t.Errorf("新建节点应当用券里的连接信息，实际 %s:%d", got.Host, got.SSHPort)
+	got, err := s.store.NodeByID(t.Context(), id)
+	if err != nil || got.Name != "new" || got.Host != "198.51.100.1" || got.SSHPort != 2222 {
+		t.Errorf("新建节点应当用券里的连接信息，实际 %+v, %v", got, err)
 	}
 }
 
-func TestAutoEnrollmentDefaultsAndValidation(t *testing.T) {
+func TestEnrollTicketDefaultsAndValidation(t *testing.T) {
 	ctx := t.Context()
 	s := newReinstallService(t)
 	sealer, err := cryptox.NewSealer(make([]byte, 32))
@@ -180,99 +181,98 @@ func TestAutoEnrollmentDefaultsAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.sealer = sealer
-	if _, err := s.CreateEnrollTicket(ctx, "", EnrollRequest{}); !errors.Is(err, model.ErrNameEmpty) {
-		t.Fatalf("public ticket accepted incomplete input: %v", err)
-	}
-	ticket, err := s.CreateAutoEnrollTicket(ctx, "", EnrollRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	existing := seedReinstallNode(t, s)
+	id := addMachine(t, s, "机器 A")
 	for _, req := range []EnrollRequest{
-		{Name: existing.Name}, {Name: "bad\x00name"}, {Name: strings.Repeat("长", 65)},
-		{Host: "host\u2003name"}, {SSHPort: -1}, {SSHPort: 65536},
+		{Host: "host\u2003name"}, {SSHPort: -1}, {SSHPort: 65536}, {ViaNodeID: &id},
 		{PortStart: 1}, {PortEnd: 1}, {PortStart: 10, PortEnd: 9}, {PortStart: 1, PortEnd: 65536},
 	} {
-		if _, err := s.CreateAutoEnrollTicket(ctx, "", req); err == nil {
+		req.NodeID = id
+		if _, err := s.CreateEnrollTicket(ctx, req); err == nil {
 			t.Errorf("created ticket with invalid request %+v", req)
 		}
-		if err := s.UpdateAutoEnrollTicket(ctx, ticket.Token, req); err == nil {
-			t.Errorf("updated ticket with invalid request %+v", req)
-		}
+	}
+	if _, err := s.CreateEnrollTicket(ctx, EnrollRequest{NodeID: 4242}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("ticket for an unknown machine: %v", err)
+	}
+	ticket, err := s.CreateEnrollTicket(ctx, EnrollRequest{NodeID: id})
+	if err != nil {
+		t.Fatal(err)
 	}
 	stored, err := s.store.EnrollTokenByValue(ctx, ticket.Token)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.Name != "" || stored.Host != "" || stored.SSHPort != 0 || stored.SSHUser != "root" ||
-		stored.PortStart != 10000 || stored.PortEnd != 65535 || !strings.HasSuffix(stored.AuthorizedKey, " hop-forwarder-node") {
-		t.Fatal("expected default auto ticket after rejected updates")
+	if stored.Host != "" || stored.SSHPort != 0 || stored.SSHUser != "root" ||
+		stored.PortStart != 10000 || stored.PortEnd != 65535 || !strings.HasSuffix(stored.AuthorizedKey, " hop-forwarder-机器 A") {
+		t.Fatalf("defaults %+v", stored)
 	}
-	// A shared comment must never trigger a remote authorized_keys rewrite.
-	auto := &model.Node{AuthType: model.AuthKey, AuthSecret: stored.PrivateKey}
-	if removed, err := s.pruneStaleKeys(ctx, auto, nil); err != nil || removed != 0 {
-		t.Fatalf("pruned keys using a placeholder comment: %d, %v", removed, err)
-	}
-	req := EnrollRequest{Name: "manual", Host: " nat.example ", SSHPort: 2222, SSHUser: "ops", PortStart: 1, PortEnd: 1}
-	if err := s.UpdateAutoEnrollTicket(ctx, ticket.Token, req); err != nil {
-		t.Fatal(err)
-	}
-	report := EnrollReport{Token: ticket.Token, InitSystem: "systemd", Hostname: "ignored", RemoteIP: "192.0.2.1", SSHPort: 22}
-	out, err := s.consumeEnrollTicket(ctx, report)
+
+	ticket, err = s.CreateEnrollTicket(ctx, EnrollRequest{NodeID: id, Host: " nat.example ", SSHPort: 2222, SSHUser: "ops", PortStart: 1, PortEnd: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	node, err := s.store.NodeByID(ctx, out.NodeID)
-	if err != nil || node.Name != "manual" || node.Host != "nat.example" || node.SSHPort != 2222 || node.SSHUser != "ops" {
-		t.Fatalf("manual overrides not applied: %v", err)
+	out, err := s.consumeEnrollTicket(ctx, EnrollReport{Token: ticket.Token, InitSystem: "systemd", RemoteIP: "192.0.2.1", SSHPort: 22})
+	if err != nil || out.NodeID != id || out.Name != "机器 A" || out.Reinstalled {
+		t.Fatalf("outcome %+v, %v", out, err)
+	}
+	node, err := s.store.NodeByID(ctx, id)
+	if err != nil || node.Host != "nat.example" || node.SSHPort != 2222 || node.SSHUser != "ops" {
+		t.Fatalf("manual overrides not applied: %+v, %v", node, err)
+	}
+
+	// Forwarding already on: the stored settings win over the request.
+	ticket, err = s.CreateEnrollTicket(ctx, EnrollRequest{NodeID: id, Host: "other.example", SSHPort: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored, err = s.store.EnrollTokenByValue(ctx, ticket.Token); err != nil || stored.Host != "nat.example" || stored.SSHPort != 2222 || stored.PortEnd != 1 {
+		t.Fatalf("reinstall ticket %+v, %v", stored, err)
 	}
 }
 
-func TestApplyAutoEnrollmentDerivedFields(t *testing.T) {
+// What the ticket leaves open is taken from the machine. The panel sits behind
+// a proxy, so the address the machine found for itself comes first.
+func TestEnrollmentFillsInWhatTheMachineReports(t *testing.T) {
 	s := newReinstallService(t)
-	token := reinstallToken(nil)
-	token.Name, token.Host, token.SSHPort = "", "", 0
+	enroll := func(report EnrollReport) (*model.Node, error) {
+		token := reinstallToken(addMachine(t, s, "edge"))
+		token.Host, token.SSHPort = "", 0
+		if _, err := s.applyEnrollment(t.Context(), token, report, model.InitSystemd); err != nil {
+			return nil, err
+		}
+		return s.store.NodeByID(t.Context(), token.NodeID)
+	}
 	for _, host := range []string{"", "0.0.0.0", "::", "invalid"} {
-		_, _, err := s.applyEnrollment(t.Context(), token, EnrollReport{RemoteIP: host}, model.InitOpenRC)
-		if !errors.Is(err, model.ErrNodeHostEmpty) {
+		if _, err := enroll(EnrollReport{RemoteIP: host}); !errors.Is(err, model.ErrNodeHostEmpty) {
 			t.Errorf("invalid address %q: %v", host, err)
 		}
 	}
-	long := strings.Repeat("香", 64)
-	for _, tc := range []struct {
-		hostname, wantName string
-		reported, wantPort int
-	}{
-		{"\x00 \r", "node-2001:db8::1", 0, 22},
-		{" \x1b东\x00京\n", "东京", 65536, 22},
-		{"东京", "东京-2", -1, 22},
-		{"东京", "东京-3", 1, 1},
-		{long + "more", long, 65535, 65535},
-		{long, strings.Repeat("香", 62) + "-2", 2222, 2222},
-	} {
-		report := EnrollReport{RemoteIP: " 2001:db8::1 ", Hostname: tc.hostname, SSHPort: tc.reported}
-		node, _, err := s.applyEnrollment(t.Context(), token, report, model.InitOpenRC)
-		if err != nil {
-			t.Fatal(err)
+	for reported, want := range map[int]int{0: 22, 65536: 22, -1: 22, 1: 1, 65535: 65535} {
+		node, err := enroll(EnrollReport{RemoteIP: " 2001:db8::1 ", SSHPort: reported})
+		if err != nil || node.Host != "2001:db8::1" || node.SSHPort != want {
+			t.Errorf("reported port %d: %+v, %v", reported, node, err)
 		}
-		if node.Host != "2001:db8::1" || node.Name != tc.wantName || node.SSHPort != tc.wantPort {
-			t.Errorf("unexpected node %q at %s:%d", node.Name, node.Host, node.SSHPort)
+	}
+	for _, tc := range []struct{ public, want string }{
+		{"203.0.113.9", "203.0.113.9"}, {"", "172.26.0.1"}, {"10.0.0.8", "172.26.0.1"}, {"$(id)", "172.26.0.1"},
+	} {
+		node, err := enroll(EnrollReport{RemoteIP: "172.26.0.1", PublicIP: tc.public})
+		if err != nil || node.Host != tc.want {
+			t.Errorf("reported %q: %+v, %v", tc.public, node, err)
 		}
 	}
 }
 
-func TestAutoEnrollmentConcurrentConsumption(t *testing.T) {
+func TestEnrollmentTicketWorksOnce(t *testing.T) {
 	s := newReinstallService(t)
-	token := reinstallToken(nil)
-	token.Name = ""
+	token := reinstallToken(addMachine(t, s, "node"))
 	if err := s.store.CreateEnrollToken(t.Context(), token); err != nil {
 		t.Fatal(err)
 	}
-	report := EnrollReport{Token: token.Token, Hostname: "node", InitSystem: "systemd"}
 	results := make(chan error, 2)
 	for range 2 {
 		go func() {
-			_, err := s.consumeEnrollTicket(t.Context(), report)
+			_, err := s.consumeEnrollTicket(t.Context(), EnrollReport{Token: token.Token, InitSystem: "systemd"})
 			results <- err
 		}()
 	}
@@ -282,30 +282,6 @@ func TestAutoEnrollmentConcurrentConsumption(t *testing.T) {
 	}
 	if first != nil || !errors.Is(second, ErrEnrollTokenInvalid) {
 		t.Fatalf("want one success and one spent ticket, got %v, %v", first, second)
-	}
-	nodes, err := s.store.ListNodes(t.Context())
-	if err != nil || len(nodes) != 1 {
-		t.Fatalf("single ticket produced %d nodes: %v", len(nodes), err)
-	}
-}
-
-// A ticket outliving its node must fail loudly. Silently creating a node
-// instead would resurrect a machine the operator had deleted on purpose.
-func TestApplyEnrollmentFailsWhenTargetNodeIsGone(t *testing.T) {
-	ctx := context.Background()
-	s := newReinstallService(t)
-
-	missing := int64(4242)
-	if _, _, err := s.applyEnrollment(ctx, reinstallToken(&missing), reinstallReport, model.InitSystemd); err == nil {
-		t.Fatal("目标节点已不存在时必须报错，而不是新建一个")
-	}
-
-	nodes, err := s.store.ListNodes(ctx)
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
-	if len(nodes) != 0 {
-		t.Fatalf("失败路径不该留下节点，实际 %d 个", len(nodes))
 	}
 }
 
@@ -333,7 +309,7 @@ func TestDeleteRouteSkipsDialForOfflineNodeAndStillDeletes(t *testing.T) {
 		t.Fatalf("建链路: %v", err)
 	}
 
-	leftovers, err := s.DeleteRoute(ctx, route.ID)
+	leftovers, err := s.deleteRoute(ctx, route.ID)
 	if err != nil {
 		t.Fatalf("删除应当成功（机器没了也要删得掉）: %v", err)
 	}
@@ -348,21 +324,5 @@ func TestDeleteRouteSkipsDialForOfflineNodeAndStillDeletes(t *testing.T) {
 	}
 	if leftovers[0].NodeName != node.Name {
 		t.Errorf("未清理项指向的节点不对: %q", leftovers[0].NodeName)
-	}
-}
-
-// The panel sits behind a proxy in a container, so every report arrives from
-// the container network's gateway.
-func TestEnrollmentUsesTheAddressTheMachineReports(t *testing.T) {
-	s := newReinstallService(t)
-	token := reinstallToken(nil)
-	token.Name, token.Host, token.SSHPort = "", "", 0
-	for _, tc := range []struct{ public, want string }{
-		{"203.0.113.9", "203.0.113.9"}, {"", "172.26.0.1"}, {"10.0.0.8", "172.26.0.1"}, {"$(id)", "172.26.0.1"},
-	} {
-		node, _, err := s.applyEnrollment(t.Context(), token, EnrollReport{RemoteIP: "172.26.0.1", PublicIP: tc.public, Hostname: "edge"}, model.InitSystemd)
-		if err != nil || node.Host != tc.want {
-			t.Errorf("reported %q: registered at %q (%v), want %q", tc.public, node.Host, err, tc.want)
-		}
 	}
 }

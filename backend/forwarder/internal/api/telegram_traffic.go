@@ -3,16 +3,17 @@ package api
 import (
 	"context"
 	"fmt"
-	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"sort"
 	"strings"
+
+	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 const telegramTrafficPageSize = 5
 
 // Reuse the panel's entry-hop accounting: never sum every hop of a route.
 func (s *Server) telegramTrafficPage(ctx context.Context, page int) (string, int, error) {
-	routes, err := s.svc.Store().ListRoutes(ctx)
+	routes, err := s.svc.Routes(ctx)
 	if err != nil {
 		return "", 0, err
 	}
@@ -24,21 +25,13 @@ func (s *Server) telegramTrafficPage(ctx context.Context, page int) (string, int
 	if err != nil {
 		return "", 0, err
 	}
-	traffic, err := s.svc.Store().RouteTraffic(ctx)
+	traffic, err := s.svc.RouteTraffic(ctx)
 	if err != nil {
 		return "", 0, err
 	}
 	sort.Slice(routes, func(i, j int) bool { return routes[i].ID < routes[j].ID })
-	pages := (len(routes) + telegramTrafficPageSize - 1) / telegramTrafficPageSize
-	if pages < 1 {
-		pages = 1
-	}
-	if page < 0 {
-		page = 0
-	}
-	if page >= pages {
-		page = pages - 1
-	}
+	pages := max(1, (len(routes)+telegramTrafficPageSize-1)/telegramTrafficPageSize)
+	page = min(max(page, 0), pages-1)
 	var b strings.Builder
 	online, enabled, sampled := 0, 0, 0
 	for _, n := range nodes {

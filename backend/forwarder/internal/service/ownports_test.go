@@ -2,21 +2,25 @@ package service
 
 import (
 	"context"
-	"path/filepath"
+	"fmt"
+	"log/slog"
 	"testing"
 
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 )
 
 func newTestLookup(t *testing.T) (*store.Store, *Service) {
 	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "t.db"))
+	st, err := store.Open(context.Background(), storetest.Path(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return st, &Service{store: st}
+	s := &Service{store: st, log: slog.Default()}
+	s.jobs = newRouteJobs(s)
+	return st, s
 }
 
 func seedNode(t *testing.T, st *store.Store, name string) *model.Node {
@@ -26,10 +30,23 @@ func seedNode(t *testing.T, st *store.Store, name string) *model.Node {
 		AuthType: model.AuthPassword, AuthSecret: []byte("x"),
 		PortStart: 10000, PortEnd: 65535,
 	}
-	if err := st.CreateNode(context.Background(), n); err != nil {
+	if err := storetest.CreateNode(context.Background(), st, n); err != nil {
 		t.Fatalf("create node: %v", err)
 	}
 	return n
+}
+
+// seedRoute stores a route that passes the machines in order, on the same port.
+func seedRoute(t *testing.T, st *store.Store, name string, port int, enabled bool, nodes ...int64) *model.Route {
+	t.Helper()
+	r := &model.Route{Name: name, Slug: fmt.Sprintf("s%d", port), EntryPort: port, Target: "example.com:443", Protocol: model.ProtocolTCP, Enabled: enabled}
+	for i, id := range nodes {
+		r.Hops = append(r.Hops, model.RouteHop{NodeID: id, HopOrder: i, RelayPort: port})
+	}
+	if err := st.CreateRoute(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	return r
 }
 
 // A deployed route keeps its listeners open, and the live port scan cannot

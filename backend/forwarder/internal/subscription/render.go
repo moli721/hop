@@ -19,6 +19,8 @@ type Node struct {
 	// Info marks a placeholder that only carries text in its name, such as
 	// the expiry date, for clients that show nothing else.
 	Info bool
+	// Copy marks the second address of the node before it.
+	Copy bool
 }
 
 // InfoNode returns a placeholder named text. It points at a closed local
@@ -87,28 +89,11 @@ func Render(format string, nodes []Node) (Result, error) {
 	names := []string{}
 	infoNames := []string{}
 	real, realIncluded := 0, 0
-	seen := map[string]int{}
-	for i, n := range nodes {
+	for i, name := range displayNames(nodes) {
+		n := nodes[i]
 		if !n.Info {
 			real++
 		}
-		name := strings.Join(strings.Fields(n.Name), " ")
-		if name == "" {
-			name = fmt.Sprintf("节点%d", i+1)
-		}
-		rr := []rune(name)
-		if len(rr) > 80 {
-			name = string(rr[:80])
-		}
-		base := name
-		if base == "订阅节点" {
-			base += " (节点)"
-		}
-		name = base
-		for suffix := 2; seen[name] > 0; suffix++ {
-			name = fmt.Sprintf("%s (%d)", base, suffix)
-		}
-		seen[name] = 1
 		var cfg struct {
 			Outbounds []outbound `json:"outbounds"`
 		}
@@ -138,7 +123,9 @@ func Render(format string, nodes []Node) (Result, error) {
 			line, err = mobile(o, name, format)
 		}
 		if err != nil {
-			r.Unsupported = append(r.Unsupported, name+"："+err.Error())
+			if !n.Copy { // its original is listed already
+				r.Unsupported = append(r.Unsupported, name+"："+err.Error())
+			}
 			continue
 		}
 		r.IncludedCount++
@@ -178,6 +165,44 @@ func Render(format string, nodes []Node) (Result, error) {
 	}
 	return r, nil
 }
+
+// displayNames gives every node a name of its own. A copy is called after its
+// original, and originals choose first.
+func displayNames(nodes []Node) []string {
+	names := make([]string, len(nodes))
+	taken := map[string]bool{}
+	claim := func(base string) string {
+		name := base
+		for suffix := 2; taken[name]; suffix++ {
+			name = fmt.Sprintf("%s (%d)", base, suffix)
+		}
+		taken[name] = true
+		return name
+	}
+	for i, n := range nodes {
+		if n.Copy {
+			continue
+		}
+		name := strings.Join(strings.Fields(n.Name), " ")
+		if name == "" {
+			name = fmt.Sprintf("节点%d", i+1)
+		}
+		if runes := []rune(name); len(runes) > 80 {
+			name = string(runes[:80])
+		}
+		if name == "订阅节点" { // the name of the group itself
+			name += " (节点)"
+		}
+		names[i] = claim(name)
+	}
+	for i, n := range nodes {
+		if n.Copy {
+			names[i] = claim(names[i-1] + " [IPv6]")
+		}
+	}
+	return names
+}
+
 func supportedScheme(s string) bool {
 	switch s {
 	case "ss", "vless", "vmess", "trojan", "anytls", "hysteria2", "hy2", "tuic":

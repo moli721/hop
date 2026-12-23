@@ -37,7 +37,7 @@ func TestWithPortMovesInboundAndLinkForEveryProtocol(t *testing.T) {
 			}
 			// The exported client must point at the new port, and nothing but
 			// the port may change: credentials stay valid across the move.
-			if _, client, err := b.ExportClient("203.0.113.5"); err != nil {
+			if _, client, err := b.ExportClient("203.0.113.5", b.Port); err != nil {
 				t.Fatalf("export after move: %v", err)
 			} else if !json.Valid(client) {
 				t.Fatalf("export produced invalid JSON")

@@ -71,6 +71,10 @@ func (r *Result) Failed() bool {
 	return false
 }
 
+// UpstreamFailed is the error of a hop left alone because one behind it
+// failed.
+const UpstreamFailed = "后面的机器没有配好，这台先没动"
+
 // Apply deploys every hop of a plan. Hops are configured from the last one
 // backwards so that a relay never points at a listener that does not exist
 // yet; the entry hop goes live only once the whole chain behind it is up.
@@ -107,7 +111,7 @@ func (a *Applier) Apply(ctx context.Context, plan *planner.Plan) (*Result, error
 					Listen:   plan.Hops[j].Listen,
 					Remote:   plan.Hops[j].Remote,
 					Action:   "skipped",
-					Error:    "upstream hop failed",
+					Error:    UpstreamFailed,
 				}
 			}
 			break
@@ -127,7 +131,7 @@ type acctResult struct {
 func (a *Applier) applyHop(ctx context.Context, hop *planner.HopPlan) (bool, string, acctResult, error) {
 	client, err := a.pool.Get(ctx, hop.Node)
 	if err != nil {
-		return false, "unreachable", acctResult{state: AcctUnavailable}, fmt.Errorf("connect: %w", err)
+		return false, "unreachable", acctResult{state: AcctUnavailable}, fmt.Errorf("连不上：%w", err)
 	}
 
 	replacedRealm, err := a.ensureRealm(ctx, client.Client, hop.Node)
@@ -301,7 +305,7 @@ func (a *Applier) restart(ctx context.Context, client *ssh.Client, node *model.N
 		return err
 	}
 	if !active {
-		return fmt.Errorf("service did not stay running after restart: %s",
+		return fmt.Errorf("转发服务重启后没能保持运行：%s",
 			a.serviceDetail(ctx, client, cmds))
 	}
 	return nil

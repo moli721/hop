@@ -6,6 +6,7 @@ package prober
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -61,7 +62,7 @@ awk '$4 == "00" { printf "%s%s", sep, $1; sep = "," } END { print "" }' /proc/ne
 `
 	out, err := sshx.RunCheck(ctx, client, script)
 	if err != nil {
-		return nil, fmt.Errorf("probe node: %w", err)
+		return nil, fmt.Errorf("检测机器失败：%w", err)
 	}
 
 	lines := strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
@@ -81,10 +82,10 @@ awk '$4 == "00" { printf "%s%s", sep, $1; sep = "," } END { print "" }' /proc/ne
 	}
 	facts.DualStack, facts.IPv6Address = judgeIPv6(get(5), get(6))
 	if facts.Arch == "" {
-		return nil, fmt.Errorf("probe node: could not determine architecture")
+		return nil, errors.New("认不出这台机器的处理器类型，只支持 x86_64 和 arm64")
 	}
 	if !facts.InitSystem.Valid() {
-		return nil, fmt.Errorf("probe node: unsupported init system %q", get(2))
+		return nil, fmt.Errorf("不支持这台机器管理服务的方式（%q），只支持 systemd 和 OpenRC", get(2))
 	}
 	return facts, nil
 }

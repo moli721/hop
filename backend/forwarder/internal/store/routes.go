@@ -52,8 +52,7 @@ func insertHops(ctx context.Context, tx *sql.Tx, hops []model.RouteHop) error {
 			VALUES (?,?,?,?)`, h.RouteID, h.HopOrder, h.NodeID, h.RelayPort)
 		if err != nil {
 			if isUniqueViolation(err) {
-				return fmt.Errorf("port %d on node %d is already claimed: %w",
-					h.RelayPort, h.NodeID, ErrConflict)
+				return fmt.Errorf("端口 %d 已经被别的链路占用：%w", h.RelayPort, ErrConflict)
 			}
 			return fmt.Errorf("insert hop %d: %w", h.HopOrder, err)
 		}

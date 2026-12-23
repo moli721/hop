@@ -269,7 +269,7 @@ func (o *onlineIPs) resolve(ctx context.Context, host string) []netip.Addr {
 // CollectOnlinePeers asks each route entry's agent who is connected, and
 // lets addresses not seen for OnlineWindow go.
 func (s *Service) CollectOnlinePeers(ctx context.Context) error {
-	routes, err := s.store.ListRoutes(ctx)
+	routes, err := s.Routes(ctx)
 	if err != nil {
 		return err
 	}
@@ -451,7 +451,7 @@ func (s *Service) OnlineIPs(ctx context.Context) (*OnlineIPs, error) {
 	if err != nil {
 		return nil, err
 	}
-	routes, err := s.store.ListRoutes(ctx)
+	routes, err := s.Routes(ctx)
 	if err != nil {
 		return nil, err
 	}

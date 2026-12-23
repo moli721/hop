@@ -95,7 +95,7 @@ func (s *Service) levelSubjects(ctx context.Context, now time.Time) ([]levelSubj
 		subjects = append(subjects, singBoxLevels(u, machine[u.NodeID], now)...)
 	}
 
-	routes, err := s.store.ListRoutes(ctx)
+	routes, err := s.Routes(ctx)
 	if err != nil {
 		return nil, err
 	}

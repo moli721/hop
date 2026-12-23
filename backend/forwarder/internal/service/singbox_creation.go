@@ -47,15 +47,15 @@ func rollbackSingBoxCreation(ctx context.Context, cause error, remoteTouched boo
 		if err := cleanup(rollbackCtx); err != nil {
 			result = errors.Join(result, &singBoxOperationError{"机器上没有清理干净，节点已停用并保留端口", err})
 			if err := retain(rollbackCtx); err != nil {
-				result = errors.Join(result, &singBoxOperationError{"persist failed deployment state failed", err})
+				result = errors.Join(result, &singBoxOperationError{"没能记下部署失败的状态", err})
 			}
 			return result
 		}
 	}
 	if err := remove(rollbackCtx); err != nil {
-		result = errors.Join(result, &singBoxOperationError{"release sing-box reservation failed", err})
+		result = errors.Join(result, &singBoxOperationError{"没能释放占用的端口", err})
 		if err := retain(rollbackCtx); err != nil {
-			result = errors.Join(result, &singBoxOperationError{"persist failed deployment state failed", err})
+			result = errors.Join(result, &singBoxOperationError{"没能记下部署失败的状态", err})
 		}
 	}
 	return result
@@ -72,14 +72,14 @@ func selectSingBoxPort(ctx context.Context, node *model.Node, requested int, use
 	}
 	if requested != 0 {
 		if requested < 1 || requested > 65535 {
-			return 0, fmt.Errorf("invalid sing-box port")
+			return 0, model.ErrSingBoxPort
 		}
 		free, err := available(requested)
 		if err != nil {
 			return 0, err
 		}
 		if !free {
-			return 0, fmt.Errorf("port %d is already claimed on %s", requested, node.Name)
+			return 0, fmt.Errorf("「%s」的端口 %d 已经被占用", node.Name, requested)
 		}
 		return requested, nil
 	}
@@ -98,7 +98,7 @@ func selectSingBoxPort(ctx context.Context, node *model.Node, requested int, use
 			return port, nil
 		}
 	}
-	return 0, fmt.Errorf("no free port on node %s", node.Name)
+	return 0, fmt.Errorf("「%s」的可用端口范围里已经没有空闲端口", node.Name)
 }
 
 // Removal is fail-closed: confirm the dedicated unit is stopped, remove its

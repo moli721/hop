@@ -1,157 +1,133 @@
 package store
 
 import (
-	"context"
 	"errors"
-	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 )
 
-func TestManualOrderPersistenceAndIsolation(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "order.db")
+func routeIDs(t *testing.T, st *Store) []int64 {
+	t.Helper()
+	routes, err := st.ListRoutes(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []int64{}
+	for _, r := range routes {
+		ids = append(ids, r.ID)
+	}
+	return ids
+}
+
+func TestRouteOrderIsKept(t *testing.T) {
+	ctx := t.Context()
+	path := storetest.Path(t)
 	st, err := Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
-	nodes := make([]*model.Node, 0, 3)
-	addNode := func(name string) *model.Node {
-		n := &model.Node{Name: name, Host: "192.0.2.1", SSHPort: 22, SSHUser: "root", AuthType: model.AuthKey, AuthSecret: []byte("secret"), PortStart: 10000, PortEnd: 20000}
-		if err := st.CreateNode(ctx, n); err != nil {
-			t.Fatal(err)
-		}
-		nodes = append(nodes, n)
-		return n
-	}
-	addNode("z")
-	addNode("b")
-	routes := []*model.Route{routeNamed(nodes[0].ID, "z", "z", 10001, false), routeNamed(nodes[0].ID, "b", "b", 10002, false)}
-	for _, r := range routes {
+	node := seedNode(t, st)
+	z, b := routeNamed(node.ID, "z", "z", 10001, false), routeNamed(node.ID, "b", "b", 10002, false)
+	for _, r := range []*model.Route{z, b} {
 		if err := st.CreateRoute(ctx, r); err != nil {
 			t.Fatal(err)
 		}
 	}
-	nodeIDs := func() []int64 {
-		got, err := st.ListNodes(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids := []int64{}
-		for _, v := range got {
-			ids = append(ids, v.ID)
-		}
-		return ids
+	if got := routeIDs(t, st); !reflect.DeepEqual(got, []int64{b.ID, z.ID}) {
+		t.Fatalf("default order %v", got)
 	}
-	routeIDs := func() []int64 {
-		got, err := st.ListRoutes(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids := []int64{}
-		for _, v := range got {
-			ids = append(ids, v.ID)
-		}
-		return ids
+	before, err := st.RouteByID(ctx, z.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		name    string
-		ids     []int64
-		list    func() []int64
-		reorder func(context.Context, []int64) error
+	want := []int64{z.ID, b.ID}
+	if err := st.ReorderRoutes(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []struct {
+		ids  []int64
+		want error
 	}{
-		{"nodes", []int64{nodes[0].ID, nodes[1].ID}, nodeIDs, st.ReorderNodes},
-		{"routes", []int64{routes[0].ID, routes[1].ID}, routeIDs, st.ReorderRoutes},
+		{[]int64{z.ID, z.ID}, ErrInvalidOrder}, {[]int64{0, b.ID}, ErrInvalidOrder}, {[]int64{-1, b.ID}, ErrInvalidOrder},
+		{want[:1], ErrConflict}, {[]int64{z.ID, 9999}, ErrConflict}, {[]int64{z.ID, b.ID, 9999}, ErrConflict},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.list(); !reflect.DeepEqual(got, []int64{tc.ids[1], tc.ids[0]}) {
-				t.Fatalf("default order %v", got)
-			}
-			if err := tc.reorder(ctx, tc.ids); err != nil {
-				t.Fatal(err)
-			}
-			for _, bad := range []struct {
-				ids  []int64
-				want error
-			}{
-				{[]int64{tc.ids[0], tc.ids[0]}, ErrInvalidOrder}, {[]int64{0, tc.ids[1]}, ErrInvalidOrder}, {[]int64{-1, tc.ids[1]}, ErrInvalidOrder},
-				{tc.ids[:1], ErrConflict}, {[]int64{tc.ids[0], 9999}, ErrConflict}, {append(append([]int64{}, tc.ids...), 9999), ErrConflict},
-			} {
-				if err := tc.reorder(ctx, bad.ids); !errors.Is(err, bad.want) {
-					t.Fatalf("error %v, want %v", err, bad.want)
-				}
-				if got := tc.list(); !reflect.DeepEqual(got, tc.ids) {
-					t.Fatalf("invalid request changed order %v", got)
-				}
-			}
-		})
+		if err := st.ReorderRoutes(ctx, bad.ids); !errors.Is(err, bad.want) {
+			t.Fatalf("%v: error %v, want %v", bad.ids, err, bad.want)
+		}
+		if got := routeIDs(t, st); !reflect.DeepEqual(got, want) {
+			t.Fatalf("invalid request changed order %v", got)
+		}
 	}
-	before, err := st.RouteByID(ctx, routes[0].ID)
-	if err != nil {
+	after, err := st.RouteByID(ctx, z.ID)
+	if err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatalf("reorder changed the route itself: %+v, %v", after, err)
+	}
+
+	// Saving a route keeps its place, and a new one goes last.
+	if err := st.UpdateRoute(ctx, z); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.ReorderRoutes(ctx, []int64{routes[1].ID, routes[0].ID}); err != nil {
+	a := routeNamed(node.ID, "a", "a", 10003, false)
+	if err := st.CreateRoute(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	after, err := st.RouteByID(ctx, routes[0].ID)
-	if err != nil {
+	st.Close()
+	if st, err = Open(ctx, path); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(before, after) {
-		t.Fatal("reorder changed route configuration or hops")
-	}
-	nodes[0].Arch = "aarch64"
-	if err := st.UpdateNode(ctx, nodes[0]); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.UpdateRoute(ctx, routes[0]); err != nil {
-		t.Fatal(err)
-	}
-	addNode("a")
-	r := routeNamed(nodes[0].ID, "a", "a", 10003, false)
-	if err := st.CreateRoute(ctx, r); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	st, err = Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := nodeIDs(); !reflect.DeepEqual(got, []int64{nodes[0].ID, nodes[1].ID, nodes[2].ID}) {
-		t.Fatalf("node persistence/append %v", got)
-	}
-	if got := routeIDs(); !reflect.DeepEqual(got, []int64{routes[1].ID, routes[0].ID, r.ID}) {
-		t.Fatalf("route persistence/append %v", got)
+	defer st.Close()
+	if got := routeIDs(t, st); !reflect.DeepEqual(got, append(want, a.ID)) {
+		t.Fatalf("order after reopening %v", got)
 	}
 }
 
-func TestManualOrderRollbackOnWriteFailure(t *testing.T) {
-	ctx := context.Background()
+func TestRouteOrderIsSavedWholeOrNotAtAll(t *testing.T) {
+	ctx := t.Context()
 	st := openTemp(t)
-	r := seedRoute(t, st)
-	nodes, err := st.ListNodes(ctx)
-	if err != nil {
+	node := seedNode(t, st)
+	first, second := routeNamed(node.ID, "a", "a", 10001, false), routeNamed(node.ID, "b", "b", 10002, false)
+	for _, r := range []*model.Route{first, second} {
+		if err := st.CreateRoute(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.db.ExecContext(ctx, `CREATE TRIGGER reject_order BEFORE UPDATE OF sort_order ON routes WHEN NEW.sort_order=1 BEGIN SELECT RAISE(ABORT, 'test failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.db.ExecContext(ctx, `CREATE TRIGGER reject_order BEFORE UPDATE OF sort_order ON nodes WHEN NEW.sort_order=1 BEGIN SELECT RAISE(ABORT, 'test failure'); END`); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.ReorderNodes(ctx, []int64{nodes[1].ID, nodes[0].ID}); err == nil {
+	if err := st.ReorderRoutes(ctx, []int64{second.ID, first.ID}); err == nil {
 		t.Fatal("expected write failure")
 	}
-	var count int
-	if err := st.db.QueryRowContext(ctx, "SELECT count(*) FROM nodes WHERE sort_order IS NOT NULL").Scan(&count); err != nil {
+	if got := routeIDs(t, st); !reflect.DeepEqual(got, []int64{first.ID, second.ID}) {
+		t.Fatalf("partially committed order %v", got)
+	}
+}
+
+// The panel owns the machines' names and order. One without a place goes last.
+func TestMachinesFollowThePanelsList(t *testing.T) {
+	ctx := t.Context()
+	st := openTemp(t)
+	node := seedNode(t, st)
+	other := &model.Node{Name: "other", Host: "192.0.2.2", SSHPort: 22, SSHUser: "root", AuthType: model.AuthKey, AuthSecret: []byte("k"), PortStart: 1, PortEnd: 2}
+	if err := storetest.CreateNode(ctx, st, other); err != nil {
 		t.Fatal(err)
 	}
-	if count != 0 {
-		t.Fatal("partially committed order")
-	}
-	if _, err := st.RouteByID(ctx, r.ID); err != nil {
+	if _, err := storetest.AddMachine(ctx, st, "only monitored"); err != nil {
 		t.Fatal(err)
+	}
+	unplaced := seedNode(t, st)
+	for _, change := range []struct {
+		set string
+		id  int64
+	}{{`name='renamed', sort_order=9, public_ipv4='198.51.100.7'`, node.ID}, {`sort_order=3`, other.ID}} {
+		if _, err := st.db.ExecContext(ctx, `UPDATE nodes SET `+change.set+` WHERE id=?`, change.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nodes, err := st.ListNodes(ctx)
+	if err != nil || len(nodes) != 3 || nodes[0].ID != other.ID || nodes[2].ID != unplaced.ID || nodes[1].Name != "renamed" || nodes[1].PublicIPv4 != "198.51.100.7" {
+		t.Fatalf("machines %v, %v", nodes, err)
 	}
 }

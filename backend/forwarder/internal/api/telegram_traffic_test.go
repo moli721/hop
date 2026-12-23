@@ -4,19 +4,20 @@ import (
 	"context"
 	"fmt"
 	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 	"strings"
 	"testing"
 )
 
 func TestTelegramTrafficPagingAndUnknown(t *testing.T) {
-	s, st := newAuditTestServer(t)
+	s, st := newTestServer(t)
 	ctx := context.Background()
 	text, pages, err := s.telegramTrafficPage(ctx, 0)
 	if err != nil || pages != 1 || !strings.Contains(text, "暂无链路") || !strings.Contains(text, "累计流量：未采集") {
 		t.Fatalf("empty: %s %d %v", text, pages, err)
 	}
 	node := &model.Node{Name: "traffic-host", Host: "192.0.2.1", SSHPort: 22, SSHUser: "root", AuthType: model.AuthPassword, AuthSecret: []byte("test-only"), PortStart: 10000, PortEnd: 20000}
-	if err := st.CreateNode(ctx, node); err != nil {
+	if err := storetest.CreateNode(ctx, st, node); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 7; i++ {

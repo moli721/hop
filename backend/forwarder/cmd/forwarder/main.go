@@ -1,5 +1,6 @@
-// Command hop-forwarder is the hop-forwarder control plane: an HTTP panel that manages
-// multi-hop relay chains across SSH-reachable nodes.
+// Command hop-forwarder is the part of Hop that manages multi-hop relay chains
+// and proxy nodes on machines reached over SSH. Hop's web server starts it,
+// passes requests on to its socket and ends it.
 package main
 
 import (
@@ -7,7 +8,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -18,7 +21,6 @@ import (
 
 	"github.com/moli721/hop/backend/forwarder/internal/api"
 	"github.com/moli721/hop/backend/forwarder/internal/applier"
-	"github.com/moli721/hop/backend/forwarder/internal/auth"
 	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
 	"github.com/moli721/hop/backend/forwarder/internal/ipgeo"
 	"github.com/moli721/hop/backend/forwarder/internal/service"
@@ -26,11 +28,17 @@ import (
 	"github.com/moli721/hop/backend/forwarder/internal/store"
 	"github.com/moli721/hop/backend/forwarder/internal/verifier"
 	"github.com/moli721/hop/backend/forwarder/internal/watcher"
-	"github.com/moli721/hop/backend/forwarder/internal/webui"
 )
 
 // version is overridden at build time with -ldflags.
 var version = "dev"
+
+// Hop kills this program ten seconds after asking it to end.
+const (
+	requestGrace = 2 * time.Second
+	routeGrace   = 4 * time.Second
+	flushGrace   = 2 * time.Second
+)
 
 func main() {
 	if err := run(); err != nil {
@@ -41,13 +49,13 @@ func main() {
 
 func run() error {
 	var (
-		listen      = flag.String("listen", "127.0.0.1:7800", "address to listen on")
-		dataDir     = flag.String("data", "/var/lib/hop-forwarder", "data directory")
+		socket      = flag.String("socket", "", "Unix socket to listen on")
+		db          = flag.String("db", "", "Hop's database")
+		dataDir     = flag.String("data", "", "directory for the master key and downloaded programs")
+		publicURL   = flag.String("public-url", "", "address machines and proxy clients reach Hop at")
 		interval    = flag.Duration("reconcile-interval", 5*time.Minute, "how often to reconcile nodes and routes")
 		sample      = flag.Duration("sample-interval", 10*time.Second, "how often to sample node metrics and per-hop liveness")
 		trafficPoll = flag.Duration("traffic-interval", 20*time.Second, "how often to collect per-route byte counters")
-		insecure    = flag.Bool("insecure-cookies", false, "allow session cookies over plain HTTP (development only)")
-		genKey      = flag.Bool("genkey", false, "print a fresh master key and exit")
 		showVersion = flag.Bool("version", false, "print version and exit")
 	)
 	flag.Parse()
@@ -56,38 +64,31 @@ func run() error {
 		fmt.Println("hop-forwarder", version)
 		return nil
 	}
-	if *genKey {
-		key, err := cryptox.GenerateMasterKey()
-		if err != nil {
-			return err
-		}
-		fmt.Println(key)
-		return nil
+	if *socket == "" || *db == "" || *dataDir == "" || *publicURL == "" {
+		return errors.New("--socket, --db, --data and --public-url are required")
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		// Hop holds the other end: when it is gone, so is the reason to run.
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		stop()
+	}()
 
-	masterKey, err := cryptox.LoadMasterKey()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
+		return fmt.Errorf("create data directory: %w", err)
+	}
+	masterKey, err := cryptox.LoadMasterKey(filepath.Join(*dataDir, "master.key"))
 	if err != nil {
-		if errors.Is(err, cryptox.ErrNoMasterKey) {
-			return fmt.Errorf("%w: set %s to a 32-byte hex key (generate one with --genkey)",
-				err, cryptox.EnvMasterKey)
-		}
 		return err
 	}
 	sealer, err := cryptox.NewSealer(masterKey)
 	if err != nil {
 		return err
 	}
-
-	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
-		return fmt.Errorf("create data directory: %w", err)
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	st, err := store.Open(ctx, filepath.Join(*dataDir, "forwarder.db"))
+	st, err := store.Open(ctx, *db)
 	if err != nil {
 		return err
 	}
@@ -99,11 +100,8 @@ func run() error {
 
 	realmSource := applier.NewCachedRealmSource(filepath.Join(*dataDir, "realm"))
 	ap := applier.New(pool, realmSource, applier.NewSingBoxSource(filepath.Join(*dataDir, "sing-box")))
-	vf := verifier.New(pool)
-	svc := service.New(st, sealer, pool, ap, vf, realmSource, logger)
-	if err := svc.UpgradeV1Configs(ctx); err != nil {
-		return fmt.Errorf("upgrade saved node configs: %w", err)
-	}
+	svc := service.New(st, sealer, pool, ap, verifier.New(pool), realmSource, logger)
+	svc.UsePublicURL(strings.TrimRight(*publicURL, "/"))
 	svc.EnableAgents(version)
 	geo := ipgeo.New(filepath.Join(*dataDir, "ipgeo"))
 	if err := geo.Load(); err != nil {
@@ -111,23 +109,12 @@ func run() error {
 	}
 	defer geo.Close()
 	svc.UseIPGeo(geo)
-	authSvc := auth.New(st)
 
-	static, err := webui.Handler()
+	srv := api.NewServer(svc, logger)
+	listener, err := listen(*socket)
 	if err != nil {
-		return fmt.Errorf("prepare frontend: %w", err)
+		return err
 	}
-
-	srv := api.NewServer(api.Config{
-		Auth:          authSvc,
-		Service:       svc,
-		Logger:        logger,
-		Static:        static,
-		SecureCookies: !*insecure,
-		BridgeSecret:  strings.TrimSpace(os.Getenv("HOP_FORWARDER_BRIDGE_SECRET")),
-		PublicURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("HOP_FORWARDER_PUBLIC_URL")), "/"),
-	})
-
 	w := watcher.New(watcher.Config{
 		Service:         svc,
 		Store:           st,
@@ -141,7 +128,6 @@ func run() error {
 	go srv.RunTelegram(ctx)
 
 	httpServer := &http.Server{
-		Addr:              *listen,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Applying a route uploads realm to several nodes over SSH, so the
@@ -150,14 +136,9 @@ func run() error {
 		WriteTimeout: 10 * time.Minute,
 		IdleTimeout:  2 * time.Minute,
 	}
-
 	errCh := make(chan error, 1)
-	go func() {
-		logger.Info("hop-forwarder listening", "addr", *listen, "version", version)
-		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-	}()
+	go func() { errCh <- httpServer.Serve(listener) }()
+	logger.Info("hop-forwarder ready", "socket", *socket, "version", version)
 
 	select {
 	case err := <-errCh:
@@ -166,15 +147,29 @@ func run() error {
 		logger.Info("shutting down")
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), requestGrace)
 	defer cancel()
-	if err := httpServer.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("shutdown: %w", err)
+	if httpServer.Shutdown(shutdownCtx) != nil {
+		httpServer.Close() // open event streams never end by themselves
 	}
+	svc.CloseRouteJobs(routeGrace)
 	// Agents' readings reach the database once a minute; keep the last ones
 	// so the pages show them after the restart instead of the SSH sample.
-	if err := svc.FlushAgentReadings(shutdownCtx); err != nil {
+	flushCtx, cancel := context.WithTimeout(context.Background(), flushGrace)
+	defer cancel()
+	if err := svc.FlushAgentReadings(flushCtx); err != nil {
 		logger.Warn("flush agent readings", "error", err)
 	}
 	return nil
+}
+
+// listen opens the socket for this user only, in place of one that a killed
+// process left behind.
+func listen(path string) (net.Listener, error) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("remove old socket: %w", err)
+	}
+	old := syscall.Umask(0o177)
+	defer syscall.Umask(old)
+	return net.Listen("unix", path)
 }

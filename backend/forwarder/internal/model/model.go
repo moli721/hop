@@ -97,8 +97,13 @@ func (p Protocol) NeedsUDP() bool {
 
 // Node is a machine that can carry traffic and that hop-forwarder manages over SSH.
 type Node struct {
-	ID       int64    `json:"id"`
-	Name     string   `json:"name"`
+	// ID, Name and the public addresses are the panel's, from its own record of
+	// the machine.
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	PublicIPv4 string `json:"-"`
+	PublicIPv6 string `json:"-"`
+
 	Host     string   `json:"host"`
 	SSHPort  int      `json:"ssh_port"`
 	SSHUser  string   `json:"ssh_user"`
@@ -178,26 +183,9 @@ func (n *Node) IPv6Reachable() bool {
 	return n.IPv6Entry != "" || (n.IPv6Capable != nil && *n.IPv6Capable)
 }
 
-// IPv6DialAddress is the IPv6 address a client should use for this node, the
-// operator's entry taking precedence over what the probe found.
-func (n *Node) IPv6DialAddress() string {
-	if n.IPv6Entry != "" {
-		return n.IPv6Entry
-	}
-	return n.IPv6Address
-}
-
 // Addr returns the SSH dial address of the node.
 func (n *Node) Addr() string {
 	return net.JoinHostPort(n.Host, strconv.Itoa(n.SSHPort))
-}
-
-// PortPoolSize is the number of allocatable ports on the node.
-func (n *Node) PortPoolSize() int {
-	if n.PortEnd < n.PortStart {
-		return 0
-	}
-	return n.PortEnd - n.PortStart + 1
 }
 
 // Probed reports whether the node has been through capability detection.
@@ -206,20 +194,16 @@ func (n *Node) Probed() bool {
 }
 
 var (
-	ErrNodeNameEmpty = errors.New("node name must not be empty")
-	ErrNodeHostEmpty = errors.New("node host must not be empty")
-	ErrNodeUserEmpty = errors.New("node ssh user must not be empty")
-	ErrNodeAuthType  = errors.New("node auth type must be key or password")
-	ErrNodeSSHPort   = errors.New("node ssh port must be between 1 and 65535")
-	ErrNodePortRange = errors.New("node port range must satisfy 1 <= start <= end <= 65535")
-	ErrNodeSelfVia   = errors.New("node cannot use itself as a jump host")
+	ErrNodeHostEmpty = errors.New("请填写连接地址")
+	ErrNodeUserEmpty = errors.New("请填写 SSH 用户名")
+	ErrNodeAuthType  = errors.New("登录方式必须是密钥或密码")
+	ErrNodeSSHPort   = errors.New("SSH 端口必须在 1–65535 之间")
+	ErrNodePortRange = errors.New("可用端口范围必须在 1–65535 之间，且起始端口不能大于结束端口")
+	ErrNodeSelfVia   = errors.New("机器不能把自己当跳板机")
 )
 
 // Validate checks the invariants that must hold before a node is persisted.
 func (n *Node) Validate() error {
-	if err := ValidateDisplayName(n.Name); err != nil {
-		return err
-	}
 	if strings.TrimSpace(n.Host) == "" {
 		return ErrNodeHostEmpty
 	}
@@ -340,16 +324,15 @@ type RouteHop struct {
 }
 
 var (
-	ErrRouteNameEmpty  = errors.New("route name must not be empty")
-	ErrRouteSlugEmpty  = errors.New("route slug must not be empty")
-	ErrRouteTargetBad  = errors.New("route target must be host:port")
-	ErrRouteProtocol   = errors.New("route protocol must be tcp or tcp+udp")
-	ErrRouteEntryPort  = errors.New("route entry port must be between 1 and 65535")
-	ErrRouteTooFewHops = errors.New("route must have at least one hop")
-	ErrRouteHopRepeat  = errors.New("route must not visit the same node twice in a row")
+	ErrRouteSlugEmpty  = errors.New("链路缺少内部名称")
+	ErrRouteTargetBad  = errors.New("目标地址要写成「地址:端口」")
+	ErrRouteProtocol   = errors.New("协议只能选 TCP 或 TCP+UDP")
+	ErrRouteEntryPort  = errors.New("入口端口必须在 1–65535 之间")
+	ErrRouteTooFewHops = errors.New("至少要选一台机器")
+	ErrRouteHopRepeat  = errors.New("同一台机器不能连着选两次")
 
-	ErrRouteQuotaBytes    = errors.New("route quota must be greater than zero, or unset for no limit")
-	ErrRouteQuotaResetDay = errors.New("route quota reset day must be between 1 and 28")
+	ErrRouteQuotaBytes    = errors.New("流量额度必须大于 0；不限量请留空")
+	ErrRouteQuotaResetDay = errors.New("流量重置日必须在每月 1–28 号之间")
 )
 
 // Validate checks the invariants that must hold before a route is persisted.

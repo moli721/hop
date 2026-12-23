@@ -9,7 +9,7 @@ import (
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
-const dailySentKey = "alerts.daily_sent"
+const dailySentKey = "forwarding_alerts_daily_sent"
 
 // dailySummary returns the day's summary once, during the configured hour,
 // and "" at every other call. The day it went out is stored, so a restart
@@ -42,7 +42,7 @@ func (s *Service) buildDailySummary(ctx context.Context, now time.Time, cfg Aler
 	if err != nil {
 		return "", err
 	}
-	routes, err := s.store.ListRoutes(ctx)
+	routes, err := s.Routes(ctx)
 	if err != nil {
 		return "", err
 	}

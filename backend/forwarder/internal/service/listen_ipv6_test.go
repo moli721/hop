@@ -116,7 +116,7 @@ func TestUpdateNodeRefusesToStrandIPv6Routes(t *testing.T) {
 	}
 
 	in := NodeInput{
-		Name: node.Name, Host: node.Host, SSHPort: node.SSHPort, SSHUser: node.SSHUser,
+		Host: node.Host, SSHPort: node.SSHPort, SSHUser: node.SSHUser,
 		AuthType: node.AuthType, PortStart: node.PortStart, PortEnd: node.PortEnd,
 	}
 	if _, err := s.UpdateNode(ctx, node.ID, in); !errors.Is(err, ErrIPv6EntryInUse) {

@@ -9,7 +9,7 @@ import (
 
 const (
 	// eventsHeartbeat keeps proxies from closing a quiet stream (Cloudflare
-	// gives up after 100 seconds) and is when the session is checked again.
+	// gives up after 100 seconds).
 	eventsHeartbeat = 20 * time.Second
 	// eventsMinGap batches changes: nineteen agents report every three
 	// seconds, and a page needs one update a second, not one per report.
@@ -18,19 +18,10 @@ const (
 
 // handleEvents streams what changed to an open page as server-sent events:
 // "metrics" carries agents' new readings keyed by node, "audit" says the
-// traffic audit list changed, "online" that the online addresses did, and
-// "expired" ends a stream whose session was revoked. Pages keep a slow poll
-// as well, so a stream that cannot be held open only makes them less prompt.
+// traffic audit list changed and "online" that the online addresses did. Hop
+// ends the stream when the session does. Pages keep a slow poll as well, so a
+// stream that cannot be held open only makes them less prompt.
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
-	// A stream outlives any session check made when it opened, so it is
-	// checked again on every heartbeat, which needs the cookie. The Telegram
-	// app authenticates with a header that EventSource cannot send.
-	cookie, err := r.Cookie(sessionCookie)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "live events need a browser session")
-		return
-	}
-
 	rc := http.NewResponseController(w)
 	// The server's write timeout is sized for long requests, not for a
 	// stream that stays open as long as the page does. A writer without
@@ -39,7 +30,6 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
-	h.Set("Cache-Control", "no-store")
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
@@ -74,10 +64,6 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-heartbeat.C:
-			if _, err := s.auth.Authenticate(ctx, cookie.Value); err != nil {
-				_ = send("expired", struct{}{})
-				return
-			}
 			if comment("ping") != nil {
 				return
 			}

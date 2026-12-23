@@ -1,230 +1,228 @@
 package api
 
 import (
-	"context"
+	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/sshtest"
 )
 
-func tgTestNode(t *testing.T, s *Server) *model.Node {
+// tap presses a button and say writes a message, as the bot's person.
+func tap(t *testing.T, s *Server, data string) (string, telegramButtons, error) {
 	t.Helper()
-	n := &model.Node{Name: "test", Host: "192.0.2.1", SSHPort: 22, SSHUser: "root", AuthType: model.AuthPassword, AuthSecret: []byte("encrypted-test"), PortStart: 10000, PortEnd: 65535}
-	if e := s.svc.Store().CreateNode(context.Background(), n); e != nil {
-		t.Fatal(e)
-	}
-	return n
+	return s.telegramDispatch(t.Context(), testBot(t, s), data, true)
 }
-func tgTestConfirm(t *testing.T, s *Server, n *model.Node) string {
+
+func say(t *testing.T, s *Server, text string) (string, telegramButtons, error) {
 	t.Helper()
-	_, b, _, e := s.telegramDispatch(context.Background(), telegramBotUser{ID: 42}, fmt.Sprintf("act:nodes:delete:%d", n.ID), true)
-	if e != nil {
-		t.Fatal(e)
-	}
-	return b[0][0]["callback_data"].(string)
+	return s.telegramDispatch(t.Context(), testBot(t, s), text, false)
 }
+
+// ask presses a button that wants confirming and returns the question and the
+// button that confirms.
+func ask(t *testing.T, s *Server, data string) (question, confirm string) {
+	t.Helper()
+	text, buttons, err := tap(t, s, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text, buttons[0][0]["callback_data"].(string)
+}
+
+// steps walks through a wizard; what starts with : is a button of that stage.
+func steps(t *testing.T, s *Server, inputs ...string) {
+	t.Helper()
+	for _, input := range inputs {
+		var err error
+		if data, button := strings.CutPrefix(input, ":"); button {
+			_, _, err = tap(t, s, "wiz:"+s.telegram.wizard.Nonce+":"+data)
+		} else {
+			_, _, err = say(t, s, input)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", input, err)
+		}
+	}
+}
+
+func onlyConfirmation(t *testing.T, s *Server) telegramConfirmation {
+	t.Helper()
+	if len(s.telegram.confirmations) != 1 {
+		t.Fatalf("%d confirmations", len(s.telegram.confirmations))
+	}
+	for _, c := range s.telegram.confirmations {
+		return c
+	}
+	panic("unreachable")
+}
+
 func TestTelegramConfirmationSingleUse(t *testing.T) {
-	s := telegramPollFixture(t)
-	n := tgTestNode(t, s)
-	command := tgTestConfirm(t, s, n)
-	from := telegramBotUser{ID: 42, Username: "admin"}
-	_, _, _, e := s.telegramDispatch(context.Background(), from, command, true)
-	if e != nil {
-		t.Fatal(e)
+	s := newTelegramServer(t)
+	st := s.svc.Store()
+	n := addMachine(t, st, "HK", sshtest.Succeed)
+	question, confirm := ask(t, s, fmt.Sprintf("act:nodes:delete:%d", n.ID))
+	if !strings.Contains(question, "HK") || !strings.Contains(question, "监控不受影响") {
+		t.Fatal(question)
 	}
-	if _, e = s.svc.Store().NodeByID(context.Background(), n.ID); e == nil {
-		t.Fatal("node not deleted")
+	if _, _, err := tap(t, s, confirm); err != nil {
+		t.Fatal(err)
 	}
-	if _, _, _, e = s.telegramDispatch(context.Background(), from, command, true); e == nil {
+	if _, err := st.NodeByID(t.Context(), n.ID); err == nil {
+		t.Fatal("still forwarding")
+	}
+	if _, err := st.MachineName(t.Context(), n.ID); err != nil {
+		t.Fatal("the machine itself was deleted")
+	}
+	if _, _, err := tap(t, s, confirm); err == nil {
 		t.Fatal("replayed confirmation accepted")
 	}
-	var actor string
-	if e = s.svc.Store().DB().QueryRow(`SELECT actor FROM audit_logs WHERE action='telegram.nodes:delete'`).Scan(&actor); e != nil || actor != "telegram:42:operator" {
-		t.Fatalf("audit actor %q: %v", actor, e)
+	entries := audits(t, st, "telegram.nodes:delete")
+	if len(entries) != 1 || entries[0].Actor != "telegram:42" || entries[0].Detail != "success" {
+		t.Fatalf("%+v", entries)
 	}
 }
+
 func TestTelegramConfirmationRejectsInvalidScope(t *testing.T) {
-	for _, kind := range []string{"expired", "actor", "revoked", "generation", "password", "changed", "owner"} {
+	for _, kind := range []string{"expired", "revoked", "generation", "control off", "other person", "changed", "typed"} {
 		t.Run(kind, func(t *testing.T) {
-			s := telegramPollFixture(t)
-			n := tgTestNode(t, s)
-			command := tgTestConfirm(t, s, n)
-			nonce := strings.TrimPrefix(command, "confirm:")
-			c := s.telegram.confirmations[nonce]
-			from := telegramBotUser{ID: 42}
+			s := newTelegramServer(t)
+			st := s.svc.Store()
+			n := addMachine(t, st, "HK", sshtest.Succeed)
+			_, confirm := ask(t, s, fmt.Sprintf("act:nodes:delete:%d", n.ID))
+			nonce := strings.TrimPrefix(confirm, "confirm:")
+			press := tap
 			switch kind {
 			case "expired":
+				c := s.telegram.confirmations[nonce]
 				c.Scope.Expires = time.Now().Add(-time.Second)
 				s.telegram.confirmations[nonce] = c
-			case "actor":
-				from.ID = 43
 			case "revoked":
 				s.telegram.revoke()
 			case "generation":
 				s.telegram.generation++
-			case "password":
-				if _, e := s.svc.Store().DB().Exec(`UPDATE users SET password_hash='changed' WHERE id=?`, s.telegram.cfg.UserID); e != nil {
-					t.Fatal(e)
-				}
+			case "control off":
+				setTelegramControl(t, s.svc, false)
+			case "other person":
+				setTelegram(t, st, true, "43")
 			case "changed":
-				if _, e := s.svc.Store().DB().Exec(`UPDATE nodes SET host='192.0.2.2' WHERE id=?`, n.ID); e != nil {
-					t.Fatal(e)
+				if _, err := st.DB().Exec(`UPDATE forwarding_nodes SET host='192.0.2.2' WHERE id=?`, n.ID); err != nil {
+					t.Fatal(err)
 				}
-			case "owner":
-				s.telegram.cfg.UserID++
+			case "typed": // only a button confirms
+				press = say
 			}
-			if _, _, _, e := s.telegramDispatch(context.Background(), from, command, true); e == nil {
-				t.Fatal("invalid confirmation accepted")
+			if text, _, err := press(t, s, confirm); err == nil && kind != "typed" {
+				t.Fatal("invalid confirmation accepted", text)
 			}
-			if _, e := s.svc.Store().NodeByID(context.Background(), n.ID); e != nil {
+			if _, err := st.NodeByID(t.Context(), n.ID); err != nil {
 				t.Fatal("invalid confirmation deleted node")
 			}
 		})
 	}
 }
-func TestTelegramWizardValidationCancelAndStaleButtons(t *testing.T) {
-	s := telegramPollFixture(t)
-	from := telegramBotUser{ID: 42}
-	ctx := context.Background()
-	if _, _, _, e := s.telegramDispatch(ctx, from, "add:routes", true); e != nil {
-		t.Fatal(e)
+
+func TestTelegramConfirmationConcurrentReplay(t *testing.T) {
+	s := newTelegramServer(t)
+	n := addMachine(t, s.svc.Store(), "HK", sshtest.Succeed)
+	_, confirm := ask(t, s, fmt.Sprintf("act:nodes:delete:%d", n.ID))
+	bot := testBot(t, s)
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, _, err := s.telegramDispatch(t.Context(), bot, confirm, true)
+			results <- err
+		}()
 	}
-	w := s.telegram.wizards[42]
-	nonce := w.Nonce
-	if _, _, _, e := s.telegramDispatch(ctx, from, "example route", false); e != nil {
-		t.Fatal(e)
-	}
-	if w.Stage != "hops" {
-		t.Fatal(w.Stage)
-	}
-	if _, _, _, e := s.telegramDispatch(ctx, from, "wiz:"+nonce+":protocol:tcp", true); e == nil {
-		t.Fatal("wrong stage accepted")
-	}
-	if _, _, _, e := s.telegramDispatch(ctx, from, "wiz:"+nonce+":hops:done", true); e != nil {
-		t.Fatal(e)
-	}
-	if w.Stage != "hops" {
-		t.Fatal("empty hops accepted")
-	}
-	n := tgTestNode(t, s)
-	for _, cmd := range []string{fmt.Sprintf("wiz:%s:hops:%d", nonce, n.ID), "wiz:" + nonce + ":hops:done"} {
-		if _, _, _, e := s.telegramDispatch(ctx, from, cmd, true); e != nil {
-			t.Fatal(e)
+	success := 0
+	for range 2 {
+		if <-results == nil {
+			success++
 		}
 	}
-	if _, _, _, e := s.telegramDispatch(ctx, from, "not-a-host-port", false); e != nil {
-		t.Fatal(e)
+	if success != 1 {
+		t.Fatalf("got %d executions", success)
+	}
+}
+
+func TestTelegramRouteWizard(t *testing.T) {
+	s := newTelegramServer(t)
+	st := s.svc.Store()
+	first, second := addMachine(t, st, "first", sshtest.Succeed), addMachine(t, st, "second", sshtest.Succeed)
+	if _, _, err := tap(t, s, "add:routes"); err != nil {
+		t.Fatal(err)
+	}
+	w := s.telegram.wizard
+	steps(t, s, "example route")
+	if _, _, err := tap(t, s, "wiz:"+w.Nonce+":protocol:tcp"); err == nil {
+		t.Fatal("a button of another stage worked")
+	}
+	if steps(t, s, ":hops:done"); w.Stage != "hops" {
+		t.Fatal("empty hops accepted")
+	}
+	// In the order they were picked, each machine once.
+	hop := func(n *model.Node) string { return fmt.Sprintf(":hops:%d", n.ID) }
+	steps(t, s, hop(second), hop(first), hop(second), ":hops:done", "not-a-host-port")
+	if len(w.Route.NodeIDs) != 2 || w.Route.NodeIDs[0] != second.ID || w.Route.NodeIDs[1] != first.ID {
+		t.Fatal("hop order or duplicate handling", w.Route.NodeIDs)
 	}
 	if w.Stage != "target" {
 		t.Fatal("invalid target advanced")
 	}
-	for _, step := range []struct {
-		value    string
-		callback bool
-	}{{"example.com:443", false}, {"wiz:" + nonce + ":protocol:tcp", true}, {"auto", false}, {"0", false}} {
-		if _, _, _, e := s.telegramDispatch(ctx, from, step.value, step.callback); e != nil {
-			t.Fatal(e)
-		}
+	steps(t, s, "example.com:443", ":protocol:tcp", "auto", "0")
+	if c := onlyConfirmation(t, s); c.Wizard.Route.Enabled || c.Wizard.Route.QuotaBytes != nil || len(c.Nodes) != 2 {
+		t.Fatal("unsafe route defaults")
 	}
-	if len(s.telegram.confirmations) != 1 {
-		t.Fatal("missing confirmation")
+	if _, _, err := say(t, s, "/cancel"); err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range s.telegram.confirmations {
-		if c.Wizard.Route.Enabled || c.Wizard.Route.QuotaBytes != nil || len(c.Nodes) != 1 {
-			t.Fatal("unsafe route defaults")
-		}
-	}
-	if _, _, _, e := s.telegramDispatch(ctx, from, "/cancel", false); e != nil {
-		t.Fatal(e)
-	}
-	if len(s.telegram.confirmations) != 0 || len(s.telegram.wizards) != 0 {
+	if len(s.telegram.confirmations) != 0 || s.telegram.wizard != nil {
 		t.Fatal("cancel did not clear state")
 	}
-}
-func TestTelegramMachineDraftSafeAndScoped(t *testing.T) {
-	s := telegramPollFixture(t)
-	ctx := context.Background()
-	from := telegramBotUser{ID: 42}
-	_, _, _, e := s.telegramDispatch(ctx, from, "add:nodes", true)
-	if e != nil {
-		t.Fatal(e)
+
+	// Once more to the end: created, and left stopped.
+	if _, _, err := tap(t, s, "add:routes"); err != nil {
+		t.Fatal(err)
 	}
-	for _, input := range []string{"machine", "192.0.2.2", "-", "-", "-", "-"} {
-		if _, _, _, e = s.telegramDispatch(ctx, from, input, false); e != nil {
-			t.Fatal(e)
+	steps(t, s, "example route", hop(first), ":hops:done", "example.com:443", ":protocol:tcp", "auto", "1")
+	for nonce := range s.telegram.confirmations {
+		if text, _, err := tap(t, s, "confirm:"+nonce); err != nil || !strings.Contains(text, "尚未部署") {
+			t.Fatal(text, err)
 		}
 	}
-	var nonce string
-	for key := range s.telegram.machineDrafts {
-		nonce = key
+	routes, err := s.svc.Routes(t.Context())
+	if err != nil || len(routes) != 1 || routes[0].Enabled || routes[0].Name != "example route" || *routes[0].QuotaBytes != 1<<30 {
+		t.Fatalf("%+v %v", routes, err)
 	}
-	if nonce == "" {
-		t.Fatal("missing machine draft")
-	}
-	draft := s.telegram.machineDrafts[nonce]
-	if draft.Input.Secret != "" || draft.Input.SSHPort != 22 || draft.Input.SSHUser != "root" {
-		t.Fatal("unsafe draft")
-	}
-	s.telegram.sessions["session"] = telegramSession{UserID: draft.Scope.Owner, Actor: 42, Credentials: draft.Scope.Credentials, Expires: time.Now().Add(time.Minute)}
-	read := func(actor int64) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodGet, "/api/telegram/machine-draft?draft="+nonce, nil)
-		r = r.WithContext(context.WithValue(r.Context(), telegramActorKey, actor))
-		w := httptest.NewRecorder()
-		s.handleTelegramMachineDraft(w, r)
-		return w
-	}
-	for i := 0; i < 2; i++ {
-		w := read(42)
-		if w.Code != 200 || strings.Contains(w.Body.String(), `"secret"`) {
-			t.Fatalf("safe repeated read: %d %s", w.Code, w.Body.String())
-		}
-	}
-	if read(43).Code != 404 {
-		t.Fatal("wrong actor read")
-	}
-	r := httptest.NewRequest(http.MethodGet, "/api/telegram/machine-draft?draft="+nonce, nil)
-	r.Header.Set("Authorization", "Bearer session")
-	w := httptest.NewRecorder()
-	s.authenticateTelegram(w, r, http.HandlerFunc(s.handleTelegramMachineDraft))
-	if w.Code != 200 {
-		t.Fatalf("bearer read: %d", w.Code)
-	}
-	if !telegramRouteAllowed("GET", "/api/telegram/machine-draft") || telegramRouteAllowed("POST", "/api/telegram/machine-draft") || telegramRouteAllowed("GET", "/api/telegram/machine-draft/extra") {
-		t.Fatal("draft allowlist")
-	}
-	s.telegram.revoke()
-	if read(42).Code != 404 {
-		t.Fatal("revoked draft readable")
+	if work := s.svc.RouteWork(0); len(work.SyncingIDs) != 0 {
+		t.Fatal("deployed without being asked", work)
 	}
 }
-func TestTelegramDraftExpiredAndFingerprint(t *testing.T) {
-	for _, expired := range []bool{false, true} {
-		s := telegramPollFixture(t)
-		scope, e := s.newTelegramScope(context.Background(), 42)
-		if e != nil {
-			t.Fatal(e)
-		}
-		if expired {
-			scope.Expires = time.Now().Add(-time.Second)
-		} else {
-			scope.Credentials = [32]byte{1}
-		}
-		s.telegram.machineDrafts["nonce"] = telegramMachineDraft{Scope: scope, Input: service.NodeInput{Name: "test"}}
-		r := httptest.NewRequest("GET", "/api/telegram/machine-draft?draft=nonce", nil)
-		r = r.WithContext(context.WithValue(r.Context(), telegramActorKey, int64(42)))
-		w := httptest.NewRecorder()
-		s.handleTelegramMachineDraft(w, r)
-		if w.Code != 404 {
-			t.Fatal("invalid draft read")
+
+// Machines are added in Hop's admin, with their credentials.
+func TestTelegramCannotAddMachines(t *testing.T) {
+	s := newTelegramServer(t)
+	addMachine(t, s.svc.Store(), "HK", sshtest.Succeed)
+	if _, _, err := tap(t, s, "add:nodes"); err == nil || s.telegram.wizard != nil {
+		t.Fatal("a wizard for machines")
+	}
+	_, buttons, err := tap(t, s, "nodes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range buttons {
+		for _, b := range row {
+			if strings.HasPrefix(b["callback_data"].(string), "add:") {
+				t.Fatal(b)
+			}
 		}
 	}
 }
+
 func TestTelegramNumericInputValidation(t *testing.T) {
 	for _, value := range []string{"NaN", "Inf", "-1", "999999999999999999999999"} {
 		if _, e := tgQuota(value); e == nil {
@@ -242,200 +240,156 @@ func TestTelegramNumericInputValidation(t *testing.T) {
 }
 
 func TestTelegramProxyProtocolWizardConfirmation(t *testing.T) {
+	s := newTelegramServer(t)
+	n := addMachine(t, s.svc.Store(), "HK", sshtest.Succeed)
 	for _, protocol := range []string{"ss2022", "anytls", "vless-reality", "hysteria2", "tuic", "trojan", "vmess", "vless-tls"} {
 		t.Run(protocol, func(t *testing.T) {
-			s := telegramPollFixture(t)
-			n := tgTestNode(t, s)
-			from := telegramBotUser{ID: 42}
-			ctx := context.Background()
-			if _, _, _, e := s.telegramDispatch(ctx, from, "add:singbox", true); e != nil {
-				t.Fatal(e)
+			if _, _, err := tap(t, s, "add:singbox"); err != nil {
+				t.Fatal(err)
 			}
-			nonce := s.telegram.wizards[42].Nonce
-			for _, step := range []struct {
-				v string
-				c bool
-			}{{fmt.Sprintf("wiz:%s:machine:%d", nonce, n.ID), true}, {"proxy", false}, {"wiz:" + nonce + ":protocol:" + protocol, true}, {"auto", false}, {"0.5", false}, {"30", false}} {
-				if _, _, _, e := s.telegramDispatch(ctx, from, step.v, step.c); e != nil {
-					t.Fatal(e)
-				}
+			nonce := s.telegram.wizard.Nonce
+			steps(t, s, fmt.Sprintf(":machine:%d", n.ID), "proxy", ":protocol:"+protocol, "auto", "0.5", "30")
+			c := onlyConfirmation(t, s)
+			if p := c.Wizard.Proxy; c.Action != "singbox:create" || string(p.Protocol) != protocol || p.NodeID != n.ID || p.QuotaBytes != 1<<29 || p.AccessDays != 30 || len(c.Nodes) != 1 {
+				t.Fatalf("bad create input: %+v", p)
 			}
-			if len(s.telegram.confirmations) != 1 {
-				t.Fatal("missing create confirmation")
-			}
-			for _, c := range s.telegram.confirmations {
-				if c.Action != "singbox:create" || string(c.Wizard.Proxy.Protocol) != protocol || c.Wizard.Proxy.NodeID != n.ID || c.Wizard.Proxy.QuotaBytes != 1<<29 || c.Wizard.Proxy.AccessDays != 30 || len(c.Nodes) != 1 {
-					t.Fatalf("bad create input: %+v", c.Wizard.Proxy)
-				}
-			}
-			if _, _, _, e := s.telegramDispatch(ctx, from, "wiz:"+nonce+":protocol:"+protocol, true); e == nil {
+			if _, _, err := tap(t, s, "wiz:"+nonce+":protocol:"+protocol); err == nil {
 				t.Fatal("completed wizard callback accepted")
+			}
+			if _, _, err := tap(t, s, "cancel"); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
 }
-func TestTelegramWizardOrderedMultipleHops(t *testing.T) {
-	s := telegramPollFixture(t)
-	first := tgTestNode(t, s)
-	second := &model.Node{Name: "second", Host: "192.0.2.2", SSHPort: 22, SSHUser: "root", AuthType: model.AuthPassword, AuthSecret: []byte("test"), PortStart: 10000, PortEnd: 65535}
-	ctx := context.Background()
-	if e := s.svc.Store().CreateNode(ctx, second); e != nil {
-		t.Fatal(e)
-	}
-	from := telegramBotUser{ID: 42}
-	s.telegramDispatch(ctx, from, "add:routes", true)
-	s.telegramDispatch(ctx, from, "ordered", false)
-	w := s.telegram.wizards[42]
-	for _, id := range []int64{second.ID, first.ID, second.ID} {
-		if _, _, _, e := s.telegramDispatch(ctx, from, fmt.Sprintf("wiz:%s:hops:%d", w.Nonce, id), true); e != nil {
-			t.Fatal(e)
-		}
-	}
-	if len(w.Route.NodeIDs) != 2 || w.Route.NodeIDs[0] != second.ID || w.Route.NodeIDs[1] != first.ID {
-		t.Fatal("hop order or duplicate handling")
-	}
-}
-func TestTelegramConfirmationConcurrentReplay(t *testing.T) {
-	s := telegramPollFixture(t)
-	n := tgTestNode(t, s)
-	cmd := tgTestConfirm(t, s, n)
-	results := make(chan error, 2)
-	for i := 0; i < 2; i++ {
-		go func() {
-			_, _, _, e := s.telegramDispatch(context.Background(), telegramBotUser{ID: 42}, cmd, true)
-			results <- e
-		}()
-	}
-	success := 0
-	for i := 0; i < 2; i++ {
-		if <-results == nil {
-			success++
-		}
-	}
-	if success != 1 {
-		t.Fatalf("got %d executions", success)
-	}
-}
 
 func TestTelegramMachineDeleteBindsAffectedProxySet(t *testing.T) {
-	s := telegramPollFixture(t)
-	n := tgTestNode(t, s)
-	ctx := context.Background()
-	addProxy := func(name string, port int) {
-		t.Helper()
-		u := &model.SingBoxUser{NodeID: n.ID, Name: name, Protocol: model.SingBoxSS2022, Port: port, Source: model.SingBoxManaged, ConfigBlob: []byte("encrypted"), PeriodStartedAt: time.Now(), PeriodEndsAt: time.Now().Add(30 * 24 * time.Hour), PeriodDays: 30}
-		if e := s.svc.Store().CreateSingBoxUser(ctx, u); e != nil {
-			t.Fatal(e)
-		}
+	s := newTelegramServer(t)
+	st := s.svc.Store()
+	n := addMachine(t, st, "HK", sshtest.Succeed)
+	addProxy(t, st, n.ID, "one", 10001)
+	addProxy(t, st, n.ID, "two", 10002)
+	question, confirm := ask(t, s, fmt.Sprintf("act:nodes:delete:%d", n.ID))
+	if !strings.Contains(question, "2 个托管代理节点") {
+		t.Fatal(question)
 	}
-	addProxy("one", 10001)
-	addProxy("two", 10002)
-	text, b, _, e := s.telegramDispatch(ctx, telegramBotUser{ID: 42}, fmt.Sprintf("act:nodes:delete:%d", n.ID), true)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if !strings.Contains(text, "2 个托管代理节点") {
-		t.Fatal(text)
-	}
-	command := b[0][0]["callback_data"].(string)
-	addProxy("three", 10003)
-	if _, _, _, e = s.telegramDispatch(ctx, telegramBotUser{ID: 42}, command, true); e == nil {
+	addProxy(t, st, n.ID, "three", 10003)
+	if _, _, err := tap(t, s, confirm); err == nil {
 		t.Fatal("changed affected set accepted")
 	}
-	if _, e = s.svc.Store().NodeByID(ctx, n.ID); e != nil {
+	if _, err := st.NodeByID(t.Context(), n.ID); err != nil {
 		t.Fatal("machine removed despite changed dependencies")
 	}
 }
 
 func TestTelegramExternalProxyDeleteIsRecordOnly(t *testing.T) {
-	s := telegramPollFixture(t)
-	n := tgTestNode(t, s)
-	ctx := context.Background()
-	u := &model.SingBoxUser{NodeID: n.ID, Name: "external", Protocol: model.SingBoxSS2022, Port: 12000, Source: model.SingBoxExternal, ConfigBlob: []byte("encrypted"), PeriodStartedAt: time.Now(), PeriodEndsAt: time.Now().Add(30 * 24 * time.Hour), PeriodDays: 30}
-	if e := s.svc.Store().CreateSingBoxUser(ctx, u); e != nil {
-		t.Fatal(e)
+	s := newTelegramServer(t)
+	st := s.svc.Store()
+	n := addMachineAt(t, st, "HK", closedPort(t)) // must not even be asked
+	u := addProxy(t, st, n.ID, "external", 12000)
+	if _, err := st.DB().Exec(`UPDATE singbox_users SET source='external' WHERE id=?`, u.ID); err != nil {
+		t.Fatal(err)
 	}
-	text, b, _, e := s.telegramDispatch(ctx, telegramBotUser{ID: 42}, fmt.Sprintf("act:singbox:delete:%d", u.ID), true)
-	if e != nil || !strings.Contains(text, "仅删除扫描记录") {
-		t.Fatalf("confirmation: %s %v", text, e)
+	question, confirm := ask(t, s, fmt.Sprintf("act:singbox:delete:%d", u.ID))
+	if !strings.Contains(question, "仅删除扫描记录") {
+		t.Fatal(question)
 	}
-	if _, _, _, e = s.telegramDispatch(ctx, telegramBotUser{ID: 42}, b[0][0]["callback_data"].(string), true); e != nil {
-		t.Fatal(e)
+	if _, _, err := tap(t, s, confirm); err != nil {
+		t.Fatal(err)
 	}
-	if _, e = s.svc.Store().SingBoxUserByID(ctx, u.ID); e == nil {
+	if _, err := st.SingBoxUserByID(t.Context(), u.ID); err == nil {
 		t.Fatal("record not deleted")
-	}
-}
-func TestTelegramRouteDeleteReportsOfflineLeftovers(t *testing.T) {
-	s := telegramPollFixture(t)
-	n := tgTestNode(t, s)
-	ctx := context.Background()
-	if _, e := s.svc.Store().DB().Exec(`UPDATE nodes SET status='offline' WHERE id=?`, n.ID); e != nil {
-		t.Fatal(e)
-	}
-	r := &model.Route{Name: "route", Slug: "route", EntryPort: 12000, Target: "example.com:443", Protocol: model.Protocol("tcp"), Hops: []model.RouteHop{{NodeID: n.ID, HopOrder: 0, RelayPort: 12000}}}
-	if e := s.svc.Store().CreateRoute(ctx, r); e != nil {
-		t.Fatal(e)
-	}
-	_, b, _, e := s.telegramDispatch(ctx, telegramBotUser{ID: 42}, fmt.Sprintf("act:routes:delete:%d", r.ID), true)
-	if e != nil {
-		t.Fatal(e)
-	}
-	text, _, _, e := s.telegramDispatch(ctx, telegramBotUser{ID: 42}, b[0][0]["callback_data"].(string), true)
-	if e != nil || !strings.Contains(text, "1 个远端服务可能残留") {
-		t.Fatalf("leftovers: %s %v", text, e)
-	}
-	if _, e = s.svc.Store().RouteByID(ctx, r.ID); e == nil {
-		t.Fatal("route not deleted")
-	}
-}
-func TestTelegramListKeepsMetricsAndTrafficNavigation(t *testing.T) {
-	s := telegramPollFixture(t)
-	tgTestNode(t, s)
-	text, _, e := s.telegramList(context.Background(), "nodes", 0)
-	if e != nil || !strings.Contains(text, "CPU 未知") || !strings.Contains(text, "内存 未知") || !strings.Contains(text, "磁盘 未知") {
-		t.Fatalf("metrics: %s %v", text, e)
-	}
-	_, buttons, e := s.telegramList(context.Background(), "routes", 0)
-	if e != nil {
-		t.Fatal(e)
-	}
-	found := false
-	for _, row := range buttons {
-		for _, b := range row {
-			if b["callback_data"] == "traffic:0" {
-				found = true
-			}
-		}
-	}
-	if !found {
-		t.Fatal("missing traffic navigation")
 	}
 }
 
 func TestTelegramProxyIdentityRejectsAdoptionOrConfigChanges(t *testing.T) {
-	for _, change := range []string{"source='managed'", "service_name='changed'", "config_blob=x'010203'"} {
+	for _, change := range []string{"source='external'", "service_name='changed'", "config_blob=x'010203'"} {
 		t.Run(change, func(t *testing.T) {
-			s := telegramPollFixture(t)
-			n := tgTestNode(t, s)
-			ctx := context.Background()
-			u := &model.SingBoxUser{NodeID: n.ID, Name: "external", Protocol: model.SingBoxSS2022, Port: 12000, Source: model.SingBoxExternal, ConfigBlob: []byte("encrypted"), PeriodStartedAt: time.Now(), PeriodEndsAt: time.Now().Add(30 * 24 * time.Hour), PeriodDays: 30}
-			if e := s.svc.Store().CreateSingBoxUser(ctx, u); e != nil {
-				t.Fatal(e)
+			s := newTelegramServer(t)
+			st := s.svc.Store()
+			u := addProxy(t, st, addMachine(t, st, "HK", sshtest.Succeed).ID, "proxy", 12000)
+			_, confirm := ask(t, s, fmt.Sprintf("act:singbox:delete:%d", u.ID))
+			if _, err := st.DB().Exec("UPDATE singbox_users SET "+change+" WHERE id=?", u.ID); err != nil {
+				t.Fatal(err)
 			}
-			_, b, _, e := s.telegramDispatch(ctx, telegramBotUser{ID: 42}, fmt.Sprintf("act:singbox:delete:%d", u.ID), true)
-			if e != nil {
-				t.Fatal(e)
-			}
-			if _, e = s.svc.Store().DB().Exec("UPDATE singbox_users SET "+change+" WHERE id=?", u.ID); e != nil {
-				t.Fatal(e)
-			}
-			if _, _, _, e = s.telegramDispatch(ctx, telegramBotUser{ID: 42}, b[0][0]["callback_data"].(string), true); e == nil {
+			if _, _, err := tap(t, s, confirm); err == nil {
 				t.Fatal("changed proxy accepted")
 			}
-			if _, e = s.svc.Store().SingBoxUserByID(ctx, u.ID); e != nil {
+			if _, err := st.SingBoxUserByID(t.Context(), u.ID); err != nil {
 				t.Fatal("changed proxy deleted")
 			}
 		})
 	}
+}
+
+// Deleting answers at once; what a machine keeps is told afterwards, in the
+// chat and in the audit log.
+func TestTelegramRouteDeleteReportsLeftoversLater(t *testing.T) {
+	s := newTelegramServer(t)
+	st := s.svc.Store()
+	sent := make(chan string, 10)
+	mockTelegram(t, recordTelegram(sent))
+	n := addMachine(t, st, "HK", sshtest.Succeed)
+	if err := st.SetNodeStatus(t.Context(), n.ID, model.StatusOffline, nil); err != nil {
+		t.Fatal(err)
+	}
+	r := addRoute(t, st, "route", 12000, true, n.ID)
+	_, confirm := ask(t, s, fmt.Sprintf("act:routes:delete:%d", r.ID))
+	if text, _, err := tap(t, s, confirm); err != nil || !strings.Contains(text, "正在后台清理") {
+		t.Fatal(text, err)
+	}
+	select {
+	case text := <-sent:
+		if !strings.Contains(text, "未当场清理") || !strings.Contains(text, "HK") {
+			t.Fatal(text)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("not told what stayed behind")
+	}
+	if entries := audits(t, st, "route.delete_leftovers"); len(entries) != 1 || entries[0].Actor != "telegram:42" {
+		t.Fatalf("%+v", entries)
+	}
+	eventually(t, "the route to go", func() bool { _, err := st.RouteByID(t.Context(), r.ID); return err != nil })
+}
+
+func TestTelegramPartialDeploymentAuditsFailure(t *testing.T) {
+	s := newTelegramServer(t)
+	st := s.svc.Store()
+	n := addMachineAt(t, st, "HK", closedPort(t))
+	r := addRoute(t, st, "route", 12000, false, n.ID)
+	_, confirm := ask(t, s, fmt.Sprintf("act:routes:apply:%d", r.ID))
+	_, _, err := tap(t, s, confirm)
+	if !errors.Is(err, service.ErrRouteDeploy) {
+		t.Fatal("partial deployment did not fail", err)
+	}
+	if text := telegramFailure(err); !strings.Contains(text, "残留") || strings.Contains(text, "127.0.0.1") {
+		t.Fatal(text)
+	}
+	if entries := audits(t, st, "telegram.routes:apply"); len(entries) != 1 || entries[0].Detail != "failed" {
+		t.Fatalf("%+v", entries)
+	}
+	if got, err := st.RouteByID(t.Context(), r.ID); err != nil || got.Enabled {
+		t.Fatal("enabled without running", err)
+	}
+}
+
+func TestTelegramListKeepsMetricsAndTrafficNavigation(t *testing.T) {
+	s := newTelegramServer(t)
+	addMachine(t, s.svc.Store(), "HK", sshtest.Succeed)
+	text, _, err := say(t, s, "/nodes")
+	if err != nil || !strings.Contains(text, "CPU 未知") || !strings.Contains(text, "内存 未知") || !strings.Contains(text, "磁盘 未知") {
+		t.Fatalf("metrics: %s %v", text, err)
+	}
+	_, buttons, err := tap(t, s, "routes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range buttons {
+		for _, b := range row {
+			if b["callback_data"] == "traffic:0" {
+				return
+			}
+		}
+	}
+	t.Fatal("missing traffic navigation")
 }

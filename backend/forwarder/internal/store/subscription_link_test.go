@@ -5,16 +5,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 )
 
 // A subscription's link survives a restart, stops working once it is reset,
 // and never shows up in what the panel lists.
 func TestSubscriptionCredentialLifecycle(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "saved.db")
+	path := storetest.Path(t)
 	st, e := Open(ctx, path)
 	if e != nil {
 		t.Fatal(e)

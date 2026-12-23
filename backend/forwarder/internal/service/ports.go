@@ -182,7 +182,7 @@ fi`
 	socketOut, natOut, _ := strings.Cut(res.Stdout, natMarker)
 	socketOut = strings.TrimSpace(socketOut)
 	if socketOut == "NOTOOL" {
-		return portClaims{}, fmt.Errorf("neither ss nor netstat is available")
+		return portClaims{}, errors.New("机器上没有 ss 或 netstat，查不到已占用的端口")
 	}
 	return portClaims{
 		sockets: parseListeningPorts(socketOut),

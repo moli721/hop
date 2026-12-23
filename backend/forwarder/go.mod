@@ -8,7 +8,6 @@ require (
 	github.com/go-chi/chi/v5 v5.3.1
 	github.com/google/uuid v1.6.0
 	github.com/lionsoul2014/ip2region/binding/golang v0.0.0-20261208031543-90ffc814a235
-	github.com/pquerna/otp v1.5.0
 	golang.org/x/crypto v0.54.0
 	modernc.org/sqlite v1.56.0
 )

@@ -7,7 +7,7 @@ import (
 	"slices"
 )
 
-const alertSettingsKey = "alerts"
+const alertSettingsKey = "forwarding_alerts"
 
 // AlertEvents chooses which kinds of change are pushed. Turning one off stops
 // its messages, not the tracking behind them, so turning it back on later
@@ -37,9 +37,9 @@ type AlertSettings struct {
 	// ExcludedNodes lists, per machine event, the machines it is not sent
 	// for. A machine added later is included until it is left out.
 	ExcludedNodes map[string][]int64 `json:"excluded_nodes"`
-	// MutedNodes is the single list settings saved before ExcludedNodes
-	// kept; it is read once into the events it used to cover.
-	MutedNodes []int64 `json:"muted_nodes,omitempty"`
+	// TelegramControl lets the person behind the bot's chat id see and change
+	// forwarding from Telegram.
+	TelegramControl bool `json:"telegram_control"`
 }
 
 var ErrAlertSettings = errors.New("通知设置无效")
@@ -71,23 +71,11 @@ func (a AlertSettings) excluded(event string, nodeID int64) bool {
 	return slices.Contains(a.ExcludedNodes[event], nodeID)
 }
 
-// normalize carries an old single mute list over to the events it covered,
-// drops retired event keys from existing databases, and leaves every active
-// event with a list.
+// normalize leaves every event with a list.
 func (a *AlertSettings) normalize() {
 	if a.ExcludedNodes == nil {
 		a.ExcludedNodes = map[string][]int64{}
-		for _, event := range machineEvents {
-			a.ExcludedNodes[event] = slices.Clone(a.MutedNodes)
-		}
-	} else {
-		for event := range a.ExcludedNodes {
-			if !slices.Contains(machineEvents, event) {
-				delete(a.ExcludedNodes, event)
-			}
-		}
 	}
-	a.MutedNodes = nil
 	for _, event := range machineEvents {
 		if a.ExcludedNodes[event] == nil {
 			a.ExcludedNodes[event] = []int64{}
@@ -101,7 +89,6 @@ func (s *Service) AlertSettings(ctx context.Context) (AlertSettings, error) {
 	cfg := defaultAlertSettings()
 	raw, ok, err := s.store.Setting(ctx, alertSettingsKey)
 	if err == nil && ok {
-		cfg.ExcludedNodes = nil
 		if err = json.Unmarshal([]byte(raw), &cfg); err != nil {
 			cfg = defaultAlertSettings()
 		}

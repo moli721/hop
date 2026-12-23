@@ -3,15 +3,18 @@ package service
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/moli721/hop/backend/forwarder/internal/agenthub"
 	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/sshtest"
 )
 
 func TestAgentReadingsOutrankSSHSamples(t *testing.T) {
@@ -188,5 +191,44 @@ func TestAgentUnitsForEachInitSystem(t *testing.T) {
 	}
 	if _, err := agentRemoval(model.InitUnknown); err == nil {
 		t.Fatal("removal for an unknown init system")
+	}
+}
+
+// An upgrade of Hop keeps trying machines that are down. That must not lock out
+// the agent still running there.
+func TestReinstallingKeepsTheAgentOfAnUnreachableMachine(t *testing.T) {
+	ctx := t.Context()
+	s := newMachineService(t)
+	s.EnableAgents("test")
+	node := seedMachine(t, s, "down", sshtest.Succeed)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.SSHPort = ln.Addr().(*net.TCPAddr).Port
+	ln.Close() // nothing answers there now
+	if err := s.store.UpdateNode(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.PutNodeAgent(ctx, node.ID, hashAgentToken("running")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SetAgentsToReinstall(ctx, []int64{node.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.InstallAgent(ctx, node.ID); err == nil || !strings.Contains(err.Error(), "连接「down」失败") {
+		t.Fatalf("did not get as far as connecting: %v", err)
+	}
+	for range 2 {
+		if err := s.ReinstallAgents(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if id, err := s.agentNode(ctx, "running"); err != nil || id != node.ID {
+		t.Fatalf("the running agent was locked out: %d %v", id, err)
+	}
+	if waiting, err := s.store.AgentsToReinstall(ctx); err != nil || !slices.Equal(waiting, []int64{node.ID}) {
+		t.Fatalf("waiting %v, %v", waiting, err)
 	}
 }

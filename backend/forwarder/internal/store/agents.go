@@ -14,7 +14,7 @@ import (
 // one: a reinstall issues a new token and the old one must stop working.
 func (s *Store) PutNodeAgent(ctx context.Context, nodeID int64, tokenHash string) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO node_agents (node_id, token_hash, installed_at, last_report_at)
+		INSERT INTO forwarding_agents (node_id, token_hash, installed_at, last_report_at)
 		VALUES (?, ?, ?, NULL)
 		ON CONFLICT(node_id) DO UPDATE SET
 			token_hash = excluded.token_hash,
@@ -30,7 +30,7 @@ func (s *Store) PutNodeAgent(ctx context.Context, nodeID int64, tokenHash string
 // DeleteNodeAgent forgets a node's agent; reports carrying its token are
 // refused from then on.
 func (s *Store) DeleteNodeAgent(ctx context.Context, nodeID int64) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM node_agents WHERE node_id = ?`, nodeID); err != nil {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM forwarding_agents WHERE node_id = ?`, nodeID); err != nil {
 		return fmt.Errorf("delete node agent: %w", err)
 	}
 	return nil
@@ -39,7 +39,7 @@ func (s *Store) DeleteNodeAgent(ctx context.Context, nodeID int64) error {
 // NodeAgent returns the agent on one node, or ErrNotFound when it has none.
 func (s *Store) NodeAgent(ctx context.Context, nodeID int64) (*model.NodeAgent, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT node_id, installed_at, last_report_at FROM node_agents WHERE node_id = ?`, nodeID)
+		`SELECT node_id, installed_at, last_report_at FROM forwarding_agents WHERE node_id = ?`, nodeID)
 	a, err := scanNodeAgent(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -54,7 +54,7 @@ func (s *Store) NodeAgent(ctx context.Context, nodeID int64) (*model.NodeAgent, 
 func (s *Store) NodeIDForAgentToken(ctx context.Context, tokenHash string) (int64, error) {
 	var id int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT node_id FROM node_agents WHERE token_hash = ?`, tokenHash).Scan(&id)
+		`SELECT node_id FROM forwarding_agents WHERE token_hash = ?`, tokenHash).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	}
@@ -72,7 +72,7 @@ func (s *Store) RecordAgentReports(ctx context.Context, readings []*model.NodeMe
 		gone = gone[:0]
 		for _, m := range readings {
 			res, err := tx.ExecContext(ctx,
-				`UPDATE node_agents SET last_report_at = ? WHERE node_id = ?`, m.CollectedAt, m.NodeID)
+				`UPDATE forwarding_agents SET last_report_at = ? WHERE node_id = ?`, m.CollectedAt, m.NodeID)
 			if err != nil {
 				return fmt.Errorf("note agent report: %w", err)
 			}
@@ -93,7 +93,7 @@ func (s *Store) RecordAgentReports(ctx context.Context, readings []*model.NodeMe
 
 // ListNodeAgents returns every installed agent keyed by node id.
 func (s *Store) ListNodeAgents(ctx context.Context) (map[int64]*model.NodeAgent, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT node_id, installed_at, last_report_at FROM node_agents`)
+	rows, err := s.db.QueryContext(ctx, `SELECT node_id, installed_at, last_report_at FROM forwarding_agents`)
 	if err != nil {
 		return nil, fmt.Errorf("query node agents: %w", err)
 	}

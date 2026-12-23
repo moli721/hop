@@ -69,8 +69,11 @@ type exportTLS struct {
 // ExportClient reconstructs an outbound and a share URI from the server's
 // actual inbound, including legacy adopted bundles without LinkTemplate.
 // It is read-only: server configuration and original credentials are preserved.
-func (b *Bundle) ExportClient(host string) (string, json.RawMessage, error) {
-	if b == nil || b.Port < 1 || b.Port > 65535 {
+//
+// Clients connect to host and port, which behind NAT is not the port the node
+// listens on.
+func (b *Bundle) ExportClient(host string, port int) (string, json.RawMessage, error) {
+	if b == nil || b.Port < 1 || b.Port > 65535 || port < 1 || port > 65535 {
 		return "", nil, exportError("节点端口无效")
 	}
 	host, err := exportHost(host)
@@ -95,7 +98,7 @@ func (b *Bundle) ExportClient(host string) (string, json.RawMessage, error) {
 	if inbound == nil {
 		return "", nil, exportError("原配置中未找到与节点端口一致的入站")
 	}
-	out := map[string]any{"type": inbound.Type, "tag": "proxy", "server": host, "server_port": b.Port}
+	out := map[string]any{"type": inbound.Type, "tag": "proxy", "server": host, "server_port": port}
 	query := make(url.Values)
 	var user exportUser
 	if inbound.Type != "shadowsocks" {
@@ -191,7 +194,7 @@ func (b *Bundle) ExportClient(host string) (string, json.RawMessage, error) {
 	if scheme == "vmess" {
 		link, err = vmessShare(out, user, query, b.Name)
 	} else {
-		share := url.URL{Scheme: scheme, Host: net.JoinHostPort(host, strconv.Itoa(b.Port)), User: url.User(credential), RawQuery: query.Encode(), Fragment: b.Name}
+		share := url.URL{Scheme: scheme, Host: net.JoinHostPort(host, strconv.Itoa(port)), User: url.User(credential), RawQuery: query.Encode(), Fragment: b.Name}
 		if scheme == "tuic" {
 			share.User = url.UserPassword(user.UUID, user.Password)
 		} else if scheme == "ss" {

@@ -1,4 +1,4 @@
-package api
+package service
 
 import (
 	"context"
@@ -7,12 +7,13 @@ import (
 
 	"github.com/moli721/hop/backend/forwarder/internal/applier"
 	"github.com/moli721/hop/backend/forwarder/internal/model"
-	"github.com/moli721/hop/backend/forwarder/internal/service"
 )
 
 var (
-	errRouteQuota  = errors.New("route is paused or its quota is exhausted")
-	errRouteDeploy = errors.New("route deployment incomplete; remote services may remain")
+	ErrRouteQuota = errors.New("本周期额度已用完，调高额度后再启动")
+	// ErrRouteDeploy means a route was not started because not every hop came
+	// up; some of its relays may be left on their machines.
+	ErrRouteDeploy = errors.New("链路没有在所有机器上启动成功")
 )
 
 type routeApplier func(context.Context, int64) (*applier.Result, error)
@@ -26,8 +27,8 @@ type routeApplier func(context.Context, int64) (*applier.Result, error)
 //
 // The deploy result is returned whenever there is one, so a caller can say
 // which hop failed.
-func (s *Server) startRoute(ctx context.Context, id int64, apply routeApplier) (*applier.Result, error) {
-	route, err := s.svc.Store().RouteByID(ctx, id)
+func (s *Service) startRoute(ctx context.Context, id int64, apply routeApplier) (*applier.Result, error) {
+	route, err := s.store.RouteByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -36,30 +37,30 @@ func (s *Server) startRoute(ctx context.Context, id int64, apply routeApplier) (
 	}
 	result, err := apply(ctx, id)
 	if err != nil {
-		return result, errors.Join(errRouteDeploy, err)
+		return result, errors.Join(ErrRouteDeploy, err)
 	}
 	if result == nil || result.Failed() || len(result.Hops) != len(route.Hops) {
-		return result, errRouteDeploy
+		return result, ErrRouteDeploy
 	}
 	for _, hop := range result.Hops {
 		if hop.Action == "skipped" || hop.Action == "unreachable" {
-			return result, errRouteDeploy
+			return result, ErrRouteDeploy
 		}
 	}
 	if err = ctx.Err(); err != nil {
-		return result, errors.Join(errRouteDeploy, err)
+		return result, errors.Join(ErrRouteDeploy, err)
 	}
-	current, err := s.svc.Store().RouteByID(ctx, id)
+	current, err := s.store.RouteByID(ctx, id)
 	if err != nil {
-		return result, errors.Join(errRouteDeploy, err)
+		return result, errors.Join(ErrRouteDeploy, err)
 	}
 	if err = s.checkRouteQuota(ctx, current); err != nil {
-		return result, errors.Join(errRouteDeploy, err)
+		return result, errors.Join(ErrRouteDeploy, err)
 	}
 	return result, s.enableStartedRoute(ctx, route)
 }
 
-func (s *Server) enableStartedRoute(ctx context.Context, route *model.Route) (err error) {
+func (s *Service) enableStartedRoute(ctx context.Context, route *model.Route) (err error) {
 	id := route.ID
 	// A canceled write may have reached SQLite. Roll back with an independent,
 	// bounded context rather than reusing the canceled request. Never undo a
@@ -70,7 +71,7 @@ func (s *Server) enableStartedRoute(ctx context.Context, route *model.Route) (er
 		}
 		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		fresh, readErr := s.svc.Store().RouteByID(rollbackCtx, id)
+		fresh, readErr := s.store.RouteByID(rollbackCtx, id)
 		if readErr != nil {
 			err = errors.Join(err, readErr)
 			return
@@ -79,35 +80,35 @@ func (s *Server) enableStartedRoute(ctx context.Context, route *model.Route) (er
 		if fresh.QuotaPausedAt != nil {
 			enabled = false
 		}
-		if rollbackErr := s.svc.Store().SetRouteEnabled(rollbackCtx, id, enabled); rollbackErr != nil {
+		if rollbackErr := s.store.SetRouteEnabled(rollbackCtx, id, enabled); rollbackErr != nil {
 			err = errors.Join(err, rollbackErr)
 		}
 	}()
-	if err = s.svc.Store().SetRouteEnabled(ctx, id, true); err != nil {
-		return errors.Join(errRouteDeploy, err)
+	if err = s.store.SetRouteEnabled(ctx, id, true); err != nil {
+		return errors.Join(ErrRouteDeploy, err)
 	}
 	if err = ctx.Err(); err != nil {
-		return errors.Join(errRouteDeploy, err)
+		return errors.Join(ErrRouteDeploy, err)
 	}
 	return nil
 }
 
-func (s *Server) checkRouteQuota(ctx context.Context, route *model.Route) error {
+func (s *Service) checkRouteQuota(ctx context.Context, route *model.Route) error {
 	if route.QuotaPausedAt != nil {
-		return errRouteQuota
+		return ErrRouteQuota
 	}
 	if route.QuotaBytes == nil {
 		return nil
 	}
 	if *route.QuotaBytes <= 0 {
-		return errRouteQuota
+		return ErrRouteQuota
 	}
-	used, measured, err := s.svc.Store().PeriodUsage(ctx, route.ID, service.QuotaPeriodStart(time.Now(), route.QuotaResetDay))
+	used, measured, err := s.store.PeriodUsage(ctx, route.ID, QuotaPeriodStart(time.Now(), route.QuotaResetDay))
 	if err != nil {
 		return err
 	}
 	if measured && used >= *route.QuotaBytes {
-		return errRouteQuota
+		return ErrRouteQuota
 	}
 	return nil
 }

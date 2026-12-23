@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,7 +42,7 @@ const (
 )
 
 // ErrAgentsDisabled means this panel was started without agent support.
-var ErrAgentsDisabled = errors.New("agent support is not enabled on this panel")
+var ErrAgentsDisabled = errors.New("没有启用机器端程序")
 
 // agentState tracks upgrades. Upgrades are attempted once per node and
 // panel version; a failure is shown and left for the operator to resolve by
@@ -210,10 +211,10 @@ func (s *Service) runAgentUpgrade(nodeID int64, arch string) error {
 		return err
 	}
 	if !res.OK {
-		return fmt.Errorf("agent refused the upgrade: %s", res.Error)
+		return fmt.Errorf("机器端没有接受升级：%s", res.Error)
 	}
 	if !s.awaitAgent(ctx, nodeID, time.Now(), agentReturnWait, a.version) {
-		return fmt.Errorf("agent did not reconnect as %s within %s", a.version, agentReturnWait)
+		return fmt.Errorf("升级到 %s 后，机器端 %d 秒内没有连回来", a.version, int(agentReturnWait.Seconds()))
 	}
 	return nil
 }
@@ -250,9 +251,8 @@ type AgentInstallResult struct {
 }
 
 // InstallAgent puts the agent on a node over SSH and waits briefly for it to
-// connect. panelURL is the panel address as the operator's browser saw it,
-// which the node must be able to reach.
-func (s *Service) InstallAgent(ctx context.Context, panelURL string, id int64) (*AgentInstallResult, error) {
+// connect.
+func (s *Service) InstallAgent(ctx context.Context, id int64) (*AgentInstallResult, error) {
 	if s.agents == nil {
 		return nil, ErrAgentsDisabled
 	}
@@ -262,6 +262,10 @@ func (s *Service) InstallAgent(ctx context.Context, panelURL string, id int64) (
 	}
 	if !node.InitSystem.Valid() || node.Arch == "" {
 		return nil, ErrProbeFirst
+	}
+	client, err := s.pool.Get(ctx, node)
+	if err != nil {
+		return nil, fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
 	build, err := agentbin.Binary(node.Arch)
 	if err != nil {
@@ -275,23 +279,11 @@ func (s *Service) InstallAgent(ctx context.Context, panelURL string, id int64) (
 	if err != nil {
 		return nil, err
 	}
-	panelURL = strings.TrimRight(panelURL, "/")
-	settings, err := json.Marshal(map[string]string{"panel_url": panelURL, "token": token})
+	settings, err := json.Marshal(map[string]string{"panel_url": s.publicURL, "token": token})
 	if err != nil {
 		return nil, err
 	}
 
-	// The token is recorded before the agent starts so its first connection
-	// is accepted; a failed install leaves a row that the next install
-	// replaces and that removal clears.
-	if err := s.store.PutNodeAgent(ctx, node.ID, hashAgentToken(token)); err != nil {
-		return nil, err
-	}
-	s.agents.forgetUpgrade(node.ID)
-	client, err := s.pool.Get(ctx, node)
-	if err != nil {
-		return nil, fmt.Errorf("连接「%s」失败：%w", node.Name, err)
-	}
 	started := time.Now()
 	for _, f := range []struct {
 		path    string
@@ -303,18 +295,51 @@ func (s *Service) InstallAgent(ctx context.Context, panelURL string, id int64) (
 		{unitPath, []byte(unit), "755"},
 	} {
 		if err := sshx.WriteFile(ctx, client.Client, f.path, f.content, f.mode); err != nil {
-			return nil, fmt.Errorf("write %s on %s: %w", f.path, node.Name, err)
+			return nil, fmt.Errorf("没能把 %s 写到「%s」：%w", f.path, node.Name, err)
 		}
 	}
+	// Replacing the token locks out the agent that is there, so it happens only
+	// once the machine has everything. It comes before the start for the new
+	// agent's first connection to be accepted.
+	if err := s.store.PutNodeAgent(ctx, node.ID, hashAgentToken(token)); err != nil {
+		return nil, err
+	}
+	s.agents.forgetUpgrade(node.ID)
 	if _, err := sshx.RunCheck(ctx, client.Client, start); err != nil {
-		return nil, fmt.Errorf("start agent on %s: %w", node.Name, err)
+		return nil, fmt.Errorf("「%s」上的机器端没能启动：%w", node.Name, err)
 	}
 
 	return &AgentInstallResult{
 		Connected: s.awaitAgent(ctx, node.ID, started, agentConnectWait, ""),
-		PanelURL:  panelURL,
-		Insecure:  strings.HasPrefix(panelURL, "http://"),
+		PanelURL:  s.publicURL,
+		Insecure:  strings.HasPrefix(s.publicURL, "http://"),
 	}, nil
+}
+
+// agentInstallTimeout bounds one unattended install over SSH.
+const agentInstallTimeout = 90 * time.Second
+
+// ReinstallAgents installs the agent again on the machines an upgrade of Hop
+// left waiting for it. One that fails stays on the list for the next round.
+func (s *Service) ReinstallAgents(ctx context.Context) error {
+	waiting, err := s.store.AgentsToReinstall(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range slices.Clone(waiting) {
+		installCtx, cancel := context.WithTimeout(ctx, agentInstallTimeout)
+		_, err := s.InstallAgent(installCtx, id)
+		cancel()
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.log.Warn("agent not reinstalled yet", "node_id", id, "error", err)
+			continue
+		}
+		waiting = slices.DeleteFunc(waiting, func(other int64) bool { return other == id })
+		if err := s.store.SetAgentsToReinstall(ctx, waiting); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *agentState) forgetUpgrade(nodeID int64) {
@@ -360,7 +385,7 @@ func (s *Service) removeAgentFromNode(ctx context.Context, node *model.Node) err
 		return fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
 	if _, err := sshx.RunCheck(ctx, client.Client, cmd); err != nil {
-		return fmt.Errorf("remove agent on %s: %w", node.Name, err)
+		return fmt.Errorf("没能卸载「%s」上的机器端：%w", node.Name, err)
 	}
 	return nil
 }

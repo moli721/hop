@@ -2,7 +2,6 @@ package api
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,27 +15,21 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
-	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
 	"github.com/moli721/hop/backend/forwarder/internal/model"
-	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 )
 
 // agent 推上来的读数要通过打开着的事件流立刻送到页面，不等页面下一次轮询。
 func TestEventsStreamAgentReadings(t *testing.T) {
-	srv, st, _, cookie := recoveryServer(t)
+	srv, st := newTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	seal, err := cryptox.NewSealer(bytes.Repeat([]byte{3}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv.svc = service.New(st, seal, nil, nil, nil, nil, nil)
 	srv.svc.EnableAgents("2.0.0")
 	panel := httptest.NewServer(srv.Handler())
 	t.Cleanup(panel.Close)
 
 	n := &model.Node{Name: "edge", Host: "192.0.2.10", SSHPort: 22, SSHUser: "root", AuthType: model.AuthPassword, AuthSecret: []byte("x"), PortStart: 10000, PortEnd: 11000}
-	if err := st.CreateNode(ctx, n); err != nil {
+	if err := storetest.CreateNode(ctx, st, n); err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256([]byte("agent-token"))
@@ -44,17 +37,17 @@ func TestEventsStreamAgentReadings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	noCookie, err := http.Get(panel.URL + "/api/events")
+	anonymous, err := http.Get(panel.URL + "/api/events")
 	if err != nil {
 		t.Fatal(err)
 	}
-	noCookie.Body.Close()
-	if noCookie.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("没登录不该能订阅: %d", noCookie.StatusCode)
+	anonymous.Body.Close()
+	if anonymous.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("没登录不该能订阅: %d", anonymous.StatusCode)
 	}
 
 	req, _ := http.NewRequestWithContext(ctx, "GET", panel.URL+"/api/events", nil)
-	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+	req.Header.Set("X-Hop-Actor", "admin")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

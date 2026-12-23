@@ -23,15 +23,17 @@ func (s *Store) CreateSingBoxUser(ctx context.Context, u *model.SingBoxUser) err
 		INSERT INTO singbox_users (node_id,name,protocol,port,enabled,source,status,
 			service_name,config_path,external_path,config_blob,base_quota_bytes,
 			top_up_bytes,used_in,used_out,raw_in,raw_out,period_started_at,
-			period_ends_at,period_days,expires_at,quota_paused_at,upload_limit_bps,download_limit_bps,rate_limit_error,created_at,updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			period_ends_at,period_days,expires_at,quota_paused_at,upload_limit_bps,download_limit_bps,rate_limit_error,
+			address_family,public_host,public_port,created_at,updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		u.NodeID, u.Name, u.Protocol, u.Port, u.Enabled, u.Source, u.Status,
 		u.ServiceName, u.ConfigPath, u.ExternalPath, u.ConfigBlob, u.BaseQuotaBytes,
 		u.TopUpBytes, u.UsedIn, u.UsedOut, u.RawIn, u.RawOut, u.PeriodStartedAt,
-		u.PeriodEndsAt, u.PeriodDays, nullableExpiry(u.ExpiresAt), u.QuotaPausedAt, u.UploadLimitBps, u.DownloadLimitBps, u.RateLimitError, u.CreatedAt, u.UpdatedAt)
+		u.PeriodEndsAt, u.PeriodDays, nullableExpiry(u.ExpiresAt), u.QuotaPausedAt, u.UploadLimitBps, u.DownloadLimitBps, u.RateLimitError,
+		u.AddressFamily, u.PublicHost, u.PublicPort, u.CreatedAt, u.UpdatedAt)
 	if err != nil {
 		if isUniqueViolation(err) {
-			return fmt.Errorf("sing-box name or port already exists: %w", ErrConflict)
+			return fmt.Errorf("这台机器上已有同名或同端口的代理节点：%w", ErrConflict)
 		}
 		return fmt.Errorf("insert sing-box user: %w", err)
 	}
@@ -97,7 +99,7 @@ func (s *Store) ListSingBoxUsersOnNode(ctx context.Context, nodeID int64) ([]*mo
 const singBoxSelect = `SELECT id,node_id,name,protocol,port,enabled,source,status,
 	service_name,config_path,external_path,config_blob,base_quota_bytes,top_up_bytes,
 	used_in,used_out,raw_in,raw_out,period_started_at,period_ends_at,period_days,expires_at,quota_paused_at,
-	upload_limit_bps,download_limit_bps,rate_limit_error,created_at,updated_at FROM singbox_users`
+	upload_limit_bps,download_limit_bps,rate_limit_error,address_family,public_host,public_port,created_at,updated_at FROM singbox_users`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -108,7 +110,8 @@ func scanSingBoxUser(row rowScanner) (*model.SingBoxUser, error) {
 		&u.Source, &u.Status, &u.ServiceName, &u.ConfigPath, &u.ExternalPath,
 		&u.ConfigBlob, &u.BaseQuotaBytes, &u.TopUpBytes, &u.UsedIn, &u.UsedOut,
 		&u.RawIn, &u.RawOut, &u.PeriodStartedAt, &u.PeriodEndsAt, &u.PeriodDays, &expires, &u.QuotaPausedAt,
-		&u.UploadLimitBps, &u.DownloadLimitBps, &u.RateLimitError, &u.CreatedAt, &u.UpdatedAt)
+		&u.UploadLimitBps, &u.DownloadLimitBps, &u.RateLimitError,
+		&u.AddressFamily, &u.PublicHost, &u.PublicPort, &u.CreatedAt, &u.UpdatedAt)
 	if err == nil {
 		if expires.Valid {
 			u.ExpiresAt = expires.Time
@@ -142,11 +145,22 @@ func (s *Store) updateSingBoxUser(ctx context.Context, u *model.SingBoxUser, wri
 		u.PeriodStartedAt, u.PeriodEndsAt, u.PeriodDays, nullableExpiry(u.ExpiresAt), u.QuotaPausedAt, u.UploadLimitBps, u.DownloadLimitBps, u.RateLimitError, u.UpdatedAt, u.ID)
 	if err != nil {
 		if isUniqueViolation(err) {
-			return fmt.Errorf("sing-box name or port already exists: %w", ErrConflict)
+			return fmt.Errorf("这台机器上已有同名或同端口的代理节点：%w", ErrConflict)
 		}
 		return fmt.Errorf("update sing-box user: %w", err)
 	}
 	return checkAffected(res, "sing-box user", u.ID)
+}
+
+// SetSingBoxAddress records the address clients are given. The other updates
+// leave it alone: they may write back a record read before it changed.
+func (s *Store) SetSingBoxAddress(ctx context.Context, id int64, a model.SingBoxAddress) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE singbox_users SET address_family=?, public_host=?, public_port=?, updated_at=? WHERE id=?`,
+		a.AddressFamily, a.PublicHost, a.PublicPort, time.Now().UTC(), id)
+	if err != nil {
+		return fmt.Errorf("update sing-box address: %w", err)
+	}
+	return checkAffected(res, "sing-box user", id)
 }
 
 // MoveSingBoxPort records a managed user's new port and the configuration that
@@ -160,7 +174,7 @@ func (s *Store) MoveSingBoxPort(ctx context.Context, id int64, fromPort, toPort 
 		toPort, next, time.Now().UTC(), id, fromPort, previous)
 	if err != nil {
 		if isUniqueViolation(err) {
-			return fmt.Errorf("sing-box port %d already exists: %w", toPort, ErrConflict)
+			return fmt.Errorf("端口 %d 已经被别的代理节点占用：%w", toPort, ErrConflict)
 		}
 		return fmt.Errorf("move sing-box port: %w", err)
 	}
@@ -169,7 +183,7 @@ func (s *Store) MoveSingBoxPort(ctx context.Context, id int64, fromPort, toPort 
 		return fmt.Errorf("move sing-box port: %w", err)
 	}
 	if count == 0 {
-		return fmt.Errorf("sing-box user %d changed while its port was being moved: %w", id, ErrConflict)
+		return fmt.Errorf("改端口时节点又被改动了，请刷新后再试：%w", ErrConflict)
 	}
 	return nil
 }

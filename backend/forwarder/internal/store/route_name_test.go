@@ -3,12 +3,22 @@ package store
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 )
+
+func openTemp(t *testing.T) *Store {
+	t.Helper()
+	st, err := Open(t.Context(), storetest.Path(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
 
 func routeNamed(nodeID int64, name, slug string, port int, v6 bool) *model.Route {
 	return &model.Route{
@@ -25,7 +35,7 @@ func seedNode(t *testing.T, st *Store) *model.Node {
 		AuthType: model.AuthKey, AuthSecret: []byte("k"),
 		PortStart: 10000, PortEnd: 20000,
 	}
-	if err := st.CreateNode(context.Background(), node); err != nil {
+	if err := storetest.CreateNode(context.Background(), st, node); err != nil {
 		t.Fatalf("建节点: %v", err)
 	}
 	return node
@@ -64,62 +74,5 @@ func TestRouteNameIsUniquePerFamily(t *testing.T) {
 				t.Errorf("改成 v6 后与已有 v6 链路重名，应当报冲突，实际 %v", err)
 			}
 		}
-	}
-}
-
-// 迁移会重建表。子表都挂着 ON DELETE CASCADE，做错了会把每条链路的跳和流量
-// 一并删光，所以要用升级前就有数据的库来验证。
-func TestUpgradeKeepsHopsAndTraffic(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "forwarder.db")
-
-	full := migrations
-	t.Cleanup(func() { migrations = full })
-	migrations = nil
-
-	old, err := Open(ctx, path)
-	if err != nil {
-		t.Fatalf("按升级前的结构建库: %v", err)
-	}
-	node := seedNode(t, old)
-	route := routeNamed(node.ID, "老链路", "old", 10001, false)
-	if err := old.CreateRoute(ctx, route); err != nil {
-		t.Fatalf("建链路: %v", err)
-	}
-	record(t, old, route.ID, 100, 200)
-	record(t, old, route.ID, 1100, 2200)
-	old.Close()
-
-	migrations = full
-	st, err := Open(ctx, path)
-	if err != nil {
-		t.Fatalf("升级失败: %v", err)
-	}
-	defer st.Close()
-
-	got, err := st.RouteByID(ctx, route.ID)
-	if err != nil {
-		t.Fatalf("升级后链路丢了: %v", err)
-	}
-	if len(got.Hops) != 1 || got.Hops[0].RelayPort != 10001 {
-		t.Errorf("升级后跳没了或变了: %+v", got.Hops)
-	}
-	if tr := trafficOf(t, st, route.ID); tr.BytesIn != 1000 || tr.BytesOut != 2000 {
-		t.Errorf("升级后累计流量变了: %+v", tr)
-	}
-
-	var fk int
-	if err := st.db.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&fk); err != nil {
-		t.Fatalf("读外键开关: %v", err)
-	}
-	if fk != 1 {
-		t.Error("迁移完外键没重新打开，之后删链路不会级联清掉跳和流量")
-	}
-
-	if err := st.CreateRoute(ctx, routeNamed(node.ID, "老链路", "new", 10002, true)); err != nil {
-		t.Errorf("升级后的库仍然不许 v6 与 v4 同名: %v", err)
-	}
-	if err := st.CreateRoute(ctx, routeNamed(node.ID, "别的", "old", 10003, false)); !errors.Is(err, ErrConflict) {
-		t.Errorf("升级后 slug 唯一索引丢了，两条链路会共用同一个服务名: %v", err)
 	}
 }

@@ -52,7 +52,7 @@ func TestExportLegacyAdoptedAnyTLSWithoutReAdoption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := svc.ExportSingBoxBundle(context.Background(), u.ID, "203.0.113.10")
+	result, err := svc.ExportSingBoxUser(context.Background(), u.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,12 +105,16 @@ func TestExportGeneratedSingBoxClients(t *testing.T) {
 		t.Run(string(protocol), func(t *testing.T) {
 			st, svc := newTestLookup(t)
 			node := seedNode(t, st, "generated")
+			node.IPv6Entry = "2001:db8::5"
+			if err := st.UpdateNode(context.Background(), node); err != nil {
+				t.Fatal(err)
+			}
 			bundle, err := singbox.Generate(protocol, "Alice", 23001, "/etc/hop-forwarder/singbox/test", "2022-blake3-aes-256-gcm")
 			if err != nil {
 				t.Fatal(err)
 			}
 			u := seedExportBundle(t, svc, node.ID, bundle, "Alice")
-			result, err := svc.ExportSingBoxBundle(context.Background(), u.ID, "[2001:db8::5]")
+			result, err := svc.ExportSingBoxUser(context.Background(), u.ID, "ipv6")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -133,14 +137,14 @@ func TestExportRejectsExternalAndAmbiguousCredentials(t *testing.T) {
 	node := seedNode(t, st, "ambiguous")
 	raw := json.RawMessage(`{"inbounds":[{"type":"anytls","listen_port":21200,"users":[{"password":"secret-one"},{"password":"secret-two"}],"tls":{"enabled":true}}]}`)
 	u := seedExportBundle(t, svc, node.ID, &singbox.Bundle{Config: raw, Protocol: model.SingBoxAnyTLS, Name: "test", Port: 21200}, "test")
-	if _, err := svc.ExportSingBoxBundle(context.Background(), u.ID, node.Host); !errors.Is(err, singbox.ErrClientExport) {
+	if _, err := svc.ExportSingBoxUser(context.Background(), u.ID, ""); !errors.Is(err, singbox.ErrClientExport) {
 		t.Fatalf("ambiguous credentials accepted: %v", err)
 	}
 	u.Source = model.SingBoxExternal
 	if err := st.UpdateSingBoxUser(context.Background(), u); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ExportSingBoxBundle(context.Background(), u.ID, node.Host); !errors.Is(err, ErrSingBoxNotManaged) {
+	if _, err := svc.ExportSingBoxUser(context.Background(), u.ID, ""); !errors.Is(err, ErrSingBoxNotManaged) {
 		t.Fatalf("external credential export allowed: %v", err)
 	}
 }

@@ -49,14 +49,23 @@ const (
 )
 
 var (
-	ErrSingBoxName     = errors.New("sing-box user name must not be empty")
-	ErrSingBoxProtocol = errors.New("unsupported sing-box protocol")
-	ErrSingBoxPort     = errors.New("sing-box port must be between 1 and 65535")
-	ErrSingBoxQuota    = errors.New("sing-box quota must be zero (unlimited) or greater than zero")
-	ErrSingBoxRate     = errors.New("sing-box bandwidth must be zero (unlimited) or between 1 and 100000 Mbps")
-	ErrSingBoxPeriod   = errors.New("sing-box period must end after it starts")
-	ErrSingBoxNode     = errors.New("sing-box user must belong to a managed node")
+	ErrSingBoxName     = errors.New("请填写代理节点名称")
+	ErrSingBoxProtocol = errors.New("不支持这种代理协议")
+	ErrSingBoxPort     = errors.New("端口必须在 1–65535 之间")
+	ErrSingBoxQuota    = errors.New("流量额度不能是负数；0 表示不限量")
+	ErrSingBoxRate     = errors.New("限速必须在 1–100000 Mbps 之间；0 表示不限速")
+	ErrSingBoxPeriod   = errors.New("结束时间必须晚于开始时间")
+	ErrSingBoxNode     = errors.New("请选择代理节点所在的机器")
 )
+
+// SingBoxAddress is where clients reach a proxy node. A blank family follows
+// the machine's own addresses, a blank host is the machine's, and port 0 is
+// the port the node listens on.
+type SingBoxAddress struct {
+	AddressFamily string `json:"address_family"`
+	PublicHost    string `json:"public_host"`
+	PublicPort    int    `json:"public_port"`
+}
 
 type SingBoxUser struct {
 	ID       int64           `json:"id"`
@@ -87,8 +96,9 @@ type SingBoxUser struct {
 	UploadLimitBps   int64      `json:"upload_limit_bps"`
 	DownloadLimitBps int64      `json:"download_limit_bps"`
 	RateLimitError   string     `json:"rate_limit_error,omitempty"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	SingBoxAddress
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func (u *SingBoxUser) Validate() error {

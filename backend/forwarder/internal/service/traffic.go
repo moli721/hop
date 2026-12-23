@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/moli721/hop/backend/forwarder/internal/model"
@@ -28,7 +29,7 @@ func (s *Service) CollectTraffic(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	routes, err := s.store.ListRoutes(ctx)
+	routes, err := s.Routes(ctx)
 	if err != nil {
 		return err
 	}
@@ -104,11 +105,16 @@ func entryHopOrder(route *model.Route) int {
 
 // RouteTraffic returns cumulative totals keyed by route id.
 func (s *Service) RouteTraffic(ctx context.Context) (map[int64]*model.Traffic, error) {
-	return s.store.RouteTraffic(ctx)
+	traffic, err := s.store.RouteTraffic(ctx)
+	maps.DeleteFunc(traffic, func(id int64, _ *model.Traffic) bool { return s.jobs.isDeleting(id) })
+	return traffic, err
 }
 
 // DailyTraffic returns a route's recent per-day totals, newest first.
 func (s *Service) DailyTraffic(ctx context.Context, routeID int64, days int) ([]model.DailyTraffic, error) {
+	if s.jobs.isDeleting(routeID) {
+		return nil, ErrRouteDeleted
+	}
 	if days <= 0 || days > 365 {
 		days = 30
 	}
@@ -192,7 +198,7 @@ type QuotaState struct {
 // as zero would let it run past any allowance forever. Neither is acceptable,
 // so the quota simply does not apply until counting works.
 func (s *Service) EnforceQuotas(ctx context.Context) (nearLimit bool, err error) {
-	routes, err := s.store.ListRoutes(ctx)
+	routes, err := s.Routes(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -285,7 +291,7 @@ func (s *Service) resumeFromQuota(ctx context.Context, routeID int64) error {
 
 // QuotaStates reports period usage for every capped route.
 func (s *Service) QuotaStates(ctx context.Context) ([]QuotaState, error) {
-	routes, err := s.store.ListRoutes(ctx)
+	routes, err := s.Routes(ctx)
 	if err != nil {
 		return nil, err
 	}

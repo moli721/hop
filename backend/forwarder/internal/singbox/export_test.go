@@ -27,7 +27,7 @@ func TestExportClientGeneratedProtocols(t *testing.T) {
 			}
 			original := append([]byte(nil), b.Config...)
 			for _, host := range []string{"192.0.2.2", "2001:db8::2", "[2001:db8::2]", "proxy.example.com"} {
-				link, raw, err := b.ExportClient(host)
+				link, raw, err := b.ExportClient(host, b.Port)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -62,7 +62,7 @@ func TestExportClientLegacyAnyTLS(t *testing.T) {
 		"tls":   map[string]any{"enabled": true, "certificate_path": "/etc/sing-box/certs/test/cert.pem", "key_path": "/etc/sing-box/certs/test/key.pem"}}
 	b := testBundle(t, in)
 	b.Protocol = model.SingBoxAnyTLS
-	link, raw, err := b.ExportClient("192.0.2.2")
+	link, raw, err := b.ExportClient("192.0.2.2", b.Port)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestExportClientRealityDerivesPublicKey(t *testing.T) {
 			"users": []any{map[string]any{"uuid": "test-uuid", "flow": "xtls-rprx-vision"}},
 			"tls": map[string]any{"enabled": true, "reality": map[string]any{"enabled": true,
 				"private_key": privateKey, "short_id": []string{"0123abcd"}, "handshake": map[string]any{"server": "example.com"}}}})
-		link, raw, err := b.ExportClient("2001:db8::2")
+		link, raw, err := b.ExportClient("2001:db8::2", b.Port)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +122,7 @@ func TestExportClientActualVLESSTLSOverridesStaleProtocol(t *testing.T) {
 		"users": []any{map[string]any{"uuid": "original-uuid"}},
 		"tls":   map[string]any{"enabled": true, "server_name": "example.com", "alpn": []string{"h2", "http/1.1"}}})
 	b.Protocol = model.SingBoxVLESSReality
-	link, raw, err := b.ExportClient("192.0.2.2")
+	link, raw, err := b.ExportClient("192.0.2.2", b.Port)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestExportClientActualVLESSTLSOverridesStaleProtocol(t *testing.T) {
 func TestExportClientSSIdentityKeys(t *testing.T) {
 	b := testBundle(t, map[string]any{"type": "shadowsocks", "listen_port": 21200,
 		"method": "2022-blake3-aes-256-gcm", "password": "server+key/==", "users": []any{map[string]any{"password": "user+key/="}}})
-	link, raw, err := b.ExportClient("192.0.2.2")
+	link, raw, err := b.ExportClient("192.0.2.2", b.Port)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestExportClientHysteriaObfsAndTUIC(t *testing.T) {
 		"users": []any{map[string]any{"password": "auth:@?中文"}},
 		"obfs":  map[string]any{"type": "salamander", "password": "obfs?&#中文"},
 		"tls":   map[string]any{"enabled": true, "server_name": "hy.example.com"}})
-	link, raw, err := b.ExportClient("192.0.2.2")
+	link, raw, err := b.ExportClient("192.0.2.2", b.Port)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestExportClientHysteriaObfsAndTUIC(t *testing.T) {
 	b = testBundle(t, map[string]any{"type": "tuic", "listen_port": 21200,
 		"users":              []any{map[string]any{"uuid": "original-uuid", "password": "pass:@?中文"}},
 		"congestion_control": "new_reno", "tls": map[string]any{"enabled": true}})
-	link, raw, err = b.ExportClient("[2001:db8::2]")
+	link, raw, err = b.ExportClient("[2001:db8::2]", b.Port)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestExportClientTransports(t *testing.T) {
 		b := testBundle(t, map[string]any{"type": "vless", "listen_port": 21200,
 			"users": []any{map[string]any{"uuid": "test-uuid"}}, "transport": transport,
 			"tls": map[string]any{"enabled": true, "server_name": "example.com"}})
-		link, raw, err := b.ExportClient("192.0.2.2")
+		link, raw, err := b.ExportClient("192.0.2.2", b.Port)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -274,18 +274,18 @@ func TestExportClientRejectsUnsafeOrAmbiguousConfig(t *testing.T) {
 			in := base()
 			tc.edit(in)
 			b := testBundle(t, in)
-			link, raw, err := b.ExportClient("192.0.2.2")
+			link, raw, err := b.ExportClient("192.0.2.2", b.Port)
 			if !errors.Is(err, ErrClientExport) || link != "" || raw != nil || strings.Contains(err.Error(), "secret-never-in-error") {
 				t.Fatal("unsafe export did not fail safely")
 			}
 		})
 	}
 	b := testBundle(t, base(), base())
-	if _, _, err := b.ExportClient("192.0.2.2"); !errors.Is(err, ErrClientExport) {
+	if _, _, err := b.ExportClient("192.0.2.2", b.Port); !errors.Is(err, ErrClientExport) {
 		t.Fatal("duplicate matching inbounds must be rejected")
 	}
 	b.Config = json.RawMessage(`{"inbounds":[{"users":"secret-never-in-error"}]}`)
-	if _, _, err := b.ExportClient("192.0.2.2"); !errors.Is(err, ErrClientExport) || strings.Contains(err.Error(), "secret-never-in-error") {
+	if _, _, err := b.ExportClient("192.0.2.2", b.Port); !errors.Is(err, ErrClientExport) || strings.Contains(err.Error(), "secret-never-in-error") {
 		t.Fatal("invalid server JSON should return sanitized error")
 	}
 }
@@ -293,7 +293,7 @@ func TestExportClientRejectsUnsafeOrAmbiguousConfig(t *testing.T) {
 func TestExportClientRejectsInvalidHost(t *testing.T) {
 	b := testBundle(t, map[string]any{"type": "shadowsocks", "listen_port": 21200, "method": "2022-blake3-aes-256-gcm", "password": "secret"})
 	for _, host := range []string{"", "192.0.2.2:123", "https://example.com", "example.com?test", "not an address", "example.com\n" + "@evil.test", "[invalid]", "%HOST%"} {
-		if _, _, err := b.ExportClient(host); !errors.Is(err, ErrClientExport) {
+		if _, _, err := b.ExportClient(host, b.Port); !errors.Is(err, ErrClientExport) {
 			t.Fatalf("invalid host should fail safely: %q", host)
 		}
 	}

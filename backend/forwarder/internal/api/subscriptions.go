@@ -2,37 +2,27 @@ package api
 
 import (
 	"errors"
-	"github.com/go-chi/chi/v5"
-	"github.com/moli721/hop/backend/forwarder/internal/service"
-	"github.com/moli721/hop/backend/forwarder/internal/store"
-	"github.com/moli721/hop/backend/forwarder/internal/subscription"
 	"mime"
 	"net/http"
 	"strconv"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/subscription"
 )
 
-func (s *Server) registerSubscriptions(r chi.Router) {
-	r.Group(func(r chi.Router) {
-		r.Use(s.recoveryNoStore)
-		r.Get("/subscriptions", s.handleSubscriptions)
-		r.Get("/subscriptions/candidates", s.handleSubscriptionCandidates)
-		r.Post("/subscriptions", s.handleSubscriptions)
-		r.Patch("/subscriptions/{id}", s.handleSubscriptionUpdate)
-		r.Delete("/subscriptions/{id}", s.handleSubscriptionDelete)
-		r.Post("/subscriptions/{id}/reset-token", s.handleSubscriptionReset)
-		r.Get("/subscriptions/{id}/preview", s.handleSubscriptionPreview)
-	})
-}
-func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodGet {
-		v, e := s.svc.ListSubscriptions(r.Context())
-		if e != nil {
-			writeError(w, 500, "读取订阅列表失败")
-			return
-		}
-		writeJSON(w, 200, map[string]any{"subscriptions": v})
+func (s *Server) handleListSubscriptions(w http.ResponseWriter, r *http.Request) {
+	subscriptions, err := s.svc.ListSubscriptions(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取订阅列表失败")
 		return
 	}
+	writeJSON(w, http.StatusOK, map[string]any{"subscriptions": subscriptions})
+}
+
+func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name    string  `json:"name"`
 		UserIDs []int64 `json:"user_ids"`
@@ -50,10 +40,11 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "订阅创建失败，请检查名称和所选节点")
 		return
 	}
-	s.audit(r, "subscription.create", strconv.FormatInt(v.ID, 10), "")
+	s.audit(r, "subscription.create", idText(v.ID), "")
 	writeJSON(w, 201, map[string]any{"subscription": v, "token": t})
 }
-func (s *Server) handleSubscriptionUpdate(w http.ResponseWriter, r *http.Request) {
+
+func (s *Server) handleUpdateSubscription(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
@@ -76,10 +67,11 @@ func (s *Server) handleSubscriptionUpdate(w http.ResponseWriter, r *http.Request
 		writeError(w, 400, "订阅更新失败，请检查名称和所选节点")
 		return
 	}
-	s.audit(r, "subscription.update", strconv.FormatInt(id, 10), "")
+	s.audit(r, "subscription.update", idText(id), "")
 	writeJSON(w, 200, v)
 }
-func (s *Server) handleSubscriptionDelete(w http.ResponseWriter, r *http.Request) {
+
+func (s *Server) handleDeleteSubscription(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
@@ -88,10 +80,11 @@ func (s *Server) handleSubscriptionDelete(w http.ResponseWriter, r *http.Request
 		writeError(w, 409, "订阅删除失败，请刷新后重试")
 		return
 	}
-	s.audit(r, "subscription.delete", strconv.FormatInt(id, 10), "")
+	s.audit(r, "subscription.delete", idText(id), "")
 	w.WriteHeader(204)
 }
-func (s *Server) handleSubscriptionReset(w http.ResponseWriter, r *http.Request) {
+
+func (s *Server) handleResetSubscription(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
@@ -101,9 +94,10 @@ func (s *Server) handleSubscriptionReset(w http.ResponseWriter, r *http.Request)
 		writeError(w, 404, "订阅不存在或不可用")
 		return
 	}
-	s.audit(r, "subscription.reset-token", strconv.FormatInt(id, 10), "")
+	s.audit(r, "subscription.reset-token", idText(id), "")
 	writeJSON(w, 200, map[string]string{"token": t})
 }
+
 func (s *Server) handleSubscriptionPreview(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
@@ -111,11 +105,12 @@ func (s *Server) handleSubscriptionPreview(w http.ResponseWriter, r *http.Reques
 	}
 	s.renderSubscription(w, r, id, "")
 }
+
 func (s *Server) handleSubscriptionDownload(w http.ResponseWriter, r *http.Request) {
 	s.renderSubscription(w, r, 0, chi.URLParam(r, "token"))
 }
+
 func (s *Server) renderSubscription(w http.ResponseWriter, r *http.Request, id int64, token string) {
-	w.Header().Set("Cache-Control", "no-store")
 	format := r.URL.Query().Get("format")
 	if format == "" {
 		format = subscription.FormatForUserAgent(r.UserAgent())
@@ -154,13 +149,13 @@ func (s *Server) handleSubscriptionLink(w http.ResponseWriter, r *http.Request) 
 		case errors.Is(err, store.ErrNotFound):
 			writeError(w, 404, "订阅不存在或不可用")
 		case errors.Is(err, service.ErrSubscriptionLinkUnavailable):
-			writeJSON(w, 409, map[string]string{"error": "旧订阅未保存可恢复链接，请手动重置一次；旧地址不会自动改变", "code": "subscription_link_unavailable"})
+			writeErrorCode(w, 409, "subscription_link_unavailable", "旧订阅未保存可恢复链接，请手动重置一次；旧地址不会自动改变")
 		default:
 			writeError(w, 500, "订阅链接读取失败，请检查加密密钥和数据完整性")
 		}
 		return
 	}
-	s.audit(r, "subscription.link_view", strconv.FormatInt(id, 10), "")
+	s.audit(r, "subscription.link_view", idText(id), "")
 	writeJSON(w, 200, map[string]string{"token": token})
 }
 

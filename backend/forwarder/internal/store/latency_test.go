@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 )
 
 func seedRoute(t *testing.T, st *Store) *model.Route {
@@ -18,7 +19,7 @@ func seedRoute(t *testing.T, st *Store) *model.Route {
 			AuthType: model.AuthPassword, AuthSecret: []byte("x"),
 			PortStart: 10000, PortEnd: 65535,
 		}
-		if err := st.CreateNode(ctx, n); err != nil {
+		if err := storetest.CreateNode(ctx, st, n); err != nil {
 			t.Fatalf("create node %s: %v", name, err)
 		}
 		nodeIDs = append(nodeIDs, n.ID)

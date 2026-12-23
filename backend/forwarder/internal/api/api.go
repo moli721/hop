@@ -1,5 +1,9 @@
-// Package api exposes the HTTP interface: a JSON API under /api and the
-// embedded single-page frontend everywhere else.
+// Package api is what Hop's web server and the machines talk to: JSON under
+// /api and subscriptions under /sub.
+//
+// The server only listens on Hop's own socket. Hop checks the admin's session
+// and passes on who is asking and from where; machines, subscriptions and the
+// Telegram page are checked here.
 package api
 
 import (
@@ -7,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,303 +20,186 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/moli721/hop/backend/forwarder/internal/auth"
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/singbox"
 	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
-
-const sessionCookie = "hop_forwarder_session"
 
 // auditWriteTimeout bounds an audit write that has outlived its request.
 const auditWriteTimeout = 5 * time.Second
 
 type contextKey string
 
-const userContextKey contextKey = "user"
-const rawRemoteAddrKey contextKey = "rawRemoteAddr"
+const actorKey contextKey = "actor"
 
 // Server wires the API handlers together.
 type Server struct {
-	auth         *auth.Service
-	svc          *service.Service
-	log          *slog.Logger
-	static       http.Handler
-	secure       bool
-	limiter      *rateLimiter
-	telegram     *telegramState
-	bridgeSecret string
-	publicURL    string
-
-	autoAgentMu      sync.Mutex
-	autoAgentTickets map[string]autoAgentEntry
+	svc      *service.Service
+	log      *slog.Logger
+	limiter  *rateLimiter
+	telegram *telegramState
 }
 
-// Config configures the HTTP server.
-type Config struct {
-	Auth    *auth.Service
-	Service *service.Service
-	Logger  *slog.Logger
-	Static  http.Handler
-	// SecureCookies marks session cookies Secure. It is on whenever the panel
-	// is reached over HTTPS, which is the supported deployment.
-	SecureCookies bool
-	// BridgeSecret enables signed requests from the local management panel.
-	BridgeSecret string
-	// PublicURL overrides the request origin for links used outside the panel.
-	PublicURL string
-}
-
-func NewServer(cfg Config) *Server {
-	return &Server{
-		auth:         cfg.Auth,
-		svc:          cfg.Service,
-		log:          cfg.Logger,
-		static:       cfg.Static,
-		secure:       cfg.SecureCookies,
-		limiter:      newRateLimiter(10, time.Minute),
-		telegram:     newTelegramState(cfg.Service),
-		bridgeSecret: cfg.BridgeSecret,
-		publicURL:    cfg.PublicURL,
-	}
+func NewServer(svc *service.Service, logger *slog.Logger) *Server {
+	return &Server{svc: svc, log: logger, limiter: newRateLimiter(10, time.Minute), telegram: newTelegramState(svc)}
 }
 
 // Handler builds the HTTP routes.
 func (s *Server) Handler() http.Handler {
-	return s.panelHandler()
-}
-
-func (s *Server) panelHandler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID)
-	r.Use(saveRawRemoteAddr)
-	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
-	r.Use(securityHeaders)
+	// chi answers these with an empty body by default, which leaves an API
+	// client staring at a bare status code.
+	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "页面或接口不存在")
+	})
+	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusMethodNotAllowed, "这个接口不支持这种操作")
+	})
+	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, map[string]bool{"ok": true}) })
 
-	r.Route("/api", func(r chi.Router) {
-		// chi answers these with an empty body by default, which leaves an API
-		// client staring at a bare status code.
-		r.NotFound(func(w http.ResponseWriter, r *http.Request) {
-			writeError(w, http.StatusNotFound, "no such endpoint: "+r.Method+" "+r.URL.Path)
-		})
-		r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
-			writeError(w, http.StatusMethodNotAllowed, r.Method+" is not allowed on "+r.URL.Path)
-		})
+	r.Group(func(r chi.Router) {
+		r.Use(noStore)
+		r.With(s.rateLimit).Get("/sub/{token}", s.handleSubscriptionDownload)
+		r.Route("/api", func(r chi.Router) {
+			// The installer authenticates with its one-shot enrollment token,
+			// since it runs on a bare machine.
+			r.With(s.rateLimit).Get("/enroll/key", s.handleEnrollKey)
+			r.With(s.rateLimit).Get("/enroll/realm", s.handleEnrollRealm)
+			r.With(s.rateLimit).Post("/enroll/report", s.handleEnrollReport)
+			r.Get("/agent/ws", s.svc.ServeAgent)
+			r.Get("/agent/binary", s.handleAgentBinary)
 
-		if s.bridgeSecret != "" {
-			r.Route("/internal", s.registerBridge)
-		}
-
-		r.With(s.recoveryNoStore, s.rateLimit).Post("/telegram/auth", s.handleTelegramAuth)
-		r.With(s.recoveryNoStore, s.requireAuth).Get("/telegram/machine-draft", s.handleTelegramMachineDraft)
-		r.With(s.recoveryNoStore, s.requireAuth).Get("/account/telegram", s.handleTelegramStatus)
-		r.With(s.recoveryNoStore, s.requireAuth, s.rateLimit).Put("/account/telegram", s.handleTelegramConfig)
-		r.With(s.recoveryNoStore, s.requireAuth, s.rateLimit).Post("/account/telegram/bind", s.handleTelegramBind)
-		r.With(s.recoveryNoStore, s.requireAuth, s.rateLimit).Delete("/account/telegram/bind", s.handleTelegramBind)
-		r.Get("/setup/status", s.handleSetupStatus)
-		r.With(s.rateLimit).Post("/setup", s.handleSetup)
-		r.With(s.rateLimit).Post("/setup/confirm", s.handleSetupConfirm)
-		r.With(s.rateLimit).Post("/login", s.handleLogin)
-		r.With(s.recoveryNoStore, s.rateLimit).Post("/recovery/question", s.handleRecoveryQuestion)
-		r.With(s.recoveryNoStore, s.rateLimit).Post("/recovery/reset", s.handleRecoveryReset)
-		r.With(s.recoveryNoStore, s.requireAuth).Get("/subscriptions/{id}/link", s.handleSubscriptionLink)
-		r.With(s.recoveryNoStore, s.requireAuth).Get("/account/recovery", s.handleRecoveryStatus)
-		r.With(s.recoveryNoStore, s.requireAuth, s.rateLimit).Post("/account/recovery", s.handleConfigureRecovery)
-		r.With(s.recoveryNoStore, s.requireAuth, s.rateLimit).Delete("/account/recovery", s.handleDisableRecovery)
-
-		// The installer authenticates with its one-shot enrollment token
-		// rather than a session, since it runs on a bare machine.
-		r.With(s.rateLimit).Get("/enroll/key", s.handleEnrollKey)
-		r.With(s.rateLimit).Get("/enroll/realm", s.handleEnrollRealm)
-		r.With(s.rateLimit).Post("/enroll/report", s.handleEnrollReport)
-		r.Get("/agent/ws", s.handleAgentSocket)
-		r.Get("/agent/binary", s.handleAgentBinary)
-
-		r.Group(func(r chi.Router) {
-			r.Use(s.requireAuth)
-
-			s.registerSubscriptions(r)
-			r.Post("/logout", s.handleLogout)
-			r.Get("/me", s.handleMe)
-			r.Post("/password", s.handleChangePassword)
-			r.Post("/account/username", s.handleChangeUsername)
-			r.Post("/account/totp/begin", s.handleBeginTOTP)
-			r.Post("/account/totp/enable", s.handleEnableTOTP)
-			r.Post("/account/totp/disable", s.handleDisableTOTP)
-			r.Post("/account/sessions/revoke", s.handleRevokeSessions)
-			r.Post("/account/avatar", s.handleSetAvatar)
-			r.Delete("/account/avatar", s.handleClearAvatar)
-
-			r.Post("/enroll/ticket", s.handleEnrollTicket)
-
-			r.Get("/nodes", s.handleListNodes)
-			r.Post("/nodes", s.handleCreateNode)
-			r.Put("/nodes/order", s.handleReorderNodes)
-			r.Get("/nodes/{id}", s.handleGetNode)
-			r.Put("/nodes/{id}", s.handleUpdateNode)
-			r.Delete("/nodes/{id}", s.handleDeleteNode)
-			r.Post("/nodes/{id}/probe", s.handleProbeNode)
-			r.Post("/nodes/{id}/realm", s.handleInstallRealm)
-			r.Post("/nodes/{id}/agent", s.handleInstallAgent)
-			r.Delete("/nodes/{id}/agent", s.handleRemoveAgent)
-			r.Get("/agents", s.handleListAgents)
-			r.Get("/nodes/{id}/singbox/scan", s.handleScanSingBox)
-			r.Post("/nodes/{id}/reenroll", s.handleReenrollTicket)
-
-			r.Get("/routes", s.handleListRoutes)
-			r.Post("/routes", s.handleCreateRoute)
-			r.Put("/routes/order", s.handleReorderRoutes)
-			r.Get("/routes/{id}", s.handleGetRoute)
-			r.Put("/routes/{id}", s.handleUpdateRoute)
-			r.Delete("/routes/{id}", s.handleDeleteRoute)
-			r.Post("/routes/{id}/apply", s.handleApplyRoute)
-			r.Post("/routes/{id}/verify", s.handleVerifyRoute)
-			r.Post("/routes/{id}/stop", s.handleStopRoute)
-			r.Post("/routes/{id}/start", s.handleStartRoute)
-
-			r.Get("/routes/{id}/traffic", s.handleRouteTraffic)
-
-			r.Get("/status", s.handleStatus)
-			r.Get("/traffic", s.handleTraffic)
-			r.Get("/traffic/daily", s.handleDailyTotals)
-			r.Get("/quotas", s.handleQuotas)
-			r.Get("/metrics", s.handleMetrics)
-			r.Get("/events", s.handleEvents)
-			r.Get("/online-ips", s.handleOnlineIPs)
-			r.Get("/singbox/users", s.handleListSingBoxUsers)
-			r.Post("/singbox/users", s.handleCreateSingBoxUser)
-			r.Put("/singbox/users/{id}", s.handleUpdateSingBoxUser)
-			r.Put("/singbox/users/{id}/port", s.handleChangeSingBoxPort)
-			r.Post("/singbox/users/{id}/start", s.handleStartSingBoxUser)
-			r.Post("/singbox/users/{id}/stop", s.handleStopSingBoxUser)
-			r.Post("/singbox/users/{id}/top-up", s.handleTopUpSingBoxUser)
-			r.Post("/singbox/users/{id}/reduce", s.handleReduceSingBoxQuota)
-			r.Post("/singbox/users/{id}/reset", s.handleResetSingBoxUser)
-			r.Post("/singbox/users/{id}/expiry", s.handleExtendSingBoxExpiry)
-			r.Post("/singbox/users/{id}/adopt", s.handleAdoptSingBoxUser)
-			r.Get("/singbox/users/{id}/export", s.handleExportSingBoxUser)
-			r.Delete("/singbox/users/{id}", s.handleDeleteSingBoxUser)
-			r.Get("/alerts/settings", s.handleAlertSettings)
-			r.Put("/alerts/settings", s.handleSaveAlertSettings)
-			r.Post("/alerts/test", s.handleTestAlert)
-			r.Get("/audit", s.handleAudit)
-			r.Get("/traffic-audit", s.handleTrafficAudit)
-
-			// Unlocking is reachable from an ordinary session; everything it
-			// unlocks is not.
-			r.Get("/console/status", s.handleConsoleStatus)
-			r.With(s.rateLimit).Post("/console/unlock", s.handleConsoleUnlock)
-
+			r.Route("/telegram", func(r chi.Router) {
+				r.With(s.rateLimit).Post("/auth", s.handleTelegramAuth)
+				r.Group(func(r chi.Router) {
+					r.Use(s.requireTelegram)
+					s.registerShared(r)
+				})
+			})
 			r.Group(func(r chi.Router) {
-				r.Use(s.requireConsoleUnlocked)
-
-				r.Get("/nodes/{id}/console", s.handleConsole)
-				r.Get("/console/commands", s.handleListConsoleCommands)
-				r.Post("/console/commands", s.handleCreateConsoleCommand)
-				r.Delete("/console/commands/{id}", s.handleDeleteConsoleCommand)
+				r.Use(requireActor)
+				s.registerShared(r)
+				s.registerAdmin(r)
 			})
 		})
 	})
-
-	r.With(s.recoveryNoStore, s.rateLimit).Get("/sub/{token}", s.handleSubscriptionDownload)
-	r.Get("/enroll.sh", s.handleEnrollScript)
-	r.Get("/uninstall.sh", s.handleUninstallScript)
-
-	if s.static != nil {
-		// The Mini App also accepts /telegram/ where relative asset URLs
-		// resolve one directory deeper than on /telegram.
-		r.Handle("/telegram/assets/*", http.StripPrefix("/telegram", s.static))
-		r.NotFound(s.static.ServeHTTP)
-	}
 	return r
 }
 
-// RealIP rewrites RemoteAddr for logging and rate limiting. Only the socket
-// peer can establish that a request came through a local connection.
-func saveRawRemoteAddr(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := context.WithValue(r.Context(), rawRemoteAddrKey, r.RemoteAddr)
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
+// registerShared adds what the admin and the Telegram page may both do. What
+// is not listed here is out of reach from Telegram.
+func (s *Server) registerShared(r chi.Router) {
+	r.Get("/nodes", s.handleListNodes)
+	r.Get("/nodes/{id}", s.handleGetNode)
+	r.Put("/nodes/{id}", s.handleUpdateNode)
+	r.Post("/nodes/{id}/probe", s.handleProbeNode)
+	r.Post("/nodes/{id}/realm", s.handleInstallRealm)
+	r.Post("/nodes/{id}/agent", s.handleInstallAgent)
+	r.Delete("/nodes/{id}/agent", s.handleRemoveAgent)
+	r.Get("/nodes/{id}/singbox/scan", s.handleScanSingBox)
+	r.Get("/agents", s.handleListAgents)
+
+	r.Get("/routes", s.handleListRoutes)
+	r.Post("/routes", s.handleCreateRoute)
+	r.Put("/routes/order", s.handleReorderRoutes)
+	r.Get("/routes/state", s.handleRouteWork)
+	r.Get("/routes/{id}", s.handleGetRoute)
+	r.Put("/routes/{id}", s.handleUpdateRoute)
+	r.Delete("/routes/{id}", s.handleDeleteRoute)
+	r.Post("/routes/{id}/apply", s.handleApplyRoute)
+	r.Post("/routes/{id}/verify", s.handleVerifyRoute)
+	r.Post("/routes/{id}/stop", s.handleStopRoute)
+	r.Post("/routes/{id}/start", s.handleStartRoute)
+	r.Get("/routes/{id}/traffic", s.handleRouteTraffic)
+
+	r.Get("/status", s.handleStatus)
+	r.Get("/traffic", s.handleTraffic)
+	r.Get("/traffic/daily", s.handleDailyTotals)
+	r.Get("/quotas", s.handleQuotas)
+	r.Get("/metrics", s.handleMetrics)
+	r.Get("/online-ips", s.handleOnlineIPs)
+
+	r.Get("/singbox/users", s.handleListSingBoxUsers)
+	r.Post("/singbox/users", s.handleCreateSingBoxUser)
+	r.Post("/singbox/batch", s.handleSingBoxBatch)
+	r.Put("/singbox/users/{id}", s.handleUpdateSingBoxUser)
+	r.Delete("/singbox/users/{id}", s.handleDeleteSingBoxUser)
+	r.Put("/singbox/users/{id}/port", s.handleChangeSingBoxPort)
+	r.Post("/singbox/users/{id}/start", s.handleStartSingBoxUser)
+	r.Post("/singbox/users/{id}/stop", s.handleStopSingBoxUser)
+	r.Post("/singbox/users/{id}/top-up", s.handleTopUpSingBoxUser)
+	r.Post("/singbox/users/{id}/reduce", s.handleReduceSingBoxQuota)
+	r.Post("/singbox/users/{id}/reset", s.handleResetSingBoxUser)
+	r.Post("/singbox/users/{id}/expiry", s.handleExtendSingBoxExpiry)
+	r.Post("/singbox/users/{id}/adopt", s.handleAdoptSingBoxUser)
+	r.Get("/singbox/users/{id}/export", s.handleExportSingBoxUser)
+
+	// Deleting a proxy node says which subscriptions lose it.
+	r.Get("/subscriptions", s.handleListSubscriptions)
 }
 
-func isRawLoopback(r *http.Request) bool {
-	addr, _ := r.Context().Value(rawRemoteAddrKey).(string)
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		host = addr
-	}
-	return net.ParseIP(host).IsLoopback()
+// registerAdmin adds what only Hop's admin may do.
+func (s *Server) registerAdmin(r chi.Router) {
+	r.Post("/nodes", s.handleCreateNode)
+	r.Delete("/nodes/{id}", s.handleDeleteNode)
+	r.Post("/nodes/{id}/exec", s.handleExec)
+	r.Post("/enroll/tickets", s.handleEnrollTicket)
+
+	r.Post("/subscriptions", s.handleCreateSubscription)
+	r.Get("/subscriptions/candidates", s.handleSubscriptionCandidates)
+	r.Patch("/subscriptions/{id}", s.handleUpdateSubscription)
+	r.Delete("/subscriptions/{id}", s.handleDeleteSubscription)
+	r.Post("/subscriptions/{id}/reset-token", s.handleResetSubscription)
+	r.Get("/subscriptions/{id}/link", s.handleSubscriptionLink)
+	r.Get("/subscriptions/{id}/preview", s.handleSubscriptionPreview)
+
+	r.Get("/events", s.handleEvents)
+	r.Get("/audit", s.handleAudit)
+	r.Get("/traffic-audit", s.handleTrafficAudit)
+	r.Get("/alerts/settings", s.handleAlertSettings)
+	r.Put("/alerts/settings", s.handleSaveAlertSettings)
+	r.Post("/alerts/test", s.handleTestAlert)
+
+	r.Get("/nodes/{id}/console", s.handleConsole)
+	r.Get("/console/commands", s.handleListConsoleCommands)
+	r.Post("/console/commands", s.handleCreateConsoleCommand)
+	r.Delete("/console/commands/{id}", s.handleDeleteConsoleCommand)
 }
 
-// securityHeaders sets defensive headers on every response. The CSP is strict
-// because the panel renders no third-party content.
-func securityHeaders(next http.Handler) http.Handler {
+func noStore(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		frame, ancestors := "DENY", "'none'"
-		if isRawLoopback(r) && r.Header.Get("X-Hop-Embed") == "1" {
-			frame, ancestors = "SAMEORIGIN", "'self'"
-		}
-		h.Set("X-Frame-Options", frame)
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy",
-			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors "+ancestors)
-		if r.URL.Path == "/telegram" || r.URL.Path == "/telegram/" {
-			h.Del("X-Frame-Options")
-			h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org")
-		}
+		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
 }
 
-// requireAuth rejects requests without a valid session.
-func (s *Server) requireAuth(next http.Handler) http.Handler {
+// requireActor lets in what Hop passes on for somebody it has checked.
+func requireActor(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "" {
-			s.authenticateTelegram(w, r, next)
+		actor := r.Header.Get("X-Hop-Actor")
+		if actor == "" {
+			writeError(w, http.StatusUnauthorized, "请先登录后台")
 			return
 		}
-		cookie, err := r.Cookie(sessionCookie)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "not authenticated")
-			return
-		}
-		user, err := s.auth.Authenticate(r.Context(), cookie.Value)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "session expired")
-			return
-		}
-		ctx := context.WithValue(r.Context(), userContextKey, user)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), actorKey, actor)))
 	})
-}
-
-func userFrom(ctx context.Context) *store.User {
-	u, _ := ctx.Value(userContextKey).(*store.User)
-	return u
 }
 
 // rateLimit throttles unauthenticated endpoints per client address.
 func (s *Server) rateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.limiter.allow(clientIP(r)) {
-			writeError(w, http.StatusTooManyRequests, "too many attempts, slow down")
+			writeError(w, http.StatusTooManyRequests, "请求太频繁，请稍后再试")
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
+// clientIP is the visitor's address as Hop reports it.
+func clientIP(r *http.Request) string { return r.Header.Get("X-Real-IP") }
 
 // rateLimiter is a fixed-window counter keyed by client address.
 type rateLimiter struct {
@@ -364,113 +250,111 @@ func (l *rateLimiter) sweep(now time.Time) {
 	}
 }
 
-func (s *Server) setSessionCookie(w http.ResponseWriter, token string, expires time.Time) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookie,
-		Value:    token,
-		Path:     "/",
-		Expires:  expires,
-		HttpOnly: true,
-		Secure:   s.secure,
-		SameSite: http.SameSiteStrictMode,
-	})
-}
-
-func (s *Server) clearSessionCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookie,
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		HttpOnly: true,
-		Secure:   s.secure,
-		SameSite: http.SameSiteStrictMode,
-	})
-}
-
 // audit records an operator action, logging rather than failing the request
 // when the write itself errors.
 func (s *Server) audit(r *http.Request, action, target, detail string) {
-	actor := "anonymous"
-	if r.Context().Value(bridgeActorKey) == true {
-		actor = "hop"
+	actor, ok := r.Context().Value(actorKey).(string)
+	if !ok {
+		actor = "anonymous"
 	}
-	if u := userFrom(r.Context()); u != nil {
-		actor = u.Username
-	}
-	if actorID, ok := r.Context().Value(telegramActorKey).(int64); ok {
-		actor = "telegram:" + strconv.FormatInt(actorID, 10) + ":" + actor
-	}
-	entry := &model.AuditLog{
-		Actor:  actor,
-		Action: action,
-		Target: target,
-		Detail: detail,
-		IP:     clientIP(r),
-	}
+	s.appendAudit(r.Context(), &model.AuditLog{Actor: actor, Action: action, Target: target, Detail: detail, IP: clientIP(r)})
+}
 
+func (s *Server) appendAudit(ctx context.Context, entry *model.AuditLog) {
 	// Audit is called after the action has taken effect, so tying the write to
 	// the request context gets the ordering exactly backwards: the client
 	// disconnecting erases the record of something that already happened, and
 	// the slow requests most likely to be abandoned are the ones worth
 	// recording. Detach, but keep a deadline so a stuck write cannot pile up.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), auditWriteTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditWriteTimeout)
 	defer cancel()
 
 	if err := s.svc.Store().AppendAudit(ctx, entry); err != nil {
-		s.log.Error("append audit log", "action", action, "error", err)
+		s.log.Error("append audit log", "action", entry.Action, "error", err)
 	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	if payload == nil {
-		return
-	}
-	if err := json.NewEncoder(w).Encode(payload); err != nil {
-		// The status line is already sent, so the only useful action left is
-		// to stop writing.
-		return
-	}
+	// The status line is already sent, so there is nothing left to do about an
+	// error.
+	_ = json.NewEncoder(w).Encode(payload)
 }
+
+func writeOK(w http.ResponseWriter) { writeJSON(w, http.StatusOK, map[string]bool{"ok": true}) }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-// writeErrorCode adds a code the page acts on, for an error it offers a way
+// writeErrorCode adds a code the caller acts on, for an error it offers a way
 // out of rather than only shows.
 func writeErrorCode(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg, "code": code})
 }
 
-// statusForError maps domain errors onto HTTP status codes so handlers do not
-// each re-derive the mapping.
-func statusForError(err error) int {
+// fail answers with the status a domain error stands for, and otherwise
+// blames the request.
+func fail(w http.ResponseWriter, err error) { failOr(w, err, http.StatusBadRequest) }
+
+func failOr(w http.ResponseWriter, err error, status int) {
 	switch {
+	case errors.Is(err, service.ErrNodeInUse):
+		writeErrorCode(w, http.StatusConflict, "node_in_use", err.Error())
+	case errors.Is(err, service.ErrNodeUnreachable):
+		writeErrorCode(w, http.StatusConflict, "node_unreachable", err.Error())
 	case errors.Is(err, store.ErrNotFound):
-		return http.StatusNotFound
-	case errors.Is(err, store.ErrConflict):
-		return http.StatusConflict
-	case errors.Is(err, auth.ErrInvalidCredentials), errors.Is(err, auth.ErrNoSession):
-		return http.StatusUnauthorized
-	case errors.Is(err, auth.ErrAccountLocked):
-		return http.StatusTooManyRequests
-	case errors.Is(err, auth.ErrSetupClosed):
-		return http.StatusForbidden
+		writeError(w, http.StatusNotFound, "没有找到，可能已经删除了")
+	case errors.Is(err, service.ErrRouteDeleted):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, store.ErrConflict), errors.Is(err, service.ErrRouteStopped), errors.Is(err, service.ErrRouteQuota):
+		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, service.ErrMachineBusy), errors.Is(err, service.ErrStopping):
+		writeError(w, http.StatusGatewayTimeout, err.Error())
+	case errors.Is(err, singbox.ErrClientExport):
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	default:
-		return http.StatusBadRequest
+		writeError(w, status, err.Error())
 	}
+}
+
+// answer sends what a read returned.
+func answer(w http.ResponseWriter, payload any, err error) {
+	if err != nil {
+		failOr(w, err, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 func decodeJSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return errors.New("invalid request body: " + err.Error())
+		return errors.New("请求内容无法识别：" + err.Error())
 	}
 	return nil
 }
+
+// readBody decodes the request into dst, or answers with what is wrong.
+func readBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := decodeJSON(r, dst); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return false
+	}
+	return true
+}
+
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "编号无效")
+		return 0, false
+	}
+	return id, true
+}
+
+func idText(id int64) string { return strconv.FormatInt(id, 10) }
 
 func trimmed(s string) string { return strings.TrimSpace(s) }

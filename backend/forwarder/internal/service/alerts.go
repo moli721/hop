@@ -191,7 +191,7 @@ func (s *Service) alertSubjects(ctx context.Context, now time.Time) ([]alertSubj
 	if err != nil {
 		return nil, err
 	}
-	routes, err := s.store.ListRoutes(ctx)
+	routes, err := s.Routes(ctx)
 	if err != nil {
 		return nil, err
 	}

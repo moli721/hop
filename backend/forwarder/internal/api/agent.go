@@ -10,18 +10,11 @@ import (
 	"github.com/moli721/hop/backend/forwarder/internal/agenthub"
 )
 
-// handleAgentSocket is an agent's connection. It is outside the session
-// middleware and the login rate limit: the bearer token is a 256-bit secret,
-// and agents reconnect after every panel restart by design.
-func (s *Server) handleAgentSocket(w http.ResponseWriter, r *http.Request) {
-	s.svc.ServeAgent(w, r)
-}
-
 // handleAgentBinary serves the panel's agent build to an installed agent
 // that was told to upgrade.
 func (s *Server) handleAgentBinary(w http.ResponseWriter, r *http.Request) {
 	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	bin, err := s.svc.AgentBinaryForToken(r.Context(), strings.TrimSpace(token), r.URL.Query().Get("arch"))
+	bin, err := s.svc.AgentBinaryForToken(r.Context(), trimmed(token), r.URL.Query().Get("arch"))
 	switch {
 	case errors.Is(err, agenthub.ErrUnknownAgent):
 		writeError(w, http.StatusUnauthorized, err.Error())
@@ -30,15 +23,12 @@ func (s *Server) handleAgentBinary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	case err != nil:
-		writeError(w, statusForError(err), err.Error())
+		fail(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.Itoa(len(bin)))
-	w.Header().Set("Cache-Control", "no-store")
-	if _, err := w.Write(bin); err != nil {
-		s.log.Warn("write agent binary", "error", err)
-	}
+	_, _ = w.Write(bin)
 }
 
 func (s *Server) handleInstallAgent(w http.ResponseWriter, r *http.Request) {
@@ -46,12 +36,12 @@ func (s *Server) handleInstallAgent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	result, err := s.svc.InstallAgent(r.Context(), s.externalBaseURL(r), id)
+	result, err := s.svc.InstallAgent(r.Context(), id)
 	if err != nil {
-		writeError(w, statusForError(err), err.Error())
+		fail(w, err)
 		return
 	}
-	s.audit(r, "node.install_agent", strconv.FormatInt(id, 10), result.PanelURL)
+	s.audit(r, "node.install_agent", idText(id), result.PanelURL)
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -61,18 +51,14 @@ func (s *Server) handleRemoveAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.svc.RemoveAgent(r.Context(), id); err != nil {
-		writeError(w, statusForError(err), err.Error())
+		fail(w, err)
 		return
 	}
-	s.audit(r, "node.remove_agent", strconv.FormatInt(id, 10), "")
+	s.audit(r, "node.remove_agent", idText(id), "")
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 	agents, err := s.svc.NodeAgents(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, agents)
+	answer(w, agents, err)
 }

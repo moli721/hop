@@ -18,6 +18,7 @@ import (
 	"github.com/moli721/hop/backend/forwarder/internal/audit"
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 )
 
 func onlineTestService(t *testing.T) (*store.Store, *Service) {
@@ -37,7 +38,7 @@ func onlineNode(t *testing.T, st *store.Store, name, host string) *model.Node {
 		AuthType: model.AuthPassword, AuthSecret: []byte("x"),
 		PortStart: 10000, PortEnd: 65535,
 	}
-	if err := st.CreateNode(context.Background(), n); err != nil {
+	if err := storetest.CreateNode(context.Background(), st, n); err != nil {
 		t.Fatal(err)
 	}
 	return n

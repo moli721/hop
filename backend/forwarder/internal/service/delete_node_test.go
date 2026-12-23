@@ -10,6 +10,7 @@ import (
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/sshx"
 	"github.com/moli721/hop/backend/forwarder/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 )
 
 type plainSecret struct{}
@@ -32,7 +33,7 @@ func TestDeleteNodeThatIsGone(t *testing.T) {
 	ln.Close()
 	gone := &model.Node{Name: "Nmcloud-HK", Host: "127.0.0.1", SSHPort: port, SSHUser: "root",
 		AuthType: model.AuthPassword, AuthSecret: []byte("x"), PortStart: 10000, PortEnd: 65535}
-	if err := st.CreateNode(ctx, gone); err != nil {
+	if err := storetest.CreateNode(ctx, st, gone); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.PutNodeAgent(ctx, gone.ID, hashAgentToken("t")); err != nil {

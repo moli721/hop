@@ -137,9 +137,9 @@ func (s *Service) swapSingBoxConfig(ctx context.Context, client *ssh.Client, nod
 	case 0:
 		return nil
 	case 10:
-		return fmt.Errorf("sing-box rejected the new config: %s", strings.TrimSpace(res.Stderr+res.Stdout))
+		return fmt.Errorf("代理程序不接受新配置：%s", strings.TrimSpace(res.Stderr+res.Stdout))
 	case 11:
-		return fmt.Errorf("sing-box did not stay up on port %d; the old config was restored", port)
+		return fmt.Errorf("换到端口 %d 后没能启动，已恢复原来的配置", port)
 	case 12:
 		return fmt.Errorf("「%s」上找不到 sing-box", node.Name)
 	default:

@@ -7,26 +7,22 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
 	"github.com/moli721/hop/backend/forwarder/internal/model"
-	"github.com/moli721/hop/backend/forwarder/internal/service"
 	"github.com/moli721/hop/backend/forwarder/internal/singbox"
 	"github.com/moli721/hop/backend/forwarder/internal/store"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestSubscriptionHTTPRealExportPipeline(t *testing.T) {
-	srv, st, _, cookie := recoveryServer(t)
+	srv, st := newTestServer(t)
+	h := srv.Handler()
 	ctx := context.Background()
-	seal, e := cryptox.NewSealer(bytes.Repeat([]byte{3}, 32))
-	if e != nil {
-		t.Fatal(e)
-	}
-	srv.svc = service.New(st, seal, nil, nil, nil, nil, nil)
 	n := &model.Node{Name: "fixture-machine", Host: "192.0.2.10", SSHPort: 22, SSHUser: "root", AuthType: model.AuthPassword, AuthSecret: []byte("test"), PortStart: 10000, PortEnd: 11000}
-	if e = st.CreateNode(ctx, n); e != nil {
+	e := storetest.CreateNode(ctx, st, n)
+	if e != nil {
 		t.Fatal(e)
 	}
 	b, e := singbox.Generate(model.SingBoxTrojan, "isolated", 10001, "/tmp/test", "")
@@ -37,7 +33,7 @@ func TestSubscriptionHTTPRealExportPipeline(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	blob, e := seal.Seal(raw)
+	blob, e := testSealer(t).Seal(raw)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -52,9 +48,8 @@ func TestSubscriptionHTTPRealExportPipeline(t *testing.T) {
 	if e = st.CreateSubscription(ctx, v, []int64{u.ID}, hash[:], nil); e != nil {
 		t.Fatal(e)
 	}
-	h := srv.Handler()
 	for i, f := range []string{"clash", "base64", "shadowrocket", "loon", "qx"} {
-		w := recoveryHTTP(t, h, "GET", "/sub/"+token+"?format="+f, "", fmt.Sprintf("192.0.2.%d", 50+i), nil)
+		w := call(t, h, "GET", "/sub/"+token+"?format="+f, "", fmt.Sprintf("192.0.2.%d", 50+i), nil)
 		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("%s export %d", f, w.Code)
 		}
@@ -75,14 +70,14 @@ func TestSubscriptionHTTPRealExportPipeline(t *testing.T) {
 			t.Fatalf("%s wrong payload", f)
 		}
 	}
-	w := recoveryHTTP(t, h, "GET", fmt.Sprintf("/api/subscriptions/%d/preview?format=clash", v.ID), cookie, "192.0.2.90", nil)
+	w := call(t, h, "GET", fmt.Sprintf("/api/subscriptions/%d/preview?format=clash", v.ID), "admin", "192.0.2.90", nil)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"included_count":1`) {
 		t.Fatal("preview contract failed", w.Code)
 	}
 	if _, e := srv.svc.ResetSubscriptionToken(ctx, v.ID); e != nil {
 		t.Fatal(e)
 	}
-	w = recoveryHTTP(t, h, "GET", "/sub/"+token, "", "192.0.2.91", nil)
+	w = call(t, h, "GET", "/sub/"+token, "", "192.0.2.91", nil)
 	if w.Code != 404 {
 		t.Fatal("old URL remains valid")
 	}

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,26 +17,20 @@ import (
 
 	"github.com/moli721/hop/backend/forwarder/internal/agentbin"
 	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
-	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
 	"github.com/moli721/hop/backend/forwarder/internal/model"
-	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 )
 
 func TestAgentConnectionEndToEnd(t *testing.T) {
-	srv, st, _, cookie := recoveryServer(t)
+	srv, st := newTestServer(t)
 	ctx := context.Background()
-	seal, err := cryptox.NewSealer(bytes.Repeat([]byte{3}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv.svc = service.New(st, seal, nil, nil, nil, nil, nil)
 	srv.svc.EnableAgents("2.0.0")
 	panel := httptest.NewServer(srv.Handler())
 	// Registered first so it runs last, after the agent connections close.
 	t.Cleanup(panel.Close)
 
 	n := &model.Node{Name: "edge", Host: "192.0.2.10", SSHPort: 22, SSHUser: "root", AuthType: model.AuthPassword, AuthSecret: []byte("x"), PortStart: 10000, PortEnd: 11000}
-	if err := st.CreateNode(ctx, n); err != nil {
+	if err := storetest.CreateNode(ctx, st, n); err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256([]byte("agent-token"))
@@ -75,7 +68,7 @@ func TestAgentConnectionEndToEnd(t *testing.T) {
 	get := func(path string) string {
 		t.Helper()
 		r := httptest.NewRequest("GET", path, nil)
-		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+		r.Header.Set("X-Hop-Actor", "admin")
 		w := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(w, r)
 		if w.Code != http.StatusOK {

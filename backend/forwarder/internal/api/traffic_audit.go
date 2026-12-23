@@ -22,10 +22,7 @@ type trafficAuditPage struct {
 
 func (s *Server) handleTrafficAudit(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	page, _ := strconv.Atoi(q.Get("page"))
-	if page < 1 {
-		page = 1
-	}
+	page := max(1, queryInt(r, "page"))
 	until, _ := strconv.ParseUint(q.Get("until"), 10, 64)
 	items, total := s.svc.TrafficAudit(r.Context(), page, trafficAuditPageSize, audit.Filter{Machine: q.Get("machine"), Query: q.Get("q"), Until: until})
 	writeJSON(w, http.StatusOK, trafficAuditPage{

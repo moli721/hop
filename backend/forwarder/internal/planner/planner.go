@@ -74,12 +74,12 @@ func LogPath(slug string) string {
 }
 
 var (
-	ErrNoHops         = fmt.Errorf("route has no hops")
-	ErrPortPoolEmpty  = fmt.Errorf("node has no free port in its pool")
-	ErrEntryPortTaken = fmt.Errorf("entry port is already claimed on the node")
-	ErrEntryOutOfPool = fmt.Errorf("entry port is outside the node's port pool")
-	ErrUDPUnsupported = fmt.Errorf("hop cannot pass UDP but the route requires it")
-	ErrNodeNotProbed  = fmt.Errorf("node has not been probed yet")
+	ErrNoHops         = fmt.Errorf("链路里没有机器")
+	ErrPortPoolEmpty  = fmt.Errorf("可用端口范围里已经没有空闲端口")
+	ErrEntryPortTaken = fmt.Errorf("入口端口已经被占用")
+	ErrEntryOutOfPool = fmt.Errorf("入口端口不在这台机器的可用端口范围里")
+	ErrUDPUnsupported = fmt.Errorf("这台机器不通 UDP，不能用于要转发 UDP 的链路")
+	ErrNodeNotProbed  = fmt.Errorf("还没有检测过这台机器，请先点「检测」")
 )
 
 // Allocate assigns a listen port to every hop of the route, honouring each
@@ -108,27 +108,27 @@ func Allocate(ctx context.Context, lookup NodeLookup, hops []model.RouteHop, pro
 	for i := range out {
 		node, err := lookup.NodeByID(ctx, out[i].NodeID)
 		if err != nil {
-			return nil, fmt.Errorf("hop %d: %w", i, err)
+			return nil, fmt.Errorf("第 %d 跳：%w", i+1, err)
 		}
 		if !node.Probed() {
-			return nil, fmt.Errorf("hop %d (%s): %w", i, node.Name, ErrNodeNotProbed)
+			return nil, fmt.Errorf("第 %d 跳「%s」：%w", i+1, node.Name, ErrNodeNotProbed)
 		}
 		if protocol.NeedsUDP() && node.UDPCapable != nil && !*node.UDPCapable {
-			return nil, fmt.Errorf("hop %d (%s): %w", i, node.Name, ErrUDPUnsupported)
+			return nil, fmt.Errorf("第 %d 跳「%s」：%w", i+1, node.Name, ErrUDPUnsupported)
 		}
 
 		used, err := lookup.UsedPortsOnNode(ctx, node.ID, excludeRouteID)
 		if err != nil {
-			return nil, fmt.Errorf("hop %d (%s): %w", i, node.Name, err)
+			return nil, fmt.Errorf("第 %d 跳「%s」：%w", i+1, node.Name, err)
 		}
 
 		if i == 0 && entryPort != nil {
 			p := *entryPort
 			if p < node.PortStart || p > node.PortEnd {
-				return nil, fmt.Errorf("hop 0 (%s) port %d: %w", node.Name, p, ErrEntryOutOfPool)
+				return nil, fmt.Errorf("「%s」端口 %d：%w", node.Name, p, ErrEntryOutOfPool)
 			}
 			if used[p] || reserved[node.ID][p] {
-				return nil, fmt.Errorf("hop 0 (%s) port %d: %w", node.Name, p, ErrEntryPortTaken)
+				return nil, fmt.Errorf("「%s」端口 %d：%w", node.Name, p, ErrEntryPortTaken)
 			}
 			out[i].RelayPort = p
 			reserve(node.ID, p)
@@ -137,8 +137,8 @@ func Allocate(ctx context.Context, lookup NodeLookup, hops []model.RouteHop, pro
 
 		port, ok := firstFree(node, used, reserved[node.ID])
 		if !ok {
-			return nil, fmt.Errorf("hop %d (%s, pool %d-%d): %w",
-				i, node.Name, node.PortStart, node.PortEnd, ErrPortPoolEmpty)
+			return nil, fmt.Errorf("第 %d 跳「%s」（端口 %d–%d）：%w",
+				i+1, node.Name, node.PortStart, node.PortEnd, ErrPortPoolEmpty)
 		}
 		out[i].RelayPort = port
 		reserve(node.ID, port)
@@ -166,7 +166,7 @@ func Build(ctx context.Context, lookup NodeLookup, route *model.Route) (*Plan, e
 	for i, h := range route.Hops {
 		n, err := lookup.NodeByID(ctx, h.NodeID)
 		if err != nil {
-			return nil, fmt.Errorf("hop %d: %w", i, err)
+			return nil, fmt.Errorf("第 %d 跳：%w", i+1, err)
 		}
 		nodes[i] = n
 	}

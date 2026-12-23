@@ -22,9 +22,9 @@ import (
 const maxJumpDepth = 8
 
 var (
-	ErrJumpChainTooDeep = errors.New("jump chain exceeds maximum depth")
-	ErrJumpCycle        = errors.New("jump chain contains a cycle")
-	ErrHostKeyMismatch  = errors.New("host key mismatch")
+	ErrJumpChainTooDeep = errors.New("跳板机套得太深")
+	ErrJumpCycle        = errors.New("跳板机互相引用，绕成了圈")
+	ErrHostKeyMismatch  = errors.New("机器的身份指纹变了")
 )
 
 // NodeSource resolves node records by ID so the dialer can walk a via chain
@@ -194,7 +194,7 @@ func (d *Dialer) dialOne(ctx context.Context, node *model.Node, via *ssh.Client)
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("tcp connect: %w", err)
+		return nil, fmt.Errorf("网络不通：%w", err)
 	}
 
 	// SSH forwarded channels do not implement transport deadlines. Close the
@@ -214,7 +214,7 @@ func (d *Dialer) dialOne(ctx context.Context, node *model.Node, via *ssh.Client)
 	})
 	if err != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("ssh handshake: %w", err)
+		return nil, fmt.Errorf("SSH 登录没有成功：%w", err)
 	}
 	return client, nil
 }
@@ -264,7 +264,7 @@ func (d *Dialer) hostKeyCallback(ctx context.Context, node *model.Node) ssh.Host
 			return nil
 		}
 		if known != presented {
-			return fmt.Errorf("%w for %s: stored %.32s..., got %.32s...",
+			return fmt.Errorf("%w（%s）：原来是 %.32s…，现在是 %.32s…",
 				ErrHostKeyMismatch, node.Name, known, presented)
 		}
 		return nil
@@ -348,7 +348,7 @@ func RunCheck(ctx context.Context, client *ssh.Client, cmd string) (string, erro
 		return "", err
 	}
 	if res.ExitCode != 0 {
-		return res.Stdout, fmt.Errorf("remote command exited %d", res.ExitCode)
+		return res.Stdout, fmt.Errorf("机器上的命令没有成功，退出码 %d", res.ExitCode)
 	}
 	return res.Stdout, nil
 }
@@ -370,7 +370,7 @@ func WriteFile(ctx context.Context, client *ssh.Client, path string, content []b
 		cmd := fmt.Sprintf("mkdir -p %s && cat > %s && chmod %s %s && mv -f %s %s",
 			shellQuote(dirOf(path)), shellQuote(tmp), mode, shellQuote(tmp), shellQuote(tmp), shellQuote(path))
 		if err := session.Run(cmd); err != nil {
-			return fmt.Errorf("write remote file: %w", err)
+			return fmt.Errorf("往机器上写文件没有成功：%w", err)
 		}
 		return nil
 	})

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,7 @@ type SingBoxUserInput struct {
 	ExpiresAt         time.Time             `json:"expires_at"`
 	UploadLimitMbps   int64                 `json:"upload_limit_mbps"`
 	DownloadLimitMbps int64                 `json:"download_limit_mbps"`
+	SingBoxAddressInput
 }
 
 type SingBoxUserUpdate struct {
@@ -40,6 +42,7 @@ type SingBoxUserUpdate struct {
 	Enabled           bool      `json:"enabled"`
 	UploadLimitMbps   int64     `json:"upload_limit_mbps"`
 	DownloadLimitMbps int64     `json:"download_limit_mbps"`
+	SingBoxAddressInput
 }
 
 func (s *Service) UpdateSingBoxUser(ctx context.Context, id int64, in SingBoxUserUpdate) error {
@@ -60,8 +63,17 @@ func (s *Service) UpdateSingBoxUser(ctx context.Context, id int64, in SingBoxUse
 		return model.ErrSingBoxRate
 	}
 	in.ExpiresAt = in.ExpiresAt.UTC()
-	if !in.ExpiresAt.IsZero() && !in.ExpiresAt.After(time.Now().UTC()) {
-		return fmt.Errorf("connection expiry must be in the future")
+	// An expired node may still be edited, as long as its expiry stays.
+	if !in.ExpiresAt.IsZero() && !in.ExpiresAt.Equal(u.ExpiresAt) && !in.ExpiresAt.After(time.Now().UTC()) {
+		return errSingBoxExpiryPast
+	}
+	node, err := s.store.NodeByID(ctx, u.NodeID)
+	if err != nil {
+		return err
+	}
+	at, err := s.address(node, u.SingBoxAddress, in.SingBoxAddressInput)
+	if err != nil {
+		return err
 	}
 	// QuotaBytes is the per-period base. A top-up belongs to the current period
 	// and survives the edit; without a limit there is nothing to top up.
@@ -81,19 +93,22 @@ func (s *Service) UpdateSingBoxUser(ctx context.Context, id int64, in SingBoxUse
 	if err := s.store.UpdateSingBoxUser(ctx, u); err != nil {
 		return err
 	}
-	if node, nodeErr := s.store.NodeByID(ctx, u.NodeID); nodeErr == nil {
-		if client, clientErr := s.pool.Get(ctx, node); clientErr == nil {
-			u.RateLimitError = ""
-			if rateErr := ensureSingBoxLinuxUser(ctx, client.Client, u.ID); rateErr != nil {
-				u.RateLimitError = rateErr.Error()
-			} else if rateErr := ensureSingBoxServiceIdentity(ctx, client.Client, node, u); rateErr != nil {
-				u.RateLimitError = rateErr.Error()
-			} else if rateErr := applySingBoxRateLimit(ctx, client.Client, u); rateErr != nil {
-				u.RateLimitError = rateErr.Error()
-			}
-			if rateErr := s.store.UpdateSingBoxUser(ctx, u); rateErr != nil {
-				return rateErr
-			}
+	if in.given() {
+		if err := s.store.SetSingBoxAddress(ctx, id, at); err != nil {
+			return err
+		}
+	}
+	if client, clientErr := s.pool.Get(ctx, node); clientErr == nil {
+		u.RateLimitError = ""
+		if rateErr := ensureSingBoxLinuxUser(ctx, client.Client, u.ID); rateErr != nil {
+			u.RateLimitError = rateErr.Error()
+		} else if rateErr := ensureSingBoxServiceIdentity(ctx, client.Client, node, u); rateErr != nil {
+			u.RateLimitError = rateErr.Error()
+		} else if rateErr := applySingBoxRateLimit(ctx, client.Client, u); rateErr != nil {
+			u.RateLimitError = rateErr.Error()
+		}
+		if rateErr := s.store.UpdateSingBoxUser(ctx, u); rateErr != nil {
+			return rateErr
 		}
 	}
 	if u.Enabled != in.Enabled {
@@ -102,9 +117,22 @@ func (s *Service) UpdateSingBoxUser(ctx context.Context, id int64, in SingBoxUse
 	return nil
 }
 
+// SingBoxUserView is a proxy node with the machine it runs on and where
+// clients reach it. Its address family is the one in effect.
 type SingBoxUserView struct {
 	*model.SingBoxUser
-	NodeName string `json:"node_name"`
+	NodeName      string `json:"node_name"`
+	EffectiveHost string `json:"effective_host"`
+	EffectivePort int    `json:"effective_port"`
+	NodeIPv4      string `json:"node_ipv4"`
+	NodeIPv6      string `json:"node_ipv6"`
+}
+
+func viewSingBoxUser(u *model.SingBoxUser, node *model.Node) *SingBoxUserView {
+	own, at := machineEndpoints(node), entryOf(u, node)
+	shown := *u
+	shown.AddressFamily = at.family
+	return &SingBoxUserView{&shown, node.Name, cmp.Or(u.PublicHost, at.host()), at.port, own.v4, own.v6}
 }
 
 type SingBoxDiscovery struct {
@@ -116,14 +144,19 @@ type SingBoxDiscovery struct {
 	Running  bool                  `json:"running"`
 }
 
-var ErrSingBoxNotManaged = errors.New("this sing-box user is not panel-managed")
-var ErrSingBoxQuotaExhausted = errors.New("sing-box user quota is exhausted; add quota or reset usage first")
-var ErrSingBoxExpired = errors.New("sing-box user connection validity has expired")
+var (
+	ErrSingBoxNotManaged     = errors.New("这个节点不是面板创建的，不支持此操作")
+	ErrSingBoxQuotaExhausted = errors.New("流量额度已用完，请先加量或重置流量")
+	ErrSingBoxExpired        = errors.New("节点已到期，请先延长有效期")
+
+	errSingBoxExpiryPast = errors.New("到期时间必须晚于现在")
+	errSingBoxIncomplete = errors.New("这个节点没有创建完整，请删除后重新创建")
+)
 
 func (s *Service) SetSingBoxExpiry(ctx context.Context, id int64, expiresAt time.Time) error {
 	expiresAt = expiresAt.UTC()
 	if !expiresAt.IsZero() && !expiresAt.After(time.Now().UTC()) {
-		return fmt.Errorf("connection expiry must be in the future")
+		return errSingBoxExpiryPast
 	}
 	u, err := s.store.SingBoxUserByID(ctx, id)
 	if err != nil {
@@ -133,7 +166,7 @@ func (s *Service) SetSingBoxExpiry(ctx context.Context, id int64, expiresAt time
 		return ErrSingBoxNotManaged
 	}
 	if u.Status == model.SingBoxStatusError {
-		return errors.New("incomplete deployment must be deleted before recreation")
+		return errSingBoxIncomplete
 	}
 	u.ExpiresAt = expiresAt
 	if !u.Enabled {
@@ -154,17 +187,34 @@ func (s *Service) ListSingBoxUsers(ctx context.Context) ([]*SingBoxUserView, err
 	if err != nil {
 		return nil, err
 	}
+	nodes, err := s.store.ListNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]*model.Node, len(nodes))
+	for _, n := range nodes {
+		byID[n.ID] = n
+	}
 	out := make([]*SingBoxUserView, 0, len(users))
 	for _, u := range users {
-		n, err := s.store.NodeByID(ctx, u.NodeID)
-		if err != nil {
-			return nil, err
+		if node := byID[u.NodeID]; node != nil {
+			out = append(out, viewSingBoxUser(u, node))
 		}
-		copy := *u
-		copy.ConfigBlob = nil
-		out = append(out, &SingBoxUserView{SingBoxUser: &copy, NodeName: n.Name})
 	}
 	return out, nil
+}
+
+// SingBoxUser returns one proxy node as the list shows it.
+func (s *Service) SingBoxUser(ctx context.Context, id int64) (*SingBoxUserView, error) {
+	u, err := s.store.SingBoxUserByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	node, err := s.store.NodeByID(ctx, u.NodeID)
+	if err != nil {
+		return nil, err
+	}
+	return viewSingBoxUser(u, node), nil
 }
 
 // ScanSingBox discovers the standalone installer's fragments without writing
@@ -268,7 +318,11 @@ func (s *Service) createSingBoxUser(ctx context.Context, in SingBoxUserInput, op
 		expiresAt = time.Now().UTC().Add(time.Duration(in.AccessDays) * 24 * time.Hour)
 	}
 	if !expiresAt.IsZero() && !expiresAt.After(time.Now().UTC()) {
-		return nil, fmt.Errorf("connection expiry must be in the future")
+		return nil, errSingBoxExpiryPast
+	}
+	at, err := s.address(node, model.SingBoxAddress{}, in.SingBoxAddressInput)
+	if err != nil {
+		return nil, err
 	}
 	used, err := ops.ports(ctx, node)
 	if err != nil {
@@ -287,6 +341,7 @@ func (s *Service) createSingBoxUser(ctx context.Context, in SingBoxUserInput, op
 		PeriodStartedAt: periodStart, PeriodEndsAt: periodStart.Add(30 * 24 * time.Hour), ExpiresAt: expiresAt,
 		ServiceName: "pending", ConfigPath: "pending",
 		UploadLimitBps: rateBps(in.UploadLimitMbps), DownloadLimitBps: rateBps(in.DownloadLimitMbps),
+		SingBoxAddress: at,
 	}
 	if err := u.Validate(); err != nil {
 		return nil, err
@@ -425,7 +480,7 @@ func (s *Service) SetSingBoxEnabled(ctx context.Context, id int64, enabled bool)
 		return err
 	}
 	if enabled && u.Status == model.SingBoxStatusError {
-		return errors.New("incomplete deployment must be deleted before recreation")
+		return errSingBoxIncomplete
 	}
 	if u.Source != model.SingBoxManaged {
 		return ErrSingBoxNotManaged
@@ -542,11 +597,33 @@ func (s *Service) ResetSingBoxUsage(ctx context.Context, id int64) error {
 	return s.SetSingBoxEnabled(ctx, id, true)
 }
 
-func (s *Service) ExportSingBoxBundle(ctx context.Context, id int64, host string) (map[string]any, error) {
+// ExportSingBoxUser returns what a client needs to connect to a proxy node over
+// the given address family, or over the node's own choice when it is empty.
+func (s *Service) ExportSingBoxUser(ctx context.Context, id int64, family string) (map[string]any, error) {
 	u, err := s.store.SingBoxUserByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	node, err := s.store.NodeByID(ctx, u.NodeID)
+	if err != nil {
+		return nil, err
+	}
+	at := entryOf(u, node)
+	host, family, available, err := at.target(family)
+	if err != nil {
+		return nil, err
+	}
+	export, err := s.exportSingBox(u, host, at.port)
+	if err != nil {
+		return nil, err
+	}
+	export["address_family"], export["available_families"] = family, available
+	return export, nil
+}
+
+// exportSingBox writes the client's side of a proxy node reached at host and
+// port.
+func (s *Service) exportSingBox(u *model.SingBoxUser, host string, port int) (map[string]any, error) {
 	if u.Source != model.SingBoxManaged {
 		return nil, ErrSingBoxNotManaged
 	}
@@ -562,11 +639,11 @@ func (s *Service) ExportSingBoxBundle(ctx context.Context, id int64, host string
 	// template. Derive client credentials on demand without rewriting the DB,
 	// redeploying the service, or changing existing client passwords.
 	bundle.Name, bundle.Port = u.Name, u.Port
-	link, clientConfig, err := bundle.ExportClient(host)
+	link, clientConfig, err := bundle.ExportClient(host, port)
 	if err != nil {
 		return nil, err
 	}
-	result := map[string]any{"protocol": bundle.Protocol, "name": u.Name, "port": u.Port,
+	result := map[string]any{"protocol": bundle.Protocol, "name": u.Name, "port": port,
 		"config": clientConfig, "link": link}
 	var client struct {
 		Outbounds []struct {
@@ -676,7 +753,7 @@ func runPerUser(ctx context.Context, ids []int64, run func(context.Context, int6
 		failed = true
 	}
 	if failed {
-		return errors.New("sing-box user operation incomplete")
+		return errors.New("有代理节点没有处理成功")
 	}
 	return nil
 }
@@ -943,10 +1020,10 @@ func (s *Service) remoteUnit(ctx context.Context, node *model.Node, u *model.Sin
 	}
 	client, err := s.pool.Get(ctx, node)
 	if err != nil {
-		return &singBoxOperationError{"connect for sing-box availability change failed", err}
+		return &singBoxOperationError{"连不上机器，代理节点的运行状态没有改变", err}
 	}
 	if _, err := sshx.RunCheck(ctx, client.Client, cmd); err != nil {
-		return &singBoxOperationError{"sing-box availability change or verification failed", err}
+		return &singBoxOperationError{"代理节点没能按要求启动或停止，请检查机器上的 sing-box 服务", err}
 	}
 	return nil
 }

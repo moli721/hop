@@ -429,45 +429,6 @@ func (v *Verifier) proveDelivery(ctx context.Context, plan *planner.Plan, target
 	}, false
 }
 
-// LatencyComparison measures the landing target from the final hop and from
-// the entry hop, so an operator can tell whether relaying through the chain
-// actually beats connecting directly.
-func (v *Verifier) LatencyComparison(ctx context.Context, plan *planner.Plan) ([]Check, error) {
-	host, _, err := splitTarget(plan.Route.Target)
-	if err != nil {
-		return nil, err
-	}
-
-	var checks []Check
-	for _, hop := range []planner.HopPlan{plan.Hops[0], plan.Hops[len(plan.Hops)-1]} {
-		client, err := v.pool.Get(ctx, hop.Node)
-		if err != nil {
-			checks = append(checks, Check{
-				Name:    fmt.Sprintf("%s -> %s ping", hop.Node.Name, host),
-				Verdict: VerdictUnknown,
-				Detail:  err.Error(),
-			})
-			continue
-		}
-		res, err := sshx.Run(ctx, client.Client,
-			fmt.Sprintf(`ping -c 5 -W 2 %s 2>&1 | tail -2`, host))
-		if err != nil {
-			checks = append(checks, Check{
-				Name:    fmt.Sprintf("%s -> %s ping", hop.Node.Name, host),
-				Verdict: VerdictUnknown,
-				Detail:  err.Error(),
-			})
-			continue
-		}
-		checks = append(checks, Check{
-			Name:    fmt.Sprintf("%s -> %s ping", hop.Node.Name, host),
-			Verdict: VerdictPass,
-			Detail:  strings.TrimSpace(res.Stdout),
-		})
-	}
-	return checks, nil
-}
-
 func splitTarget(target string) (string, int, error) {
 	if err := model.ValidateTarget(target); err != nil {
 		return "", 0, err

@@ -23,12 +23,12 @@ import (
 var dist embed.FS
 
 // ErrNotBundled means this panel build carries no agent for the architecture.
-var ErrNotBundled = errors.New("this panel build does not include the agent")
+var ErrNotBundled = errors.New("这个版本里没有带机器端程序")
 
 // Binary returns the agent build for a node architecture (amd64 or arm64).
 func Binary(arch string) ([]byte, error) {
 	if arch != "amd64" && arch != "arm64" {
-		return nil, fmt.Errorf("no agent build for architecture %q", arch)
+		return nil, fmt.Errorf("没有适合 %q 机器的机器端程序", arch)
 	}
 	b, err := dist.ReadFile("dist/hop-forwarder-agent-linux-" + arch)
 	if errors.Is(err, fs.ErrNotExist) {

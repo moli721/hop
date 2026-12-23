@@ -24,7 +24,7 @@ type execer interface {
 
 func upsertNodeMetrics(ctx context.Context, db execer, m *model.NodeMetrics) error {
 	_, err := db.ExecContext(ctx, `
-		INSERT INTO node_metrics (node_id, cpu_percent, cores, cpu_model,
+		INSERT INTO forwarding_metrics (node_id, cpu_percent, cores, cpu_model,
 			mem_total, mem_used, swap_total, swap_used, disk_total, disk_used,
 			load1, load5, load15, uptime_sec, kernel,
 			net_rx_bytes, net_tx_bytes, net_rx_rate, net_tx_rate,
@@ -62,7 +62,7 @@ func (s *Store) ListNodeMetrics(ctx context.Context) (map[int64]*model.NodeMetri
 			load1, load5, load15, uptime_sec, kernel,
 			net_rx_bytes, net_tx_bytes, net_rx_rate, net_tx_rate,
 			mem_source, container, source, collected_at
-		FROM node_metrics`)
+		FROM forwarding_metrics`)
 	if err != nil {
 		return nil, fmt.Errorf("query node metrics: %w", err)
 	}

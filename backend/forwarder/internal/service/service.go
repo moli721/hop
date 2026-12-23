@@ -27,12 +27,12 @@ import (
 )
 
 var (
-	ErrNodeInUse = errors.New("node is still referenced")
+	ErrNodeInUse = errors.New("机器还在被使用")
 	// ErrNodeUnreachable means a node could not be cleaned up before deletion
 	// because the panel cannot reach it.
-	ErrNodeUnreachable = errors.New("node cannot be reached")
-	ErrProbeFirst      = errors.New("node must be probed before it can carry a route")
-	ErrRouteNeedsHops  = errors.New("route needs at least one hop")
+	ErrNodeUnreachable = errors.New("连不上这台机器")
+	ErrProbeFirst      = errors.New("请先检测这台机器")
+	ErrRouteNeedsHops  = errors.New("链路至少要选一台机器")
 )
 
 // Service is the application core.
@@ -52,7 +52,10 @@ type Service struct {
 	// agents is nil until EnableAgents; without it agents cannot connect.
 	agents *agentState
 
-	// Serialize pending ticket edits with consumption, never the SSH probe.
+	// publicURL is where machines and phones reach Hop.
+	publicURL string
+
+	// enrollMu lets one report at a time spend a ticket.
 	enrollMu sync.Mutex
 
 	// Adoption briefly stops a node's shared service. This low-frequency
@@ -61,6 +64,7 @@ type Service struct {
 	singBoxAdoptionOnce sync.Once
 	singBoxAdoptionGate chan struct{}
 
+	jobs   *routeJobs
 	reach  reachability
 	alerts alertTracker
 	levels levelTracker
@@ -70,12 +74,20 @@ func New(st *store.Store, sealer *cryptox.Sealer, pool *sshx.Pool, ap *applier.A
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{store: st, sealer: sealer, pool: pool, applier: ap, verifier: vf, realm: realm, log: log, audit: newConnAudit(), events: newLiveEvents(), online: newOnlineIPs()}
+	s := &Service{store: st, sealer: sealer, pool: pool, applier: ap, verifier: vf, realm: realm, log: log, audit: newConnAudit(), events: newLiveEvents(), online: newOnlineIPs()}
+	s.jobs = newRouteJobs(s)
+	return s
 }
+
+// UsePublicURL sets the address machines and phones reach Hop at.
+func (s *Service) UsePublicURL(url string) { s.publicURL = strings.TrimRight(url, "/") }
+
+// PublicURL is the address machines and phones reach Hop at, without a
+// trailing slash.
+func (s *Service) PublicURL() string { return s.publicURL }
 
 // NodeInput is the client-supplied description of a node.
 type NodeInput struct {
-	Name      string         `json:"name"`
 	Host      string         `json:"host"`
 	SSHPort   int            `json:"ssh_port"`
 	SSHUser   string         `json:"ssh_user"`
@@ -173,13 +185,11 @@ func checkCredential(kind model.AuthType, secret string) error {
 	return nil
 }
 
-// CreateNode stores a node with its credential encrypted at rest.
-func (s *Service) CreateNode(ctx context.Context, in NodeInput) (*model.Node, error) {
-	if err := model.ValidateDisplayName(in.Name); err != nil {
-		return nil, err
-	}
+// CreateNode turns forwarding on for one of Hop's machines, with its
+// credential encrypted at rest.
+func (s *Service) CreateNode(ctx context.Context, id int64, in NodeInput) (*model.Node, error) {
 	if in.Secret == "" {
-		return nil, errors.New("credential must not be empty")
+		return nil, errors.New("请填写登录密码或私钥")
 	}
 	if err := checkCredential(in.AuthType, in.Secret); err != nil {
 		return nil, err
@@ -190,7 +200,7 @@ func (s *Service) CreateNode(ctx context.Context, in NodeInput) (*model.Node, er
 	}
 
 	node := &model.Node{
-		Name:         in.Name,
+		ID:           id,
 		Host:         in.Host,
 		SSHPort:      in.SSHPort,
 		SSHUser:      in.SSHUser,
@@ -210,7 +220,7 @@ func (s *Service) CreateNode(ctx context.Context, in NodeInput) (*model.Node, er
 	if err := s.store.CreateNode(ctx, node); err != nil {
 		return nil, err
 	}
-	return node, nil
+	return s.store.NodeByID(ctx, id)
 }
 
 // UpdateNode changes a node's connection details. An empty secret keeps the
@@ -218,12 +228,6 @@ func (s *Service) CreateNode(ctx context.Context, in NodeInput) (*model.Node, er
 func (s *Service) UpdateNode(ctx context.Context, id int64, in NodeInput) (*model.Node, error) {
 	node, err := s.store.NodeByID(ctx, id)
 	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(in.Name) == "" {
-		in.Name = node.Name
-	}
-	if err := model.ValidateDisplayName(in.Name); err != nil {
 		return nil, err
 	}
 	if in.ViaNodeID != nil && *in.ViaNodeID == id {
@@ -236,7 +240,6 @@ func (s *Service) UpdateNode(ctx context.Context, id int64, in NodeInput) (*mode
 		node.HostKey = ""
 	}
 
-	node.Name = in.Name
 	node.Host = in.Host
 	node.SSHPort = in.SSHPort
 	node.SSHUser = in.SSHUser
@@ -280,7 +283,7 @@ func (s *Service) UpdateNode(ctx context.Context, id int64, in NodeInput) (*mode
 	return node, nil
 }
 
-// RunNodeCommand runs the signed bridge's installer on a managed node.
+// RunNodeCommand runs an installer on a managed node.
 // Keep output separate from errors: installer logs can contain credentials.
 func (s *Service) RunNodeCommand(ctx context.Context, nodeID int64, command string) (string, error) {
 	node, err := s.store.NodeByID(ctx, nodeID)
@@ -297,7 +300,7 @@ func (s *Service) RunNodeCommand(ctx context.Context, nodeID int64, command stri
 	}
 	output := result.Stdout + result.Stderr
 	if result.ExitCode != 0 {
-		return output, fmt.Errorf("remote command exited %d", result.ExitCode)
+		return output, fmt.Errorf("命令没有成功，退出码 %d", result.ExitCode)
 	}
 	return output, nil
 }
@@ -312,6 +315,11 @@ const nodeReachWait = 10 * time.Second
 // needs the machine reachable. With force, only the panel's record goes: for
 // a machine that no longer exists, there is nothing left to clean.
 func (s *Service) DeleteNode(ctx context.Context, id int64, force bool) error {
+	release, err := s.jobs.reserve(ctx, routeName{}, id)
+	if err != nil {
+		return err
+	}
+	defer release()
 	members, err := s.store.ListSingBoxUsersOnNode(ctx, id)
 	if err != nil {
 		return err
@@ -321,14 +329,14 @@ func (s *Service) DeleteNode(ctx context.Context, id int64, force bool) error {
 		return err
 	}
 	if len(routes) > 0 {
-		return fmt.Errorf("%w by %d route(s)", ErrNodeInUse, len(routes))
+		return fmt.Errorf("%w：有 %d 条链路经过它，请先删除或改走别的机器", ErrNodeInUse, len(routes))
 	}
 	dependents, err := s.store.NodesReferencing(ctx, id)
 	if err != nil {
 		return err
 	}
 	if len(dependents) > 0 {
-		return fmt.Errorf("%w as jump host by %d node(s)", ErrNodeInUse, len(dependents))
+		return fmt.Errorf("%w：有 %d 台机器用它做跳板机", ErrNodeInUse, len(dependents))
 	}
 	node, err := s.store.NodeByID(ctx, id)
 	if err != nil {
@@ -370,16 +378,16 @@ func (s *Service) cleanUpNode(ctx context.Context, node *model.Node, users []*mo
 	_, err = s.pool.Get(reachCtx, node)
 	cancel()
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrNodeUnreachable, err)
+		return fmt.Errorf("%w：%v", ErrNodeUnreachable, err)
 	}
 	for _, user := range managed {
 		if err := s.removeSingBoxUser(ctx, node, user); err != nil {
-			return fmt.Errorf("remove sing-box user %s before deleting node: %w", user.Name, err)
+			return fmt.Errorf("没能清理代理节点「%s」：%w", user.Name, err)
 		}
 	}
 	if hasAgent {
 		if err := s.removeAgentFromNode(ctx, node); err != nil {
-			return fmt.Errorf("remove agent before deleting node: %w", err)
+			return fmt.Errorf("没能卸载转发程序：%w", err)
 		}
 	}
 	return nil
@@ -543,7 +551,7 @@ func (s *Service) probeUDP(ctx context.Context, node *model.Node) *prober.UDPRes
 
 	target, err := s.pool.Get(ctx, node)
 	if err != nil {
-		return &prober.UDPResult{Detail: "target unreachable: " + err.Error()}
+		return &prober.UDPResult{Detail: "连不上这台机器：" + err.Error()}
 	}
 
 	source, why := s.udpVantagePoint(ctx, node)
@@ -553,7 +561,7 @@ func (s *Service) probeUDP(ctx context.Context, node *model.Node) *prober.UDPRes
 
 	res, err := prober.ProbeUDP(ctx, target.Client, source.Client, node.Host, node.PortEnd)
 	if err != nil {
-		return &prober.UDPResult{Detail: "probe error: " + err.Error()}
+		return &prober.UDPResult{Detail: "检测没有成功：" + err.Error()}
 	}
 	return res
 }
@@ -649,9 +657,9 @@ func (in RouteInput) resetDayOr() int {
 	return in.QuotaResetDay
 }
 
-// CreateRoute allocates ports for every hop and persists the route. It does
-// not deploy; call ApplyRoute for that.
-func (s *Service) CreateRoute(ctx context.Context, in RouteInput) (*model.Route, error) {
+// createRoute allocates ports for every hop and persists the route. It does
+// not deploy.
+func (s *Service) createRoute(ctx context.Context, in RouteInput) (*model.Route, error) {
 	if err := model.ValidateDisplayName(in.Name); err != nil {
 		return nil, err
 	}
@@ -701,8 +709,8 @@ func (s *Service) CreateRoute(ctx context.Context, in RouteInput) (*model.Route,
 	return route, nil
 }
 
-// UpdateRoute re-plans a route, reusing its own ports where possible.
-func (s *Service) UpdateRoute(ctx context.Context, id int64, in RouteInput) (*model.Route, error) {
+// updateRoute re-plans a route, reusing its own ports where possible.
+func (s *Service) updateRoute(ctx context.Context, id int64, in RouteInput) (*model.Route, error) {
 	route, err := s.store.RouteByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -772,8 +780,8 @@ func (s *Service) removeOrphanedHops(ctx context.Context, previous, current []mo
 	}
 }
 
-// ApplyRoute deploys a route to every hop.
-func (s *Service) ApplyRoute(ctx context.Context, id int64) (*applier.Result, error) {
+// applyRoute deploys a route to every hop.
+func (s *Service) applyRoute(ctx context.Context, id int64) (*applier.Result, error) {
 	route, err := s.store.RouteByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -816,8 +824,8 @@ func (s *Service) ApplyRoute(ctx context.Context, id int64) (*applier.Result, er
 	return result, nil
 }
 
-// VerifyRoute proves whether a deployed route actually carries traffic.
-func (s *Service) VerifyRoute(ctx context.Context, id int64) (*verifier.Report, error) {
+// verifyRoute proves whether a deployed route actually carries traffic.
+func (s *Service) verifyRoute(ctx context.Context, id int64) (*verifier.Report, error) {
 	route, err := s.store.RouteByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -924,7 +932,7 @@ type RouteLeftover struct {
 	Reason   string `json:"reason"`
 }
 
-// DeleteRoute tears the route down on every hop it can still reach, then
+// deleteRoute tears the route down on every hop it can still reach, then
 // removes it.
 //
 // Deletion always succeeds. Cleanup runs on a best effort basis because the
@@ -935,7 +943,7 @@ type RouteLeftover struct {
 // What cleanup could not do is returned rather than swallowed: a relay left
 // running on a machine that later comes back is still forwarding traffic the
 // panel no longer knows about.
-func (s *Service) DeleteRoute(ctx context.Context, id int64) ([]RouteLeftover, error) {
+func (s *Service) deleteRoute(ctx context.Context, id int64) ([]RouteLeftover, error) {
 	route, err := s.store.RouteByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -952,7 +960,7 @@ func (s *Service) DeleteRoute(ctx context.Context, id int64) ([]RouteLeftover, e
 		if node.Status == model.StatusOffline {
 			leftovers = append(leftovers, RouteLeftover{
 				NodeID: node.ID, NodeName: node.Name,
-				Reason: "node is offline, cleanup was not attempted",
+				Reason: "机器离线，没有尝试清理",
 			})
 			continue
 		}
@@ -973,8 +981,7 @@ func (s *Service) DeleteRoute(ctx context.Context, id int64) ([]RouteLeftover, e
 		if rerr != nil {
 			reason := rerr.Error()
 			if timedOut {
-				reason = fmt.Sprintf("node did not answer within %s, cleanup was not completed",
-					routeCleanupTimeout)
+				reason = fmt.Sprintf("机器 %d 秒内没有回应，没能清理完", int(routeCleanupTimeout.Seconds()))
 			}
 			leftovers = append(leftovers, RouteLeftover{
 				NodeID: node.ID, NodeName: node.Name, Reason: reason,
@@ -992,8 +999,8 @@ func (s *Service) DeleteRoute(ctx context.Context, id int64) ([]RouteLeftover, e
 	return leftovers, nil
 }
 
-// StopRoute disables and stops a route without deleting it.
-func (s *Service) StopRoute(ctx context.Context, id int64) error {
+// stopRoute disables and stops a route without deleting it.
+func (s *Service) stopRoute(ctx context.Context, id int64) error {
 	route, err := s.store.RouteByID(ctx, id)
 	if err != nil {
 		return err
@@ -1004,7 +1011,7 @@ func (s *Service) StopRoute(ctx context.Context, id int64) error {
 			continue
 		}
 		if rerr := s.applier.Remove(ctx, node, route.Slug); rerr != nil {
-			return fmt.Errorf("stop route on %s: %w", node.Name, rerr)
+			return fmt.Errorf("在「%s」上停用失败：%w", node.Name, rerr)
 		}
 	}
 	if err := s.store.ClearHopRunning(ctx, id); err != nil {
@@ -1030,7 +1037,6 @@ type HopStatusEntry struct {
 	// not false: a hop nobody has checked yet must not be drawn as down.
 	Running   *bool      `json:"running"`
 	CheckedAt *time.Time `json:"checked_at"`
-	Error     string     `json:"error,omitempty"`
 }
 
 // RouteStatuses reports runtime state for every route.
@@ -1040,29 +1046,36 @@ type HopStatusEntry struct {
 // could not be polled; served from the database the route list can refresh
 // itself as often as it likes.
 func (s *Service) RouteStatuses(ctx context.Context) ([]RouteStatus, error) {
-	routes, err := s.store.ListRoutes(ctx)
+	routes, err := s.Routes(ctx)
 	if err != nil {
 		return nil, err
+	}
+	nodes, err := s.store.ListNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[int64]string, len(nodes))
+	for _, n := range nodes {
+		names[n.ID] = n.Name
 	}
 
 	out := make([]RouteStatus, 0, len(routes))
 	for _, r := range routes {
 		status := RouteStatus{RouteID: r.ID, Name: r.Name}
+		syncing := s.jobs.isSyncing(r.ID)
 		for _, hop := range r.Hops {
-			entry := HopStatusEntry{
+			running := hop.Running
+			if syncing && running != nil && !*running {
+				running = nil // it is about to be started
+			}
+			status.Hops = append(status.Hops, HopStatusEntry{
 				NodeID:    hop.NodeID,
+				NodeName:  names[hop.NodeID],
 				HopOrder:  hop.HopOrder,
 				Listen:    hop.RelayPort,
-				Running:   hop.Running,
+				Running:   running,
 				CheckedAt: hop.CheckedAt,
-			}
-			node, err := s.store.NodeByID(ctx, hop.NodeID)
-			if err != nil {
-				entry.Error = err.Error()
-			} else {
-				entry.NodeName = node.Name
-			}
-			status.Hops = append(status.Hops, entry)
+			})
 		}
 		out = append(out, status)
 	}

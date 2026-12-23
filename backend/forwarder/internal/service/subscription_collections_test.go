@@ -9,7 +9,8 @@ import (
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/singbox"
 	"github.com/moli721/hop/backend/forwarder/internal/store"
-	"path/filepath"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -18,20 +19,22 @@ import (
 
 func subscriptionTestService(t *testing.T) (*Service, *model.Node) {
 	t.Helper()
-	st, e := store.Open(context.Background(), filepath.Join(t.TempDir(), "db"))
+	st, e := store.Open(context.Background(), storetest.Path(t))
 	if e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { st.Close() })
 	n := &model.Node{Name: "machine", Host: "127.0.0.1", SSHPort: 22, SSHUser: "root", AuthType: model.AuthPassword, AuthSecret: []byte("x"), PortStart: 10000, PortEnd: 10100}
-	if e = st.CreateNode(context.Background(), n); e != nil {
+	if e = storetest.CreateNode(context.Background(), st, n); e != nil {
 		t.Fatal(e)
 	}
 	sealer, e := cryptox.NewSealer(bytes.Repeat([]byte{9}, cryptox.MasterKeySize))
 	if e != nil {
 		t.Fatal(e)
 	}
-	return &Service{store: st, sealer: sealer}, n
+	s := &Service{store: st, sealer: sealer, log: slog.Default()}
+	s.jobs = newRouteJobs(s)
+	return s, n
 }
 
 func collectionUser(t *testing.T, s *Service, nodeID int64, port int) *model.SingBoxUser {
@@ -87,7 +90,7 @@ func TestCollectionLocalLifecycleAndNodePolicy(t *testing.T) {
 		!strings.Contains(string(result.Content), "DIRECT") || !strings.Contains(string(result.Content), "节点暂不可用") {
 		t.Fatalf("%+v %v", result, e)
 	}
-	if _, e = s.ExportSingBoxBundle(ctx, u.ID, n.Host); e != nil {
+	if _, e = s.ExportSingBoxUser(ctx, u.ID, ""); e != nil {
 		t.Fatal("being in a subscription blocked standalone export", e)
 	}
 	if e = s.DeleteSubscription(ctx, v.ID); e != nil {

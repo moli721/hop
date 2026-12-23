@@ -18,7 +18,7 @@ func fixtures(t *testing.T) []Node {
 		if e != nil {
 			t.Fatal(e)
 		}
-		link, config, e := b.ExportClient("192.0.2.1")
+		link, config, e := b.ExportClient("192.0.2.1", b.Port)
 		if e != nil {
 			t.Fatal(e)
 		}

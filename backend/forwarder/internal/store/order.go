@@ -7,35 +7,10 @@ import (
 	"fmt"
 )
 
-var ErrInvalidOrder = errors.New("order must contain unique positive IDs")
-
-type orderTable uint8
-
-const (
-	nodeOrder orderTable = iota
-	routeOrder
-)
-
-// ReorderNodes saves the complete node order without touching node configuration.
-func (s *Store) ReorderNodes(ctx context.Context, ids []int64) error {
-	return s.reorder(ctx, nodeOrder, ids)
-}
+var ErrInvalidOrder = errors.New("排序内容无效，请刷新页面再试")
 
 // ReorderRoutes saves display order, never the forwarding hops within a route.
 func (s *Store) ReorderRoutes(ctx context.Context, ids []int64) error {
-	return s.reorder(ctx, routeOrder, ids)
-}
-
-func (s *Store) reorder(ctx context.Context, kind orderTable, ids []int64) error {
-	var table string
-	switch kind {
-	case nodeOrder:
-		table = "nodes"
-	case routeOrder:
-		table = "routes"
-	default:
-		return errors.New("unsupported order table")
-	}
 	seen := make(map[int64]bool, len(ids))
 	for _, id := range ids {
 		if id <= 0 || seen[id] {
@@ -44,7 +19,7 @@ func (s *Store) reorder(ctx context.Context, kind orderTable, ids []int64) error
 		seen[id] = true
 	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, "SELECT id FROM "+table)
+		rows, err := tx.QueryContext(ctx, "SELECT id FROM routes")
 		if err != nil {
 			return fmt.Errorf("read order membership: %w", err)
 		}
@@ -64,10 +39,10 @@ func (s *Store) reorder(ctx context.Context, kind orderTable, ids []int64) error
 			return err
 		}
 		if !matches || count != len(ids) {
-			return fmt.Errorf("list changed; refresh before reordering: %w", ErrConflict)
+			return fmt.Errorf("列表已经变了，请刷新页面再排序：%w", ErrConflict)
 		}
 		for position, id := range ids {
-			if _, err := tx.ExecContext(ctx, "UPDATE "+table+" SET sort_order=? WHERE id=?", position, id); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE routes SET sort_order=? WHERE id=?", position, id); err != nil {
 				return fmt.Errorf("save order: %w", err)
 			}
 		}

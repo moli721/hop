@@ -85,7 +85,7 @@ func New(cfg Config) *Watcher {
 // sample interval promises.
 func (w *Watcher) Run(ctx context.Context) {
 	var wg sync.WaitGroup
-	wg.Add(10)
+	wg.Add(11)
 
 	go func() {
 		defer wg.Done()
@@ -126,6 +126,10 @@ func (w *Watcher) Run(ctx context.Context) {
 	go func() {
 		defer wg.Done()
 		w.loop(ctx, ipGeoRefreshInterval, w.refreshIPGeo, true)
+	}()
+	go func() {
+		defer wg.Done()
+		w.loop(ctx, w.interval, w.reinstallAgents, true)
 	}()
 
 	wg.Wait()
@@ -219,6 +223,12 @@ func (w *Watcher) refreshIPGeo(ctx context.Context) {
 	}
 }
 
+func (w *Watcher) reinstallAgents(ctx context.Context) {
+	if err := w.svc.ReinstallAgents(ctx); err != nil {
+		w.log.Error("reinstall agents", "error", err)
+	}
+}
+
 func (w *Watcher) collectConnAudit(ctx context.Context) {
 	if err := w.svc.CollectConnAudit(ctx); err != nil {
 		w.log.Debug("traffic audit collection failed", "error", err)
@@ -262,7 +272,7 @@ const sampleConcurrency = 4
 // Rounds cannot overlap because the ticker calls this synchronously, so a slow
 // round delays the next one instead of stacking on top of it.
 func (w *Watcher) sampleRoutes(ctx context.Context) {
-	routes, err := w.store.ListRoutes(ctx)
+	routes, err := w.svc.Routes(ctx)
 	if err != nil {
 		w.log.Error("list routes for sampling", "error", err)
 		return
@@ -375,9 +385,6 @@ func (w *Watcher) collectTraffic(ctx context.Context) bool {
 	return near
 }
 func (w *Watcher) reconcile(ctx context.Context) {
-	if err := w.store.PurgeExpiredSessions(ctx); err != nil {
-		w.log.Error("purge expired sessions", "error", err)
-	}
 	if err := w.store.PurgeExpiredEnrollTokens(ctx); err != nil {
 		w.log.Error("purge expired enroll tokens", "error", err)
 	}
@@ -429,7 +436,7 @@ func (w *Watcher) refreshNodeStatus(ctx context.Context) {
 // next manual deploy. Rewriting it restarts the relay, which is the point:
 // what the node is running is no longer what the panel was asked for.
 func (w *Watcher) reconcileRoutes(ctx context.Context) {
-	routes, err := w.store.ListRoutes(ctx)
+	routes, err := w.svc.Routes(ctx)
 	if err != nil {
 		w.log.Error("list routes for reconcile", "error", err)
 		return
@@ -446,11 +453,14 @@ func (w *Watcher) reconcileRoutes(ctx context.Context) {
 		}
 
 		applyCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-		result, err := w.svc.ApplyRoute(applyCtx, route.ID)
+		result, err := w.svc.ReconcileRoute(applyCtx, route.ID)
 		cancel()
 
 		if err != nil {
 			w.log.Error("reconcile route", "route", route.Name, "error", err)
+			continue
+		}
+		if result == nil {
 			continue
 		}
 		if result.Failed() {

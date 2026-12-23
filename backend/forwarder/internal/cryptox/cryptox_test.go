@@ -3,6 +3,8 @@ package cryptox
 import (
 	"bytes"
 	"encoding/hex"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -84,67 +86,27 @@ func TestNewSealerRejectsWrongKeySize(t *testing.T) {
 	}
 }
 
-func TestPasswordHashRoundTrip(t *testing.T) {
-	const password = "correct horse battery staple"
-
-	encoded, err := HashPassword(password)
-	if err != nil {
-		t.Fatalf("HashPassword: %v", err)
+func TestMasterKeyIsMadeOnceAndKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "master.key")
+	first, err := LoadMasterKey(path)
+	if err != nil || len(first) != MasterKeySize {
+		t.Fatalf("new key %d bytes, %v", len(first), err)
 	}
-
-	ok, err := VerifyPassword(password, encoded)
-	if err != nil {
-		t.Fatalf("VerifyPassword: %v", err)
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("key file %v, %v", info, err)
 	}
-	if !ok {
-		t.Error("correct password was rejected")
+	if again, err := LoadMasterKey(path); err != nil || !bytes.Equal(first, again) {
+		t.Fatalf("key changed: %v", err)
 	}
-
-	ok, err = VerifyPassword("wrong password entirely", encoded)
-	if err != nil {
-		t.Fatalf("VerifyPassword: %v", err)
+	// A damaged key must not be replaced: every stored login is sealed with it.
+	if err := os.WriteFile(path, []byte("short"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if ok {
-		t.Error("wrong password was accepted")
+	if _, err := LoadMasterKey(path); err == nil {
+		t.Fatal("damaged key was accepted")
 	}
-}
-
-func TestPasswordHashIsSalted(t *testing.T) {
-	first, err := HashPassword("same password")
-	if err != nil {
-		t.Fatalf("HashPassword: %v", err)
-	}
-	second, err := HashPassword("same password")
-	if err != nil {
-		t.Fatalf("HashPassword: %v", err)
-	}
-	if first == second {
-		t.Error("identical passwords produced identical hashes, salt is not applied")
-	}
-}
-
-func TestVerifyPasswordRejectsMalformedHash(t *testing.T) {
-	for _, encoded := range []string{"", "plaintext", "$argon2id$v=19$m=1$notbase64$x"} {
-		if _, err := VerifyPassword("whatever", encoded); err == nil {
-			t.Errorf("VerifyPassword(%q) accepted a malformed hash", encoded)
-		}
-	}
-}
-
-func TestGenerateMasterKeyIsUsable(t *testing.T) {
-	encoded, err := GenerateMasterKey()
-	if err != nil {
-		t.Fatalf("GenerateMasterKey: %v", err)
-	}
-	key, err := hex.DecodeString(encoded)
-	if err != nil {
-		t.Fatalf("generated key is not hex: %v", err)
-	}
-	if len(key) != MasterKeySize {
-		t.Fatalf("key length = %d, want %d", len(key), MasterKeySize)
-	}
-	if _, err := NewSealer(key); err != nil {
-		t.Errorf("generated key rejected by NewSealer: %v", err)
+	if kept, _ := os.ReadFile(path); string(kept) != "short" {
+		t.Fatal("damaged key was overwritten")
 	}
 }
 

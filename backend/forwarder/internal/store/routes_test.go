@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 )
 
 // RoutesOnNode 只在「节点确实有链路」时才会执行 Scan，所以列数写错时零链路的
@@ -19,7 +20,7 @@ func TestRoutesOnNodeReturnsRoutesInsteadOfScanError(t *testing.T) {
 		AuthType: model.AuthKey, AuthSecret: []byte("k"),
 		PortStart: 10000, PortEnd: 20000,
 	}
-	if err := st.CreateNode(ctx, node); err != nil {
+	if err := storetest.CreateNode(ctx, st, node); err != nil {
 		t.Fatalf("建节点: %v", err)
 	}
 

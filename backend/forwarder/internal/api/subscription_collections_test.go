@@ -6,9 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/moli721/hop/backend/forwarder/internal/cryptox"
 	"github.com/moli721/hop/backend/forwarder/internal/model"
-	"github.com/moli721/hop/backend/forwarder/internal/service"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -16,16 +15,12 @@ import (
 )
 
 func TestCollectionHTTPContract(t *testing.T) {
-	srv, st, _, cookie := recoveryServer(t)
-	ctx := context.Background()
-	seal, e := cryptox.NewSealer(bytes.Repeat([]byte{3}, 32))
-	if e != nil {
-		t.Fatal(e)
-	}
-	srv.svc = service.New(st, seal, nil, nil, nil, nil, nil)
+	srv, st := newTestServer(t)
 	h := srv.Handler()
+	ctx := context.Background()
 	n := &model.Node{Name: "machine", Host: "192.0.2.10", SSHPort: 22, SSHUser: "root", AuthType: model.AuthPassword, AuthSecret: []byte("private-machine-secret"), PortStart: 10000, PortEnd: 11000}
-	if e = st.CreateNode(ctx, n); e != nil {
+	e := storetest.CreateNode(ctx, st, n)
+	if e != nil {
 		t.Fatal(e)
 	}
 	now := time.Now()
@@ -38,16 +33,16 @@ func TestCollectionHTTPContract(t *testing.T) {
 	if w.Code != 401 {
 		t.Fatal(w.Code)
 	}
-	w = recoveryHTTP(t, h, "GET", "/api/subscriptions/candidates", cookie, "192.0.2.3", nil)
+	w = call(t, h, "GET", "/api/subscriptions/candidates", "admin", "192.0.2.3", nil)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"owned":false`) || strings.Contains(w.Body.String(), "secret") {
 		t.Fatal(w.Code, w.Body)
 	}
-	w = recoveryHTTP(t, h, "POST", "/api/subscriptions", cookie, "192.0.2.3", map[string]any{"name": "old", "entries": []any{}})
+	w = call(t, h, "POST", "/api/subscriptions", "admin", "192.0.2.3", map[string]any{"name": "old", "entries": []any{}})
 	if w.Code != 400 {
 		t.Fatal("legacy accepted", w.Code)
 	}
 	body := map[string]any{"name": "collection", "user_ids": []int64{u.ID}}
-	w = recoveryHTTP(t, h, "POST", "/api/subscriptions", cookie, "192.0.2.3", body)
+	w = call(t, h, "POST", "/api/subscriptions", "admin", "192.0.2.3", body)
 	if w.Code != 201 {
 		t.Fatal(w.Code, w.Body)
 	}
@@ -60,11 +55,11 @@ func TestCollectionHTTPContract(t *testing.T) {
 	if e = json.Unmarshal(w.Body.Bytes(), &created); e != nil {
 		t.Fatal(e)
 	}
-	w = recoveryHTTP(t, h, "POST", "/api/subscriptions", cookie, "192.0.2.3", map[string]any{"name": "missing", "user_ids": []int64{u.ID, 9999}})
+	w = call(t, h, "POST", "/api/subscriptions", "admin", "192.0.2.3", map[string]any{"name": "missing", "user_ids": []int64{u.ID, 9999}})
 	if w.Code != 409 {
 		t.Fatal(w.Code, w.Body)
 	}
-	w = recoveryHTTP(t, h, "PATCH", fmt.Sprintf("/api/subscriptions/%d", created.Subscription.ID), cookie, "192.0.2.3", map[string]any{"quota_bytes": 100})
+	w = call(t, h, "PATCH", fmt.Sprintf("/api/subscriptions/%d", created.Subscription.ID), "admin", "192.0.2.3", map[string]any{"quota_bytes": 100})
 	if w.Code != 403 {
 		t.Fatal(w.Code, w.Body)
 	}
@@ -79,12 +74,12 @@ func TestCollectionHTTPContract(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 	for _, invalid := range []string{"  ", strings.Repeat("名", 65), "bad\nname"} {
-		w = recoveryHTTP(t, h, "PATCH", url, cookie, "192.0.2.3", map[string]any{"name": invalid})
+		w = call(t, h, "PATCH", url, "admin", "192.0.2.3", map[string]any{"name": invalid})
 		if w.Code != 400 {
 			t.Fatal("invalid name accepted", w.Code)
 		}
 	}
-	w = recoveryHTTP(t, h, "PATCH", url, cookie, "192.0.2.3", map[string]any{"name": "  台湾订阅  "})
+	w = call(t, h, "PATCH", url, "admin", "192.0.2.3", map[string]any{"name": "  台湾订阅  "})
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
 	}
@@ -100,7 +95,7 @@ func TestCollectionHTTPContract(t *testing.T) {
 	if e != nil || unchanged.Enabled || !bytes.Equal(unchanged.ConfigBlob, u.ConfigBlob) {
 		t.Fatal("rename changed node", e)
 	}
-	w = recoveryHTTP(t, h, "PATCH", url, cookie, "192.0.2.3", map[string]any{"name": "must-not-save", "enabled": true})
+	w = call(t, h, "PATCH", url, "admin", "192.0.2.3", map[string]any{"name": "must-not-save", "enabled": true})
 	if w.Code != 403 {
 		t.Fatal("rename allowed policy change", w.Code)
 	}
@@ -110,13 +105,13 @@ func TestCollectionHTTPContract(t *testing.T) {
 	}
 	// Its only node is disabled: a placeholder saying so goes out instead of
 	// the node, and the usage still does.
-	w = recoveryHTTP(t, h, "GET", "/sub/"+created.Token, "", "192.0.2.4", nil)
+	w = call(t, h, "GET", "/sub/"+created.Token, "", "192.0.2.4", nil)
 	links, _ := base64.StdEncoding.DecodeString(w.Body.String())
 	if w.Code != 200 || !strings.Contains(string(links), "@127.0.0.1:1#") || strings.Contains(string(links), "192.0.2.") ||
 		!strings.HasPrefix(w.Header().Get("Subscription-Userinfo"), "upload=0; download=0") {
 		t.Fatal(w.Code, string(links), w.Header())
 	}
-	w = recoveryHTTP(t, h, "DELETE", fmt.Sprintf("/api/subscriptions/%d", created.Subscription.ID), cookie, "192.0.2.3", nil)
+	w = call(t, h, "DELETE", fmt.Sprintf("/api/subscriptions/%d", created.Subscription.ID), "admin", "192.0.2.3", nil)
 	if w.Code != 204 {
 		t.Fatal(w.Code, w.Body)
 	}
@@ -128,16 +123,12 @@ func TestCollectionHTTPContract(t *testing.T) {
 // A collection's nodes can be changed after it is made: added, taken out,
 // shared with another subscription, and the link stays the same.
 func TestCollectionMembersEdit(t *testing.T) {
-	srv, st, _, cookie := recoveryServer(t)
-	ctx := context.Background()
-	seal, e := cryptox.NewSealer(bytes.Repeat([]byte{3}, 32))
-	if e != nil {
-		t.Fatal(e)
-	}
-	srv.svc = service.New(st, seal, nil, nil, nil, nil, nil)
+	srv, st := newTestServer(t)
 	h := srv.Handler()
+	ctx := context.Background()
 	n := &model.Node{Name: "machine", Host: "192.0.2.10", SSHPort: 22, SSHUser: "root", AuthType: model.AuthPassword, AuthSecret: []byte("secret"), PortStart: 10000, PortEnd: 11000}
-	if e = st.CreateNode(ctx, n); e != nil {
+	e := storetest.CreateNode(ctx, st, n)
+	if e != nil {
 		t.Fatal(e)
 	}
 	now := time.Now()
@@ -150,7 +141,7 @@ func TestCollectionMembersEdit(t *testing.T) {
 		ids[i] = u.ID
 	}
 	create := func(name string, members []int64) int64 {
-		w := recoveryHTTP(t, h, "POST", "/api/subscriptions", cookie, "192.0.2.3", map[string]any{"name": name, "user_ids": members})
+		w := call(t, h, "POST", "/api/subscriptions", "admin", "192.0.2.3", map[string]any{"name": name, "user_ids": members})
 		if w.Code != 201 {
 			t.Fatal(w.Code, w.Body)
 		}
@@ -165,11 +156,11 @@ func TestCollectionMembersEdit(t *testing.T) {
 	hashBefore, _, _ := st.SubscriptionTokenMaterial(ctx, mine)
 	url := fmt.Sprintf("/api/subscriptions/%d", mine)
 
-	w := recoveryHTTP(t, h, "PATCH", url, cookie, "192.0.2.3", map[string]any{"user_ids": []int64{ids[0], ids[1]}})
+	w := call(t, h, "PATCH", url, "admin", "192.0.2.3", map[string]any{"user_ids": []int64{ids[0], ids[1]}})
 	if w.Code != 200 || !strings.Contains(w.Body.String(), fmt.Sprintf(`"user_id":%d`, ids[1])) {
 		t.Fatal("add", w.Code, w.Body)
 	}
-	w = recoveryHTTP(t, h, "PATCH", url, cookie, "192.0.2.3", map[string]any{"user_ids": []int64{ids[1]}, "name": "renamed"})
+	w = call(t, h, "PATCH", url, "admin", "192.0.2.3", map[string]any{"user_ids": []int64{ids[1]}, "name": "renamed"})
 	if w.Code != 200 {
 		t.Fatal("remove", w.Code, w.Body)
 	}
@@ -180,20 +171,20 @@ func TestCollectionMembersEdit(t *testing.T) {
 	if hashAfter, _, _ := st.SubscriptionTokenMaterial(ctx, mine); !bytes.Equal(hashBefore, hashAfter) {
 		t.Fatal("the link changed")
 	}
-	if w = recoveryHTTP(t, h, "PATCH", url, cookie, "192.0.2.3", map[string]any{"user_ids": []int64{ids[1], 9999}}); w.Code != 409 {
+	if w = call(t, h, "PATCH", url, "admin", "192.0.2.3", map[string]any{"user_ids": []int64{ids[1], 9999}}); w.Code != 409 {
 		t.Fatal("took a node that is not there", w.Code, w.Body)
 	}
 	if v, _ = st.SubscriptionByID(ctx, mine); len(v.Members) != 1 {
 		t.Fatal("a refused change was half applied")
 	}
-	if w = recoveryHTTP(t, h, "PATCH", url, cookie, "192.0.2.3", map[string]any{"user_ids": []int64{ids[1], ids[2]}}); w.Code != 200 {
+	if w = call(t, h, "PATCH", url, "admin", "192.0.2.3", map[string]any{"user_ids": []int64{ids[1], ids[2]}}); w.Code != 200 {
 		t.Fatal("share another subscription's node", w.Code, w.Body)
 	}
 	if v, _ = st.SubscriptionByID(ctx, other); len(v.Members) != 1 || v.Members[0].UserID != ids[2] {
 		t.Fatal("the other subscription lost its node")
 	}
 	for _, bad := range [][]int64{{}, {ids[1], ids[1]}} {
-		if w = recoveryHTTP(t, h, "PATCH", url, cookie, "192.0.2.3", map[string]any{"user_ids": bad}); w.Code != 400 {
+		if w = call(t, h, "PATCH", url, "admin", "192.0.2.3", map[string]any{"user_ids": bad}); w.Code != 400 {
 			t.Fatal("bad selection accepted", bad, w.Code)
 		}
 	}

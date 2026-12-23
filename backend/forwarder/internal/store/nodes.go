@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -10,10 +11,17 @@ import (
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
-const nodeColumns = `id, name, host, ssh_port, ssh_user, auth_type, auth_secret,
-	via_node_id, port_start, port_end, host_key, arch, os_id, init_system,
-	udp_capable, skip_udp_probe, ipv6_capable, ipv6_address, ipv6_entry, realm_version, status,
-	last_seen, created_at, updated_at`
+// A node's name, place in the list and public addresses belong to the panel's
+// own record of the machine, which has the same id.
+const nodeSelect = `SELECT f.id, n.name, COALESCE(n.public_ipv4, ''), COALESCE(n.public_ipv6, ''),
+	f.host, f.ssh_port, f.ssh_user, f.auth_type, f.auth_secret,
+	f.via_node_id, f.port_start, f.port_end, f.host_key, f.arch, f.os_id, f.init_system,
+	f.udp_capable, f.skip_udp_probe, f.ipv6_capable, f.ipv6_address, f.ipv6_entry, f.realm_version, f.status,
+	f.last_seen, f.created_at, f.updated_at
+	FROM forwarding_nodes f JOIN nodes n ON n.id = f.id `
+
+// nodeOrder is the panel's manual order: a machine without a place comes last.
+const nodeOrder = `ORDER BY COALESCE(n.sort_order, 0) = 0, n.sort_order, f.id`
 
 func scanNode(row interface{ Scan(...any) error }) (*model.Node, error) {
 	var n model.Node
@@ -22,7 +30,7 @@ func scanNode(row interface{ Scan(...any) error }) (*model.Node, error) {
 	var v6 sql.NullBool
 	var lastSeen sql.NullTime
 
-	err := row.Scan(&n.ID, &n.Name, &n.Host, &n.SSHPort, &n.SSHUser, &n.AuthType,
+	err := row.Scan(&n.ID, &n.Name, &n.PublicIPv4, &n.PublicIPv6, &n.Host, &n.SSHPort, &n.SSHUser, &n.AuthType,
 		&n.AuthSecret, &via, &n.PortStart, &n.PortEnd, &n.HostKey, &n.Arch,
 		&n.OSID, &n.InitSystem, &udp, &n.SkipUDPProbe, &v6, &n.IPv6Address, &n.IPv6Entry, &n.RealmVersion, &n.Status,
 		&lastSeen, &n.CreatedAt, &n.UpdatedAt)
@@ -44,7 +52,7 @@ func scanNode(row interface{ Scan(...any) error }) (*model.Node, error) {
 	return &n, nil
 }
 
-// CreateNode inserts a node and assigns its ID.
+// CreateNode turns forwarding on for the machine n.ID names.
 func (s *Store) CreateNode(ctx context.Context, n *model.Node) error {
 	if err := n.Validate(); err != nil {
 		return err
@@ -55,34 +63,42 @@ func (s *Store) CreateNode(ctx context.Context, n *model.Node) error {
 		n.Status = model.StatusUnknown
 	}
 
-	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO nodes (name, host, ssh_port, ssh_user, auth_type, auth_secret,
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO forwarding_nodes (id, host, ssh_port, ssh_user, auth_type, auth_secret,
 			via_node_id, port_start, port_end, host_key, arch, os_id, init_system,
 			udp_capable, skip_udp_probe, ipv6_capable, ipv6_address, ipv6_entry, realm_version,
 			status, last_seen, created_at, updated_at)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		n.Name, n.Host, n.SSHPort, n.SSHUser, n.AuthType, n.AuthSecret,
+		n.ID, n.Host, n.SSHPort, n.SSHUser, n.AuthType, n.AuthSecret,
 		nullInt64(n.ViaNodeID), n.PortStart, n.PortEnd, n.HostKey, n.Arch,
 		n.OSID, n.InitSystem, nullBool(n.UDPCapable), n.SkipUDPProbe,
 		nullBool(n.IPv6Capable), n.IPv6Address, n.IPv6Entry,
 		n.RealmVersion, n.Status, nullTime(n.LastSeen), n.CreatedAt, n.UpdatedAt)
-	if err != nil {
-		if isUniqueViolation(err) {
-			return fmt.Errorf("node name %q %w", n.Name, ErrConflict)
-		}
-		return fmt.Errorf("insert node: %w", err)
+	switch {
+	case err == nil:
+		return nil
+	case isUniqueViolation(err):
+		return fmt.Errorf("这台机器已经开启转发: %w", ErrConflict)
+	case isForeignKeyViolation(err):
+		return fmt.Errorf("机器或跳板机不存在: %w", ErrNotFound)
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return fmt.Errorf("node id: %w", err)
+	return fmt.Errorf("insert node: %w", err)
+}
+
+// MachineName returns the panel's name for a machine, whether or not it
+// forwards.
+func (s *Store) MachineName(ctx context.Context, id int64) (string, error) {
+	var name string
+	err := s.db.QueryRowContext(ctx, `SELECT name FROM nodes WHERE id = ?`, id).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("machine %d: %w", id, ErrNotFound)
 	}
-	n.ID = id
-	return nil
+	return name, err
 }
 
 // queryNodes returns the nodes a WHERE or ORDER BY picks.
 func (s *Store) queryNodes(ctx context.Context, tail string, args ...any) ([]*model.Node, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+nodeColumns+` FROM nodes `+tail, args...)
+	rows, err := s.db.QueryContext(ctx, nodeSelect+tail, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query nodes: %w", err)
 	}
@@ -112,37 +128,13 @@ func oneOf[T any](found []*T, err error, what string, key any) (*T, error) {
 
 // NodeByID returns one node.
 func (s *Store) NodeByID(ctx context.Context, id int64) (*model.Node, error) {
-	found, err := s.queryNodes(ctx, `WHERE id = ?`, id)
+	found, err := s.queryNodes(ctx, `WHERE f.id = ?`, id)
 	return oneOf(found, err, "node %d", id)
 }
 
-// NodeByName returns one node by its unique name.
-func (s *Store) NodeByName(ctx context.Context, name string) (*model.Node, error) {
-	found, err := s.queryNodes(ctx, `WHERE name = ?`, name)
-	return oneOf(found, err, "node %q", name)
-}
-
-// ListNodes returns manual order, falling back to name for unsorted nodes.
+// ListNodes returns every node in the order the panel lists machines.
 func (s *Store) ListNodes(ctx context.Context) ([]*model.Node, error) {
-	return s.queryNodes(ctx, `ORDER BY sort_order IS NULL, sort_order, name, id`)
-}
-
-// RenameNode changes the display name without writing back a potentially
-// stale snapshot of the node's credentials or probe results.
-func (s *Store) RenameNode(ctx context.Context, id int64, name string) error {
-	name = strings.TrimSpace(name)
-	if err := model.ValidateDisplayName(name); err != nil {
-		return err
-	}
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE nodes SET name = ?, updated_at = ? WHERE id = ?`, name, time.Now().UTC(), id)
-	if err != nil {
-		if isUniqueViolation(err) {
-			return fmt.Errorf("node name %q %w", name, ErrConflict)
-		}
-		return fmt.Errorf("rename node: %w", err)
-	}
-	return checkAffected(res, "node", id)
+	return s.queryNodes(ctx, nodeOrder)
 }
 
 // UpdateNode persists mutable fields of an existing node.
@@ -153,21 +145,18 @@ func (s *Store) UpdateNode(ctx context.Context, n *model.Node) error {
 	n.UpdatedAt = time.Now().UTC()
 
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE nodes SET name=?, host=?, ssh_port=?, ssh_user=?, auth_type=?,
+		UPDATE forwarding_nodes SET host=?, ssh_port=?, ssh_user=?, auth_type=?,
 			auth_secret=?, via_node_id=?, port_start=?, port_end=?, host_key=?,
 			arch=?, os_id=?, init_system=?, udp_capable=?, skip_udp_probe=?,
 			ipv6_capable=?, ipv6_address=?, ipv6_entry=?,
 			realm_version=?, status=?, last_seen=?, updated_at=?
 		WHERE id=?`,
-		n.Name, n.Host, n.SSHPort, n.SSHUser, n.AuthType, n.AuthSecret,
+		n.Host, n.SSHPort, n.SSHUser, n.AuthType, n.AuthSecret,
 		nullInt64(n.ViaNodeID), n.PortStart, n.PortEnd, n.HostKey, n.Arch,
 		n.OSID, n.InitSystem, nullBool(n.UDPCapable), n.SkipUDPProbe,
 		nullBool(n.IPv6Capable), n.IPv6Address, n.IPv6Entry,
 		n.RealmVersion, n.Status, nullTime(n.LastSeen), n.UpdatedAt, n.ID)
 	if err != nil {
-		if isUniqueViolation(err) {
-			return fmt.Errorf("node name %q %w", n.Name, ErrConflict)
-		}
 		return fmt.Errorf("update node: %w", err)
 	}
 	return checkAffected(res, "node", n.ID)
@@ -180,10 +169,10 @@ func (s *Store) DeleteNode(ctx context.Context, id int64) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM subscription_members WHERE node_id=?`, id); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE id = ?`, id)
+		res, err := tx.ExecContext(ctx, `DELETE FROM forwarding_nodes WHERE id = ?`, id)
 		if err != nil {
 			if isForeignKeyViolation(err) {
-				return fmt.Errorf("node %d is still used by a route or as a jump host: %w", id, ErrConflict)
+				return fmt.Errorf("还有链路或别的机器在用它：%w", ErrConflict)
 			}
 			return fmt.Errorf("delete node: %w", err)
 		}
@@ -194,7 +183,7 @@ func (s *Store) DeleteNode(ctx context.Context, id int64) error {
 // SetNodeHostKey records a host key learned on first connect.
 func (s *Store) SetNodeHostKey(ctx context.Context, nodeID int64, hostKey string) error {
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE nodes SET host_key = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE forwarding_nodes SET host_key = ?, updated_at = ? WHERE id = ?`,
 		hostKey, time.Now().UTC(), nodeID)
 	if err != nil {
 		return fmt.Errorf("set host key: %w", err)
@@ -205,7 +194,7 @@ func (s *Store) SetNodeHostKey(ctx context.Context, nodeID int64, hostKey string
 // SetNodeStatus updates reachability without touching other fields.
 func (s *Store) SetNodeStatus(ctx context.Context, nodeID int64, status model.NodeStatus, seen *time.Time) error {
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE nodes SET status = ?, last_seen = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE forwarding_nodes SET status = ?, last_seen = ?, updated_at = ? WHERE id = ?`,
 		status, nullTime(seen), time.Now().UTC(), nodeID)
 	if err != nil {
 		return fmt.Errorf("set node status: %w", err)
@@ -242,7 +231,7 @@ func (s *Store) UsedPortsOnNode(ctx context.Context, nodeID int64, excludeRouteI
 
 // NodesReferencing returns nodes that use the given node as their jump host.
 func (s *Store) NodesReferencing(ctx context.Context, viaID int64) ([]*model.Node, error) {
-	return s.queryNodes(ctx, `WHERE via_node_id = ? ORDER BY name`, viaID)
+	return s.queryNodes(ctx, `WHERE f.via_node_id = ? `+nodeOrder, viaID)
 }
 
 func nullInt64(v *int64) any {

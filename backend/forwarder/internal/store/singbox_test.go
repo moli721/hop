@@ -2,22 +2,22 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/moli721/hop/backend/forwarder/internal/model"
+	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 )
 
 func TestSingBoxTrafficAndPeriodRollover(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(ctx, filepath.Join(t.TempDir(), "forwarder.db"))
+	st, err := Open(ctx, storetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	node := &model.Node{Name: "n", Host: "127.0.0.1", SSHPort: 22, SSHUser: "root", AuthType: model.AuthPassword, AuthSecret: []byte("x"), PortStart: 10000, PortEnd: 10100}
-	if err := st.CreateNode(ctx, node); err != nil {
+	if err := storetest.CreateNode(ctx, st, node); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Add(-31 * 24 * time.Hour)
@@ -46,13 +46,13 @@ func TestSingBoxTrafficAndPeriodRollover(t *testing.T) {
 
 func TestReduceSingBoxQuotaUsesTopUpBeforeBase(t *testing.T) {
 	ctx := context.Background()
-	st, err := Open(ctx, filepath.Join(t.TempDir(), "forwarder.db"))
+	st, err := Open(ctx, storetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	node := &model.Node{Name: "n", Host: "127.0.0.1", SSHPort: 22, SSHUser: "root", AuthType: model.AuthPassword, AuthSecret: []byte("x"), PortStart: 10000, PortEnd: 10100}
-	if err := st.CreateNode(ctx, node); err != nil {
+	if err := storetest.CreateNode(ctx, st, node); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
