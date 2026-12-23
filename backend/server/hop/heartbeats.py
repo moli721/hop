@@ -16,7 +16,7 @@ from hop.checks.ipquality import load_ipq_config
 from hop.checks.route_settings import load_route_config
 from hop.checks.tasks import SCHEDULE_GRACE_SECONDS, bump_node_trigger, trigger_map_for_kind
 from hop.errors import Problem
-from hop.monitoring.latency_settings import load_cn_latency_display, load_intl_latency_config
+from hop.monitoring.latency_settings import load_cn_latency_display, load_intl_latency_config, public_cn_display
 from hop.monitoring.load_history import summarize
 from hop.monitoring.observations import MAX_TARGETS
 from hop.monitoring.traffic_ledger import (
@@ -505,6 +505,6 @@ class Heartbeats:
         if admin:
             payload['latest_agent_version'] = self.latest_agent_version
         else:
-            payload['cn_display'] = cn_cfg['items']
+            payload.update(public_cn_display(cn_cfg))
             payload['intl_enabled'] = any(item['intl_enabled'] for item in items)
         return payload

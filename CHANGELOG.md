@@ -2,6 +2,22 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [3.1.0] - 2026-12-23
+
+Which provinces are measured and which are shown now follows one rule: what you tick under "全国三网延迟" is measured and can be chosen on the public pages, and nothing else is. Upgrading needs no extra steps. Provinces that are already ticked start by themselves.
+
+### Added
+- "前台默认显示" under "全国三网延迟": with two or more provinces ticked, pick the one the public pages open on. Left on automatic, they show the first three lines as before.
+
+### Changed
+- Only the ticked lines are measured. The other provinces used to be measured in the background every 60 seconds as well, which cost traffic nobody asked for. Results from before are kept.
+- On the public pages only ticked provinces can be chosen; the others are grey. Compare and the start of a route on Network offer the same provinces, and for each only the carriers ticked for it. Going to a province without the carrier you were looking at shows one it has, and your carrier comes back with the next province that has it.
+- A line without numbers says why: waiting for the first result, the machine is offline, it has no public IPv6, or it does not take part.
+
+### Fixed
+- Ticking a province did not start measuring it when the province had been switched off in an older version. The public pages then stayed empty without a word. The same switch no longer holds back the provinces chosen for return routes.
+- A page that is already open follows a change of the ticked provinces completely, including the buttons.
+
 ## [3.0.1] - 2026-12-23
 
 ### Fixed

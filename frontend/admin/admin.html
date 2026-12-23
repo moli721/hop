@@ -334,9 +334,10 @@
           <div class="panel-body">
             <div class="cn-nodes-box" data-fields="cn:machine-picker:全国三网检测"></div>
             <div class="cn-provs-head">
-              <span class="cn-sub-title">默认展示与高频监测省份 <small id="cn-provs-sub" class="muted">（5–30 秒高频模式最多勾选 8 个省，60 秒标准模式可勾选全部 31 省）</small></span>
+              <span class="cn-sub-title">检测省份 <small id="cn-provs-sub" class="muted">（勾选后开始检测并在前台展示；每 5–30 秒检测时最多勾选 8 个省）</small></span>
+              <label class="cn-default" id="cn-default-box" hidden><span>前台默认显示</span><select id="cn-default-province" class="btn"></select></label>
             </div>
-            <div id="cn-display-grid" class="speed-cfg-grid tgt-cn-grid" role="group" aria-label="全国 31 省三网检测与默认展示勾选"></div>
+            <div id="cn-display-grid" class="speed-cfg-grid tgt-cn-grid" role="group" aria-label="全国 31 省三网检测勾选"></div>
           </div>
         </section>
         <section class="panel node-panel latency-panel intl-latency-panel panel-collapsible" id="intl-latency-panel" data-collapse-panel="intl_targets">

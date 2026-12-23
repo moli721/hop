@@ -18,6 +18,7 @@ from hop.monitoring.latency_rollup import (
     tiered_samples,
 )
 from hop.monitoring.observations import build_network_summaries, build_node_latency_detail
+from hop.monitoring.latency_settings import save_cn_latency_display
 from hop.schema import SCHEMA
 
 NOW = 1_800_000_000 // 3600 * 3600 + 1800  # fixed, half past an hour
@@ -34,6 +35,7 @@ class RollupTests(unittest.TestCase):
             c.execute("INSERT INTO nodes(id,name,provider,location,specs,price,published) VALUES (1,'n','','','','',1)")
             c.execute("INSERT INTO observation_targets(id,name,category,region,carrier,host,port,created_at) VALUES (1,'上海电信','cn','上海','电信','sh.example.com',80,0)")
             c.execute("INSERT INTO observation_targets(id,name,category,region,carrier,host,port,created_at) VALUES (2,'北京联通','cn','北京','联通','bj.example.com',80,0)")
+            save_cn_latency_display(c, {'items': ['北京联通', '上海电信'], 'node_ids': [1]})
             rows = []
             # 3 days of one-minute samples for 2 targets x 2 families; every 7th sample fails.
             for i in range(3 * 1440):

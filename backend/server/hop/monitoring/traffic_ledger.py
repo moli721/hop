@@ -198,18 +198,14 @@ def build_agent_observation_targets(
     """The latency targets one machine measures.
 
     - Custom / mesh targets are already limited to this machine by the query and always delivered.
-    - Mainland targets are delivered, all 93 of them, only when this machine is chosen and at least one
-      line is shown. The shown lines run at the chosen interval, the others at 60 s so that switching
-      the province on the page always finds data.
+    - Mainland targets are delivered only to the machines chosen for them, and only the lines picked.
     - International targets are delivered only to the machines chosen for them, at the interval chosen for them.
     """
-    cn_active = cn_cfg['items'] and node_id in cn_cfg['node_ids']
     out = []
     for t in targets:
         if t['category'] == 'cn':
-            if cn_active:
-                shown = t['region'] + t['carrier'] in cn_cfg['items']
-                out.append({**t, 'interval_sec': cn_cfg['interval_sec'] if shown else 60})
+            if node_id in cn_cfg['node_ids'] and t['region'] + t['carrier'] in cn_cfg['items']:
+                out.append({**t, 'interval_sec': cn_cfg['interval_sec']})
         elif t['category'] == 'intl':
             if node_id in intl_cfg['node_ids']:
                 out.append({**t, 'interval_sec': intl_cfg['interval_sec']})

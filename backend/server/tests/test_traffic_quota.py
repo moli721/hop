@@ -458,7 +458,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                     self.assertEqual(ctx400.exception.code, 400)
                     ctx400.exception.close()
 
-                    # Enable dual-track CN latency ONLY on nid: Sichuan 3-carrier @ 5s high-freq + remaining 90 national targets @ 60s silent fallback
+                    # Measure the three lines of Sichuan every 5 seconds, on nid only
                     cn_saved = req('/api/admin/latency/cn-display', {
                         'items': ['四川电信', '四川联通', '四川移动'],
                         'node_ids': [nid],
@@ -480,7 +480,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                     })
                     ct_id = ct['id']
 
-                    # Heartbeat on nid delivers ALL 93 CN targets: Sichuan (3) @ 5s + other 30 provinces (90) @ 60s + 1 custom @ 5s, 0 intl
+                    # The heartbeat of nid delivers the picked lines and nothing else of the mainland, 1 custom target and 0 intl
                     hb = req('/api/agent/heartbeat', {
                         'hostname': 'fast-sc',
                         'os': 'Debian 13',
@@ -488,16 +488,10 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                         'uptime_seconds': 60,
                         'ipv6_configured': False,
                     }, bearer=agent_tok)
-                    cn_targets = [x for x in hb['targets'] if x['category'] == 'cn']
-                    self.assertEqual(len(cn_targets), 93)
-                    sc_targets = [x for x in cn_targets if x['region'] == '四川']
-                    other_cn_targets = [x for x in cn_targets if x['region'] != '四川']
-                    self.assertEqual(len(sc_targets), 3)
-                    self.assertEqual(len(other_cn_targets), 90)
-                    self.assertTrue(all(x['interval_sec'] == 5 for x in sc_targets))
-                    self.assertTrue(all(int(x.get('interval_sec') or 60) == 60 for x in other_cn_targets))
+                    sc_targets = [x for x in hb['targets'] if x['category'] == 'cn']
+                    self.assertEqual([(x['region'], x['interval_sec']) for x in sc_targets], [('四川', 5)] * 3)
                     self.assertEqual([x for x in hb['targets'] if x['category'] == 'intl'], [])
-                    # Even when latency targets include all 93 CN items, route_config.trace_targets stays scoped to the 2 selected route items!
+                    # Routes are traced to the 2 lines picked for that, whichever lines the latency is measured of
                     self.assertTrue(hb['route_config']['enabled'])
                     self.assertEqual(len(hb['route_config']['trace_targets']), 2)
                     ct_targets = [x for x in hb['targets'] if x['category'] == 'custom']
@@ -534,16 +528,14 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                     req('/api/admin/latency/intl-config', {'node_ids': []})
                     self.assertFalse(req('/api/nodes')['intl_enabled'])
 
-                    # Report 3 samples 5s apart within the same minute for Sichuan (5s buckets) AND Guangdong (60s silent bucket)
+                    # Report 3 samples 5s apart within the same minute
                     sc_ct_tid = next(x['id'] for x in sc_targets if x['carrier'] == '电信')
-                    gd_ct_tid = next(x['id'] for x in other_cn_targets if x['region'] == '广东' and x['carrier'] == '电信')
                     now_base = (int(time.time()) // 60) * 60 + 5
                     for idx, rtt in enumerate((151.2, 148.6, 145.4)):
                         at_ts = now_base + idx * 5
                         req('/api/agent/observations', {
                             'latencies': [
                                 {'target_id': sc_ct_tid, 'family': 'ipv4', 'status': 'ok', 'rtt_ms': rtt, 'measured_at': at_ts, 'sent': 3, 'lost': 0},
-                                {'target_id': gd_ct_tid, 'family': 'ipv4', 'status': 'ok', 'rtt_ms': 36.5 + idx, 'measured_at': at_ts, 'sent': 3, 'lost': 0},
                                 {'target_id': ct_id, 'family': 'ipv4', 'status': 'ok', 'rtt_ms': rtt - 10.0, 'measured_at': at_ts, 'sent': 3, 'lost': 0},
                             ],
                             'traces': [],
@@ -569,21 +561,28 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                     self.assertFalse(pub_idle['cn_enabled'])
                     self.assertNotIn('cn_probe_interval', pub_idle)
                     self.assertAlmostEqual(pub_node['network_summary']['cn']['四川']['电信']['ipv4']['all']['last_ms'], 145.4)
-                    # Unchecked Guangdong province ALSO has real silent-fallback data ready for temporary switching!
-                    self.assertAlmostEqual(pub_node['network_summary']['cn']['广东']['电信']['ipv4']['all']['last_ms'], 38.5)
 
-                    # /api/nodes/<id>/latency?range=1h&scope=cn keeps 3 distinct 5s points for Sichuan and 1 coalesced 60s bucket for Guangdong
+                    # /api/nodes/<id>/latency?range=1h&scope=cn keeps the 3 distinct 5s points
                     lat_detail = req(f'/api/nodes/{nid}/latency?range=1h&family=ipv4&scope=cn')
                     sc_ct_series = next(
                         s for s in lat_detail['cn_targets']
                         if s['region'] == '四川' and s['carrier'] == '电信'
                     )
-                    gd_ct_series = next(
-                        s for s in lat_detail['cn_targets']
-                        if s['region'] == '广东' and s['carrier'] == '电信'
-                    )
                     self.assertEqual(len(sc_ct_series['points']), 3)
-                    self.assertEqual(len(gd_ct_series['points']), 1)
+
+                    # Picking a line starts its measurement and shows it, dropping one ends both.
+                    def measured_after_picking(items):
+                        req('/api/admin/latency/cn-display', {'items': items})
+                        hb = req('/api/agent/heartbeat', {'agent_version': '2.9.0', 'uptime_seconds': 63}, bearer=agent_tok)
+                        detail = req(f'/api/nodes/{nid}/latency?range=1h&family=ipv4&scope=cn')
+                        lines = {x['region'] + x['carrier'] for x in hb['targets'] if x['category'] == 'cn'}
+                        self.assertEqual({x['region'] + x['carrier'] for x in detail['cn_targets']}, lines)
+                        self.assertLessEqual(
+                            {region + carrier for region, cars in req('/api/nodes')['nodes'][0]['network_summary']['cn'].items() for carrier in cars}, lines)
+                        return lines
+
+                    self.assertEqual(measured_after_picking(['四川电信', '广东移动']), {'四川电信', '广东移动'})
+                    self.assertEqual(measured_after_picking(['广东移动']), {'广东移动'})
 
                     # Verify remote OTA Agent upgrade trigger endpoint & heartbeat delivery + auto-clear
                     upg_res = req('/api/admin/nodes/upgrade-agent', {'node_ids': [nid]})

@@ -44,7 +44,6 @@ class NetworkCache:
         with self.live_lock:
             self.public_nodes_cache = None
             self.public_live_cache = None
-            self.pulses_cache.clear()
             if clear_reports:
                 self.report_summary_cache = None
             if clear_routes is not None:
@@ -52,14 +51,11 @@ class NetworkCache:
 
     def bump_obs_version(self, *, invalidate: bool = False) -> None:
         """Advance observation cache version; optionally clear cached snapshots immediately."""
-        is_prod = self.public_url.startswith('https://')
         with self.live_lock:
             self.obs_version += 1
             self.compare_latency_cache.clear()
             self.public_nodes_cache = None
             self.public_live_cache = None
-            if invalidate or not is_prod:
-                self.pulses_cache.clear()
             if invalidate:
                 self.network_summary_cache = None
                 self.latency_cache.clear()

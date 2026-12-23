@@ -245,14 +245,14 @@ class TargetsApi(Request):
         with self.transaction() as c:
             enabled, disabled = (
                 c.execute(
-                    "UPDATE observation_targets SET enabled=? WHERE category!='custom' AND enabled!=? "
+                    "UPDATE observation_targets SET enabled=? WHERE category='intl' AND enabled!=? "
                     f"AND id IN ({','.join('?' for _ in ids)})",
                     (value, value, *ids),
                 ).rowcount
                 for value, ids in ((1, enable), (0, disable))
             )
             if enabled or disabled:
-                audit(c, 'target_edit', None, target_name='全球测速点批量启停', detail=f'启用 {enabled} · 停用 {disabled}')
+                audit(c, 'target_edit', None, target_name='国际节点批量启停', detail=f'启用 {enabled} · 停用 {disabled}')
         if enabled or disabled:
             self.server.targets_changed()
         return self.reply(200, {'ok': True, 'enabled': enabled, 'disabled': disabled})

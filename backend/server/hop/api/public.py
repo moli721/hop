@@ -15,11 +15,11 @@ from hop.checks.benchmark import query_node_benchmarks
 from hop.checks.block import query_block_summaries
 from hop.errors import Problem
 from hop.heartbeats import BUCKET_SECONDS
-from hop.monitoring.latency_settings import load_cn_latency_display, load_intl_latency_config
+from hop.monitoring.latency_settings import load_cn_latency_display, load_intl_latency_config, public_cn_display
 from hop.monitoring.load_history import per_minute
 from hop.monitoring.observations import (
     RANGE_WINDOWS, build_compare_latency, build_node_latency_detail, build_node_route_changes,
-    build_node_routes, build_region_pulses,
+    build_node_routes,
 )
 from hop.monitoring.peer_probes import (
     PEER_PROBE_CACHE_SECONDS, parse_probe_pairs_post, parse_probe_pairs_query,
@@ -107,7 +107,7 @@ class PublicApi(Request):
             ],
             'node_sort':sort_cfg,
             'site':site,
-            'cn_display':cn_cfg['items'],
+            **public_cn_display(cn_cfg),
             'intl_enabled':not intl_nodes.isdisjoint(pub_ids),
         })
         if is_prod:
@@ -140,30 +140,6 @@ class PublicApi(Request):
         if is_prod:
             with self.server.live_lock:
                 self.server.public_live_cache=(now+1,answer)
-        return self.reply_encoded(answer)
-
-    @route('GET', '/api/nodes/pulses')
-    def public_pulses(self):
-        qs=parse_qs(urlsplit(self.path).query)
-        region=(qs.get('region') or [''])[0].strip()
-        family=(qs.get('family') or ['ipv4'])[0].strip().lower()
-        if region not in CN_PROVINCES:
-            raise Problem(400,'不支持的观测省份')
-        if family not in ('ipv4','ipv6'):
-            raise Problem(400,'地址族仅支持 ipv4 或 ipv6')
-        now=time.monotonic()
-        with self.server.connection() as c:
-            pub_ids=_published_ids(c)
-            key=(node_set_key(pub_ids),region,family)
-            with self.server.live_lock:
-                version=self.server.obs_version
-                cached=self.server.pulses_cache.get(key)
-            if cached and (now<cached[1] if self.server.public_url.startswith('https://') else cached[0]==version):
-                return self.reply_encoded(cached[2])
-            pulses=build_region_pulses(c,pub_ids,region,family)
-        answer=encode_json({'region':region,'family':family,'pulses':pulses})
-        with self.server.live_lock:
-            _remember(self.server.pulses_cache,key,(version,now+5.0,answer),128)
         return self.reply_encoded(answer)
 
     @route('GET', '/api/network/matrix')

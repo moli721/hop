@@ -37,7 +37,6 @@ RANGE_WINDOWS = {
     '30d': 30 * 86400,
 }
 MAX_PROBES_PER_SAMPLE = 10
-INLINE_PULSE_REGIONS = frozenset(('四川', '北京', '上海', '广东'))
 PULSE_LIMIT = 32
 PULSE_RAW_WINDOW_SECONDS = 7200
 
@@ -522,22 +521,10 @@ def _pulses(conn, node_id: int, target_ids: list[int], family: str, now: int) ->
     ]
 
 
-def build_region_pulses(
-    conn, published_ids: list[int], region: str, family: str = 'ipv4', now: int | None = None,
-) -> dict[str, dict[str, list[list]]]:
-    """The pulse bars of one mainland province for all published machines."""
-    now = int(time.time()) if now is None else now
-    carriers = defaultdict(list)
-    for t in conn.execute(
-        "SELECT id,carrier FROM observation_targets WHERE enabled=1 AND category='cn' AND region=?", (region,),
-    ):
-        carriers[t['carrier']].append(t['id'])
-    out = {}
-    for nid in published_ids:
-        bars = {carrier: _pulses(conn, nid, tids, family, now) for carrier, tids in carriers.items()}
-        if any(bars.values()):
-            out[str(nid)] = {carrier: pulses for carrier, pulses in bars.items() if pulses}
-    return out
+def _measured(conn, targets) -> list:
+    """`targets` without the mainland lines that are not picked: those are neither measured nor shown."""
+    picked = load_cn_latency_display(conn)['items']
+    return [t for t in targets if t['category'] != 'cn' or t['region'] + t['carrier'] in picked]
 
 
 def _last_day(conn, node_ids, target_ids, now: int) -> dict:
@@ -564,14 +551,15 @@ def build_network_summaries(conn, published_ids: list[int], now: int | None = No
     """What the pages show per machine: mainland, international and custom latency."""
     now = int(time.time()) if now is None else now
     targets = {
-        r['id']: r for r in conn.execute(
+        r['id']: r for r in _measured(conn, conn.execute(
             'SELECT id,name,category,region,carrier,host,protocol,sort_order,interval_sec '
             "FROM observation_targets WHERE enabled=1 AND category IN ('cn','intl','custom')"
-        )
+        ))
     }
     if not published_ids or not targets:
         return {}
     cn = {tid: (t['region'], t['carrier']) for tid, t in targets.items() if t['category'] == 'cn'}
+    places = set(cn.values())
     intl = {tid: (t['region'] or t['name'],) for tid, t in targets.items() if t['category'] == 'intl'}
     marks = ','.join('?' * len(published_ids))
     labels = {
@@ -579,15 +567,13 @@ def build_network_summaries(conn, published_ids: list[int], now: int | None = No
             'SELECT r.node_id,t.region,t.carrier,r.family,r.route_label '
             'FROM route_traces r JOIN observation_targets t ON t.id=r.target_id '
             f"WHERE r.node_id IN ({marks}) AND r.direction='return' AND r.route_label!='' "
-            "AND t.enabled=1 AND t.category='cn' ORDER BY r.measured_at",
+            "AND t.category='cn' ORDER BY r.measured_at",
             published_ids,
-        )
+        ) if tuple(r)[1:3] in places
     }
     day = _last_day(conn, published_ids, targets, now)
     cn_day = _join(day, cn)
     cn_peak = _join(_evening_peaks(conn, published_ids, cn, now), cn)
-    shown = load_cn_latency_display(conn)['items']
-    pulse_regions = INLINE_PULSE_REGIONS | {region for region, carrier in cn.values() if region + carrier in shown}
 
     result: dict[int, dict] = {}
 
@@ -608,10 +594,9 @@ def build_network_summaries(conn, published_ids: list[int], now: int | None = No
             entry['all']['last_ms'] = last_ms
         if spark := _spark(rows):
             entry['spark'] = spark
-        if region in pulse_regions:
-            tids = [tid for tid, place in cn.items() if place == (region, carrier)]
-            if pulses := _pulses(conn, nid, tids, family, now):
-                entry['pulses'] = pulses
+        tids = [tid for tid, place in cn.items() if place == (region, carrier)]
+        if pulses := _pulses(conn, nid, tids, family, now):
+            entry['pulses'] = pulses
         box(nid)['cn'].setdefault(region, {}).setdefault(carrier, {})[family] = entry
     for (nid, region, family), rows in _join(day, intl).items():
         box(nid)['intl'].setdefault(region, {})[family] = _summary(rows)
@@ -717,10 +702,10 @@ def build_compare_latency(conn, node_ids: list[int], region: str, range_name: st
     """Return only the selected province's public chart data for published nodes."""
     now = int(time.time()) if now is None else now
     window = RANGE_WINDOWS.get(range_name, DAY_WINDOW_SECONDS)
-    targets = conn.execute(
-        "SELECT id,name,region,carrier FROM observation_targets "
-        "WHERE enabled=1 AND category='cn' AND region=? ORDER BY id", (region,),
-    ).fetchall()
+    targets = _measured(conn, conn.execute(
+        "SELECT id,name,category,region,carrier FROM observation_targets "
+        "WHERE category='cn' AND region=? ORDER BY id", (region,),
+    ))
     samples = tiered_samples(conn, _chart_tier(window), now - window, node_ids, [t['id'] for t in targets], (family,))
     nodes = {}
     for nid in node_ids:
@@ -784,10 +769,10 @@ def build_node_latency_detail(conn, node_id: int, range_name: str, family: str, 
         items.sort(key=_custom_item_key)
         return detail
 
-    targets = [t for t in conn.execute(
+    targets = [t for t in _measured(conn, conn.execute(
         "SELECT id,name,category,region,carrier,host FROM observation_targets "
         "WHERE enabled=1 AND category IN ('cn','intl') ORDER BY id"
-    ) if scope not in ('cn', 'intl') or t['category'] == scope]
+    )) if scope not in ('cn', 'intl') or t['category'] == scope]
     samples = read(targets, (family,))
     peaks = _evening_peaks(conn, [node_id], [t['id'] for t in targets if t['category'] == 'cn'], now, (family,))
     provinces: dict[str, dict[str, dict]] = defaultdict(dict)

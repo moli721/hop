@@ -1,3 +1,3 @@
 """Hop's main service: machine monitoring, the admin API and everything the pages read."""
 
-__version__ = '3.0.1'
+__version__ = '3.1.0'

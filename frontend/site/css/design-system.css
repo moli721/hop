@@ -195,7 +195,7 @@
 #live-app .rt-proto-opt{border-radius:10px;color:var(--ds-ink-2)}
 #live-app .rt-proto-opt:hover:not(:disabled){background:var(--ds-fill);color:var(--ds-ink)}
 #live-app .rt-proto-opt.on{background:var(--ds-fill);color:var(--ds-ink);font-weight:600}
-#live-app .rt-proto-opt.is-dim{color:var(--ds-ink-3)}
+#live-app .rt-proto-opt.is-dim,#live-app .ov-pg-btn.is-dim{background:none;color:var(--ds-ink-3)}
 #live-app .mon-opts-pop{min-width:260px}
 #live-app .mon-opt-row{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:8px 10px}
 #live-app .mon-opt-row b{min-width:1em;text-align:right}
