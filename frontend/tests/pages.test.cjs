@@ -148,7 +148,7 @@ async function main(){
   await ev("document.querySelector('#node-batch-clear').click()");
   // Admin Alerts & Backups view (system)
   await ev("document.querySelector('[data-view=system]').click()");
-  await until(()=>ev("!document.querySelector('#view-system').hidden && location.hash==='#system' && document.querySelectorAll('#view-system [style]').length===0"));
+  await until(()=>ev("!document.querySelector('#view-system').hidden && location.hash==='#system' && document.querySelectorAll('#view-system [style]').length===0 && ui.shownSettings.has('alerts')"));
   assert(await ev("document.querySelectorAll('select:not(.psel-native)').length===0"));
   await ev("document.querySelector('#alert-tg-token').value='123456789:TestBotTokenabcdefghijklmnop';document.querySelector('#alert-tg-chat').value='100010001';document.querySelector('#alert-save-btn').click()");
   await until(()=>ev("document.querySelector('#alert-tg-status')?.textContent==='已配置启用' && document.querySelector('#alert-tg-token').value===''"));
@@ -282,6 +282,10 @@ async function main(){
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=speed]').click()");
   await until(()=>ev("!document.querySelector('#panel-body-speed').hidden"));
   assert.deepEqual(await ev("[document.querySelectorAll('[data-speed-preset]').length, document.querySelector('[data-speed-preset]')?.dataset.speedPreset, document.querySelector('#speed-cfg-count')?.textContent.includes('未勾选'), document.querySelector('#speed-cfg-grid .speed-prov-box strong')?.textContent]"), [1, 'clear', true, '北京']);
+  // A card whose settings never arrived must not save its blank fields over them.
+  await ev("ui.shownSettings.delete('speed-cfg'); document.querySelector('#speed-cfg-save').click()");
+  await until(()=>ev("document.querySelector('#notice')?.textContent.includes('还没有读取出来')"));
+  await ev("ui.shownSettings.add('speed-cfg')");
   await ev("document.querySelector('#speed-cfg-save').click()");
   await until(()=>ev("document.querySelector('#notice')?.textContent.includes('已清空')"));
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=route]').click()");

@@ -157,8 +157,8 @@ onPick('task-preset', preset => {
 async function submitTask() {
   const { kind, mode, picked } = taskDialog, node_ids = [...picked], { label } = TASK_KINDS[kind];
   if (kind === 'route') {
-    if (!ui.routeLoaded) await api('/api/admin/route/config').then(showRouteConfig).catch(() => {});
-    if (ui.routeLoaded && !ui.routeTargets.size) throw new ApiError('当前未勾选任何追踪省份运营商，请先在「回程与去程路由追踪配置」中勾选并保存。');
+    if (!ui.shownSettings.has('route-cfg')) await api('/api/admin/route/config').then(showRouteConfig).catch(() => {});
+    if (ui.shownSettings.has('route-cfg') && !ui.routeTargets.size) throw new ApiError('当前未勾选任何追踪省份运营商，请先在「回程与去程路由追踪配置」中勾选并保存。');
   }
   const names = node_ids.map(id => nodeById(id)?.name || `#${id}`), who = count => names.length <= 2 ? `「${names.join('、')}」` : `${count} 台机器`;
   if (mode === 'now') {

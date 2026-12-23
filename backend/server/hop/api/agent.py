@@ -22,7 +22,7 @@ from hop.monitoring.alerts import evaluate_block_alerts, evaluate_route_alerts
 from hop.monitoring.latency_rollup import delete_node_samples
 from hop.monitoring.latency_settings import load_cn_latency_display
 from hop.monitoring.observations import record_route_trace, validate_observation_batch
-from hop.monitoring.traffic_ledger import serialize_tests_config, serialize_traffic_config, validate_traffic_config
+from hop.monitoring.traffic_ledger import serialize_tests_config, serialize_traffic_config
 from hop.nodes.fields import geo_value, hardware_value, public_ips_value, telemetry_value, text
 from hop.nodes.sorting import next_node_sort_order
 from hop.nodes.view import save_node_report
@@ -88,7 +88,6 @@ class AgentApi(Request):
                 c.execute('DELETE FROM quick_enrollments WHERE hash=?',(digest(token),))
                 hostname=text(body,'hostname',253)
                 preset=json.loads(qrow['preset_json'] or '{}')
-                traffic, _ = validate_traffic_config(preset.get('traffic_config'))
                 node_id=next_node_id(c)
                 c.execute(
                     "INSERT INTO nodes(id,name,provider,location,specs,price,expires_at,auto_renew,renew_cycle,group_name,group_manual,auto_publish,agent_hash,hostname,sort_order,traffic_config_json,tests_config_json) VALUES (?,?,?,?,'',?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -98,7 +97,7 @@ class AgentApi(Request):
                         preset.get('auto_renew', False), preset.get('renew_cycle', ''),
                         preset.get('group_name', ''), bool(preset.get('group_name')),
                         qrow['auto_publish'], digest(new), hostname or None, next_node_sort_order(c),
-                        serialize_traffic_config(traffic), serialize_tests_config(preset.get('tests_config')),
+                        serialize_traffic_config(preset.get('traffic_config')), serialize_tests_config(preset.get('tests_config')),
                     ),
                 )
                 key = digest(token)

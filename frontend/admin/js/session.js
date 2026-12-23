@@ -45,6 +45,10 @@ function showLogin(message = '') {
   $(val('login-username') ? 'login-password' : 'login-username').focus();
 }
 class ApiError extends Error { constructor(message, silent = false) { super(message); this.silent = silent; } }
+// A card sends everything it shows, so one whose settings never arrived would save its blank fields over them.
+function needSettings(card) {
+  if (!ui.shownSettings.has(card)) throw new ApiError('这些设置还没有读取出来，请刷新页面后再保存。');
+}
 async function api(path, options = {}) {
   const { body, sessionCheck, login, inline401 } = options;
   const rev = ui.revision;

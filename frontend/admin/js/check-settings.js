@@ -54,8 +54,7 @@ async function loadTargets() {
 }
 // The two buttons of a card: 保存, and 保存并立即检测.
 function onSaveOrRun(prefix, save) {
-  onClick(prefix + '-save', () => save(false));
-  onClick(prefix + '-save-run', () => save(true));
+  for (const [id, run] of [['-save', false], ['-save-run', true]]) onClick(prefix + id, async () => { needSettings(prefix); await save(run); });
 }
 
 // ── IP 质量 ──
@@ -69,6 +68,7 @@ function showIpqKeys() {
   }
 }
 function showIpqConfig({ config }) {
+  ui.shownSettings.add('ipq-cfg');
   $('ipq-cfg-interval').value = config.interval;
   ui.ipqKeys = config.keys;
   ui.ipqClearKeys.clear();
@@ -94,6 +94,7 @@ for (const key of ipqKeyNames) $('ipq-key-' + key).addEventListener('input', () 
 // ── 单线程测速 ──
 const MAX_SPEED_TARGETS = 18;
 function showSpeedConfig({ config }) {
+  ui.shownSettings.add('speed-cfg');
   $('speed-cfg-interval').value = config.interval;
   ui.speedTargets = new Set(config.targets);
   showSpeedTargets();
@@ -121,6 +122,7 @@ onSaveOrRun('speed-cfg', async trigger_all => {
 
 // ── 路由追踪 ──
 function showRouteConfig({ config }) {
+  ui.shownSettings.add('route-cfg');
   $('route-cfg-interval').value = config.interval;
   $('route-cfg-delay').value = config.initial_delay;
   $('route-cfg-proto').value = config.protocols.length > 1 ? 'both' : config.protocols[0];
@@ -128,7 +130,6 @@ function showRouteConfig({ config }) {
   $('route-cfg-outbound').checked = config.include_outbound;
   ui.routeTargets = new Set(config.targets);
   ui.routeNodes = new Set(config.node_ids);
-  ui.routeLoaded = true;
   showRouteSettings();
 }
 function showRouteSummary() {

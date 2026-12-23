@@ -46,6 +46,7 @@ function renderSystemAlerts(change) {
   ui.alertData = { ...ui.alertData, ...change };
   const { config, logs = [] } = ui.alertData;
   if (config) {
+    ui.shownSettings.add('alerts');
     const { telegram: tg, webhook: wh } = config;
     fillFields(alertFields, config);
     fillFields(telegramFields, tg);
@@ -63,6 +64,7 @@ function renderSystemAlerts(change) {
   empty($('alert-logs-empty'), logs.length ? '' : '还没有发出过告警。填好 Telegram 后点「发送测试通知」试一下。');
 }
 function alertPayload() {
+  needSettings('alerts');
   const { tg, wh } = alertSecrets, token = val(tg.input), secret = val(wh.input);
   return {
     ...readFields(alertFields),
@@ -91,7 +93,10 @@ onClick('alert-test-btn', async () => {
 function renderSystemBackups(change) {
   ui.backupData = { ...ui.backupData, ...change };
   const { config, backups = [] } = ui.backupData;
-  if (config) fillFields(backupFields, config);
+  if (config) {
+    ui.shownSettings.add('backups');
+    fillFields(backupFields, config);
+  }
   $('backup-list-rows').replaceChildren(...backups.map(({ name, created_at, size_bytes }) => {
     const key = `backup-del-${name}`;
     const download = e => busy(e.currentTarget, () => downloadAdminFile(`/api/admin/backups/download/${encodeURIComponent(name)}`, name));
@@ -107,6 +112,7 @@ function renderSystemBackups(change) {
   empty($('backup-list-empty'), backups.length ? '' : '还没有快照。点「立即创建本地快照」生成第一份，或打开自动快照。');
 }
 onClick('backup-policy-save', async () => {
+  needSettings('backups');
   const { config } = await api('/api/admin/backups/config', { body: readFields(backupFields) });
   renderSystemBackups({ config });
   tell('自动快照设置已保存。');
@@ -130,10 +136,12 @@ document.addEventListener('click', e => {
 });
 
 function renderBranding(branding) {
+  ui.shownSettings.add('branding');
   fillFields(brandFields, branding);
   empty($('acc-branding-error'), '');
 }
 onSubmit('acc-branding-form', 'acc-branding-error', async () => {
+  needSettings('branding');
   try { renderBranding((await api('/api/admin/branding', { body: readFields(brandFields) })).branding); }
   catch (err) { report(err); throw err; }
   tell('站点品牌已保存，公开页已更新。');

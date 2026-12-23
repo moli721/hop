@@ -460,6 +460,6 @@ def _proxy_node_input(args: dict[str, Any], old: dict[str, Any]) -> dict[str, An
         'period_days': args.get('period_days') or old.get('period_days') or 30,
         'expires_at': args.get('expires_at', old.get('expires_at') or ''),
         'enabled': args.get('enabled', old.get('enabled', True)),
-        'upload_limit_mbps': args.get('upload_limit_mbps', round((old.get('upload_limit_bps') or 0) / 125000)),
-        'download_limit_mbps': args.get('download_limit_mbps', round((old.get('download_limit_bps') or 0) / 125000)),
+        'upload_limit_mbps': args.get('upload_limit_mbps', round((old.get('upload_limit_bps') or 0) / 1_000_000)),
+        'download_limit_mbps': args.get('download_limit_mbps', round((old.get('download_limit_bps') or 0) / 1_000_000)),
     }

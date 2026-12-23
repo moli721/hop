@@ -4,11 +4,11 @@ const CN_CARRIERS = ['电信', '联通', '移动'];
 const allRouteTargets = () => new Set(CN_PROVINCES.flatMap(prov => CN_CARRIERS.map(car => `${prov}:${car}`)));
 // What one signed-in session loads and picks; signing out starts it over.
 const sessionState = () => ({
-  origin: '', loaded: false, nodes: [], targets: [], targetsLoaded: false, latestAgentVersion: '',
+  origin: '', loaded: false, shownSettings: new Set(), nodes: [], targets: [], targetsLoaded: false, latestAgentVersion: '',
   editing: null, revoke: null, scheduledTasks: [],
   nodeStatus: 'all', nodeSort: { mode: 'auto', by: 'group_region', dir: 'asc' }, selectedNodes: new Set(), onlyOutdatedFilter: false, upgradeNodeIds: [],
   cnDisplaySelected: new Set(), cnDisplayNodes: new Set(), cnDisplayInterval: 60, intlNodes: new Set(),
-  ipqKeys: {}, ipqClearKeys: new Set(), speedTargets: new Set(), routeTargets: allRouteTargets(), routeNodes: new Set(), routeLoaded: false,
+  ipqKeys: {}, ipqClearKeys: new Set(), speedTargets: new Set(), routeTargets: allRouteTargets(), routeNodes: new Set(),
   blockOverview: null, blockFilter: 'all', blockDraftTargets: [], blockDetailNodeId: null,
   overviewData: null, ovGroup: 'all', ovBwModel: null,
   alertData: null, backupData: null, account: null, accountSessions: [],

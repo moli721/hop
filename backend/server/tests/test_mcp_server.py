@@ -327,8 +327,8 @@ class McpDummyForwarderHandler(BaseHTTPRequestHandler):
                     'used_out': 0,
                     'period_days': 30,
                     'expires_at': body.get('expires_at') or '',
-                    'upload_limit_bps': int(body.get('upload_limit_mbps') or 0) * 125000,
-                    'download_limit_bps': int(body.get('download_limit_mbps') or 0) * 125000,
+                    'upload_limit_bps': int(body.get('upload_limit_mbps') or 0) * 1_000_000,
+                    'download_limit_bps': int(body.get('download_limit_mbps') or 0) * 1_000_000,
                 }
                 fwd.singbox_users[uid] = u
                 return self._json(201, u)
@@ -350,6 +350,8 @@ class McpDummyForwarderHandler(BaseHTTPRequestHandler):
                             period_days=body['period_days'],
                             expires_at=body.get('expires_at') or '',
                             enabled=body['enabled'],
+                            upload_limit_bps=body['upload_limit_mbps'] * 1_000_000,
+                            download_limit_bps=body['download_limit_mbps'] * 1_000_000,
                         )
                     return self._json(200, {'ok': True})
                 if self.command == 'DELETE':
@@ -1224,6 +1226,8 @@ class McpServerTestCase(unittest.TestCase):
             'name': 'HK-VLESS-01',
             'protocol': 'vless-reality',
             'quota_gb': 100,
+            'upload_limit_mbps': 50,
+            'download_limit_mbps': 200,
         })
         uid = int(sb_c['user']['id'])
         sb_q = self._call_tool(tok, 'hop_forwarder_singbox_query', {
@@ -1237,6 +1241,8 @@ class McpServerTestCase(unittest.TestCase):
         self.assertEqual(len(sb_q['scanned_external']), 1)
 
         self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'update', 'user_id': uid, 'name': 'HK-VLESS-Pro'})
+        renamed = self._call_tool(tok, 'hop_forwarder_singbox_query', {'node_id': nid_hk})['users'][0]
+        self.assertEqual((renamed['upload_limit_bps'], renamed['download_limit_bps']), (50_000_000, 200_000_000))
         self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'change_port', 'user_id': uid, 'port': 34443})
         self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'top_up', 'user_id': uid, 'quota_gb': 20})
         self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'reset_traffic', 'user_id': uid})

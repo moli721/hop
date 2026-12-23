@@ -725,6 +725,8 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                     }, bearer=atok)
                     adm_n0 = next(x for x in req('/api/admin/nodes')['nodes'] if x['id'] == nid)
                     self.assertEqual(adm_n0['traffic_quota']['used_bytes'], init_used)
+                    # What was used before the machine was added belongs to this cycle only.
+                    self.assertEqual(adm_n0['traffic_config']['offset_cycle'], adm_n0['traffic_quota']['cycle_key'])
 
                     # 2. Agent accrues 38.3 GB raw traffic -> calibrate manually to 61.01 GB
                     raw_38_3 = round(38.3 * gb)

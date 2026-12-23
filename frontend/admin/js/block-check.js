@@ -116,6 +116,7 @@ onClick('block-run-all', () => runBlockCheck());
 onClick('block-detail-retest', () => runBlockCheck(nodeById(ui.blockDetailNodeId)));
 onPick('block-filter', filter => { ui.blockFilter = filter; renderBlockPage(); });
 async function saveBlockConfig(change) {
+  needSettings('block-targets');
   const interval = Number($('block-cfg-interval').value);
   const saved = await api('/api/admin/block/config', { body: { enabled: interval > 0, interval, ...change } });
   if (ui.blockOverview) ui.blockOverview.config = saved.config;

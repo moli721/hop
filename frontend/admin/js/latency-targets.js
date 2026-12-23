@@ -1,13 +1,15 @@
 // 全国三网延迟 and 国际节点延迟: which machines measure, and what they measure.
 // Both save by themselves: quick clicks go out together, one save at a time so that they land in order, and a failure puts the last saved choice back.
 function autoSaved({ path, label, read, apply, render }) {
+  const blank = read();
   let saved = null, timer = 0, sending = Promise.resolve(), latest = 0, sent = 0;
   async function send(change) {
     try {
+      if (!saved) throw new ApiError('原来的设置还没有读取出来，请刷新页面后再改。');
       if (ui.authenticated) saved = await api(path, { body: read() });
     } catch (err) {
       if (err.silent) return;
-      if (saved) apply(saved);
+      apply(saved || blank);
       render();
       tell(`${label}未保存，已恢复：${err.message}`, true);
     } finally { sent = change; }
