@@ -38,6 +38,7 @@ class UpgradeTests(unittest.TestCase):
         self.db, self.old = self.dir / 'hop.sqlite3', self.dir / 'forwarder' / 'forwarder.db'
         self.old.parent.mkdir()
         (self.old.parent / 'master.key').write_text('ab' * 32)
+        (self.old.parent / 'bridge.secret').write_text('cd' * 32)
         with closing(sqlite3.connect(self.db)) as c, c:
             c.executescript((DATA / 'hop-2.1.sql').read_text())
             self.fill_hop(c)

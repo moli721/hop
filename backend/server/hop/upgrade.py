@@ -96,6 +96,8 @@ def upgrade_from_2_1(db: Path, c: sqlite3.Connection) -> None:
             c.execute('DETACH forwarder')
             for file in old.parent.glob(f'{old.name}*'):
                 file.replace(backups / file.name)
+            # What the two programs of 2.1 knew each other by.
+            (forwarding_data_dir(db) / 'bridge.secret').unlink(missing_ok=True)
         except (OSError, sqlite3.Error) as exc:
             logging.warning('%s is not used any more but could not be moved to %s: %s', old, backups, exc)
     logging.warning('Upgraded to 3.0. The data from before is in %s', backups)
