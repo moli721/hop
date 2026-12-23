@@ -18,7 +18,7 @@ import (
 // The part of the panel's own tables that forwarding reads.
 const panelTables = `
 CREATE TABLE nodes (id INTEGER PRIMARY KEY, name TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0,
-	public_ipv4 TEXT, public_ipv6 TEXT);
+	public_ipv4 TEXT, public_ipv6 TEXT, uptime_seconds INTEGER, hardware_json TEXT, metrics_json TEXT, metrics_at INTEGER);
 CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`
 
 // Path creates an empty database and returns where it is.

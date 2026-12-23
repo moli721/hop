@@ -14,13 +14,11 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
-	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 type fakeBackend struct {
 	mu        sync.Mutex
 	connected []agentproto.Hello
-	metrics   []float64
 }
 
 func (b *fakeBackend) AgentNode(_ context.Context, token string) (int64, error) {
@@ -34,18 +32,6 @@ func (b *fakeBackend) AgentConnected(_ int64, hello agentproto.Hello) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.connected = append(b.connected, hello)
-}
-
-func (b *fakeBackend) AgentMetrics(_ int64, m *model.NodeMetrics) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.metrics = append(b.metrics, *m.CPUPercent)
-}
-
-func (b *fakeBackend) metricCount() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return len(b.metrics)
 }
 
 func newTestHub(t *testing.T) (*Hub, *fakeBackend, string) {
@@ -80,7 +66,7 @@ func connect(t *testing.T, url string) *websocket.Conn {
 	if err := wsjson.Read(ctx, conn, &welcome); err != nil {
 		t.Fatal(err)
 	}
-	if welcome.Type != agentproto.TypeWelcome || welcome.Welcome.PanelVersion != "1.2.3" || welcome.Welcome.ReportInterval != 3 {
+	if welcome.Type != agentproto.TypeWelcome || welcome.Welcome.PanelVersion != "1.2.3" {
 		t.Fatalf("welcome = %+v", welcome)
 	}
 	return conn
@@ -107,8 +93,8 @@ func TestUnknownTokenIsRefusedBeforeUpgrade(t *testing.T) {
 	}
 }
 
-func TestHandshakeMetricsAndCommands(t *testing.T) {
-	h, b, url := newTestHub(t)
+func TestHandshakeAndCommands(t *testing.T) {
+	h, _, url := newTestHub(t)
 	conn := connect(t, url)
 
 	eventually(t, "session", func() bool { _, ok := h.Session(7); return ok })
@@ -117,15 +103,10 @@ func TestHandshakeMetricsAndCommands(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	cpu := 12.5
-	if err := wsjson.Write(ctx, conn, agentproto.Message{Type: agentproto.TypeMetrics, Metrics: &model.NodeMetrics{CPUPercent: &cpu}}); err != nil {
-		t.Fatal(err)
-	}
 	// A message type this panel does not know must not end the connection.
 	if err := wsjson.Write(ctx, conn, agentproto.Message{Type: "from-the-future"}); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "metrics", func() bool { return b.metricCount() == 1 })
 
 	// Answer the next command as an agent would.
 	go func() {
@@ -197,7 +178,7 @@ func TestHandshakeRequiresHello(t *testing.T) {
 	defer conn.CloseNow()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := wsjson.Write(ctx, conn, agentproto.Message{Type: agentproto.TypeMetrics}); err != nil {
+	if err := wsjson.Write(ctx, conn, agentproto.Message{Type: agentproto.TypeResult}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := conn.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {

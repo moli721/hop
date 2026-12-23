@@ -3,28 +3,21 @@ package api
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
-
-	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/storetest"
 )
 
-// agent 推上来的读数要通过打开着的事件流立刻送到页面，不等页面下一次轮询。
-func TestEventsStreamAgentReadings(t *testing.T) {
+// 变化要通过打开着的事件流立刻送到页面，不等页面下一次轮询。
+func TestEventsReachAnOpenPage(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	srv.svc.EnableAgents("2.0.0")
 	panel := httptest.NewServer(srv.Handler())
 	t.Cleanup(panel.Close)
 
@@ -32,8 +25,9 @@ func TestEventsStreamAgentReadings(t *testing.T) {
 	if err := storetest.CreateNode(ctx, st, n); err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256([]byte("agent-token"))
-	if err := st.PutNodeAgent(ctx, n.ID, hex.EncodeToString(sum[:])); err != nil {
+	route := &model.Route{Name: "relay", Slug: "relay", Target: "192.0.2.1:443", Protocol: model.ProtocolTCP, Enabled: true, EntryPort: 10001,
+		Hops: []model.RouteHop{{NodeID: n.ID, RelayPort: 10001}}}
+	if err := st.CreateRoute(ctx, route); err != nil {
 		t.Fatal(err)
 	}
 
@@ -61,37 +55,14 @@ func TestEventsStreamAgentReadings(t *testing.T) {
 		t.Fatalf("应先收到连接确认: %q", lines.Text())
 	}
 
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(panel.URL, "http")+agentproto.PathSocket,
-		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer agent-token"}}})
-	if err != nil {
+	// 这台机器没有机器端，入口的在线地址变成“看不到”，页面要马上知道。
+	if err := srv.svc.CollectOnlinePeers(ctx); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = conn.CloseNow() })
-	if err := wsjson.Write(ctx, conn, agentproto.Message{Type: agentproto.TypeHello, Hello: &agentproto.Hello{Version: "2.0.0", Arch: "amd64"}}); err != nil {
-		t.Fatal(err)
-	}
-	var welcome agentproto.Message
-	if err := wsjson.Read(ctx, conn, &welcome); err != nil {
-		t.Fatal(err)
-	}
-	cpu := 37.5
-	if err := wsjson.Write(ctx, conn, agentproto.Message{Type: agentproto.TypeMetrics, Metrics: &model.NodeMetrics{CPUPercent: &cpu}}); err != nil {
-		t.Fatal(err)
-	}
-
-	var event string
 	for lines.Scan() {
-		line := lines.Text()
-		if name, ok := strings.CutPrefix(line, "event: "); ok {
-			event = name
-			continue
-		}
-		if data, ok := strings.CutPrefix(line, "data: "); ok && event == "metrics" {
-			if !strings.Contains(data, `"cpu_percent":37.5`) || !strings.Contains(data, `"source":"agent"`) {
-				t.Fatalf("读数内容不对: %s", data)
-			}
+		if lines.Text() == "event: online" {
 			return
 		}
 	}
-	t.Fatalf("没收到读数事件: %v", lines.Err())
+	t.Fatalf("没收到事件: %v", lines.Err())
 }

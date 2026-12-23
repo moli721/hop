@@ -29,7 +29,6 @@ import { Flag } from "../components/Flag";
 import { MetricBar } from "../components/MetricBar";
 import { MetricRing } from "../components/MetricRing";
 import { formatBytes, formatRate, formatUptime, percentOf } from "../lib/format";
-import { memCaveat } from "../lib/metrics";
 import { NumberField } from "../components/NumberField";
 import { Banner, Modal } from "../components/Modal";
 import { ActionButton } from "../components/ActionButton";
@@ -48,16 +47,9 @@ function v6Title(n: Node): string {
     : "探测到的公网 IPv6 地址，可作为链路的 IPv6 入口";
 }
 
-// 和服务端判定 agent 掉线的窗口一致：超过它，SSH 采样就接手了。
-const AGENT_FRESH_MS = 15_000;
-
-function agentTag(m: NodeMetrics | undefined, agent: NodeAgent | undefined) {
-  if (agent?.upgrade_error) {
-    return <span className="tag warn" title={`自动升级失败：${agent.upgrade_error}`}>agent 待重装</span>;
-  }
-  if (m?.source !== "agent" || Date.now() - Date.parse(m.collected_at) > AGENT_FRESH_MS) return null;
-  const version = agent?.version ? `agent ${agent.version}，` : "";
-  return <span className="tag ok" title={`${version}数据每 3 秒推送`}>实时</span>;
+function agentTag(agent: NodeAgent | undefined) {
+  if (!agent?.upgrade_error) return null;
+  return <span className="tag warn" title={`自动升级失败：${agent.upgrade_error}`}>agent 待重装</span>;
 }
 
 function statusTag(n: Node) {
@@ -153,13 +145,11 @@ export function Nodes() {
     load().catch(fail);
   }, []);
 
-  // 后台每 10 秒采一次资源并据此判定在线，有 agent 时 3 秒。取失败不弹横幅：一次
-  // 轮询失败会把用户正在做的事盖掉，而屏幕上的旧数字仍然是对的。
-  const pollEvery = Object.keys(agents).length > 0 ? 3000 : 10000;
+  // 取失败不弹横幅：一次轮询失败会把用户正在做的事盖掉，而屏幕上的旧数字仍然是对的。
   useEffect(() => {
-    const timer = setInterval(() => void load().catch(() => {}), pollEvery);
+    const timer = setInterval(() => void load().catch(() => {}), 10000);
     return () => clearInterval(timer);
-  }, [pollEvery]);
+  }, []);
 
   async function runProbe(node: Node) {
     setBusyId(node.id);
@@ -239,7 +229,6 @@ export function Nodes() {
           <div className="lane-head" aria-hidden="true"><span>机器</span><span>状态</span><span>CPU</span><span>内存</span><span>磁盘</span><span>操作</span></div>
             {shownNodes.map((n) => {
               const m = metrics[n.id];
-              const caveat = memCaveat(m);
               const sshAddress = `${n.ssh_user}@${n.host.includes(":") ? `[${n.host}]` : n.host}:${n.ssh_port}`;
               const ipv6 = ipv6DialAddress(n);
               return (
@@ -248,12 +237,12 @@ export function Nodes() {
                     <div className="machine-identity-cell">
                       <div className="machine-list-identity">
                         <MachineBadge name={n.name} />
-                        <div><div className="machine-list-name"><strong>{n.name}</strong><button type="button" className="machine-detail-toggle" aria-expanded={!!expandedDetails[n.id]} aria-controls={`${detailsPrefix}-${n.id}`} aria-label={`${expandedDetails[n.id] ? "收起" : "展开"} ${n.name} 连接详情`} title="连接详情" onClick={() => setExpandedDetails((current) => ({ ...current, [n.id]: !current[n.id] }))}><ChevronDown size={15} /></button></div><div className="machine-list-system">{systemCell(n)}</div>{m?.container && <span className="tag" title={caveat ?? "运行在容器里"}>{m.container}</span>}</div>
+                        <div><div className="machine-list-name"><strong>{n.name}</strong><button type="button" className="machine-detail-toggle" aria-expanded={!!expandedDetails[n.id]} aria-controls={`${detailsPrefix}-${n.id}`} aria-label={`${expandedDetails[n.id] ? "收起" : "展开"} ${n.name} 连接详情`} title="连接详情" onClick={() => setExpandedDetails((current) => ({ ...current, [n.id]: !current[n.id] }))}><ChevronDown size={15} /></button></div><div className="machine-list-system">{systemCell(n)}</div></div>
                       </div>
                     </div>
-                    <div className="machine-list-status">{statusTag(n)}{agentTag(m, agents[n.id])}</div>
-                    <div className="machine-list-resource machine-list-cpu"><MetricBar label="CPU" percent={m?.cpu_percent ?? null} detail={m?.cores ? `${m.cores} 核` : undefined} caveat={caveat} /></div>
-                    <div className="machine-list-resource machine-list-memory"><MetricBar label="内存" percent={percentOf(m?.mem_used ?? null, m?.mem_total ?? null)} detail={ratioText(m?.mem_used ?? null, m?.mem_total ?? null)} caveat={caveat} /></div>
+                    <div className="machine-list-status">{statusTag(n)}{agentTag(agents[n.id])}</div>
+                    <div className="machine-list-resource machine-list-cpu"><MetricBar label="CPU" percent={m?.cpu_percent ?? null} detail={m?.cores ? `${m.cores} 核` : undefined} /></div>
+                    <div className="machine-list-resource machine-list-memory"><MetricBar label="内存" percent={percentOf(m?.mem_used ?? null, m?.mem_total ?? null)} detail={ratioText(m?.mem_used ?? null, m?.mem_total ?? null)} /></div>
                     <div className="machine-list-resource machine-list-disk"><MetricBar label="磁盘" percent={percentOf(m?.disk_used ?? null, m?.disk_total ?? null)} detail={ratioText(m?.disk_used ?? null, m?.disk_total ?? null)} /></div>
                     <div className="machine-list-actions">{nodeActions(n, true)}</div>
                   </div>
@@ -272,7 +261,6 @@ export function Nodes() {
         <div className={`node-grid${view === "compact" ? " dense" : ""}`}>
           {shownNodes.map((n, cardIndex) => {
             const m = metrics[n.id];
-            const caveat = memCaveat(m);
             const sshAddress = `${n.ssh_user}@${n.host.includes(":") ? `[${n.host}]` : n.host}:${n.ssh_port}`;
             const ipv6 = ipv6DialAddress(n);
             return (
@@ -281,26 +269,23 @@ export function Nodes() {
                   <MachineBadge name={n.name} />
                   <div className="machine-card-title">
                     <h2>{n.name}</h2>
-                    <div className="machine-card-system" title={[m?.cpu_model, m?.kernel].filter(Boolean).join(" · ") || undefined}>{systemCell(n)}</div>
+                    <div className="machine-card-system" title={m?.cpu_model || undefined}>{systemCell(n)}</div>
                   </div>
                   <div className="machine-card-status">
                     {statusTag(n)}
-                    {agentTag(m, agents[n.id])}
-                    {m?.container && <span className="tag" title={caveat ?? "运行在容器里"}>{m.container}</span>}
+                    {agentTag(agents[n.id])}
                   </div>
                 </div>
 
                 <div className="machine-rings">
-                  <MetricRing label="CPU" percent={m?.cpu_percent ?? null} detail={m?.cores ? `${m.cores} 核` : undefined} caveat={caveat} />
-                  <MetricRing label="内存" percent={percentOf(m?.mem_used ?? null, m?.mem_total ?? null)} detail={ratioText(m?.mem_used ?? null, m?.mem_total ?? null)} caveat={caveat} />
+                  <MetricRing label="CPU" percent={m?.cpu_percent ?? null} detail={m?.cores ? `${m.cores} 核` : undefined} />
+                  <MetricRing label="内存" percent={percentOf(m?.mem_used ?? null, m?.mem_total ?? null)} detail={ratioText(m?.mem_used ?? null, m?.mem_total ?? null)} />
                   <MetricRing label="磁盘" percent={percentOf(m?.disk_used ?? null, m?.disk_total ?? null)} detail={ratioText(m?.disk_used ?? null, m?.disk_total ?? null)} />
-                  {m?.swap_total ? <MetricRing label="交换" percent={percentOf(m.swap_used, m.swap_total)} detail={ratioText(m.swap_used, m.swap_total)} /> : null}
                 </div>
 
                 <dl className="leader-rows">
-                  <div><dt>网速</dt><dd>{m?.net_rx_rate !== null && m?.net_rx_rate !== undefined ? <><ArrowDown size={11} />{formatRate(m.net_rx_rate)} <ArrowUp size={11} />{formatRate(m.net_tx_rate ?? 0)}</> : "—"}</dd></div>
-                  <div><dt>累计</dt><dd>{m?.net_rx_bytes !== null && m?.net_rx_bytes !== undefined ? `↓ ${formatBytes(m.net_rx_bytes)} ／ ↑ ${formatBytes(m.net_tx_bytes ?? 0)}` : "—"}</dd></div>
-                  <div><dt>负载</dt><dd>{m?.load1 !== null && m?.load1 !== undefined ? `${m.load1.toFixed(2)} / ${m.load5?.toFixed(2) ?? "—"} / ${m.load15?.toFixed(2) ?? "—"}` : "—"}</dd></div>
+                  <div><dt>网速</dt><dd>{m && m.net_rx_rate !== null ? <><ArrowDown size={11} />{formatRate(m.net_rx_rate)} <ArrowUp size={11} />{formatRate(m.net_tx_rate ?? 0)}</> : "—"}</dd></div>
+                  <div><dt>负载</dt><dd>{m?.load1?.toFixed(2) ?? "—"}</dd></div>
                   <div><dt>开机</dt><dd>{m?.uptime_sec ? formatUptime(m.uptime_sec) : "—"}</dd></div>
                 </dl>
 

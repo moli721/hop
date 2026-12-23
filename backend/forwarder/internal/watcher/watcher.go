@@ -40,8 +40,8 @@ type Config struct {
 	// drifted routes.
 	Interval time.Duration
 
-	// SampleInterval governs runtime sampling: node metrics, liveness and
-	// latency per hop.
+	// SampleInterval governs runtime sampling: whether nodes answer, and
+	// liveness and latency per hop.
 	// It is far shorter than Interval because sampling uses short SSH commands
 	// over pooled connections, while reconciliation probes every node and
 	// compares every config.
@@ -85,7 +85,7 @@ func New(cfg Config) *Watcher {
 // sample interval promises.
 func (w *Watcher) Run(ctx context.Context) {
 	var wg sync.WaitGroup
-	wg.Add(11)
+	wg.Add(10)
 
 	go func() {
 		defer wg.Done()
@@ -97,7 +97,7 @@ func (w *Watcher) Run(ctx context.Context) {
 	}()
 	go func() {
 		defer wg.Done()
-		w.loop(ctx, w.sample, w.sampleNodeMetrics, true)
+		w.loop(ctx, w.sample, w.checkNodes, true)
 	}()
 	go func() {
 		defer wg.Done()
@@ -114,10 +114,6 @@ func (w *Watcher) Run(ctx context.Context) {
 	go func() {
 		defer wg.Done()
 		w.loop(ctx, w.sample, w.checkAlerts, false)
-	}()
-	go func() {
-		defer wg.Done()
-		w.loop(ctx, service.AgentFlushInterval, w.flushAgentReadings, false)
 	}()
 	go func() {
 		defer wg.Done()
@@ -153,17 +149,17 @@ func (w *Watcher) checkAlerts(ctx context.Context) {
 	}
 }
 
-func (w *Watcher) sampleNodeMetrics(ctx context.Context) {
+func (w *Watcher) checkNodes(ctx context.Context) {
 	nodes, err := w.store.ListNodes(ctx)
 	if err != nil {
-		w.log.Error("list nodes for metrics sampling", "error", err)
+		w.log.Error("list nodes to check", "error", err)
 		return
 	}
 
 	forEachConcurrently(ctx, nodes, sampleConcurrency, w.sample,
 		func(ctx context.Context, node *model.Node) {
-			if err := w.svc.SampleNodeMetrics(ctx, node.ID); err != nil {
-				w.log.Debug("node metrics sample failed", "node", node.Name, "error", err)
+			if err := w.svc.CheckNode(ctx, node); err != nil {
+				w.log.Debug("node check failed", "node", node.Name, "error", err)
 			}
 		})
 }
@@ -188,12 +184,6 @@ func (w *Watcher) sampleSingBoxStatus(ctx context.Context) {
 				w.log.Debug("sing-box status sample failed", "user", user.Name, "error", err)
 			}
 		})
-}
-
-func (w *Watcher) flushAgentReadings(ctx context.Context) {
-	if err := w.svc.FlushAgentReadings(ctx); err != nil {
-		w.log.Warn("flush agent readings", "error", err)
-	}
 }
 
 // connAuditInterval is how often node and landing logs are read for the

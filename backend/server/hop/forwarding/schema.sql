@@ -30,39 +30,12 @@ CREATE TABLE IF NOT EXISTS forwarding_nodes (
 	updated_at     DATETIME NOT NULL
 );
 
--- A node may run an agent that pushes its metrics every few seconds instead of
--- waiting for the next SSH sample. Its token is stored only as a hash.
+-- The agent that answers for a node while it is connected. Its token is stored
+-- only as a hash.
 CREATE TABLE IF NOT EXISTS forwarding_agents (
 	node_id        INTEGER PRIMARY KEY REFERENCES forwarding_nodes(id) ON DELETE CASCADE,
 	token_hash     TEXT NOT NULL UNIQUE,
-	installed_at   DATETIME NOT NULL,
-	last_report_at DATETIME
-);
-
-CREATE TABLE IF NOT EXISTS forwarding_metrics (
-	node_id      INTEGER PRIMARY KEY REFERENCES forwarding_nodes(id) ON DELETE CASCADE,
-	cpu_percent  REAL,
-	cores        INTEGER,
-	cpu_model    TEXT NOT NULL DEFAULT '',
-	mem_total    INTEGER,
-	mem_used     INTEGER,
-	swap_total   INTEGER,
-	swap_used    INTEGER,
-	disk_total   INTEGER,
-	disk_used    INTEGER,
-	load1        REAL,
-	load5        REAL,
-	load15       REAL,
-	uptime_sec   INTEGER,
-	kernel       TEXT NOT NULL DEFAULT '',
-	net_rx_bytes INTEGER,
-	net_tx_bytes INTEGER,
-	net_rx_rate  INTEGER,
-	net_tx_rate  INTEGER,
-	mem_source   TEXT NOT NULL DEFAULT 'host',
-	container    TEXT NOT NULL DEFAULT '',
-	collected_at DATETIME NOT NULL,
-	source       TEXT NOT NULL DEFAULT 'ssh'
+	installed_at   DATETIME NOT NULL
 );
 
 -- Names repeat only between the IPv4 and IPv6 lists, which are shown and

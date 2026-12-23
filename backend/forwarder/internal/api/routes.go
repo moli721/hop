@@ -223,12 +223,9 @@ func (s *Server) handleQuotas(w http.ResponseWriter, r *http.Request) {
 	answer(w, states, err)
 }
 
-// handleMetrics reports each node's latest resource snapshot, keyed by node id.
-//
-// Nodes absent from the response have never been collected, and individual
-// fields may be null on nodes that could not produce them. Neither is a zero.
+// handleMetrics reports what the monitoring last heard from each machine.
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
-	metrics, err := s.svc.NodeMetrics(r.Context())
+	metrics, err := s.svc.Store().NodeMetrics(r.Context())
 	answer(w, metrics, err)
 }
 

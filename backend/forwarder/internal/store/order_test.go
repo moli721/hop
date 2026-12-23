@@ -131,3 +131,23 @@ func TestMachinesFollowThePanelsList(t *testing.T) {
 		t.Fatalf("machines %v, %v", nodes, err)
 	}
 }
+
+func TestNodeMetricsComeFromTheMonitoring(t *testing.T) {
+	ctx := t.Context()
+	st := openTemp(t)
+	fresh, stale := seedNode(t, st), seedNode(t, st)
+	for id, age := range map[int64]int{fresh.ID: 5, stale.ID: 3600} {
+		if _, err := st.DB().Exec(`UPDATE nodes SET metrics_at = unixepoch() - ?, uptime_seconds = 60, hardware_json = '{"vcpu": 2}',
+			metrics_json = '{"cpu_percent": 7, "memory_total_bytes": 2048, "load_1": null, "rx_bytes_per_second": 1.5}' WHERE id = ?`, age, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := st.NodeMetrics(ctx)
+	if err != nil || len(all) != 1 {
+		t.Fatalf("got %v, %v", all, err)
+	}
+	m := all[fresh.ID]
+	if *m.CPUPercent != 7 || *m.Cores != 2 || m.CPUModel != "" || *m.MemTotal != 2048 || m.MemUsed != nil || m.Load1 != nil || *m.UptimeSec != 60 || *m.NetRxRate != 1.5 {
+		t.Fatalf("metrics = %+v", m)
+	}
+}

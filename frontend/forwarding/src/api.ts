@@ -144,46 +144,25 @@ export interface Node {
   resolved_ipv6?: string;
 }
 
-/**
- * 一台机器的资源快照。
- *
- * 每个测量字段都可能是 null —— busybox 缺文件、容器藏计数器都会这样。
- * null 一律显示为「—」，绝不画成 0：闲置的 CPU 和没问到的 CPU 不是一回事。
- */
+/** 监控最近一次报上来的机器状态。null 是没量到，一律显示「—」，绝不画成 0。 */
 export interface NodeMetrics {
-  node_id: number;
   cpu_percent: number | null;
   cores: number | null;
   cpu_model: string;
   mem_total: number | null;
   mem_used: number | null;
-  swap_total: number | null;
-  swap_used: number | null;
   disk_total: number | null;
   disk_used: number | null;
   load1: number | null;
-  load5: number | null;
-  load15: number | null;
   uptime_sec: number | null;
-  kernel: string;
-  net_rx_bytes: number | null;
-  net_tx_bytes: number | null;
   net_rx_rate: number | null;
   net_tx_rate: number | null;
-  /** host 表示读数来自宿主机 /proc，在容器里意味着它描述的不是这台容器。 */
-  mem_source: "host" | "cgroup";
-  /** 非空表示检测到容器化，值是检测到的类型。 */
-  container: string;
-  /** agent 是机器上的 agent 主动推上来的（几秒一次），ssh 是面板定时登录采的。 */
-  source: "ssh" | "agent";
-  collected_at: string;
 }
 
 /** 面板装在机器上的 agent。 */
 export interface NodeAgent {
   node_id: number;
   installed_at: string;
-  last_report_at: string | null;
   /** 此刻和面板之间有没有连接。 */
   online: boolean;
   /** 在线时 agent 报上来的版本。 */

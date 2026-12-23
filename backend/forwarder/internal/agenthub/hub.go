@@ -20,7 +20,6 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
-	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
 // ErrUnknownAgent rejects a connection whose token belongs to no installed
@@ -33,8 +32,7 @@ var ErrOffline = errors.New("agent not connected")
 // helloTimeout bounds how long a fresh connection may stay silent.
 const helloTimeout = 10 * time.Second
 
-// readLimit caps one message from an agent. A metrics frame is under 1 KB;
-// an audit result carries the sing-box configs and the log text read in one
+// readLimit caps one message from an agent. An audit result carries the sing-box configs and the log text read in one
 // round, each capped by the request.
 const readLimit = 16 << 20
 
@@ -46,8 +44,6 @@ type Backend interface {
 	// AgentConnected is called once a node's agent has said hello and is
 	// reachable through Send.
 	AgentConnected(nodeID int64, hello agentproto.Hello)
-	// AgentMetrics receives a pushed reading.
-	AgentMetrics(nodeID int64, m *model.NodeMetrics)
 }
 
 // Session describes a live connection.
@@ -86,11 +82,8 @@ func New(backend Backend, panelVersion string, log *slog.Logger) *Hub {
 		log = slog.Default()
 	}
 	return &Hub{
-		backend: backend,
-		welcome: agentproto.Welcome{
-			PanelVersion:   panelVersion,
-			ReportInterval: int(agentproto.DefaultReportInterval / time.Second),
-		},
+		backend:      backend,
+		welcome:      agentproto.Welcome{PanelVersion: panelVersion},
 		log:          log,
 		pingInterval: agentproto.PingInterval,
 		pingTimeout:  agentproto.PingTimeout,
@@ -227,10 +220,6 @@ func (h *Hub) readLoop(ctx context.Context, s *session) error {
 			return err
 		}
 		switch msg.Type {
-		case agentproto.TypeMetrics:
-			if msg.Metrics != nil {
-				h.backend.AgentMetrics(s.nodeID, msg.Metrics)
-			}
 		case agentproto.TypeResult:
 			if msg.Result != nil {
 				s.deliver(*msg.Result)

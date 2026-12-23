@@ -11,14 +11,14 @@ const (
 	// eventsHeartbeat keeps proxies from closing a quiet stream (Cloudflare
 	// gives up after 100 seconds).
 	eventsHeartbeat = 20 * time.Second
-	// eventsMinGap batches changes: nineteen agents report every three
-	// seconds, and a page needs one update a second, not one per report.
+	// eventsMinGap batches changes: a page needs one update a second, however
+	// many machines have something new.
 	eventsMinGap = time.Second
 )
 
 // handleEvents streams what changed to an open page as server-sent events:
-// "metrics" carries agents' new readings keyed by node, "audit" says the
-// traffic audit list changed and "online" that the online addresses did. Hop
+// "audit" says the traffic audit list changed and "online" that the online
+// addresses did. Hop
 // ends the stream when the session does. Pages keep a slow poll as well, so a
 // stream that cannot be held open only makes them less prompt.
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -77,9 +77,6 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			last = time.Now()
 			batch := sub.Take()
-			if len(batch.Metrics) > 0 && send("metrics", batch.Metrics) != nil {
-				return
-			}
 			if batch.Audit && send("audit", struct{}{}) != nil {
 				return
 			}

@@ -15,6 +15,7 @@ Upgrade from 2.1.0 with the usual two commands. The first start moves everything
 - The web terminal is unlocked with your admin password, and open terminals close when you sign out.
 - Forwarding messages are sent by the Telegram bot set up under alerts. There is no second bot to connect. Managing forwarding from Telegram is a switch of its own and is off until you turn it on.
 - One backup file contains everything except the master key.
+- A machine that forwards reports its CPU, memory and disk once, through the monitoring agent. The forwarding part used to collect the same figures again every three seconds.
 - For AI tools, a machine has one number, `node_id`, in every tool.
 
 ### Removed

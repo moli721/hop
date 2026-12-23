@@ -4,11 +4,7 @@
 // command is answered as unsupported, never treated as a broken connection.
 package agentproto
 
-import (
-	"time"
-
-	"github.com/moli721/hop/backend/forwarder/internal/model"
-)
+import "time"
 
 const (
 	// PathSocket is where an agent opens its connection.
@@ -26,16 +22,12 @@ const (
 	PingTimeout  = 30 * time.Second
 	// WriteTimeout keeps a stalled network from blocking the sender.
 	WriteTimeout = 10 * time.Second
-	// DefaultReportInterval is how often an agent pushes metrics unless the
-	// panel says otherwise.
-	DefaultReportInterval = 3 * time.Second
 )
 
 // Message types.
 const (
 	TypeHello   = "hello"
 	TypeWelcome = "welcome"
-	TypeMetrics = "metrics"
 	TypeCommand = "command"
 	TypeResult  = "result"
 )
@@ -59,12 +51,11 @@ const (
 // Message is one frame in either direction. Exactly the field named by Type
 // is set.
 type Message struct {
-	Type    string             `json:"type"`
-	Hello   *Hello             `json:"hello,omitempty"`
-	Welcome *Welcome           `json:"welcome,omitempty"`
-	Metrics *model.NodeMetrics `json:"metrics,omitempty"`
-	Command *Command           `json:"command,omitempty"`
-	Result  *Result            `json:"result,omitempty"`
+	Type    string   `json:"type"`
+	Hello   *Hello   `json:"hello,omitempty"`
+	Welcome *Welcome `json:"welcome,omitempty"`
+	Command *Command `json:"command,omitempty"`
+	Result  *Result  `json:"result,omitempty"`
 }
 
 // Hello is the agent's first message on every connection.
@@ -78,8 +69,7 @@ type Hello struct {
 
 // Welcome answers Hello.
 type Welcome struct {
-	PanelVersion   string `json:"panel_version"`
-	ReportInterval int    `json:"report_interval_sec"`
+	PanelVersion string `json:"panel_version"`
 }
 
 // Command asks the agent to do something and answer with a Result carrying

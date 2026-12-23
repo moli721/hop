@@ -29,7 +29,6 @@ OTHER_MARKERS = ('migrated_auto_builtin_targets_v1',)
 FORWARDER_TABLES = (
     ('nodes', 'forwarding_nodes', ('id', 'via_node_id')),
     ('node_agents', 'forwarding_agents', ('node_id',)),
-    ('node_metrics', 'forwarding_metrics', ('node_id',)),
     ('routes', 'routes', ()),
     ('route_hops', 'route_hops', ('node_id',)),
     ('route_traffic', 'route_traffic', ()),

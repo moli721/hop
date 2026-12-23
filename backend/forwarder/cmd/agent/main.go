@@ -1,8 +1,7 @@
 // Command hop-forwarder-agent runs on a node and keeps a connection open to the
-// panel that installed it, pushing the node's resource usage every few
-// seconds, answering the traffic audit's reads of the sing-box logs, timing
-// the route probes' TCP connects and listing who is connected to the routes
-// entering the node. It forwards no traffic and runs no
+// panel that installed it, answering the traffic audit's reads of the sing-box
+// logs, timing the route probes' TCP connects and listing who is connected to
+// the routes entering the node. It forwards no traffic and runs no
 // commands of the panel's choosing: forwarding stays with realm and sing-box,
 // which keep running whatever happens to the agent.
 package main
@@ -27,7 +26,6 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/moli721/hop/backend/forwarder/internal/agentaudit"
-	"github.com/moli721/hop/backend/forwarder/internal/agentmetrics"
 	"github.com/moli721/hop/backend/forwarder/internal/agentpeers"
 	"github.com/moli721/hop/backend/forwarder/internal/agentprobe"
 	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
@@ -74,7 +72,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	a := &agent{cfg: cfg, collector: agentmetrics.New(), auditor: agentaudit.New(), peers: agentpeers.New(), probe: agentprobe.TCP}
+	a := &agent{cfg: cfg, auditor: agentaudit.New(), peers: agentpeers.New(), probe: agentprobe.TCP}
 	backoff := minBackoff
 	for {
 		started := time.Now()
@@ -130,11 +128,10 @@ func jitter(d time.Duration) time.Duration {
 }
 
 type agent struct {
-	cfg       config
-	collector *agentmetrics.Collector
-	auditor   *agentaudit.Reader
-	peers     *agentpeers.Reader
-	probe     func(context.Context, agentproto.ProbeRequest) agentproto.ProbeResult
+	cfg     config
+	auditor *agentaudit.Reader
+	peers   *agentpeers.Reader
+	probe   func(context.Context, agentproto.ProbeRequest) agentproto.ProbeResult
 }
 
 func (a *agent) authHeader() http.Header {
@@ -160,58 +157,42 @@ func (a *agent) session(parent context.Context) error {
 	defer conn.CloseNow()
 	conn.SetReadLimit(1 << 20)
 
-	interval, err := a.handshake(ctx, conn)
-	if err != nil {
+	if err := a.handshake(ctx, conn); err != nil {
 		return err
 	}
-	log.Printf("connected to %s, reporting every %s", a.cfg.PanelURL, interval)
+	log.Printf("connected to %s", a.cfg.PanelURL)
 
 	go a.keepalive(ctx, cancel, conn)
 	go a.readLoop(ctx, cancel, conn)
 
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			err := context.Cause(ctx)
-			if errors.Is(err, errUpgraded) {
-				_ = conn.Close(websocket.StatusNormalClosure, "upgrading")
-			}
-			return err
-		case <-ticker.C:
-			if err := send(ctx, conn, agentproto.Message{Type: agentproto.TypeMetrics, Metrics: a.collector.Sample()}); err != nil {
-				return fmt.Errorf("send metrics: %w", err)
-			}
-		}
+	<-ctx.Done()
+	err = context.Cause(ctx)
+	if errors.Is(err, errUpgraded) {
+		_ = conn.Close(websocket.StatusNormalClosure, "upgrading")
 	}
+	return err
 }
 
-func (a *agent) handshake(ctx context.Context, conn *websocket.Conn) (time.Duration, error) {
+func (a *agent) handshake(ctx context.Context, conn *websocket.Conn) error {
 	hello := agentproto.Hello{Version: version, Arch: runtime.GOARCH, BootID: bootID()}
 	if err := send(ctx, conn, agentproto.Message{Type: agentproto.TypeHello, Hello: &hello}); err != nil {
-		return 0, fmt.Errorf("send hello: %w", err)
+		return fmt.Errorf("send hello: %w", err)
 	}
 	rctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
 	var msg agentproto.Message
 	if err := wsjson.Read(rctx, conn, &msg); err != nil {
-		return 0, fmt.Errorf("read welcome: %w", err)
+		return fmt.Errorf("read welcome: %w", err)
 	}
 	if msg.Type != agentproto.TypeWelcome || msg.Welcome == nil {
-		return 0, fmt.Errorf("panel answered hello with %q", msg.Type)
+		return fmt.Errorf("panel answered hello with %q", msg.Type)
 	}
-	interval := time.Duration(msg.Welcome.ReportInterval) * time.Second
-	if interval < time.Second || interval > time.Minute {
-		interval = agentproto.DefaultReportInterval
-	}
-	return interval, nil
+	return nil
 }
 
 // keepalive pings the panel. Reading alone cannot notice a half-open
-// connection — the agent would wait for messages that never come, reporting
-// into the void — so an unanswered ping ends the session and the agent
-// reconnects.
+// connection — the agent would wait for messages that never come — so an
+// unanswered ping ends the session and the agent reconnects.
 func (a *agent) keepalive(ctx context.Context, cancel context.CancelCauseFunc, conn *websocket.Conn) {
 	ticker := time.NewTicker(agentproto.PingInterval)
 	defer ticker.Stop()

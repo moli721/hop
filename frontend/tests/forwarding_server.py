@@ -124,16 +124,15 @@ class ScriptedEngine(FakeEngine):
         days = [f'2026-12-{day:02}' for day in range(10, 24)]
         lists = {
             'GET /nodes': self.nodes, 'GET /routes': routes, 'GET /singbox/users': list(self.users.values()),
-            'GET /agents': {str(m['id']): {'node_id': m['id'], 'installed_at': SEEN, 'last_report_at': SEEN, 'online': True, 'version': 'test', 'upgrade_error': ''} for m in MACHINES},
+            'GET /agents': {str(m['id']): {'node_id': m['id'], 'installed_at': SEEN, 'online': True, 'version': 'test', 'upgrade_error': ''} for m in MACHINES},
             'GET /status': [{'route_id': r['id'], 'name': r['name'], 'hops': [{**hop, 'node_name': MACHINES[hop['node_id'] - 1]['name'], 'listen': hop['relay_port']} for hop in r['hops']]} for r in routes],
             'GET /traffic': {str(r['id']): traffic for r in routes},
             'GET /traffic/daily': [{'day': day, 'bytes_in': (i + 1) << 28, 'bytes_out': (i * 7 % 11 + 2) << 29, 'counted': True} for i, day in enumerate(days)],
             'GET /routes/#/traffic': [{'day': day, 'bytes_in': (i + 1) << 27, 'bytes_out': (i * 5 % 7 + 1) << 28} for i, day in enumerate(days)],
             'GET /quotas': [{'route_id': r['id'], 'period_start': '2026-12-01T00:00:00Z', 'used_bytes': 44 << 30, 'measured': True} for r in routes if r['quota_bytes']],
             'GET /metrics': {str(m['id']): {
-                'node_id': m['id'], 'cpu_percent': 12.5, 'cores': 2, 'cpu_model': 'AMD EPYC', 'mem_total': 2 << 30, 'mem_used': 700 << 20, 'swap_total': 0, 'swap_used': 0,
-                'disk_total': 40 << 30, 'disk_used': 9 << 30, 'load1': 0.1, 'load5': 0.1, 'load15': 0.1, 'uptime_sec': 864000, 'kernel': '6.1.0', 'net_rx_bytes': 1 << 40, 'net_tx_bytes': 1 << 40,
-                'net_rx_rate': 120000, 'net_tx_rate': 340000, 'mem_source': 'host', 'container': '', 'source': 'agent', 'collected_at': SEEN} for m in MACHINES},
+                'cpu_percent': 12.5, 'cores': 2, 'cpu_model': 'AMD EPYC', 'mem_total': 2 << 30, 'mem_used': 700 << 20, 'disk_total': 40 << 30, 'disk_used': 9 << 30,
+                'load1': 0.1, 'uptime_sec': 864000, 'net_rx_rate': 120000, 'net_tx_rate': 340000} for m in MACHINES},
             'GET /online-ips': {'window_sec': 120, 'routes': {}, 'singbox': {}, 'clients': [], 'blind': []},
             'GET /traffic-audit': {'items': [{'id': 1, 'at': SEEN, 'node': 'sb-1', 'name': 'Seed-v4', 'machine': 'HK-Edge', 'port': 31001, 'protocol': 'tcp', 'target': 'example.com:443',
                                               'client_ip': '203.0.113.7', 'client_where': '香港', 'client_isp': 'Example ISP', 'count': 3}],

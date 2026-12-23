@@ -412,7 +412,7 @@ func (s *Server) telegramList(ctx context.Context, kind string, page int) (strin
 		if e != nil {
 			return "", nil, e
 		}
-		metrics, e := s.svc.NodeMetrics(ctx)
+		metrics, e := s.svc.Store().NodeMetrics(ctx)
 		if e != nil {
 			return "", nil, e
 		}

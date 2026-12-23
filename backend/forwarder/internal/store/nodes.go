@@ -234,6 +234,39 @@ func (s *Store) NodesReferencing(ctx context.Context, viaID int64) ([]*model.Nod
 	return s.queryNodes(ctx, `WHERE f.via_node_id = ? `+nodeOrder, viaID)
 }
 
+// metricsAge is how old a machine's figures may be and still say how it is doing.
+const metricsAge = 5 * time.Minute
+
+// NodeMetrics returns what the monitoring last heard from each machine that
+// forwards, keyed by node id. A machine that went quiet is missing.
+func (s *Store) NodeMetrics(ctx context.Context) (map[int64]*model.NodeMetrics, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, metrics_json ->> 'cpu_percent',
+			hardware_json ->> 'vcpu', COALESCE(hardware_json ->> 'cpu_model', ''),
+			metrics_json ->> 'memory_total_bytes', metrics_json ->> 'memory_used_bytes',
+			metrics_json ->> 'root_disk_total_bytes', metrics_json ->> 'root_disk_used_bytes',
+			metrics_json ->> 'load_1', uptime_seconds,
+			metrics_json ->> 'rx_bytes_per_second', metrics_json ->> 'tx_bytes_per_second'
+		FROM nodes WHERE metrics_at > ? AND id IN (SELECT id FROM forwarding_nodes)`,
+		time.Now().Add(-metricsAge).Unix())
+	if err != nil {
+		return nil, fmt.Errorf("query node metrics: %w", err)
+	}
+	defer rows.Close()
+
+	out := map[int64]*model.NodeMetrics{}
+	for rows.Next() {
+		var id int64
+		var m model.NodeMetrics
+		if err := rows.Scan(&id, &m.CPUPercent, &m.Cores, &m.CPUModel, &m.MemTotal, &m.MemUsed,
+			&m.DiskTotal, &m.DiskUsed, &m.Load1, &m.UptimeSec, &m.NetRxRate, &m.NetTxRate); err != nil {
+			return nil, fmt.Errorf("scan node metrics: %w", err)
+		}
+		out[id] = &m
+	}
+	return out, rows.Err()
+}
+
 func nullInt64(v *int64) any {
 	if v == nil {
 		return nil

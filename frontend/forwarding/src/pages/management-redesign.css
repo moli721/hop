@@ -363,7 +363,6 @@
 .metric-ring.warn .metric-ring-figure { color: var(--warn); }
 .metric-ring.err .metric-ring-figure { color: var(--err); }
 .metric-ring-label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 500; }
-.metric-ring-label .tag { padding: 0 6px; font-size: 10px; }
 .metric-ring-detail { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted-foreground); }
 
 /* Small facts as tiles: label above, value below. A value that runs long

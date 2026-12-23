@@ -58,7 +58,7 @@ func TestDeleteNodeThatIsGone(t *testing.T) {
 	if _, err := st.NodeByID(ctx, gone.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("record still there: %v", err)
 	}
-	if _, err := st.NodeAgent(ctx, gone.ID); !errors.Is(err, store.ErrNotFound) {
+	if there, err := st.HasNodeAgent(ctx, gone.ID); err != nil || there {
 		t.Fatalf("agent record still there: %v", err)
 	}
 }

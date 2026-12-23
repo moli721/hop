@@ -73,7 +73,6 @@ class UpgradeTests(unittest.TestCase):
                    last_seen=AT, created_at=AT, updated_at=AT, sort_order=order, skip_udp_probe=int(nid == 3),
                    ipv6_entry='2001:db8::3' if nid == 3 else '')
         c.executemany('INSERT INTO node_agents VALUES(?,?,?,?)', [(1, 'h1', AT, AT), (3, 'h3', AT, None)])
-        insert(c, 'node_metrics', node_id=2, cpu_percent=1.5, collected_at=AT)
         insert(c, 'routes', id=4, name='单跳', target='192.0.2.1:443', protocol='tcp', created_at=AT, updated_at=AT, slug='r4', sort_order=2)
         insert(c, 'routes', id=5, name='三跳', target='192.0.2.2:443', protocol='tcp+udp', created_at=AT, updated_at=AT, slug='r5',
                quota_bytes=10**9, sort_order=1)
@@ -126,7 +125,6 @@ class UpgradeTests(unittest.TestCase):
             (HK, '198.51.100.2', 2202, 'sealed2', None, 0, '', AT), (TOKYO, '198.51.100.1', 2201, 'sealed1', None, 0, '', AT),
             (NAT, '198.51.100.3', 2203, 'sealed3', HK, 1, '2001:db8::3', AT)])
         self.assertEqual(self.rows('SELECT node_id,token_hash FROM forwarding_agents ORDER BY node_id'), [(TOKYO, 'h1'), (NAT, 'h3')])
-        self.assertEqual(self.rows('SELECT node_id,cpu_percent FROM forwarding_metrics'), [(HK, 1.5)])
         self.assertEqual(self.rows('SELECT last_id FROM node_id_counter'), [(NAT,)])
 
         # Routes and what went through them

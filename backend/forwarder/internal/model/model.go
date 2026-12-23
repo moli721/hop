@@ -444,121 +444,27 @@ type DailyTotal struct {
 	Counted bool `json:"counted"`
 }
 
-// MemSource says whose memory and CPU figures a sample describes.
-//
-// An unprivileged container shares the host's /proc, so a naive read reports
-// the host's 64 GB as if it belonged to a 512 MB container. Where the cgroup
-// limits are readable the sample describes the container and this says so;
-// where they are not, the numbers are the host's and must be labelled as such
-// rather than drawn as a reassuring progress bar about the wrong machine.
-type MemSource string
-
-const (
-	MemSourceHost   MemSource = "host"
-	MemSourceCgroup MemSource = "cgroup"
-)
-
-// NodeMetrics is one snapshot of a node's resource usage.
-//
-// Every measured field is a pointer. A node that could not be read, a busybox
-// without the file, or a container that hides a counter all produce nil — and
-// nil is rendered as "—", never as zero. A CPU sitting at 0% and a CPU nobody
-// managed to ask are not the same claim.
+// NodeMetrics is what the monitoring last heard from a machine. A field is nil
+// when the machine did not say.
 type NodeMetrics struct {
-	NodeID int64 `json:"node_id"`
-
 	CPUPercent *float64 `json:"cpu_percent"`
 	Cores      *int     `json:"cores"`
 	CPUModel   string   `json:"cpu_model"`
-
-	MemTotal  *int64 `json:"mem_total"`
-	MemUsed   *int64 `json:"mem_used"`
-	SwapTotal *int64 `json:"swap_total"`
-	SwapUsed  *int64 `json:"swap_used"`
-
-	DiskTotal *int64 `json:"disk_total"`
-	DiskUsed  *int64 `json:"disk_used"`
-
-	Load1  *float64 `json:"load1"`
-	Load5  *float64 `json:"load5"`
-	Load15 *float64 `json:"load15"`
-
-	UptimeSec *int64 `json:"uptime_sec"`
-	Kernel    string `json:"kernel"`
-
-	// NetRx/TxBytes are the interfaces' lifetime totals excluding loopback, and
-	// the rates are derived from the two samples taken within one session. They
-	// describe the whole machine, not any one route.
-	NetRxBytes *int64 `json:"net_rx_bytes"`
-	NetTxBytes *int64 `json:"net_tx_bytes"`
-	NetRxRate  *int64 `json:"net_rx_rate"`
-	NetTxRate  *int64 `json:"net_tx_rate"`
-
-	MemSource MemSource `json:"mem_source"`
-
-	// Container names the containerisation detected, empty when the node looks
-	// like a real machine.
-	Container string `json:"container"`
-
-	// Source tells a reading the panel pulled over SSH from one the node's
-	// agent pushed; only the latter is fresh to within a few seconds.
-	Source MetricsSource `json:"source"`
-
-	CollectedAt time.Time `json:"collected_at"`
+	MemTotal   *int64   `json:"mem_total"`
+	MemUsed    *int64   `json:"mem_used"`
+	DiskTotal  *int64   `json:"disk_total"`
+	DiskUsed   *int64   `json:"disk_used"`
+	Load1      *float64 `json:"load1"`
+	UptimeSec  *int64   `json:"uptime_sec"`
+	NetRxRate  *float64 `json:"net_rx_rate"`
+	NetTxRate  *float64 `json:"net_tx_rate"`
 }
 
-// Normalize discards readings that cannot be true, so that a counter reset, a
-// half-read cgroup or a misbehaving agent shows as unknown rather than as a
-// confident wrong number.
-func (m *NodeMetrics) Normalize() {
-	// 采样窗口内计数器回绕或被容器改写都会算出界外的百分比，
-	// 夹回 0-100 好过在界面上画出 -300% 的进度条。
-	if m.CPUPercent != nil {
-		v := min(max(*m.CPUPercent, 0), 100)
-		m.CPUPercent = &v
-	}
-	// 计数器归零会让速率算成负数，那不是「传了负的字节」，是「不知道」。
-	for _, p := range []**int64{&m.NetRxRate, &m.NetTxRate, &m.NetRxBytes, &m.NetTxBytes,
-		&m.MemTotal, &m.MemUsed, &m.SwapTotal, &m.SwapUsed, &m.DiskTotal, &m.DiskUsed, &m.UptimeSec} {
-		if *p != nil && **p < 0 {
-			*p = nil
-		}
-	}
-	for _, p := range []**float64{&m.Load1, &m.Load5, &m.Load15} {
-		if *p != nil && **p < 0 {
-			*p = nil
-		}
-	}
-	if m.Cores != nil && *m.Cores <= 0 {
-		m.Cores = nil
-	}
-	// 用量大于总量说明两个数来自不同的世界（最典型的是容器只读到一半的
-	// cgroup），与其画一条 340% 的进度条，不如两个都不报。
-	if m.MemTotal != nil && m.MemUsed != nil && (*m.MemUsed > *m.MemTotal || *m.MemTotal <= 0) {
-		m.MemTotal, m.MemUsed = nil, nil
-	}
-	if m.DiskTotal != nil && m.DiskUsed != nil && (*m.DiskUsed > *m.DiskTotal || *m.DiskTotal <= 0) {
-		m.DiskTotal, m.DiskUsed = nil, nil
-	}
-	if m.MemSource != MemSourceCgroup {
-		m.MemSource = MemSourceHost
-	}
-}
-
-// MetricsSource is how a metrics snapshot reached the panel.
-type MetricsSource string
-
-const (
-	MetricsSSH   MetricsSource = "ssh"
-	MetricsAgent MetricsSource = "agent"
-)
-
-// NodeAgent is the metrics agent the panel installed on a node. The token it
-// reports with is kept only as a hash.
+// NodeAgent is the agent the panel installed on a node. The token it signs in
+// with is kept only as a hash.
 type NodeAgent struct {
-	NodeID       int64      `json:"node_id"`
-	InstalledAt  time.Time  `json:"installed_at"`
-	LastReportAt *time.Time `json:"last_report_at"`
+	NodeID      int64     `json:"node_id"`
+	InstalledAt time.Time `json:"installed_at"`
 
 	// The fields below describe the live connection and are never stored.
 	Online  bool   `json:"online"`

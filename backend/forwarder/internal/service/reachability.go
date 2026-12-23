@@ -8,7 +8,7 @@ import (
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 )
 
-// offlineAfterMisses is how many metric samples in a row must fail to connect
+// offlineAfterMisses is how many checks in a row must fail to connect
 // before a node is shown offline. At the default ten-second sample interval
 // that is about half a minute: long enough to ride out one dropped packet or a
 // redial, short enough that a machine that has gone away does not keep looking

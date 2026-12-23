@@ -15,7 +15,7 @@ NODE_TABLES = (
 )
 # In the order their references allow. The engine has cleaned the machine by now; these are what it left.
 FORWARDING_TABLES = (
-    'enroll_tokens', 'subscription_members', 'singbox_users', 'forwarding_metrics', 'forwarding_agents',
+    'enroll_tokens', 'subscription_members', 'singbox_users', 'forwarding_agents',
 )
 
 

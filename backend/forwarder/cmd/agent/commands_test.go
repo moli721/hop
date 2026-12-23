@@ -12,7 +12,6 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/moli721/hop/backend/forwarder/internal/agentaudit"
-	"github.com/moli721/hop/backend/forwarder/internal/agentmetrics"
 	"github.com/moli721/hop/backend/forwarder/internal/agentproto"
 )
 
@@ -33,16 +32,15 @@ func TestSlowCommandsDoNotBlockTheConnection(t *testing.T) {
 			return
 		}
 		_ = wsjson.Write(r.Context(), conn, agentproto.Message{Type: agentproto.TypeWelcome,
-			Welcome: &agentproto.Welcome{ReportInterval: 60}})
+			Welcome: &agentproto.Welcome{}})
 		panel <- conn
 		<-r.Context().Done()
 	}))
 	defer srv.Close()
 
 	a := &agent{
-		cfg:       config{PanelURL: srv.URL, Token: "tok"},
-		collector: agentmetrics.New(),
-		auditor:   &agentaudit.Reader{ProcDir: t.TempDir()},
+		cfg:     config{PanelURL: srv.URL, Token: "tok"},
+		auditor: &agentaudit.Reader{ProcDir: t.TempDir()},
 		probe: func(ctx context.Context, _ agentproto.ProbeRequest) agentproto.ProbeResult {
 			select {
 			case <-release:

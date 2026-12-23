@@ -1,15 +1,10 @@
 package service
 
-import (
-	"sync"
+import "sync"
 
-	"github.com/moli721/hop/backend/forwarder/internal/model"
-)
-
-// liveEvents tells the open pages what changed, so they show an agent's
-// reading or a new audit record when it arrives rather than at their next
-// poll. Publishers never wait: a subscriber accumulates changes until its
-// page takes them, and a later reading for a node replaces an untaken one.
+// liveEvents tells the open pages what changed, so they show a new audit
+// record when it arrives rather than at their next poll. Publishers never
+// wait: a subscriber accumulates changes until its page takes them.
 type liveEvents struct {
 	mu   sync.Mutex
 	subs map[*EventSubscription]struct{}
@@ -21,8 +16,6 @@ func newLiveEvents() *liveEvents {
 
 // LiveBatch is what changed since a subscriber last took its changes.
 type LiveBatch struct {
-	// Metrics holds the newest agent reading of each node that reported.
-	Metrics map[int64]*model.NodeMetrics
 	// Audit is set when the traffic audit list gained or updated records.
 	Audit bool
 	// Online is set when an address came online or went, or a route's
@@ -88,15 +81,6 @@ func (h *liveEvents) publish(add func(*LiveBatch)) {
 		default:
 		}
 	}
-}
-
-func (h *liveEvents) publishMetrics(m *model.NodeMetrics) {
-	h.publish(func(b *LiveBatch) {
-		if b.Metrics == nil {
-			b.Metrics = map[int64]*model.NodeMetrics{}
-		}
-		b.Metrics[m.NodeID] = m
-	})
 }
 
 func (h *liveEvents) publishAudit() {

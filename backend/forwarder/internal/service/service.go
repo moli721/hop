@@ -363,11 +363,10 @@ func (s *Service) cleanUpNode(ctx context.Context, node *model.Node, users []*mo
 			managed = append(managed, u)
 		}
 	}
-	// Left behind, the agent would keep reporting to a panel that no longer
-	// knows its token.
-	_, err := s.store.NodeAgent(ctx, node.ID)
-	hasAgent := err == nil
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+	// Left behind, the agent would keep calling a panel that no longer knows
+	// its token.
+	hasAgent, err := s.store.HasNodeAgent(ctx, node.ID)
+	if err != nil {
 		return err
 	}
 	if len(managed) == 0 && !hasAgent {
@@ -461,81 +460,29 @@ func (s *Service) ProbeNode(ctx context.Context, id int64) (*ProbeResult, error)
 		return nil, err
 	}
 
-	if err := s.collectMetrics(ctx, node, client.Client); err != nil {
-		s.log.Warn("could not collect node metrics", "node", node.Name, "error", err)
-	}
 	// Only now is the key in use proven to work, which is what makes it safe
 	// to drop the ones it replaced.
 	s.sweepStaleKeys(ctx, node, client.Client)
 	return &ProbeResult{Facts: facts, UDP: udp}, nil
 }
 
-// collectMetrics rides along on the probe's session rather than opening one of
-// its own, so watching eight machines costs no extra logins.
+// CheckNode finds out whether SSH still works, between the full probes that
+// come minutes apart.
 //
-// Callers decide whether a metrics failure should affect the node's status.
-func (s *Service) collectMetrics(ctx context.Context, node *model.Node, client *ssh.Client) error {
-	metrics, err := prober.Metrics(ctx, client)
-	if err != nil {
-		return fmt.Errorf("collect metrics for %s: %w", node.Name, err)
-	}
-	return s.storeMetrics(ctx, node, metrics)
-}
-
-func (s *Service) storeMetrics(ctx context.Context, node *model.Node, metrics *model.NodeMetrics) error {
-	if s.agentReporting(node.ID) {
-		return nil
-	}
-	metrics.NodeID = node.ID
-	if err := s.store.UpsertNodeMetrics(ctx, metrics); err != nil {
-		return fmt.Errorf("store metrics for %s: %w", node.Name, err)
-	}
-	return nil
-}
-
-// SampleNodeMetrics refreshes the latest resource snapshot without running the
-// full capability probe. The watcher calls this on its faster sampling loop so
-// dashboard load cards do not wait for the five-minute reconciliation pass.
-func (s *Service) SampleNodeMetrics(ctx context.Context, id int64) error {
-	node, err := s.store.NodeByID(ctx, id)
-	if err != nil {
-		return err
-	}
+// A connection is not an answer. A machine starved of memory can keep a pooled
+// connection open while every command on it fails, and counting that as
+// reachable is how such a node kept flipping back to online.
+func (s *Service) CheckNode(ctx context.Context, node *model.Node) error {
 	client, err := s.pool.Get(ctx, node)
+	if err == nil {
+		_, err = sshx.Run(ctx, client.Client, "true")
+	}
 	if err != nil {
 		s.noteUnreachable(ctx, node)
 		return fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
-	// An agent already reports this machine's readings, so all that is left
-	// to prove is that SSH still works, and the cheapest command proves it.
-	if s.agentReporting(node.ID) {
-		if _, err := sshx.Run(ctx, client.Client, "true"); err != nil {
-			s.noteUnreachable(ctx, node)
-			return fmt.Errorf("check %s: %w", node.Name, err)
-		}
-		s.noteReachable(ctx, node)
-		return nil
-	}
-	// A connection is not an answer. A machine starved of memory can keep a
-	// pooled connection open while every command on it fails, and counting
-	// that as reachable is how such a node kept flipping back to online.
-	metrics, err := prober.Metrics(ctx, client.Client)
-	if err != nil {
-		s.noteUnreachable(ctx, node)
-		return fmt.Errorf("collect metrics for %s: %w", node.Name, err)
-	}
 	s.noteReachable(ctx, node)
-	return s.storeMetrics(ctx, node, metrics)
-}
-
-// NodeMetrics returns the latest snapshot for every node that has one: an
-// agent's live reading where it is newer than the stored one.
-func (s *Service) NodeMetrics(ctx context.Context) (map[int64]*model.NodeMetrics, error) {
-	stored, err := s.store.ListNodeMetrics(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.withAgentReadings(stored), nil
+	return nil
 }
 
 // probeUDP tests whether UDP survives the path to the node.

@@ -37,7 +37,6 @@ var version = "dev"
 const (
 	requestGrace = 2 * time.Second
 	routeGrace   = 4 * time.Second
-	flushGrace   = 2 * time.Second
 )
 
 func main() {
@@ -54,7 +53,7 @@ func run() error {
 		dataDir     = flag.String("data", "", "directory for the master key and downloaded programs")
 		publicURL   = flag.String("public-url", "", "address machines and proxy clients reach Hop at")
 		interval    = flag.Duration("reconcile-interval", 5*time.Minute, "how often to reconcile nodes and routes")
-		sample      = flag.Duration("sample-interval", 10*time.Second, "how often to sample node metrics and per-hop liveness")
+		sample      = flag.Duration("sample-interval", 10*time.Second, "how often to check that nodes and hops are alive")
 		trafficPoll = flag.Duration("traffic-interval", 20*time.Second, "how often to collect per-route byte counters")
 		showVersion = flag.Bool("version", false, "print version and exit")
 	)
@@ -153,13 +152,6 @@ func run() error {
 		httpServer.Close() // open event streams never end by themselves
 	}
 	svc.CloseRouteJobs(routeGrace)
-	// Agents' readings reach the database once a minute; keep the last ones
-	// so the pages show them after the restart instead of the SSH sample.
-	flushCtx, cancel := context.WithTimeout(context.Background(), flushGrace)
-	defer cancel()
-	if err := svc.FlushAgentReadings(flushCtx); err != nil {
-		logger.Warn("flush agent readings", "error", err)
-	}
 	return nil
 }
 

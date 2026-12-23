@@ -99,16 +99,9 @@ func TestAgentConnectionEndToEnd(t *testing.T) {
 		}
 	}
 
-	conn := hello("2.0.0")
-	cpu := 5.0
-	if err := wsjson.Write(ctx, conn, agentproto.Message{Type: agentproto.TypeMetrics, Metrics: &model.NodeMetrics{CPUPercent: &cpu}}); err != nil {
-		t.Fatal(err)
-	}
-	eventually("pushed metrics", func() bool {
-		body := get("/api/metrics")
-		return strings.Contains(body, `"source":"agent"`) && strings.Contains(body, `"cpu_percent":5`)
-	})
-	if a := agentState(); !a.Online || a.Version != "2.0.0" || a.LastReportAt == nil || a.UpgradeError != "" {
+	hello("2.0.0")
+	eventually("connection", func() bool { return agentState().Online })
+	if a := agentState(); !a.Online || a.Version != "2.0.0" || a.UpgradeError != "" {
 		t.Fatalf("agent state: %+v", a)
 	}
 

@@ -380,6 +380,14 @@ func TestTelegramListKeepsMetricsAndTrafficNavigation(t *testing.T) {
 	if err != nil || !strings.Contains(text, "CPU 未知") || !strings.Contains(text, "内存 未知") || !strings.Contains(text, "磁盘 未知") {
 		t.Fatalf("metrics: %s %v", text, err)
 	}
+	if _, err := s.svc.Store().DB().Exec(`UPDATE nodes SET metrics_at = unixepoch(),
+		metrics_json = '{"cpu_percent": 12.5, "memory_used_bytes": 1, "memory_total_bytes": 4, "root_disk_used_bytes": 1, "root_disk_total_bytes": 2}'`); err != nil {
+		t.Fatal(err)
+	}
+	text, _, err = say(t, s, "/nodes")
+	if err != nil || !strings.Contains(text, "内存 25%") || !strings.Contains(text, "磁盘 50%") {
+		t.Fatalf("metrics: %s %v", text, err)
+	}
 	_, buttons, err := tap(t, s, "routes")
 	if err != nil {
 		t.Fatal(err)
