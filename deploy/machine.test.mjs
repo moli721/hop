@@ -203,5 +203,5 @@ async function main() {
 try { await main(); } catch (err) {
   console.error(err);
   console.error(sh('docker logs --tail 60 hop-machine-test 2>&1; journalctl -n 40 --no-pager -u hop-agent -u hop-forwarder-agent 2>&1 || true'));
-  process.exitCode = 1;
+  process.exit(1);
 }
