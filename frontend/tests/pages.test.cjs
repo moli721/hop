@@ -884,9 +884,7 @@ async function main(){
   execFileSync(python,['-c','import sqlite3,sys,time;c=sqlite3.connect(sys.argv[1]);c.execute("INSERT OR REPLACE INTO node_reports VALUES(?,?,?,?,?)",(int(sys.argv[2]),"bgp","ipv4",int(time.time()),sys.argv[3]));c.commit();c.close()',path.join(dir,'test.sqlite3'),String(id),bgpSample]);
   await ev("Array.from(document.querySelectorAll('[data-detail-tab]')).find(t=>t.dataset.detailTab==='IP 质量').click()");
   await until(()=>ev("document.getElementById('public-reports')?.textContent.includes('DBIP')"));
-  assert(await ev("!!document.querySelector('#public-reports .ipqt-shell') && !!document.querySelector('#public-reports .ipq-matrix') && !!document.querySelector('#public-reports .ipq-bar svg') && document.querySelectorAll('#public-reports [style]').length===0 && document.getElementById('public-reports').textContent.includes('原生 IP') && document.getElementById('public-reports').textContent.includes('Netflix') && document.getElementById('public-reports').textContent.includes('巴哈姆特动画疯') && document.getElementById('public-reports').textContent.includes('Taipei')"));
-  await ev("document.querySelector('[data-ipq-view=card]').click()");
-  await until(()=>ev("!!document.querySelector('#public-reports .ipq-banner') && document.getElementById('public-reports').textContent.includes('平台地区识别')"));
+  assert(await ev("document.querySelector('#public-reports .ipq-banner strong').textContent==='极低风险' && document.querySelectorAll('#public-reports .ipq-matrix').length===2 && !!document.querySelector('#public-reports .ipq-sq.flag') && !!document.querySelector('#public-reports .ipq-score svg') && document.querySelectorAll('#public-reports [style]').length===0 && document.getElementById('public-reports').textContent.includes('原生 IP') && document.getElementById('public-reports').textContent.includes('Netflix') && document.getElementById('public-reports').textContent.includes('巴哈姆特动画疯') && document.getElementById('public-reports').textContent.includes('Taipei') && document.getElementById('public-reports').textContent.includes('平台认定地区')"));
   assert(await ev("!document.getElementById('public-reports').textContent.includes('PRIVATE_SENTINEL')"));
   await ev("Array.from(document.querySelectorAll('[data-detail-tab]')).find(t=>t.dataset.detailTab==='BGP').click()");
   await until(()=>ev("!!document.querySelector('#live-bgp-stage svg .live-bgp-node')"));
@@ -928,8 +926,10 @@ payload={'geekbench5':{'single':561,'multi':1104},'geekbench6':{'single':720,'mu
 c.execute("INSERT OR REPLACE INTO benchmark_samples(node_id,day_bucket,measured_at,payload_json) VALUES(?,?,?,?)",(nid,day,now,json.dumps(payload)))
 c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await ev("document.querySelector('[data-detail-tab=性能]').click()");
-  await until(()=>ev("!!document.querySelector('#live-history-body svg') && !!document.querySelector('#live-perf-steal svg') && !!document.querySelector('#live-perf-iowait svg') && document.querySelectorAll('#live-bench-box .bench-mini').length===5"));
-  assert(await ev("document.querySelector('#live-bench-box').textContent.includes('1,104') && document.querySelector('#live-bench-box').textContent.includes('1,450') && document.querySelector('#live-bench-box').textContent.includes('156') && document.querySelectorAll('#live-bench-box [style]').length===0"));
+  await until(()=>ev("!!document.querySelector('#live-history-body svg') && !!document.querySelector('#live-perf-steal svg') && !!document.querySelector('#live-perf-iowait svg') && !!document.querySelector('#live-bench-box svg.load-svg')"));
+  const benchTab=id=>ev(`document.querySelector('[data-bench-tab=${id}]').click();document.querySelector('#live-bench-box .figs').textContent`);
+  assert.deepEqual(await ev("[...document.querySelectorAll('[data-bench-tab]')].map(b=>b.textContent)"),['Geekbench 5','Geekbench 6','Sysbench','内存','磁盘']);
+  assert((await benchTab('gb5')).includes('1,104') && (await benchTab('gb6')).includes('1,450') && (await benchTab('cpu')).includes('914.8') && (await benchTab('memory')).includes('19,662') && (await benchTab('disk')).includes('156'));
   await ev("document.querySelector('[data-bench-dmode=iops]').click()");
   await until(()=>ev("document.querySelector('#live-bench-box')?.textContent.includes('40,000')"));
   assert(await ev("document.querySelector('#live-perf-steal').textContent.includes('0.4%') && document.querySelector('#live-perf-iowait').textContent.includes('1.2%')"));
@@ -946,7 +946,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await checkLive('six live performance charts SSE',()=>api('/api/agent/heartbeat',{metrics:{
    cpu_percent:51.7,cpu_steal_percent:0.4,cpu_iowait_percent:1.2,memory_used_bytes:512,memory_total_bytes:1024
   }},token),`historyStore.get('${id}:live')?.samples.at(-1)?.metrics?.cpu_percent===51.7 &&
-   document.querySelectorAll('#live-history-body svg.load-svg').length===6 && document.querySelector('#live-history-body .load-mini-val').textContent.includes('51.7%')`,['live']);
+   document.querySelectorAll('#live-history-body svg.load-svg').length===6 && document.querySelector('#live-history-body .fig b').textContent.includes('51.7%')`,['live']);
   await ev("document.querySelector('[data-history-range-select=\"30d\"]').click()");
   await until(()=>ev(`document.querySelector('[data-history-range-select="30d"].on')?.getAttribute('aria-pressed')==='true' &&
     Array.isArray(historyStore.get('${id}:30d')?.samples) && document.querySelectorAll('#live-history-body[data-history-range="30d"] svg.load-svg').length===6`));

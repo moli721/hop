@@ -47,7 +47,7 @@ const nodeActions = {
   report: n => showReport(n),
   speedtest: triggerNode('speedtest', '已下发单线程测速指令，Agent 将在 5 秒内按当前测速配置启动回程与去程测速。'),
   ipquality: triggerNode('ipquality', '已下发 IP 质量检测指令，Agent 将在 5 秒内自动执行双栈检测并同步至前台。'),
-  benchmark: triggerNode('benchmark', '已下发性能跑分，机器几秒内开始。跑完在前台这台机器的「性能」页，往下翻到「性能跑分」看结果。', { include_geekbench: true }),
+  benchmark: triggerNode('benchmark', '已下发性能跑分，机器几秒内开始。跑完在前台这台机器的「性能」页最上面看结果。', { include_geekbench: true }),
   bgp: triggerNode('bgp', '已下发 BGP 自动刷新指令，Agent 将在 5 秒内自动检测本机双栈 BGP 路由拓扑与 RPKI 状态（不泄露主机 IP）。'),
   block: n => runBlockCheck(n),
   route: n => openTaskDialog('route', 'now', n),

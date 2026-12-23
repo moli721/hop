@@ -359,16 +359,20 @@ let currentRange='1h';
 const CHART_COLORS={blue:'#3b82f6',violet:'#8b5cf6',orange:'#f97316',emerald:'#10b981',cyan:'#06b6d4',amber:'#d97706'};
 /* What the pointer can read off each small chart on the page, by chart id. */
 const chartModels=new Map();
-/* A small chart with its headline figure. `x` and `y` are [position,label] ticks, `layers` the drawn
-   series; `note` replaces the chart, `nodata` is written over an empty one. */
-function miniChart(c,{w,h,l,r,t,b,tickGap=5},{x,y,defs='',layers='',main,sub,ctrl='',note='',nodata='',span='',cls='',svgCls=''}){
- const grid=y.map(([pos,label])=>`<path class="load-grid-h" d="M${l} ${pos.toFixed(1)}H${w-r}"/><text class="load-ax" x="${l-tickGap}" y="${(pos+3).toFixed(1)}" text-anchor="end">${liveEsc(label)}</text>`).join('')
+/* Figures above a chart: [label, value, unit, tone]. A tone gives the figure the colour of its line. */
+const figures=list=>`<div class="figs">${list.map(([label,value,unit='',tone=''])=>`<div class="fig"><span>${tone?`<i class="tone-${tone}"></i>`:''}${liveEsc(label)}</span><b>${liveEsc(value)}</b>${unit?`<small>${liveEsc(unit)}</small>`:''}</div>`).join('')}</div>`;
+/* Charts are drawn at the size they are shown, so their text stays readable on a phone. */
+const isNarrow=()=>innerWidth<=760;
+const chartWidth=()=>isNarrow()?Math.max(280,innerWidth-56):Math.min(1160,innerWidth-100);
+/* `x` and `y` are [position,label] ticks, `layers` the drawn series; `note` replaces the chart,
+   `nodata` is written over an empty one. */
+function chartPlot(c,{w,h,l,r,t,b},{x,y,defs='',layers='',note='',nodata='',span=''}){
+ const grid=y.map(([pos,label])=>`<path class="load-grid-h" d="M${l} ${pos.toFixed(1)}H${w-r}"/><text class="load-ax" x="${l-8}" y="${(pos+3.5).toFixed(1)}" text-anchor="end">${liveEsc(label)}</text>`).join('')
   +x.map(([pos,label,anchor='middle'])=>`<path class="load-grid-v" d="M${pos.toFixed(1)} ${t}V${h-b}"/><text class="load-ax" x="${pos.toFixed(1)}" y="${h-5}" text-anchor="${anchor}">${liveEsc(label)}</text>`).join('');
- const svg=(aria,body)=>`<svg class="load-svg${svgCls}" data-load-card="${c.id}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${liveEsc(c.title)} ${aria}">${body}</svg>`;
- const plot=note||(nodata
+ const svg=(aria,body)=>`<svg class="load-svg" data-load-card="${c.id}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${liveEsc(c.title)} ${aria}">${body}</svg>`;
+ return note||(nodata
   ?`<div class="load-svg-wrap">${svg('趋势',grid)}<span class="load-nodata">${liveEsc(nodata)}</span></div>`
   :`<div class="load-svg-wrap">${svg(span,`<defs>${defs}</defs>${grid}${layers}<line class="load-crosshair" x1="0" y1="${t}" x2="0" y2="${h-b}"/><g class="load-dots"></g>`)}<div class="load-tip" role="status"></div></div>`);
- return `<article class="load-mini${cls} tone-${c.tone}"${c.domId?` id="${c.domId}"`:''}><div class="load-mini-head"><div class="load-mini-title"><i class="load-ico tone-${c.tone}"></i><b>${liveEsc(c.title)}</b>${ctrl}</div><div class="load-mini-val"><strong>${liveEsc(main)}</strong><small>${liveEsc(sub)}</small></div></div>${plot}</article>`;
 }
 const fadeDef=(id,color,end)=>`<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${color}" stop-opacity="0.22"/><stop offset="100%" stop-color="${color}" stop-opacity="${end}"/></linearGradient>`;
 /* One unbroken run of points: the line, and the fading area from it down to `base`. */
@@ -378,6 +382,11 @@ function chartRun(points,color,width,fade,base){
   area:`<polygon fill="url(#${fade})" points="${points[0].x.toFixed(1)},${bottom} ${line} ${points.at(-1).x.toFixed(1)},${bottom}"/>`,
   line:`<polyline fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round" points="${line}"/>`,
  };
+}
+/* The range an averaged line hides: a pale band up to the highest reading behind each point. */
+function peakBand(points,color,fy,base){
+ const top=points.map(p=>`${p.x.toFixed(1)},${fy(p.top??p.v).toFixed(1)}`).join(' ');
+ return `<polygon fill="${color}" fill-opacity="0.15" points="${points[0].x.toFixed(1)},${base.toFixed(1)} ${top} ${points.at(-1).x.toFixed(1)},${base.toFixed(1)}"/>`;
 }
 /* The value axis of a load chart: percentages zoom in on low readings, rates start at 1 KiB/s. */
 function loadAxis(cfg,values){
@@ -390,13 +399,14 @@ function loadAxis(cfg,values){
  }
  return [0,max<=1?1:max<=5?5:max<=20?Math.ceil(max*1.25/5)*5:max<=50?Math.ceil(max*1.2/10)*10:100];
 }
-function buildLoadMiniCard(cfg,entry,range,node){
- const box={w:320,h:118,l:42,r:8,t:10,b:22}, {w,h,l,r,t,b}=box, plotH=h-t-b;
+function loadChart(cfg,entry,range,node){
+ const full=chartWidth(), box=cfg.wide?{w:full,h:isNarrow()?190:250,l:46,r:10,t:12,b:26}:{w:isNarrow()?full:Math.floor((full-36)/2),h:160,l:46,r:10,t:10,b:26}, {w,h,l,r,t,b}=box, plotH=h-t-b;
  const end=entry?.end||Math.floor(Date.now()/1000), start=end-rangeDelta[range], samples=drawnSamples(entry);
  const inRange=at=>at!==null&&at>=start&&at<=end;
  const read=list=>cfg.series.flatMap(ser=>list.filter(p=>inRange(p.metrics_at)).map(p=>nonnegative(ser.value(p))).filter(v=>v!==null));
  const values=read(samples);
- const [lo,hi]=loadAxis(cfg,values);
+ const highest=cfg.wide?cfg.series.flatMap(ser=>samples.filter(p=>inRange(p.metrics_at)).map(p=>nonnegative(ser.top?.(p)))).filter(v=>v!==null):[];
+ const [lo,hi]=loadAxis(cfg,[...values,...highest]);
  const fx=at=>l+(at-start)*(w-l-r)/(end-start), fy=v=>t+plotH-(Math.max(lo,Math.min(hi,v))-lo)*plotH/(hi-lo);
  const gap=drawnStep[range]*1.5||Math.max((entry?.step||300)*2.5,{live:180,'1h':600,'4h':900}[range]||1800);
  const drawn=cfg.series.map((ser,i)=>{
@@ -410,56 +420,63 @@ function buildLoadMiniCard(cfg,entry,range,node){
    if(run)run.push(point);else runs.push(run=[point]);
    points.push(point);
   }
-  const lines=runs.filter(q=>q.length>1).map(q=>chartRun(q,color,1.6,fade,h-b));
+  const lines=runs.filter(q=>q.length>1).map(q=>({...chartRun(q,color,1.6,fade,h-b),...cfg.wide&&{area:peakBand(q,color,fy,h-b)}}));
   const dots=runs.filter(q=>q.length===1).map(([q])=>`<circle cx="${q.x.toFixed(1)}" cy="${q.y.toFixed(1)}" r="2.6" fill="${color}"/>`);
   return {def:fadeDef(fade,color,0.02),svg:lines.map(q=>q.area).join('')+lines.map(q=>q.line).join('')+dots.join(''),series:{...ser,points}};
  });
  chartModels.set(cfg.id,{...box,tolerance:Math.max(600,(end-start)/28),timeText:drawnStep[range]?dayClockText:secondsText,series:drawn.map(d=>d.series)});
- const tick=v=>cfg.unit==='%'?`${hi<=2?v.toFixed(1):Math.round(v)}%`:v<1?'0':v<1024?`${Math.round(v)}B`:v<1048576?`${Math.round(v/1024)}K`:`${(v/1048576).toFixed(1)}M`;
+ const tick=v=>cfg.unit==='%'?`${+v.toFixed(1)}%`:v<1?'0':v<1024?`${Math.round(v)}B`:v<1048576?`${Math.round(v/1024)}K`:`${(v/1048576).toFixed(1)}M`;
  const axisText=range==='7d'||range==='30d'?dayText:clockText;
- const note=!entry||entry.loading?'<p class="muted tiny load-empty">读取中…</p>':entry.error?`<p class="live-error tiny load-empty">${liveEsc(entry.error)}</p>`:'';
- return miniChart(cfg,box,{
-  y:[0,0.5,1].map(f=>[fy(lo+(hi-lo)*f),tick(lo+(hi-lo)*f)]),
-  x:[[0,'start'],[0.33],[0.67],[1,'end']].map(([f,anchor])=>[fx(start+(end-start)*f),axisText(start+(end-start)*f),anchor]),
+ const steps=cfg.wide?5:2, columns=cfg.wide&&!isNarrow()?range==='7d'?7:6:3;
+ const plot=chartPlot(cfg,box,{
+  y:Array.from({length:steps+1},(_,i)=>lo+(hi-lo)*i/steps).map(v=>[fy(v),tick(v)]),
+  x:Array.from({length:columns+1},(_,i)=>[fx(start+(end-start)*i/columns),axisText(start+(end-start)*i/columns),i===0?'start':i===columns?'end':'middle']),
   defs:drawn.map(d=>d.def).join(''),layers:drawn.map(d=>d.svg).join(''),
-  ...cfg.header(node,read(entry?.samples||[]),drawn.flatMap(d=>d.series.points).map(p=>p.top??p.v)),note,nodata:values.length?'':'所选时段暂无样本',span:'历史趋势',
+  note:!entry||entry.loading?'<p class="muted tiny load-empty">读取中…</p>':entry.error?`<p class="live-error tiny load-empty">${liveEsc(entry.error)}</p>`:'',
+  nodata:values.length?'':'所选时段暂无样本',span:'历史趋势',
  });
+ const head=figures(cfg.figures(node,read(entry?.samples||[]),drawn.flatMap(d=>d.series.points).map(p=>p.top??p.v)));
+ return cfg.wide
+  ?`<section class="sheet-sec" id="${cfg.domId}"><h4>${cfg.title}</h4><p class="sheet-note">${cfg.note}</p>${head}${plot}</section>`
+  :`<article class="load-mini"><h4>${cfg.title}</h4>${head}${plot}</article>`;
 }
 function loadGridMarkup(n,entry,range){
  const liveSnap=range==='live'?entry?.samples?.at(-1)?.metrics:null;
  const curNode=liveSnap?{...n,metrics:liveSnap}:n;
- const statSummary=(vals,peaks)=>{
-  if(!vals.length)return {main:'未采集',sub:'均值 / P95 / 峰值'};
-  const s=[...vals].sort((a,b)=>a-b), avg=s.reduce((a,b)=>a+b,0)/s.length, p95=s[Math.min(s.length-1,Math.ceil(s.length*0.95)-1)], pk=Math.max(...peaks);
-  return {main:`${avg.toFixed(1)}%`,sub:`P95 ${p95.toFixed(1)}% · 峰 ${pk.toFixed(1)}%`};
+ const spread=(vals,peaks)=>{
+  if(!vals.length)return [['均值','—'],['P95','—'],['峰值','—']];
+  const s=[...vals].sort((a,b)=>a-b), avg=s.reduce((a,b)=>a+b,0)/s.length, p95=s[Math.min(s.length-1,Math.ceil(s.length*0.95)-1)];
+  return [['均值',avg.toFixed(1),'%'],['P95',p95.toFixed(1),'%'],['峰值',Math.max(...peaks).toFixed(1),'%']];
  };
  // A point that stands for several readings is their average; `top` is the highest of them.
  const jumpy=(key,fmt)=>({value:s=>s.metrics?.[key],top:s=>s.metrics?.peak?.[key],fmt});
  const used=key=>(v,p)=>`${v.toFixed(1)}% (${bytes(p.metrics[key])})`;
+ const share=(m,used,total)=>{const r=ratio(m,used,total);return r===null?'—':`${r.toFixed(1)}%`;};
  const cards=[
-  {id:'cpu',title:'CPU',tone:'blue',unit:'%',defaultHi:100,
+  {id:'cpu',title:'CPU',unit:'%',defaultHi:100,
    series:[{label:'CPU',tone:'blue',...jumpy('cpu_percent',v=>`${v.toFixed(2)}%`)}],
-   header:({metrics:m})=>({main:percent(m?.cpu_percent),sub:'使用率'})},
-  {id:'mem',title:'内存',tone:'violet',unit:'%',defaultHi:100,
+   figures:({metrics:m})=>[['使用率',percent(m?.cpu_percent)]]},
+  {id:'mem',title:'内存',unit:'%',defaultHi:100,
    series:[{label:'内存',tone:'violet',value:s=>ratio(s.metrics,'memory_used_bytes','memory_total_bytes'),fmt:used('memory_used_bytes')}],
-   header:({metrics:m})=>{const r=ratio(m,'memory_used_bytes','memory_total_bytes');return {main:fraction(m?.memory_used_bytes,m?.memory_total_bytes),sub:r!==null?`已用 ${r.toFixed(1)}%`:'内存占用'};}},
-  {id:'disk',title:'磁盘',tone:'orange',unit:'%',defaultHi:100,tight:true,
+   figures:({metrics:m})=>[['占用',share(m,'memory_used_bytes','memory_total_bytes')],['已用',fraction(m?.memory_used_bytes,m?.memory_total_bytes)]]},
+  {id:'disk',title:'磁盘',unit:'%',defaultHi:100,tight:true,
    series:[{label:'磁盘',tone:'orange',value:s=>ratio(s.metrics,'root_disk_used_bytes','root_disk_total_bytes'),fmt:used('root_disk_used_bytes')}],
-   header:({metrics:m})=>({main:fraction(m?.root_disk_used_bytes,m?.root_disk_total_bytes),sub:'根文件系统'})},
-  {id:'net',title:'网络',tone:'emerald',unit:'rate',
+   figures:({metrics:m})=>[['占用',share(m,'root_disk_used_bytes','root_disk_total_bytes')],['已用',fraction(m?.root_disk_used_bytes,m?.root_disk_total_bytes)]]},
+  {id:'net',title:'网络',unit:'rate',
    series:[
     {label:'下行',tone:'emerald',...jumpy('rx_bytes_per_second',v=>bytes(v,true))},
     {label:'上行',tone:'blue',...jumpy('tx_bytes_per_second',v=>bytes(v,true))}
    ],
-   header:({metrics:m})=>({main:`↓ ${bytes(m?.rx_bytes_per_second,true)}`,sub:`↑ ${bytes(m?.tx_bytes_per_second,true)}`})},
-  {id:'steal',domId:'live-perf-steal',title:'CPU steal',tone:'cyan',unit:'%',defaultHi:5,
-   series:[{label:'steal',tone:'cyan',...jumpy('cpu_steal_percent',v=>`${v.toFixed(2)}%`)}],
-   header:(_node,values,peaks)=>statSummary(values,peaks)},
-  {id:'iowait',domId:'live-perf-iowait',title:'iowait',tone:'amber',unit:'%',defaultHi:5,
-   series:[{label:'iowait',tone:'amber',...jumpy('cpu_iowait_percent',v=>`${v.toFixed(2)}%`)}],
-   header:(_node,values,peaks)=>statSummary(values,peaks)},
+   figures:({metrics:m})=>[['下行',bytes(m?.rx_bytes_per_second,true),'','emerald'],['上行',bytes(m?.tx_bytes_per_second,true),'','blue']]},
+  {id:'steal',domId:'live-perf-steal',wide:true,title:'CPU steal',note:'机器要用 CPU 时，被宿主机占走的时间比例',unit:'%',defaultHi:5,
+   series:[{label:'steal',tone:'blue',...jumpy('cpu_steal_percent',v=>`${v.toFixed(2)}%`)}],
+   figures:(_node,values,peaks)=>spread(values,peaks)},
+  {id:'iowait',domId:'live-perf-iowait',wide:true,title:'iowait',note:'CPU 空闲着等磁盘读写完成的时间比例',unit:'%',defaultHi:5,
+   series:[{label:'iowait',tone:'blue',...jumpy('cpu_iowait_percent',v=>`${v.toFixed(2)}%`)}],
+   figures:(_node,values,peaks)=>spread(values,peaks)},
  ];
- return `<div class="load-grid">${cards.map(c=>buildLoadMiniCard(c,entry,range,curNode)).join('')}</div>`;
+ const draw=c=>loadChart(c,entry,range,curNode);
+ return `<div class="sheet-sec load-grid">${cards.filter(c=>!c.wide).map(draw).join('')}</div>${cards.filter(c=>c.wide).map(draw).join('')}`;
 }
 /* Snap the crosshair to the sample nearest the pointer and list what each series read there. */
 function handleLoadHover(svg,clientX){
@@ -485,24 +502,25 @@ function clearLoadHover(){
  document.querySelectorAll('.load-crosshair.on,.load-tip.on').forEach(el=>el.classList.remove('on'));
  document.querySelectorAll('.load-dots').forEach(el=>{el.innerHTML='';});
 }
+/* A card made of a head and sections that run edge to edge, split by hairlines. */
+const sheet=({title,note,right='',attrs=''},body)=>`<section class="card live-card sheet"${attrs}><header class="sheet-head"><div><h3>${title}</h3><p class="sheet-note">${note}</p></div>${right}</header>${body}</section>`;
+const sheetSection=(title,body)=>body?`<section class="sheet-sec"><h4>${title}</h4>${body}</section>`:'';
+function loadCoverage(entry,range){
+ const end=entry?.end||Math.floor(Date.now()/1000);
+ return `${dayClockText(end-rangeDelta[range])} – ${dayClockText(end)} · ${drawnSamples(entry).length} 个采样点`;
+}
 function perfLoadSection(n){
  const entry=historyStore.get(n.id+':'+currentRange);
- const count=drawnSamples(entry).length;
- const end=entry?.end||Math.floor(Date.now()/1000), start=end-rangeDelta[currentRange];
- const meta=`<span class="load-meta-txt">覆盖 ${dayClockText(start)} - ${dayClockText(end)}</span><span class="load-meta-txt">采样 ${count} 个点</span>`;
- const switcher=`${segment('data-history-range-select',[['live','实时'],['1h','1h'],['4h','4h'],['24h','24h'],['7d','7d'],['30d','30d']],currentRange,'负载时段')}<button type="button" class="btn sm" id="live-history-refresh" aria-label="刷新负载">↻</button>`;
- return `<section class="card live-card load-panel"><div class="load-panel-head"><h3>负载图表</h3><div class="load-panel-right">${meta}${switcher}</div></div><div id="live-history-body" data-history-node="${n.id}" data-history-range="${currentRange}">${loadGridMarkup(n,entry,currentRange)}</div></section>`;
+ const switcher=`<div class="sheet-ctl">${segment('data-history-range-select',[['live','实时'],['1h','1h'],['4h','4h'],['24h','24h'],['7d','7d'],['30d','30d']],currentRange,'负载时段')}<button type="button" class="btn sm" id="live-history-refresh" aria-label="刷新负载">↻</button></div>`;
+ return sheet({title:'负载图表',note:`<span id="live-history-cover">${loadCoverage(entry,currentRange)}</span>`,right:switcher},
+  `<div id="live-history-body" data-history-node="${n.id}" data-history-range="${currentRange}">${loadGridMarkup(n,entry,currentRange)}</div>`);
 }
 function updateHistoryViews(id,range,entry){
  const root=live$('live-history-body');
  if(root&&root.dataset.historyNode===String(id)&&root.dataset.historyRange===range){
   const n=nodeById(id);
   if(n)root.innerHTML=loadGridMarkup(n,entry,range);
-  const meta=root.closest('.load-panel')?.querySelectorAll('.load-meta-txt');
-  if(meta&&meta.length>=2&&entry?.end){
-   meta[0].textContent=`覆盖 ${dayClockText(entry.end-rangeDelta[range])} - ${dayClockText(entry.end)}`;
-   meta[1].textContent=`采样 ${drawnSamples(entry).length} 个点`;
-  }
+  live$('live-history-cover').textContent=loadCoverage(entry,range);
  }
 }
 async function requestHistory(id,range,force=false,silent=false){
@@ -528,8 +546,8 @@ async function requestHistory(id,range,force=false,silent=false){
 }
 const KNOWN_ASNS={174:['Cogent','tier1'],209:['CenturyLink','tier1'],701:['Verizon','tier1'],1299:['Arelion','tier1'],2914:['NTT','tier1'],3257:['GTT','tier1'],3320:['DTAG','tier1'],3356:['Lumen','tier1'],3491:['PCCW','tier1'],5511:['Orange','tier1'],6453:['TATA','tier1'],6461:['Zayo','tier1'],6762:['Sparkle','tier1'],6830:['Liberty','tier1'],7018:['AT&T','tier1'],12956:['Telxius','tier1'],6939:['HE','transit'],13335:['Cloudflare','transit'],15169:['Google','transit'],16509:['Amazon','transit'],8075:['Microsoft','transit'],4134:['ChinaTelecom','transit'],4809:['CN2','transit'],4837:['ChinaUnicom','transit'],9808:['ChinaMobile','transit'],58453:['CMI','transit'],23764:['CTGNet','transit'],9929:['CUII','transit']};
 const isTier1=asn=>KNOWN_ASNS[asn]?.[1]==='tier1';
-const reportState={nodeId:null,kind:null,family:'ipv4',ipqView:'terminal',items:[],bgpZoom:1,bgpPan:{x:0,y:0,drag:null},bgpGraph:null};
-const benchState={nodeId:null,data:null,error:false,diskBlock:'4k',diskMode:'throughput'};
+const reportState={nodeId:null,kind:null,family:'ipv4',items:[],bgpZoom:1,bgpPan:{x:0,y:0,drag:null},bgpGraph:null};
+const benchState={nodeId:null,data:null,error:false,tab:'',diskBlock:'4k',diskMode:'throughput'};
 function reportFamilyTabs(items,kind){
  const avail=new Set(items.filter(r=>r.kind===kind).map(r=>r.family));
  return segment('data-report-family',FAMILY_ITEMS.map(([f,label])=>[f,label+(avail.has(f)?'':' · 空')]),reportState.family,'报告地址族');
@@ -635,7 +653,7 @@ function renderBgpView(items){
  return `<section class="card live-card live-bgp-card"><div class="card-h"><div><h3>全球 BGP 路径快照</h3>${meta}</div><div class="right">${switcher}</div></div>${stage}${d.status==='partial'?'<p class="live-sample-note">仅返回部分公开数据：已核实前缀与起源 AS，暂无更多公开传播路径。</p>':''}${graph.prunedTier1?'<p class="live-sample-note">主图聚焦展示源网络 → 中转 → Tier 1 骨干传播结构，末梢采集网络与完整路径见下方折叠详情。</p>':''}<details class="live-acc"><summary>观测详情 <span class="live-acc-meta">${liveEsc(d.prefix??'隐藏单地址前缀')} · ${(d.collectors||[]).length} 采集器 · ${graph.total} 条路径${graph.directPeers.length?` · ${graph.directPeers.length} 直连对等`:''}</span><span class="live-rpki ${rpkiTone}">${rpkiText}</span></summary><div class="live-acc-body"><dl class="live-kvs live-kvs-gap">${kv('数据来源',d.source||'RIPEstat / RIS')}${kv('宣告前缀',d.prefix??'隐藏单地址前缀')}${kv('起源 AS',(d.origins||[]).map(a=>'AS'+a).join(' / ')||'—')}${kv('RPKI 校验',rpki.map(([k,v])=>'AS'+k+' '+v).join(' · ')||'—')}${kv('观测时间',dateLabel(d.observed_at))}${kv('管理站获取时间',dateLabel(current.collected_at))}${kv('采集器',(d.collectors||[]).join(', ')||'—')}</dl>${chips('未经过 Tier 1 的直连对等观测',graph.directPeers)}${chips('高频出现 AS',(d.top_asns||[]).slice(0,18).map(x=>[x.asn,x.path_count]))}</div></details><details class="live-acc"><summary>公开 AS 路径列表 <span class="live-acc-meta">${graph.total} 条（顺序：观测对等端 → 起源 AS）</span></summary><div class="live-acc-body">${graph.total?`<ul class="live-bgp-list">${(d.paths||[]).map(p=>`<li>${liveEsc(p.collector)} · ${liveEsc((p.as_path||[]).map(a=>'AS'+a).join(' → '))}</li>`).join('')}</ul>`:'<p class="muted tiny">暂无公开观测路径。</p>'}</div></details></section>`;
 }
 function ipqNormalizeScore(s){if(!s||typeof s.value!=='number')return null;return Math.max(0,Math.min(100,s.value));}
-function ipqScoreGrade(pct){if(pct<=10)return ['极低','good'];if(pct<=25)return ['低','good'];if(pct<=60)return ['中','warn'];return ['高','bad'];}
+const ipqGrade=score=>score<=10?['极低风险','good']:score<=25?['低风险','good']:score<=60?['中等风险','warn']:['高风险','bad'];
 function ipqTypeZh(t){
  if(!t)return '';
  const s=String(t).trim().toLowerCase();
@@ -653,11 +671,6 @@ function ipqTypeTone(zh){
  if(zh==='移动')return 'info';
  if(zh==='教育')return 'info';
  return 'neutral';
-}
-function ipqFlag(cc){
- const c=String(cc||'').trim().toLowerCase();
- if(!c)return '';
- return liveFlagSvg(c,'ipq-flag',18,12)||`<span class="ipq-flag-code">${liveEsc(c.toUpperCase())}</span>`;
 }
 function ipqMediaDisplay(st){
  const s=String(st||'').trim();
@@ -680,105 +693,68 @@ function ipqMediaTypeZh(t){
  return s;
 }
 const IPQ_FACTORS=[['Proxy','代理'],['Tor','Tor'],['VPN','VPN'],['Server','数据中心'],['Abuser','滥用'],['Robot','机器人']];
-const IPQ_MARKS={flag:'已标记',safe:'未标记',na:'无数据'};
+const IPQ_MARKS={flag:'标记',safe:'未标记',na:'未提供'};
 const IPQ_MEDIA={TikTok:'TikTok',DisneyPlus:'Disney+',Netflix:'Netflix',YouTube:'YouTube',Youtube:'YouTube',AmazonPrimeVideo:'Prime Video',Reddit:'Reddit',ChatGPT:'ChatGPT',Claude:'Claude',Gemini:'Gemini',GoogleSearch:'Google Search',Spotify:'Spotify'};
 const IPQ_PLATFORMS={YouTube:'YouTube',iQIYI:'iQIYI',Bing:'Bing',Apple:'Apple',GooglePlay:'Google Play',Steam:'Steam',NetflixCDN:'Netflix CDN'};
-/* One report in two dresses: the dark terminal sheet (ipqt-) and the light cards (ipq-). Both are
-   put together from the same tags, rows, tables and sections. */
+/* The report reads top down: the verdict, what it means for use, then what each database said. */
 function renderIpQualityView(items){
- const current=items.find(r=>r.kind==='ipquality'&&r.family===reportState.family), term=reportState.ipqView==='terminal';
- const switcher=`<div class="ipq-head-ctrls">${segment('data-ipq-view',[['terminal','报告视图'],['card','卡片视图']],reportState.ipqView,'视图模式')}${reportFamilyTabs(items,'ipquality')}</div>`;
+ const current=items.find(r=>r.kind==='ipquality'&&r.family===reportState.family), switcher=reportFamilyTabs(items,'ipquality');
  if(!current)return card('IP 质量',`<div class="live-unavailable"><span>⌁</span><h3>还没有 ${reportFamLabel()} 质量报告</h3><p>首次检测完成后显示。</p></div>`,switcher);
- const d=current.data||{}, info=d.info||{}, extra=d.extra||{}, factors=d.factors||{}, rawMedia=d.media||{}, blacklist=d.dns_blacklist||{}, port25=d.mail?.Port25;
- const scores=Object.entries(d.scores||{}).filter(([,v])=>v!==null&&v!==undefined);
- const nums=scores.map(([,v])=>ipqNormalizeScore(v)).filter(x=>x!==null), worst=Math.max(...nums);
- const average=nums.length&&Math.round(nums.reduce((a,b)=>a+b,0)/nums.length);
- const [verdict,risk]=!nums.length?['低风险','low']:worst<=10?['极低风险','low']:worst<=25?['低风险','low']:worst<=60?['中等风险','mid']:['高风险','high'];
- const usage=ipqTypeZh(info.ip_type||Object.values(d.usage_types||{})[0]||'');
- const listed=Number(blacklist.Blacklisted||0), checked=Number(blacklist.Total||0), hasBlacklist=blacklist.Total!==undefined&&blacklist.Total!==null;
- const time=dayClockText(d.measured_at||current.collected_at), asn=info.asn?'AS'+liveEsc(info.asn):'';
-
- const p=term?'ipqt':'ipq';
- const dim=text=>`<span class="${term?'ipqt-dim':'ipq-subnote'}">${text}</span>`;
- const tag=(text,tone)=>`<span class="${term?'ipqt-badge':'ipq-pill'} ${tone}">${liveEsc(text)}</span>`;
- const typeTag=zh=>term?`<span class="ipqt-type-tag ${ipqTypeTone(zh)}">${liveEsc(zh)}</span>`:tag(zh,ipqTypeTone(zh));
- const section=(title,body)=>`<div class="${p}-sec"><div class="${p}-sec-${term?'h':'t'}">${title}</div>${body}</div>`;
- const row=(name,value,cls='')=>term?`<div class="ipqt-kv"><span>${liveEsc(name)}</span>${value}</div>`:`<div class="ipq-pair-row"><span class="ipq-pair-k">${liveEsc(name)}</span><span class="ipq-pair-v${cls}">${value}</span></div>`;
- const grid=rows=>`<div class="${term?'ipqt-media-grid':'ipq-pair-grid'}">${rows.join('')}</div>`;
- const strong=text=>`<strong>${liveEsc(text||'—')}</strong>`;
- const place=(country,text)=>term?`<div class="ipqt-geo-v">${ipqFlag(country)}${strong(text)}</div>`:`${ipqFlag(country)}<span class="ipq-geo-txt">${liveEsc(text||'—')}</span>`;
+ const d=current.data||{}, info=d.info||{}, extra=d.extra||{}, factors=d.factors||{}, rawMedia=d.media||{}, blacklist=d.dns_blacklist||{}, mail=d.mail||{};
+ const pill=(text,tone='neutral')=>`<span class="ipq-pill ${tone}">${liveEsc(text)}</span>`;
+ const dim=text=>`<span class="ipq-dim">${liveEsc(text)}</span>`;
+ const row=(name,value)=>`<div class="ipq-row"><dt>${liveEsc(name)}</dt><dd>${value}</dd></div>`;
+ const list=(title,rows)=>sheetSection(title,rows.length?`<dl class="ipq-list">${rows.join('')}</dl>`:'');
+ const facts=pairs=>pairs.filter(([,v])=>v).map(([name,v])=>row(name,`<b>${liveEsc(v)}</b>`));
  // Rows are [name, cell(column)].
- const table=(cls,corner,columns,rows)=>`<div class="live-scroll"><table class="${cls}"><thead><tr><th>${term?corner:''}</th>${columns.map(c=>`<th>${liveEsc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(([name,cell])=>`<tr><td>${name}</td>${columns.map(c=>`<td>${cell(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+ const table=(columns,rows)=>`<div class="live-scroll"><table class="ipq-matrix"><thead><tr><th></th>${columns.map(c=>`<th>${liveEsc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(([name,cell])=>`<tr><th scope="row">${name}</th>${columns.map(c=>`<td>${cell(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 
- const native=!info.country||!info.registered_country?'':info.country===info.registered_country?tag('原生 IP','good'):tag('广播 IP',term?'bad':'warn');
- const mail=port25===true?tag('开放','good'):port25===false?tag('阻断','neutral'):dim('未知');
- const typeProviders=[...new Set([d.usage_types,d.company_types].flatMap(t=>Object.keys(t||{})))];
- const typeCell=types=>c=>{const zh=ipqTypeZh(types?.[c]);return zh?typeTag(zh):dim('—');};
- const types=typeProviders.length?section(term?'三、IP 类型统计':'IP 类型属性',table(term?'ipqt-tbl':'ipq-matrix','数据源',typeProviders,[['使用类型',typeCell(d.usage_types)],['公司类型',typeCell(d.company_types)]])):'';
- const score=([name,v])=>{
-  const pct=ipqNormalizeScore(v)??0, [grade,tone]=ipqScoreGrade(pct), value=liveEsc(`${v.value}${v.unit||''}`);
-  return `<div class="${p}-score-row"><span class="${p}-score-${term?'k':'name'}">${liveEsc(name)}</span><div class="ipq-bar${term?' ipqt-bar':''}"><svg class="ipq-sbar" aria-hidden="true"><rect class="${p}-sbar-bg" width="100%" height="6" rx="3"/><rect class="${p}-sbar-fg ${pct>60?'high':pct>25?'mid':'low'}" width="${Math.max(2,Math.round(pct))}%" height="6" rx="3"/></svg></div>${term?`<span class="ipqt-score-v ${tone}">${value} <em>${grade}</em></span>`:`${tag(grade,tone)}<span class="ipq-score-val">${value}</span>`}</div>`;
- };
- const scoreList=scores.length?section(term?'四、风控评分':'风控评分',`<div class="${term?'ipqt-score-list':'ipq-score-grid'}">${scores.map(score).join('')}</div>`):'';
- const factorProviders=[...new Set(['CountryCode',...IPQ_FACTORS.map(([k])=>k)].flatMap(k=>Object.keys(factors[k]||{})))];
- const geoSources=Object.keys(d.geo_sources||{}).length?d.geo_sources:Object.fromEntries(Object.entries(factors.CountryCode||{}).map(([k,country])=>[k,{country}]));
- const mark=cls=>`<span class="ipq-sq ${cls}" title="${IPQ_MARKS[cls]}" aria-label="${IPQ_MARKS[cls]}"></span>`;
- const factorCell=v=>term?(v===true?'<span class="ipqt-yes">是</span>':v===false?'<span class="ipqt-no">否</span>':dim('—')):mark(v===true?'flag':v===false?'safe':'na');
- const factorRows=IPQ_FACTORS.map(([k,label])=>[label,c=>factorCell(factors[k]?.[c])]);
- if(term)factorRows.unshift(['地区',c=>{const cc=factors.CountryCode?.[c]||geoSources[c]?.country;return cc?`<span class="ipqt-cc">[${liveEsc(cc)}]</span>`:dim('—');}]);
- const legend=term?'':'<div class="ipq-legend"><span><i class="ipq-sq flag"></i>标记</span><span><i class="ipq-sq safe"></i>未标记</span><span><i class="ipq-sq na"></i>无数据</span></div>';
- const factorTable=factorProviders.length?section(term?'五、风控因子':'风控因子',table(term?'ipq-matrix ipqt-tbl':'ipq-matrix','库',factorProviders,factorRows)+legend):'';
- const mediaRow=([name,{status,country,type}])=>{
-  const kind=liveEsc(ipqMediaTypeZh(type)), cc=liveEsc(country||''), state=tag(...ipqMediaDisplay(status));
-  return row(name,term
-   ?`<div>${state}${cc?` <span class="ipqt-cc">${cc}</span>`:''}${kind?` <em class="ipqt-dim">${kind}</em>`:''}</div>`
-   :`${state}${cc?`<span class="ipq-cc">${cc}</span>`:''}${kind?dim(kind):''}`);
- };
+ const scores=Object.entries(d.scores||{}).map(([name,v])=>({name,score:ipqNormalizeScore(v),text:`${v?.value}${v?.unit||''}`})).filter(s=>s.score!==null);
+ const [verdict,tone]=scores.length?ipqGrade(Math.max(...scores.map(s=>s.score))):['暂无评分','neutral'];
+ const grades=new Map();
+ for(const s of scores){const [grade]=ipqGrade(s.score);grades.set(grade,(grades.get(grade)||0)+1);}
+ const home=info.country, registered=info.registered_country;
+ const kinds=[home&&registered&&(home===registered?pill('原生 IP','good'):pill('广播 IP','warn')),extra.anycast===true&&pill('Anycast','warn'),`<span class="ipq-fam">${reportFamLabel()}</span>`].filter(Boolean).join('');
+ const banner=`<div class="ipq-banner"><div><strong class="${tone}">${verdict}</strong><span>${scores.length?`${scores.length} 家评分 · ${[...grades].map(([grade,n])=>`${grade} ${n}`).join(' · ')}`:'没有数据库给出风险分'}</span></div><div><div class="ipq-kinds">${kinds}</div><span>${[registered&&`注册地 ${liveEsc(registered)}`,home&&`实际位置 ${liveEsc(home)}`].filter(Boolean).join(' · ')}</span></div></div>`;
+
+ const mediaRow=([name,{status,country,type}])=>row(name,pill(...ipqMediaDisplay(status))+dim([country,ipqMediaTypeZh(type)].filter(Boolean).join(' · ')));
  const media=new Map();
  for(const k of [...Object.keys(IPQ_MEDIA),...Object.keys(rawMedia)]){const name=IPQ_MEDIA[k]||k;if(rawMedia[k]&&!media.has(name))media.set(name,rawMedia[k]);}
- const mediaRows=[...media].map(mediaRow);
- const localRows=Object.entries(d.local_media||{}).filter(([,v])=>v?.status).map(([k,{name,status,country}])=>mediaRow([name||k,{status,country}]));
+ const local=Object.entries(d.local_media||{}).filter(([,v])=>v?.status).map(([k,{name,status,country}])=>[name||k,{status,country}]);
+ const scoreRows=scores.map(({name,score,text})=>{
+  const [grade,tone]=ipqGrade(score);
+  return `<div class="ipq-score"><span>${liveEsc(name)}</span><svg aria-hidden="true"><rect class="track" width="100%" height="6" rx="3"/>${score?`<rect class="${tone}" width="${Math.max(1,Math.round(score))}%" height="6" rx="3"/>`:''}</svg>${pill(grade,tone)}<b>${liveEsc(text)}</b></div>`;
+ }).join('');
+ const judges=[...new Set(IPQ_FACTORS.flatMap(([k])=>Object.keys(factors[k]||{})))];
+ const mark=v=>{const kind=v===true?'flag':v===false?'safe':'na';return `<i class="ipq-sq ${kind}" role="img" title="${IPQ_MARKS[kind]}" aria-label="${IPQ_MARKS[kind]}"></i>`;};
+ const factorTable=judges.length?table(judges,IPQ_FACTORS.map(([k,label])=>[label,c=>mark(factors[k]?.[c])]))+`<div class="ipq-legend">${Object.entries(IPQ_MARKS).map(([kind,text])=>`<span><i class="ipq-sq ${kind}"></i>${text}</span>`).join('')}</div>`:'';
  const platforms=Object.entries(IPQ_PLATFORMS).map(([k,name])=>[name,d.platform_regions?.[k]]).filter(([,v])=>v);
- const geoRows=Object.entries(geoSources).filter(([,v])=>v?.country||v?.city).map(([name,g])=>row(name,place(g.country,g.city||g.country)));
- const geo=geoRows.length?section(term?'七、IP 地理归属':'IP 地理归属',grid(geoRows)):'';
- const sheet=(cls,body)=>`<section class="card live-card ipq-card${cls}"><div class="card-h"><div><h3>IP 质量</h3><div class="live-bgp-sub">更新于 ${time} · ${d.source==='HopAgent'?'自动检测':'IPQuality 导入'}</div></div><div class="right">${switcher}</div></div>${body}</section>`;
 
- if(!term){
-  const about=[usage&&`使用类型 ${usage}`,info.registered_country?`注册国家 ${info.registered_country}`:info.country&&`定位国家 ${info.country}`].filter(Boolean).join(' · ');
-  const list=(title,rows)=>rows.length?section(title,grid(rows)):'';
-  const dnsbl=hasBlacklist?tag(listed>0?`黑名单 ${listed}`:'洁净 0',listed>0?'bad':'good')+dim(`总数 ${checked} · 正常 ${Number(blacklist.Clean||0)}`):dim('未检测');
-  return sheet('',`<div class="ipq-banner ${risk}"><div class="ipq-verdict ${risk}"><strong>${verdict}</strong><span>${nums.length?`${nums.length} 家数据库 · 综合评分 ${average}`:'多源安全巡检 · 暂无数值评分'}</span></div><div class="ipq-banner-r"><div class="ipq-tags">${native}${tag(current.family.toUpperCase(),'neutral')}</div>${about?`<div class="ipq-banner-meta">${liveEsc(about)}</div>`:''}</div></div>`
-   +section('基础信息',`<div class="ipq-kv2"><div class="ipq-kv-row"><span>ASN</span><strong>${asn||'—'}</strong></div><div class="ipq-kv-row"><span>组织</span>${strong(info.organization)}</div></div>`)
-   +list('流媒体与 AI 解锁',mediaRows)+list('本地特色流媒体',localRows)+scoreList+factorTable
-   +list('平台地区识别',platforms.map(([name,v])=>row(name,liveEsc(v),' ipq-mono')))
-   +(port25!==undefined||hasBlacklist?section('邮件能力',grid([row('TCP 25',mail),row('DNSBL',dnsbl)])):'')+types+geo);
- }
+ const {Total:total,Clean:clean=0,Blacklisted:listed=0}=blacklist, silent=total-clean-listed-(blacklist.Marked||0);
+ const sendable=v=>v?pill('可连','good'):pill('阻断','bad');
+ const mailboxes=Object.entries(mail).filter(([k,v])=>k!=='Port25'&&typeof v==='boolean');
+ const hits=(Array.isArray(extra.blacklist_hits)?extra.blacklist_hits:[]).filter(h=>h.listed);
+ const mailRows=[
+  typeof mail.Port25==='boolean'&&row('TCP 25',sendable(mail.Port25)),
+  isNum(total)&&row('邮件黑名单',(listed?pill(`${listed} 个列入`,'bad'):pill('未列入','good'))+dim(`查了 ${total} 个 · 正常 ${clean}${silent>0?` · 没回应 ${silent}`:''}`)),
+  mailboxes.length&&row('收件测试',mailboxes.map(([k,v])=>pill(`${k} ${v?'可连':'阻断'}`,v?'good':'bad')).join('')),
+  hits.length&&row('列入的名单',hits.map(h=>pill(h.name,'bad')).join('')),
+ ].filter(Boolean);
+ const typers=[...new Set([d.usage_types,d.company_types].flatMap(t=>Object.keys(t||{})))];
+ const typeCell=types=>c=>{const zh=ipqTypeZh(types?.[c]);return zh?pill(zh,ipqTypeTone(zh)):dim('—');};
+ const located=Object.entries(Object.keys(d.geo_sources||{}).length?d.geo_sources:Object.fromEntries(Object.entries(factors.CountryCode||{}).map(([k,country])=>[k,{country}]))).filter(([,g])=>g?.country||g?.city);
+ const place=({country,city})=>(country?country===home||!home?pill(country):pill(`非本地（${country}）`,'warn'):'')+(city?dim(city):'');
 
- const netflix=rawMedia.Netflix, hits=Array.isArray(extra.blacklist_hits)?extra.blacklist_hits:[];
- const share=checked>0?Math.min(100,Math.round(listed/checked*100)):0;
- const basics=[
-  row('自治系统号',`<strong class="ipqt-accent">${asn||'—'}</strong>`),
-  row('组织',strong(info.organization)),
-  row('定位地区',place(info.country,[info.country&&`[${info.country}]`,info.city].filter(Boolean).join(' '))),
-  row('注册国家',place(info.registered_country,info.registered_country&&`[${info.registered_country}]`)),
-  row('时区',strong(extra.timezone)),
-  row('IP 类型',`<div>${native||dim('—')}${usage?` ${typeTag(usage)}`:''}</div>`),
-  row('综合评估',`<div>${tag(verdict,{low:'good',mid:'warn',high:'bad'}[risk])}${nums.length?` <em class="ipqt-dim">${nums.length} 库均分 ${average}</em>`:''}</div>`),
- ];
- const extras=[
-  row('Netflix 地区',`<div class="ipqt-geo-v">${netflix?`${ipqFlag(netflix.country||info.country)}<span class="ipqt-cc">[${liveEsc(netflix.country||info.country||'—')}]</span> ${tag(...ipqMediaDisplay(netflix.status))}`:dim('—')}</div>`),
-  row('AS 域名',strong(extra.as_domain)),
-  row('注册机构',strong(extra.rir)),
-  row('Anycast',strong(extra.anycast===true?'是':extra.anycast===false?'否':'')),
-  row('TCP 25 邮件',`<div>${mail}</div>`),
-  row('黑名单状态',`<div class="ipqt-bl-stat">${hasBlacklist?`<svg class="ipqt-bl-svg" aria-hidden="true"><rect class="ipqt-bl-ok" width="100%" height="7" rx="3.5"/>${share>0?`<rect class="ipqt-bl-hit" width="${Math.max(4,share)}%" height="7" rx="3.5"/>`:''}</svg><strong class="${listed>0?'ipqt-yes':'ipqt-no'}">${listed}/${checked}</strong>`:dim('未检测')}</div>`),
- ];
- if(extra.total_reports!==undefined)extras.push(row('Abuse 举报数',strong(String(extra.total_reports))));
- if(hits.length)extras.push(`<div class="ipqt-bl-wrap">${dim('权威黑名单')}<div class="ipqt-bl-tags">${hits.map(h=>`<span class="ipqt-bl-chip ${h.listed?'hit':'clean'}">${liveEsc(h.name)}</span>`).join('')}</div></div>`);
- const column=(title,rows)=>`<div class="ipqt-col"><div class="ipqt-sec-h">${title}</div>${rows.join('')}</div>`;
- const chips=platforms.length?`<div class="ipqt-plat-row">${platforms.map(([name,v])=>`<span class="ipqt-plat-chip"><em>${name}</em><b>${liveEsc(v)}</b></span>`).join('')}</div>`:'';
- const unlocks=mediaRows.length||localRows.length||chips?section('六、流媒体解锁与平台地区识别',grid([...mediaRows,...localRows])+chips):'';
- return sheet(' ipq-term-wrap',`<div class="ipqt-shell"><div class="ipqt-topbar"><span class="ipqt-dots"><i class="d-r"></i><i class="d-y"></i><i class="d-g"></i></span><span class="ipqt-title">IP 质量体检报告 · ${asn||'NODE'} · ${current.family.toUpperCase()}</span><span class="ipqt-ver">${liveEsc(d.version||'HopAgent')}</span></div><div class="ipqt-body"><div class="ipqt-top2">${column('一、基础信息',basics)}${column('二、附加信息',extras)}</div>${types}${scoreList}${factorTable}${unlocks}${geo}<div class="ipqt-foot">报告时间：${time} · 节点公网 IP 已脱敏隐藏</div></div></div>`);
+ return sheet({title:'IP 质量',note:`最新报告 · ${dayClockText(d.measured_at||current.collected_at)}${/Agent$/.test(d.source||'')?'':' · IPQuality 导入'}`,right:switcher},banner
+  +list('基础信息',facts([['ASN',info.asn&&`AS${info.asn}`],['组织',info.organization],['位置',[home,info.city].filter(Boolean).join(' · ')],['时区',extra.timezone],['域名',extra.as_domain],['注册机构',extra.rir],['举报记录',isNum(extra.total_reports)&&`${extra.total_reports} 次`]]))
+  +list('流媒体与 AI 解锁',[...media].map(mediaRow))
+  +list('本地流媒体',local.map(mediaRow))
+  +sheetSection('风险评分',scoreRows)
+  +sheetSection('风险因子',factorTable)
+  +list('平台认定地区',platforms.map(([name,v])=>row(name,pill(v))))
+  +list('邮件能力',mailRows)
+  +sheetSection('IP 类型',typers.length?table(typers,[['使用类型',typeCell(d.usage_types)],['公司类型',typeCell(d.company_types)]]):'')
+  +list('定位库对照',located.map(([name,g])=>row(name,place(g)))));
 }
 function benchFmtNum(v, dec=0){
  if(typeof v!=='number'||!Number.isFinite(v))return '—';
@@ -787,82 +763,61 @@ function benchFmtNum(v, dec=0){
 function benchFmtAxis(v){
  if(v>=1000000)return (v/1000000).toFixed(1).replace(/\.0$/,'')+'M';
  if(v>=1000)return (v/1000).toFixed(1).replace(/\.0$/,'')+'K';
- return String(Math.round(v));
+ return String(+v.toFixed(2));
 }
-function buildBenchMiniCard(cfg,days,ctrl=''){
- const box={w:cfg.wide?960:470,h:148,l:44,r:14,t:12,b:22,tickGap:6}, {w,h,l,r,t,b}=box, plotW=w-l-r, plotH=h-t-b;
- const rows=days.filter(day=>cfg.pick(day)), last=rows.length-1;
- const values=cfg.series.flatMap(s=>rows.map(s.value).filter(isNum));
- const max=Math.max(...values,1), step=Math.pow(10,Math.floor(Math.log10(max)))*0.5;
- const hi=values.length?Math.ceil(max*1.12/step)*step:cfg.defaultHi;
- const fx=i=>last<1?l+plotW/2:l+i/last*plotW, fy=v=>t+plotH-Math.max(0,v)/hi*plotH;
- const drawn=cfg.series.map((s,i)=>{
-  const color=CHART_COLORS[s.tone], fade=`bgrad-${cfg.id}-${i}`;
-  const points=rows.map((row,at)=>({at,v:s.value(row)})).filter(p=>isNum(p.v)).map(p=>({...p,x:fx(p.at),y:fy(p.v)}));
-  const [first]=points;
-  let svg='';
-  if(points.length>1){const {area,line}=chartRun(points,color,1.8,fade,t+plotH);svg=area+line;}
-  else if(first)svg=`<line x1="${l}" y1="${first.y.toFixed(1)}" x2="${w-r}" y2="${first.y.toFixed(1)}" stroke="${color}" stroke-width="1.3" stroke-dasharray="3 3" opacity="0.45"/><circle cx="${first.x.toFixed(1)}" cy="${first.y.toFixed(1)}" r="3.6" fill="#fff" stroke="${color}" stroke-width="2"/>`;
-  return {def:first?fadeDef(fade,color,0.01):'',svg,series:{...s,points}};
+/* Ticks from 0 to just above `max`, about `parts` of them, on round numbers. */
+function roundTicks(max,parts){
+ const rough=max*1.05/parts, unit=10**Math.floor(Math.log10(rough));
+ const step=[1,2,2.5,5,10].find(k=>k*unit>=rough)*unit;
+ return Array.from({length:Math.ceil(max*1.05/step)+1},(_,i)=>i*step);
+}
+const DAY=86400, dayNumber=day=>Date.parse(`${day}T00:00:00Z`)/1000/DAY;
+/* Thirty days on the axis whether or not every day has a run, so one run reads as one run. */
+function benchChart(cfg,days){
+ const narrow=isNarrow(), box={w:chartWidth(),h:narrow?200:280,l:46,r:14,t:14,b:26}, {w,h,l,r,t,b}=box;
+ const rows=days.filter(day=>cfg.pick(day)), values=cfg.series.flatMap(s=>rows.map(s.value).filter(isNum));
+ const end=Math.max(Math.floor((Date.now()/1000+8*3600)/DAY),...rows.map(row=>dayNumber(row.day))), start=end-30;
+ const ticks=roundTicks(Math.max(...values,1),narrow?3:4), hi=ticks.at(-1);
+ const fx=at=>l+(at-start)/30*(w-l-r), fy=v=>h-b-Math.max(0,v)/hi*(h-t-b);
+ const drawn=cfg.series.map(s=>{
+  const color=CHART_COLORS[s.tone];
+  const points=rows.map(row=>({at:dayNumber(row.day),v:s.value(row)})).filter(p=>isNum(p.v)).map(p=>({...p,x:fx(p.at),y:fy(p.v)}));
+  const line=points.length>1?`<polyline fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" points="${points.map(p=>`${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}"/>`
+   :points.length?`<path d="M${l} ${points[0].y.toFixed(1)}H${w-r}" stroke="${color}" stroke-width="1.3" stroke-dasharray="3 4" opacity="0.45"/>`:'';
+  return {svg:line+points.map(p=>`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${points.length>1?3:4.5}" fill="${color}"/>`).join(''),series:{...s,points}};
  });
- chartModels.set(cfg.id,{...box,tolerance:0.5,timeText:i=>rows[i].day,series:drawn.map(d=>d.series)});
- const ticks=last<4?rows.map((_,i)=>i):[0,Math.floor(last/2),last];
- return miniChart(cfg,box,{
-  y:[0,0.5,1].map(f=>[fy(hi*f),benchFmtAxis(hi*f)]),
-  x:ticks.map(i=>[fx(i),rows[i].day.slice(5).replace('-','/')]),
-  defs:drawn.map(d=>d.def).join(''),layers:drawn.map(d=>d.svg).join(''),
-  main:cfg.main,sub:cfg.sub,ctrl,nodata:values.length?'':cfg.emptyText||'暂未采集',span:'30 天趋势',cls:` bench-mini${cfg.wide?' bench-wide':''}`,svgCls:' bench-svg',
+ const label=at=>dayText(at*DAY+DAY/2);
+ chartModels.set(cfg.id,{...box,tolerance:0.5,timeText:label,series:drawn.map(d=>d.series)});
+ return chartPlot(cfg,box,{
+  y:ticks.map(v=>[fy(v),benchFmtAxis(v)]),
+  x:Array.from({length:narrow?5:11},(_,i)=>end-i*(narrow?7:3)).map(at=>[fx(at),label(at)]),
+  layers:drawn.map(d=>d.svg).join(''),nodata:values.length?'':'还没有跑分结果',span:'30 天趋势',
  });
 }
 function renderBenchCard(nodeId){
  const data=benchState.nodeId===nodeId?benchState.data:null;
- const panel=(meta,body)=>`<section class="card live-card load-panel bench-panel" id="live-bench-box" data-bench-node="${nodeId}"><div class="load-panel-head"><h3>性能跑分</h3><div class="load-panel-right"><span class="load-meta-txt">${meta}</span></div></div>${body}</section>`;
- if(!data)return panel('最近 30 天',benchState.error
+ const panel=(note,body,right='')=>sheet({title:'性能跑分',note,right,attrs:` id="live-bench-box" data-bench-node="${nodeId}"`},body);
+ if(!data)return panel('最近 30 天',`<div class="sheet-sec">${benchState.error
   ?empty('读不到跑分结果','网络或服务器暂时出了问题。',`<button type="button" class="btn sm" data-retry-bench="${nodeId}">重试</button>`)
-  :'<p class="muted tiny">正在读取跑分结果…</p>');
- const days=Array.isArray(data.series)?data.series:[], latest=data.latest||{}, {sysbench:sb,memory:mem}=latest;
- const {diskBlock:block,diskMode}=benchState, disk=latest.disk?.[block];
- const [unit,suffix,dec]=diskMode==='throughput'?['MB/s','mbs',1]:['IOPS','iops',0];
- const series=(label,tone,value,fmt)=>({label,tone,value,fmt});
- const diskSeries=(label,tone,key)=>series(label,tone,day=>day.disk?.[block]?.[`${key}_${suffix}`],v=>`${benchFmtNum(v,dec)} ${unit}`);
- // A machine shows the Geekbench versions it has results for.
- const versions=[5,6].filter(v=>latest[`geekbench${v}`]||days.some(day=>day[`geekbench${v}`]));
- const geekbench=v=>{
-  const key=`geekbench${v}`, now=latest[key], tone=v===5?'blue':'cyan';
-  return buildBenchMiniCard({
-   id:`bench-gb${v}`,title:`Geekbench ${v}`,tone,wide:versions.length===1,defaultHi:v===5?1500:2000,
-   main:now?`多核 ${benchFmtNum(now.multi)}`:'未采集',
-   sub:now?`单核 ${benchFmtNum(now.single)}`:`本机安装 ${key} 后自动识别`,
-   emptyText:`暂未采集（安装 ${key} 且内存余量充足时自动跑分）`,
-   pick:day=>day[key],
-   series:[series('多核','amber',day=>day[key].multi,v=>benchFmtNum(v)),series('单核',tone,day=>day[key].single,v=>benchFmtNum(v))],
-  },days);
- };
- const cards=[
-  ...versions.map(geekbench),
-  buildBenchMiniCard({
-   id:'bench-sb',title:'Sysbench CPU',tone:'emerald',defaultHi:1000,
-   main:sb?`${benchFmtNum(sb.multi,1)} /s`:'未采集',
-   sub:sb?`单核 ${benchFmtNum(sb.single,1)} /s · 质数运算`:'单核 / 多核 CPU 算力',
-   pick:day=>day.sysbench,
-   series:[series('多核','emerald',day=>day.sysbench.multi,v=>`${benchFmtNum(v,1)} /s`),series('单核','blue',day=>day.sysbench.single,v=>`${benchFmtNum(v,1)} /s`)],
-  },days),
-  buildBenchMiniCard({
-   id:'bench-mem',title:'内存带宽（读 / 写）',tone:'violet',defaultHi:20000,
-   main:mem?`读 ${benchFmtNum(mem.read_mibs)} MiB/s`:'未采集',
-   sub:mem?`写 ${benchFmtNum(mem.write_mibs)} MiB/s · 速度测试`:'内存顺序读写带宽',
-   pick:day=>day.memory,
-   series:[series('读','violet',day=>day.memory.read_mibs,v=>`${benchFmtNum(v,1)} MiB/s`),series('写','amber',day=>day.memory.write_mibs,v=>`${benchFmtNum(v,1)} MiB/s`)],
-  },days),
-  buildBenchMiniCard({
-   id:'bench-disk',title:'磁盘随机读写（IO 速度）',tone:'orange',wide:true,defaultHi:200,
-   main:disk?`读写 ${benchFmtNum(disk[`total_${suffix}`],dec)} ${unit}`:'未采集',
-   sub:disk?`读 ${benchFmtNum(disk[`read_${suffix}`],dec)} · 写 ${benchFmtNum(disk[`write_${suffix}`],dec)} ${unit}`:`fio ${block} 50% 混合随机读写`,
-   pick:day=>day.disk?.[block],
-   series:[diskSeries('读写','emerald','total'),diskSeries('读','blue','read'),diskSeries('写','orange','write')],
-  },days,`<div class="bench-inline-ctrls">${segment('data-bench-block',['4k','64k','512k','1m'].map(b=>[b,b]),block)}${segment('data-bench-dmode',[['throughput','吞吐'],['iops','IOPS']],diskMode)}</div>`),
+  :'<p class="muted tiny">正在读取跑分结果…</p>'}</div>`);
+ const days=Array.isArray(data.series)?data.series:[], latest=data.latest||{};
+ const {diskBlock:block,diskMode}=benchState, [unit,suffix,dec]=diskMode==='throughput'?['MB/s','mbs',1]:['IOPS','iops',0];
+ // One view: what to read from a day's results, and its lines as [label, tone, field].
+ const view=(id,title,pick,lines,unit='',dec=0)=>({id,title,pick,unit,dec,lines});
+ const cores=[['单核','blue','single'],['多核','amber','multi']];
+ // A machine shows the Geekbench versions it has results for, and Sysbench by name only where it was the tool.
+ const views=[
+  ...[5,6].filter(v=>days.some(day=>day[`geekbench${v}`])).map(v=>view(`gb${v}`,`Geekbench ${v}`,day=>day[`geekbench${v}`],cores)),
+  view('cpu',latest.sysbench?.tool==='sysbench'?'Sysbench':'CPU',day=>day.sysbench,cores,'/s',1),
+  view('memory','内存',day=>day.memory,[['读','blue','read_mibs'],['写','amber','write_mibs']],'MiB/s',1),
+  view('disk','磁盘',day=>day.disk?.[block],[['读','blue',`read_${suffix}`],['写','amber',`write_${suffix}`],['读写','emerald',`total_${suffix}`]],unit,dec),
  ];
- return panel(`最近 30 天${data.latest_at?` · 更新于 ${dayClockText(data.latest_at)}`:''}`,`<div class="bench-grid">${cards.join('')}</div>`);
+ const shown=views.find(v=>v.id===benchState.tab)||views[0], now=shown.pick(latest);
+ const controls=shown.id==='disk'?`<div class="sheet-ctl">${segment('data-bench-block',['4k','64k','512k','1m'].map(b=>[b,b]),block,'读写块大小')}${segment('data-bench-dmode',[['throughput','吞吐'],['iops','IOPS']],diskMode,'磁盘指标')}</div>`:'';
+ const chart=benchChart({id:'bench',title:`${shown.title}跑分`,pick:shown.pick,series:shown.lines.map(([label,tone,key])=>({label,tone,value:day=>shown.pick(day)[key],fmt:v=>`${benchFmtNum(v,shown.dec)} ${shown.unit}`.trim()}))},days);
+ return panel(`最近 30 天${data.latest_at?` · 更新于 ${dayClockText(data.latest_at)}`:''}`,
+  `<div class="sheet-lead">${controls}${figures(shown.lines.map(([label,tone,key])=>[label,benchFmtNum(now?.[key],shown.dec),now?shown.unit:'',tone]))}</div><div class="sheet-sec">${chart}</div>`,
+  segment('data-bench-tab',views.map(v=>[v.id,v.title]),shown.id,'跑分项目'));
 }
 function paintBenchBox(){
  const box=live$('live-bench-box');if(!box)return;
@@ -959,7 +914,7 @@ function detailPage(n){
   return `<section id="public-reports" data-node="${n.id}" data-kind="${kind}">${inner}</section>`;
  };
  const obsPane=kind=>`<div id="live-obs-pane" data-obs-node="${n.id}" data-obs-kind="${kind}"><p class="muted">正在读取实测数据…</p></div>`;
- const contents={BGP:()=>reportPane('bgp'),'IP 质量':()=>renderBlockCard(n)+reportPane('ipquality'),概览:overview,规格:()=>card('套餐与规格',facts)+inventoryCard(n),延迟:()=>obsPane('latency'),测速:()=>obsPane('speed'),国际:()=>obsPane('intl'),路由:()=>obsPane('routes'),性能:()=>perfLoadSection(n)+renderBenchCard(n.id)};
+ const contents={BGP:()=>reportPane('bgp'),'IP 质量':()=>renderBlockCard(n)+reportPane('ipquality'),概览:overview,规格:()=>card('套餐与规格',facts)+inventoryCard(n),延迟:()=>obsPane('latency'),测速:()=>obsPane('speed'),国际:()=>obsPane('intl'),路由:()=>obsPane('routes'),性能:()=>renderBenchCard(n.id)+perfLoadSection(n)};
  return `<div class="nhead live-detail-head"><div class="detail-top-bar"><a href="#monitor" class="muted detail-back-link">← 返回监控</a>${detailNodeSwitcher(n)}</div><div class="live-node-title">${flag(n)}<h1>${liveEsc(n.name)}</h1>${badge(n)}${blockPillsHtml(n)}</div><p>${liveEsc(liveText(n.provider))} · ${liveEsc(displayLocation(n))} · ${liveEsc(liveText(n.price))}</p><div class="flex">${pick(n)}</div><div class="tabs live-tabs" role="tablist">${visibleTabs.map(t=>`<button class="${tab===t?'on':''}" type="button" role="tab" aria-selected="${tab===t}" data-detail-tab="${t}">${t}</button>`).join('')}</div></div>${contents[tab]()}`;
 }
 /* Show what is already known, read what is missing, then show the result. A background refresh keeps
@@ -1495,7 +1450,7 @@ const otherClicks={
  retryReports(){live$('public-reports').innerHTML='<p>正在读取报告…</p>';fillReports();},
  retryBench(v){benchState.error=false;paintBenchBox();fillBenchmarks(Number(v));},
  reportFamily(v){reportState.family=v;paintReportsBox();},
- ipqView(v){reportState.ipqView=v;paintReportsBox();},
+ benchTab(v){benchState.tab=v;paintBenchBox();},
  benchBlock(v){benchState.diskBlock=v;paintBenchBox();},
  benchDmode(v){benchState.diskMode=v;paintBenchBox();},
  bgpCtl(v){

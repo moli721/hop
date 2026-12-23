@@ -2,6 +2,19 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [3.3.0] - 2026-12-23
+
+### Changed
+- The IP quality report is one card that reads from top to bottom: the verdict first, then streaming, risk, mail and location. The dark report sheet and the switch between the two views are gone.
+- The report now shows which mailboxes the machine can reach, how many blocklists did not answer, and which databases place the address in another country.
+- The benchmark is at the top of the 「性能」 page, one test at a time, on a 30-day axis. The CPU test is called Sysbench only where Sysbench ran it.
+- CPU steal and iowait have a large chart each, with a pale band up to the highest reading.
+- Text in the load and benchmark charts keeps its size on a phone.
+
+### Fixed
+- An address without any risk score was called 「低风险」. It now says 「暂无评分」.
+- Reports from agents older than 2.17 were labelled as imported.
+
 ## [3.2.3] - 2026-12-23
 
 ### Changed

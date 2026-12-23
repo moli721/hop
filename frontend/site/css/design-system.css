@@ -209,3 +209,85 @@
 #live-app .live-unavailable>span{color:var(--ds-ink-3)}
 #live-app .obs-cnmap-card .card-h,#live-app .obs-cnmap-card .card-h .right{flex-wrap:wrap}
 #live-app .obs-cnmap-card .card-h .seg button{white-space:nowrap}
+
+/* A sheet: one card, a head, and sections that run edge to edge under hairlines (IP quality, benchmarks, load) */
+#live-app .card.live-card.sheet{padding:0}
+.sheet-head{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:22px var(--ds-pad) 18px}
+.sheet h3{margin:0;font-size:16.5px;letter-spacing:-.01em;color:var(--ds-ink)}
+.sheet h4{margin:0;font-size:14px;font-weight:650;color:var(--ds-ink)}
+.sheet-note{margin:4px 0 0;font-size:12.5px;color:var(--ds-ink-2);font-variant-numeric:tabular-nums}
+.sheet-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.sheet-lead{padding:0 var(--ds-pad) 18px}
+.sheet-lead .sheet-ctl{margin-bottom:16px}
+.sheet-sec{padding:18px var(--ds-pad) 22px;border-top:1px solid var(--ds-line)}
+.sheet-sec>h4+*{margin-top:12px}
+.sheet-sec>h4+.sheet-note{margin-top:4px}
+
+/* Figures over a chart; the dot is the colour of the line it belongs to */
+.figs{display:flex;flex-wrap:wrap;gap:8px 32px}
+.fig{display:flex;align-items:baseline;gap:8px;min-width:0;color:var(--ds-ink-2);font-size:13px;font-variant-numeric:tabular-nums}
+.fig span{white-space:nowrap}
+.fig b{font-size:21px;font-weight:650;line-height:1.25;letter-spacing:-.01em;color:var(--ds-ink)}
+.fig small{margin-left:-3px;font-size:12.5px}
+.fig i{display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%}
+.fig .tone-blue{background:#3b82f6}.fig .tone-amber{background:#d97706}.fig .tone-emerald{background:#10b981}
+.sheet-sec .figs{margin:14px 0 12px}
+
+/* Charts */
+.load-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 36px}
+.load-mini{min-width:0}
+.load-mini .figs{margin:6px 0 8px;gap:4px 22px}
+.load-mini .fig b{font-size:15px}
+.load-ax{fill:var(--ds-ink-2);font:500 11px var(--ds-font);font-variant-numeric:tabular-nums}
+:root[data-theme] .load-grid-h,:root[data-theme] .load-grid-v{stroke:var(--ds-line);stroke-width:1}
+.load-nodata{position:absolute;inset:0;display:grid;place-items:center;font-size:12.5px;color:var(--ds-ink-2);pointer-events:none}
+.load-empty{padding:26px 8px;text-align:center}
+
+/* IP quality */
+.ipq-banner{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 24px;padding:16px var(--ds-pad);background:var(--ds-fill);font-size:13px;color:var(--ds-ink-2)}
+.ipq-banner>div{display:grid;gap:5px}
+.ipq-banner strong{font-size:21px;font-weight:700;line-height:1.25;color:var(--ds-ink)}
+.ipq-banner strong.good{color:var(--ds-good)}
+.ipq-banner strong.warn{color:var(--ds-warn)}
+.ipq-banner strong.bad{color:var(--ds-bad)}
+.ipq-kinds{display:flex;align-items:center;gap:8px}
+.ipq-fam{font-weight:600}
+.ipq-pill{display:inline-flex;align-items:center;padding:3px 10px;border-radius:var(--ds-r-pill);background:var(--ds-fill);color:var(--ds-ink);font-size:12.5px;font-weight:600;line-height:1.4;white-space:nowrap}
+.ipq-pill.good{background:color-mix(in srgb,var(--ds-good) 13%,var(--ds-card));color:var(--ds-good)}
+.ipq-pill.warn{background:var(--ds-warn-soft);color:var(--ds-warn)}
+.ipq-pill.bad{background:var(--ds-bad-soft);color:var(--ds-bad)}
+.ipq-dim{color:var(--ds-ink-2)}
+.ipq-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 32px;margin:0;font-size:13.5px}
+.ipq-row{display:grid;grid-template-columns:132px minmax(0,1fr);align-items:baseline;gap:12px;padding:5px 0}
+.ipq-row dt{color:var(--ds-ink-2)}
+.ipq-row dd{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px;margin:0;color:var(--ds-ink);overflow-wrap:anywhere}
+.ipq-row b{font-weight:600}
+.ipq-score{display:grid;grid-template-columns:132px minmax(0,1fr) 84px 44px;align-items:center;gap:12px;padding:6px 0;font-size:13.5px;color:var(--ds-ink-2)}
+.ipq-score svg{display:block;width:100%;height:6px}
+.ipq-score .track{fill:var(--ds-fill-2)}
+.ipq-score .good{fill:var(--ds-good)}
+.ipq-score .warn{fill:var(--ds-warn-fill)}
+.ipq-score .bad{fill:var(--ds-bad)}
+.ipq-score .ipq-pill{justify-self:end}
+.ipq-score b{font-weight:600;text-align:right;color:var(--ds-ink);font-variant-numeric:tabular-nums}
+.ipq-matrix{border-collapse:collapse;font-size:13px}
+.ipq-matrix th,.ipq-matrix td{padding:7px 14px;text-align:center;font-weight:500;color:var(--ds-ink-2);white-space:nowrap}
+.ipq-matrix thead th{padding-top:0;font-weight:600}
+.ipq-matrix th:first-child{padding-left:0;min-width:88px;text-align:left}
+.ipq-sq{display:inline-block;width:16px;height:16px;border-radius:5px;vertical-align:middle}
+.ipq-sq.safe{background:var(--ds-good)}
+.ipq-sq.flag{background:radial-gradient(circle,var(--ds-card) 0 2.5px,var(--ds-bad) 3px)}
+.ipq-sq.na{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--ds-ink) 20%,var(--ds-card)) 0 2.5px,var(--ds-fill) 2.5px 5px)}
+.ipq-legend{display:flex;gap:18px;margin-top:12px;font-size:12.5px;color:var(--ds-ink-2)}
+.ipq-legend span{display:inline-flex;align-items:center;gap:7px}
+.ipq-legend .ipq-sq{width:12px;height:12px;border-radius:4px}
+@media(max-width:760px){
+ .sheet{--ds-pad:16px}
+ .sheet-head{padding-top:18px}
+ #live-app .sheet .seg button{padding:0 10px}
+ .load-grid,.ipq-list{grid-template-columns:minmax(0,1fr)}
+ .ipq-row{grid-template-columns:104px minmax(0,1fr)}
+ .ipq-score{grid-template-columns:104px minmax(0,1fr) 84px 32px;gap:8px}
+ .ipq-matrix th,.ipq-matrix td{padding-inline:9px}
+ .ipq-matrix th:first-child{min-width:64px}
+}
