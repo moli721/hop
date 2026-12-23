@@ -9,7 +9,7 @@ import {
   type RouteStatus,
   type Traffic,
 } from "../api";
-import { EmptyState } from "../components/EmptyState";
+import { EmptyState, NO_MACHINES } from "../components/EmptyState";
 import { Flag } from "../components/Flag";
 import { Mascot, type MascotMood } from "../components/Mascot";
 import { PageHeader } from "../components/PageHeader";
@@ -17,7 +17,6 @@ import { TrafficTrend } from "../components/TrafficTrend";
 import { Banner } from "../components/Modal";
 import { describeAge, formatBytes, isStale, ageOf } from "../lib/format";
 import { regionOf, TONE_CYCLE, toneOf } from "../lib/region";
-import "./dashboard.css";
 
 const RANK_LIMIT = 6;
 
@@ -265,7 +264,7 @@ export function Dashboard({ onNavigate }: Props) {
   const today = daily.at(-1);
   const hour = new Date().getHours();
   const bubble = nodes.length === 0
-    ? "先去添加一台机器吧"
+    ? "先在后台接入机器吧"
     : today?.counted ? `今天已转发 ${formatBytes(today.bytes_in + today.bytes_out)}` : "今天还没有计数";
 
   return (
@@ -278,7 +277,7 @@ export function Dashboard({ onNavigate }: Props) {
             <span className="greeting-bubble">{bubble}</span>
           </div>
         }
-        desc={nodes.length === 0 ? "还没有添加机器。" : `${online} / ${nodes.length} 台机器在线，${enabled} 条链路在转发。`}
+        desc={nodes.length === 0 ? `${NO_MACHINES}。` : `${online} / ${nodes.length} 台机器在线，${enabled} 条链路在转发。`}
         actions={<button className="btn" onClick={() => onNavigate("routes")}>管理链路 <ArrowRight size={15} /></button>}
       />
       {error && <Banner kind="err">{error}</Banner>}
@@ -373,8 +372,8 @@ export function Dashboard({ onNavigate }: Props) {
           </header>
           {routes.length === 0 ? (
             <EmptyState icon={<Waypoints size={22} />} title="还没有链路"
-              desc="添加并探测机器后，即可创建链路。"
-              action={<button className="btn primary" onClick={() => onNavigate("nodes")}>去添加机器</button>} />
+              desc={nodes.length === 0 ? NO_MACHINES : undefined}
+              action={nodes.length > 0 && <button className="btn primary" onClick={() => onNavigate("routes")}>去新建链路</button>} />
           ) : rankTop.length === 0 ? <p className="muted">还没有任何链路记到数。</p> : (
             <ol className="rank-rows">{rankTop.map(({ route, t, total }, index) => (
               <li key={route.id} className={`tone-${TONE_CYCLE[index % TONE_CYCLE.length]}`}>

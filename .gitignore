@@ -23,7 +23,7 @@ __pycache__/
 node_modules/
 *.tsbuildinfo
 /frontend/site/public/
-/backend/forwarder/internal/webui/dist/
+/frontend/forwarding/dist/
 /backend/forwarder/internal/agentbin/dist/hop-forwarder-agent-*
 /backend/forwarder/hop-forwarder
 docs/.vitepress/dist/

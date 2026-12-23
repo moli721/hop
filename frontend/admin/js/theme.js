@@ -18,8 +18,6 @@
     document.documentElement.dataset.theme = theme;
     const button = document.querySelector('[data-theme-toggle]');
     button.setAttribute('aria-pressed', theme === 'dark');
-    const frame = document.getElementById('forwarder-frame');
-    if (frame.hasAttribute('src')) frame.contentWindow.postMessage({ type: 'hop:theme', theme }, window.location.origin);
   };
   apply(read());
   dark.addEventListener('change', () => { if (pref === 'auto') apply('auto'); });

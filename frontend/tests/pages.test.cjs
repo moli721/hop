@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {randomBytes}=require('node:crypto'),{spawn,execFileSync}=require('node:child_process'),{once}=require('node:events');
+const {createHmac,randomBytes}=require('node:crypto'),{spawn,execFileSync}=require('node:child_process'),{once}=require('node:events');
 const ROOT=path.resolve(__dirname,'..','..');
 const key=randomBytes(32).toString('base64url');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hop-browser-'));
@@ -9,7 +9,7 @@ const browser=process.env.HOP_TEST_BROWSER||'C:\\Program Files (x86)\\Microsoft\
 function wait(ms){return new Promise(r=>setTimeout(r,ms))}
 async function until(fn){const end=Date.now()+20000;while(Date.now()<end){const result=await fn();if(result)return result;await wait(80)}throw Error('Browser condition did not become true: '+fn.toString())}
 async function main(){
- let server,forwarderTestSrv,edge,ws;
+ let server,forwardingServer,edge,ws;
  try{
   server=spawn(python,[path.join(__dirname,'site_server.py'),path.join(dir,'test.sqlite3')],{env:{...process.env,HOP_TEST_KEY:key},stdio:['ignore','pipe','inherit']});
   const first=await Promise.race([once(server.stdout,'data').then(x=>x[0].toString().trim()),once(server,'exit').then(()=>{throw Error('Backend exited')}),wait(7500).then(()=>{throw Error('Backend did not start')})]);
@@ -152,7 +152,7 @@ async function main(){
   assert(await ev("document.querySelectorAll('select:not(.psel-native)').length===0"));
   await ev("document.querySelector('#alert-tg-token').value='123456789:TestBotTokenabcdefghijklmnop';document.querySelector('#alert-tg-chat').value='100010001';document.querySelector('#alert-save-btn').click()");
   await until(()=>ev("document.querySelector('#alert-tg-status')?.textContent==='已配置启用' && document.querySelector('#alert-tg-token').value===''"));
-  assert(await ev("document.querySelectorAll('#view-system .panel-collapsible').length===4 && !$('panel-body-sys_alert').hidden && $('panel-body-sys_backup').hidden && $('panel-body-sys_brand').hidden && !$('alert-advanced').open && $('forwarder-alert-panel').hidden && $('forwarder-audit-panel').hidden && !!document.querySelector('#view-audit #forwarder-audit-panel') && !!document.querySelector('#view-system #acc-branding-form') && document.querySelector('#page-title').textContent==='系统设置'"));
+  assert(await ev("document.querySelectorAll('#view-system .panel-collapsible').length===4 && !$('panel-body-sys_alert').hidden && $('panel-body-sys_backup').hidden && $('panel-body-sys_brand').hidden && !$('alert-advanced').open && $('forwarding-alert-panel').hidden && $('forwarding-audit-panel').hidden && !!document.querySelector('#view-audit #forwarding-audit-panel') && !!document.querySelector('#view-system #acc-branding-form') && document.querySelector('#page-title').textContent==='系统设置'"));
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=sys_backup]').click()");
   assert(await ev("!$('panel-body-sys_backup').hidden"));
   await ev("document.querySelector('#backup-create-now').click()");
@@ -436,7 +436,11 @@ async function main(){
   await ev("document.querySelector('#block-detail-dialog [data-close=block-detail-dialog]').click()");
   await ev("document.querySelector('#block-open-targets').click()");
   await until(()=>ev("document.querySelector('#block-targets-dialog').open && document.querySelectorAll('#block-targets-list .blk-target-row').length>=12"));
-  await ev("document.querySelector('#block-targets-dialog [data-close=block-targets-dialog]').click()");
+  await ev("document.querySelector('#block-targets-save').click()");
+  await until(()=>ev("!document.querySelector('#block-targets-dialog').open && document.querySelector('#notice').textContent.includes('测试点配置已保存')"));
+  await ev("(()=>{const s=document.querySelector('#block-cfg-interval');s.value='43200';s.dispatchEvent(new Event('change',{bubbles:true}))})()");
+  await until(()=>ev("document.querySelector('#notice').textContent.includes('检测周期为 每 12 小时')"));
+  assert.equal(await ev("api('/api/admin/block/overview').then(d=>d.config.interval)"),43200);
   // Verify 个人中心: profile update, MCP 智能接入 multi-token & client config snippets, password change, one-click random password reset & re-login
   await ev("document.querySelector('#side-user-card').click()");
   await until(()=>ev("!document.querySelector('#view-account').hidden && document.querySelector('#acc-hero-user')?.textContent==='@admin' && document.querySelectorAll('#acc-sessions-list .acc-sess-item.is-current').length===1"));
@@ -500,69 +504,64 @@ async function main(){
   await until(async()=>(await api('/api/nodes')).nodes.length===1);
   await until(()=>ev("$('node-rows').querySelector('[data-node-action=publish]')?.textContent==='下架' && !$('node-rows').querySelector('.node-unpub-tag')"));
   const current=(await api('/api/nodes')).nodes[0];assert.equal(current.id,id);assert.equal(current.status,'online');
-  // Exercise enabled-bridge DOM flows without running an installer or contacting Telegram.
+  // The admin with forwarding switched on, without an engine or a machine to install on.
   await ev(`(async () => {
-    const original = window.fetch;
-    window.__bridge = {original, linked:false, offline:false, channel:{telegram_bound:false}};
+    const original = window.fetch, soon = () => Math.floor(Date.now()/1000)+900;
+    window.__mock = {original, forwarding:null, offline:false, ready:false, posts:{}};
     window.fetch = async (url, opts) => {
-      const mock = window.__bridge;
+      const mock = window.__mock, body = opts?.body && JSON.parse(opts.body);
+      if (body) mock.posts[url.split('/').pop()] = body;
       if (url === '/api/admin/nodes') {
         const data = await (await original(url, opts)).json();
-        Object.assign(data.nodes[0], {public_ipv4:'192.0.2.8', forwarder:mock.linked
-          ? {linked:true, forwarder_node_id:42, host:'edge.test', ssh_port:2222, auth_type:'password'}
-          : {linked:false}});
-        return Response.json({...data, forwarder_enabled:true, forwarder_online:true, forwarder_nodes:[{id:42,name:'edge'}]});
+        Object.assign(data.nodes[0], {public_ipv4:'192.0.2.8', forwarding:mock.forwarding});
+        return Response.json({...data, forwarding_enabled:true, forwarding_online:!mock.offline});
       }
-      if (url === '/api/admin/enrollments') return Response.json({public_url:location.origin,
-        token:'a'.repeat(43), expires_at:Math.floor(Date.now()/1000)+900, combined_command:'forward && probe'});
-      if (url === '/api/admin/enrollments/preset') {
-        mock.preset = JSON.parse(opts.body);
-        return Response.json({ok:true});
-      }
-      if (url.endsWith('/forwarder-enroll')) return Response.json({command:'forward only'});
-      if (url.endsWith('/forwarder-probe')) return Response.json({ok:true,
+      if (url === '/api/admin/enrollments') return Response.json({public_url:location.origin, token:'a'.repeat(43), expires_at:soon(), command:body.access_mode+' command'});
+      if (url === '/api/admin/enrollments/preset') return Response.json({ok:true});
+      if (url.endsWith('/forwarding/enroll')) return Response.json({command:'forward only', expires_at:soon()});
+      if (url.endsWith('/forwarding/probe')) return Response.json({ok:true,
         facts:{OSID:'debian', Arch:'amd64', InitSystem:'systemd', RealmVersion:'2.9.4'}, udp:{Supported:true}});
-      if (url.endsWith('/forwarder-repair')) return Response.json({ok:true, realm:{realm_version:'2.9.4'}, agent:{connected:true}});
+      if (url.endsWith('/forwarding/repair')) return Response.json({ok:true, realm:{realm_version:'2.9.4'}, agent:{connected:true}});
       if (url === '/api/admin/nodes/ssh-deploy') {
-        mock.ssh = JSON.parse(opts.body);
-        mock.linked = true;
-        return Response.json({ok:true, node_id:mock.ssh.node_id});
+        mock.forwarding = {host:'edge.test', ssh_port:2222, ssh_user:'root', auth_type:'password', port_start:10000, port_end:65535, via_node_id:null, skip_udp_probe:false,
+          ipv6_entry:'', ipv6_address:'', status:'online', last_seen:null, realm_version:'2.9.4', udp_capable:true, route_count:0, singbox_count:0};
+        return Response.json({ok:true, node_id:body.node_id, probe_installed:true});
       }
-      if (url.endsWith('/edit')) {
-        mock.edit = JSON.parse(opts.body);
-        return Response.json({ok:true});
-      }
-      if (url.startsWith('/api/admin/forwarder/') && mock.offline) return Response.json({error:'offline'}, {status:502});
-      if (url === '/api/admin/forwarder/audit') return Response.json({entries:[
-        {action:'nodes.reorder', ts:'2026-12-16T02:30:00Z'},
-        {action:'routes.reorder'}, {action:'console.unlock_failed'},
+      if (url.endsWith('/edit')) return Response.json({ok:true});
+      if (url.endsWith('/delete')) return Response.json({error:'还有链路经过这台机器', code:'node_in_use'}, {status:409});
+      if (url.startsWith('/api/admin/forwarding-') && mock.offline) return Response.json({error:'offline'}, {status:502});
+      if (url === '/api/admin/forwarding-audit') return Response.json({entries:[
+        {action:'route.orphan_removed', ts:'2026-12-16T02:30:00Z'},
+        {action:'routes.reorder'}, {action:'alerts.daily_sent'},
         {action:'route.apply', target:'edge'}, {action:'singbox.create'}]});
-      if (url === '/api/admin/forwarder/alerts/sync-telegram') {
-        mock.channel = {telegram_bound:true, bot_username:'hop_bot', bound_username:'@owner', bound_user_id:100010001};
-        return Response.json(mock.channel);
-      }
-      if (url === '/api/admin/forwarder/alerts') {
-        if (opts.body) mock.alerts = JSON.parse(opts.body);
-        return Response.json({...mock.channel, monitor_telegram_ready:true, monitor_chat_id:'100010001',
-          settings:{events:{quota:true},daily_hour:0,excluded_nodes:{node_offline:[42]}}});
-      }
+      if (url === '/api/admin/forwarding-alerts') return Response.json({telegram_ready:mock.ready,
+        settings:body||{events:{route_down:false,quota:true,expiry:false,node_offline:true,daily:false},daily_hour:0,excluded_nodes:{node_offline:[42]},telegram_control:false}});
       return original(url, opts);
     };
     await loadNodes();
   })()`);
-  assert(await ev("document.querySelectorAll('#nav-forwarder-group [data-view]').length===5 && !document.querySelector('[data-view=fl-settings],#forwarder-settings-bar,#enroll-mode-bar')"));
+  assert(await ev("document.querySelectorAll('#nav-forwarding-group [data-view]').length===5"));
+  // One command per machine, with or without forwarding; changing the details keeps it.
   await ev("$('new-node').click()");
-  await until(()=>ev("$('enroll-dialog').open && $('install-command').textContent==='forward && probe'"));
-  await ev("{$('enroll-forwarder-box').open=true;const f=$('enroll-forwarder-form').elements; f.port_start.value=20001; f.port_end.value=20020; f.ssh_port.value=20011; $('enroll-nat-preset').click()}");
-  await until(()=>ev("__bridge.preset?.forwarder_config.skip_udp_probe && __bridge.preset.forwarder_config.ssh_port===20011 && $('enroll-preset-summary').textContent.includes('20001–20020') && !$('enroll-preset-summary').classList.contains('is-pending')"));
+  await until(()=>ev("$('enroll-dialog').open && $('install-command').textContent==='full command' && !$('enroll-forwarding-box').hidden"));
+  await ev("{$('enroll-forwarding-box').open=true;const f=$('enroll-forwarding-form').elements; f.port_start.value=20001; f.port_end.value=20020; f.ssh_port.value=20011; $('enroll-nat-preset').click()}");
+  await until(()=>ev("__mock.posts.preset?.forwarding_config.skip_udp_probe && __mock.posts.preset.forwarding_config.ssh_port===20011 && $('enroll-preset-summary').textContent.includes('20001–20020') && !$('enroll-preset-summary').classList.contains('is-pending') && $('install-command').textContent==='full command'"));
+  await ev("$('enroll-probe-only').click()");
+  await until(()=>ev("$('install-command').textContent==='probe_only command' && $('enroll-forwarding-box').hidden && !('forwarding_config' in __mock.posts.enrollments)"));
   await ev("document.querySelector('[data-enroll-tab=ssh]').click()");
   assert(await ev("!$('enroll-pane-ssh').hidden && $('enroll-ssh-form').elements.ssh_port.value==='22'"));
-  await ev("$('enroll-dialog').close();document.querySelector('.forwarder-open-attach-btn').click()");
-  await until(()=>ev("$('forwarder-attach-dialog').open && $('forwarder-attach-command').textContent==='forward only'"));
+  await ev("$('enroll-dialog').close();document.querySelector('.forwarding-open-attach-btn').click()");
+  await until(()=>ev("$('forwarding-attach-dialog').open && $('forwarding-attach-command').textContent==='forward only'"));
   await ev("document.querySelector('[data-attach-tab=ssh]').click()");
-  assert(await ev("$('forwarder-attach-ssh-form').elements.host.value==='192.0.2.8'"));
-  await ev("$('forwarder-attach-ssh-form').elements.password.value='test';$('forwarder-attach-ssh-form').requestSubmit()");
-  await until(()=>ev("!$('forwarder-attach-dialog').open && ui.nodes[0].forwarder?.linked && __bridge.ssh.node_id===ui.nodes[0].id"));
+  assert(await ev("$('forwarding-attach-ssh-form').elements.host.value==='192.0.2.8' && $('forwarding-attach-done').hidden"));
+  await ev("$('forwarding-attach-ssh-form').elements.password.value='test';$('forwarding-attach-ssh-form').requestSubmit()");
+  await until(()=>ev("!$('forwarding-attach-dialog').open && ui.nodes[0].forwarding && __mock.posts['ssh-deploy'].node_id===ui.nodes[0].id"));
+  // The dialog that shows the command notices by itself when the machine has forwarding.
+  await ev("__mock.on=__mock.forwarding;__mock.forwarding=null;loadNodes().then(()=>openForwardingAttach(ui.nodes[0]))");
+  assert(await ev("$('forwarding-attach-done').hidden && !$('forwarding-attach-ways').hidden"));
+  await ev("__mock.forwarding=__mock.on;loadNodes()");
+  assert(await ev("$('forwarding-attach-done').textContent.includes('已开启转发') && $('forwarding-attach-ways').hidden"));
+  await ev("$('forwarding-attach-dialog').close()");
   await call('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   assert.deepEqual(await ev(`(()=>{
    const sort=ui.nodeSort;
@@ -582,43 +581,37 @@ async function main(){
   })()`),{sidebar:true,manual:true,buttons:['终端','编辑','下架','更多'],overflow:false,visible:true});
   await call('Emulation.clearDeviceMetricsOverride');
   await ev("editNode(ui.nodes[0])");
-  assert(await ev("$('edit-forwarder-fields').elements.password.disabled && $('edit-forwarder-fields').elements.private_key.disabled"));
-  await ev("$('edit-forwarder-fields').elements.port_end.value=30000;$('node-form').requestSubmit()");
-  await until(()=>ev("__bridge.edit?.forwarder_config.secret==='' && __bridge.edit.forwarder_config.auth_type==='password' && __bridge.edit.forwarder_config.port_end===30000 && !$('node-dialog').open && !$('save-node').disabled"));
-  await ev("runNodeAction('forwarder-probe', ui.nodes[0], document.createElement('button'))");
+  assert(await ev("$('edit-forwarding-fields').elements.password.disabled && $('edit-forwarding-fields').elements.private_key.disabled"));
+  await ev("$('edit-forwarding-fields').elements.port_end.value=30000;$('node-form').requestSubmit()");
+  await until(()=>ev("__mock.posts.edit?.forwarding_config.secret==='' && __mock.posts.edit.forwarding_config.auth_type==='password' && __mock.posts.edit.forwarding_config.port_end===30000 && !$('node-dialog').open && !$('save-node').disabled"));
+  await ev("runNodeAction('forwarding-probe', ui.nodes[0], document.createElement('button'))");
   await until(()=>ev("$('notice').textContent.endsWith('debian/amd64 · Realm 2.9.4 · UDP 通')"));
-  assert.equal(await ev("forwarderActionSummary('forwarder-probe', {udp:{Supported:false}})"), 'UDP 不通');
-  assert.equal(await ev("forwarderActionSummary('forwarder-probe', {udp:{Supported:null}})"), 'UDP 未知/跳过');
-  assert.equal(await ev("forwarderActionSummary('forwarder-probe', {udp:null})"), 'UDP 未知/跳过');
-  await ev("runNodeAction('forwarder-repair', ui.nodes[0], document.createElement('button'))");
+  assert.equal(await ev("forwardingActionSummary('probe', {udp:{Supported:false}})"), 'UDP 不通');
+  assert.equal(await ev("forwardingActionSummary('probe', {udp:{Supported:null}})"), 'UDP 未知/跳过');
+  assert.equal(await ev("forwardingActionSummary('probe', {udp:null})"), 'UDP 未知/跳过');
+  await ev("runNodeAction('forwarding-repair', ui.nodes[0], document.createElement('button'))");
   await until(()=>ev("$('notice').textContent.endsWith('Realm 2.9.4 · 审计 Agent 已连接')"));
-  await ev("location.hash='fl-settings'");
-  await until(()=>ev("location.hash==='#system' && !$('forwarder-alert-panel').hidden && !$('forwarder-alert-settings').hidden"));
-  await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=forwarder_alert]').click()");
+  // A machine that routes still use is kept, and the dialog says why.
+  await ev("confirmNodeAction(ui.nodes[0],'delete');$('confirm-action').click()");
+  await until(()=>ev("$('confirm-dialog').open && $('confirm-error').textContent==='还有链路经过这台机器' && !$('confirm-cleanup-wrap').hidden && __mock.posts.delete.cleanup_forwarding"));
+  await ev("$('confirm-dialog').close();location.hash='system'");
+  await until(()=>ev("!$('forwarding-alert-panel').hidden && !$('forwarding-alert-settings').hidden"));
+  await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=forwarding_alert]').click()");
+  assert(await ev("!$('panel-body-forwarding_alert').hidden && $('forwarding-alert-daily-hour').options.length===24 && !$('forwarding-alert-save-btn').disabled && $('forwarding-alert-test-btn').disabled && $('forwarding-alert-status').textContent.startsWith('先在上面填好')"));
+  await ev("__mock.ready=true;$('forwarding-alert-telegram-control').click();$('forwarding-alert-save-btn').click()");
+  await until(()=>ev("!$('forwarding-alert-test-btn').disabled && $('forwarding-alert-telegram-control').checked"));
+  assert.deepEqual(await ev("__mock.posts['forwarding-alerts']"),{events:{route_down:false,quota:true,expiry:false,node_offline:true,daily:false},daily_hour:0,excluded_nodes:{node_offline:[42]},telegram_control:true});
   await ev("location.hash='audit'");
-  await until(()=>ev("!$('view-audit').hidden && !$('forwarder-audit-panel').hidden && $('forwarder-audit-rows').textContent.includes('下发链路') && document.querySelectorAll('#view-audit [style]').length===0"));
-  await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=forwarder_audit]').click()");
-  assert(await ev("!$('panel-body-forwarder_alert').hidden && !$('panel-body-forwarder_audit').hidden && $('forwarder-alert-daily-hour').options.length===24 && !$('forwarder-alert-sync-btn').hidden"));
-  assert(await ev("$('forwarder-audit-rows').rows[0].cells[0].textContent===time('2026-12-16T02:30:00Z')"));
-  assert(await ev("!$('forwarder-alert-save-btn').disabled && $('forwarder-alert-test-btn').disabled"));
-  await ev("$('forwarder-alert-sync-btn').click()");
-  await until(()=>ev("!$('forwarder-alert-test-btn').disabled && $('forwarder-alert-bot').textContent==='@hop_bot · @owner · Chat 100010001'"));
-  await ev("__bridge.channel={telegram_bound:true,bot_username:'@hop_bot',bound_username:'owner',bound_user_id:-123};loadForwarderAlerts()");
-  assert(await ev("!$('forwarder-alert-test-btn').disabled && $('forwarder-alert-bot').textContent==='@hop_bot · @owner · Chat -123'"));
-  await ev("__bridge.channel={telegram_bound:false};loadForwarderAlerts({channelOnly:true})");
-  assert(await ev("$('forwarder-alert-test-btn').disabled && !$('forwarder-alert-save-btn').disabled"));
-  for (const [category, label] of [['machine','调整机器顺序'], ['route','调整链路顺序']]) {
-    await ev(`$('forwarder-audit-cat').value='${category}';$('forwarder-audit-cat').dispatchEvent(new Event('change'))`);
-    assert(await ev(`$('forwarder-audit-rows').textContent.includes('${label}')`));
+  await until(()=>ev("!$('view-audit').hidden && !$('forwarding-audit-panel').hidden && $('forwarding-audit-rows').textContent.includes('下发链路') && document.querySelectorAll('#view-audit [style]').length===0"));
+  await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=forwarding_audit]').click()");
+  assert(await ev("!$('panel-body-forwarding_audit').hidden && $('forwarding-audit-rows').rows[0].cells[0].textContent===time('2026-12-16T02:30:00Z')"));
+  for (const [category, label] of [['alerts','发送每日汇总'], ['route','调整链路顺序'], ['route','清理残留链路']]) {
+    await ev(`$('forwarding-audit-cat').value='${category}';$('forwarding-audit-cat').dispatchEvent(new Event('change'))`);
+    assert(await ev(`$('forwarding-audit-rows').textContent.includes('${label}')`));
   }
-  await ev("$('forwarder-alert-save-btn').click();$('forwarder-audit-cat').value='failed';$('forwarder-audit-cat').dispatchEvent(new Event('change'))");
-  await until(()=>ev("__bridge.alerts?.daily_hour===0 && __bridge.alerts.excluded_nodes.node_offline[0]===42 && $('forwarder-audit-rows').rows.length===1"));
-  assert.equal(await ev("$('forwarder-audit-rows').rows[0].cells[1].textContent"), '解锁终端失败');
-  await ev("__bridge.offline=true;Promise.all([loadSystemView(),loadForwarderAudit()])");
-  assert(await ev("$('forwarder-alert-status').textContent.includes('暂不可用') && $('forwarder-audit-caption').textContent.includes('暂不可用') && $('alert-tg-status').textContent==='已配置启用' && !$('panel-body-sys_backup').hidden"));
-  await ev("window.dispatchEvent(new MessageEvent('message',{origin:location.origin,source:$('forwarder-frame').contentWindow,data:{type:'hop:open-nodes'}}))");
-  await until(()=>ev("location.hash==='#nodes'"));
-  await ev("window.fetch=__bridge.original;loadNodes()");
+  await ev("__mock.offline=true;Promise.all([loadSystemView(),loadForwardingAudit()])");
+  assert(await ev("$('forwarding-alert-status').textContent.includes('读取不到') && $('forwarding-audit-caption').textContent.includes('暂不可用') && $('alert-tg-status').textContent==='已配置启用' && !$('panel-body-sys_backup').hidden"));
+  await ev("location.hash='nodes';window.fetch=__mock.original;loadNodes()");
   await api('/api/agent/heartbeat',{metrics:{cpu_percent:0,cpu_steal_percent:0.4,cpu_iowait_percent:1.2,memory_used_bytes:0,memory_total_bytes:2000},management_probe:current.management_probe},token);
   const portNum=Number(new URL(origin).port);
   const cnTarget=await api('/api/admin/targets',{name:'四川电信测试',category:'cn',region:'四川',carrier:'电信',host:'127.0.0.1',port:portNum,trace_enabled:true});
@@ -1571,32 +1564,53 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   console.log('PASS custom latency IPv6 node filtering, saved bindings and legacy unbinding');
 
   // The forwarding pages, as built from frontend/forwarding, inside the admin and against a scripted engine.
-  const forwarderDist=path.join(ROOT,'backend','forwarder','internal','webui','dist');
-  assert(fs.existsSync(path.join(forwarderDist,'index.html')),'Build frontend/forwarding first (npm ci && npm run build)');
-  forwarderTestSrv=spawn(python,[path.join(__dirname,'forwarding_server.py'),path.join(dir,'forwarder-e2e.sqlite3'),forwarderDist],{env:{...process.env,HOP_TEST_KEY:key},stdio:['ignore','pipe','inherit']});
-  const forwarderUrls=JSON.parse(await Promise.race([once(forwarderTestSrv.stdout,'data').then(x=>x[0].toString().trim()),once(forwarderTestSrv,'exit').then(()=>{throw Error('Forwarder E2E backend exited')}),wait(7500).then(()=>{throw Error('Forwarder E2E backend timeout')})]));
-  await call('Page.navigate',{url:forwarderUrls.app+'/admin'});
-  await until(()=>ev("document.querySelector('#login-view')?.hidden===false && !!document.querySelector('#login-password')"));
-  await ev(`document.querySelector('#login-username').value='admin';document.querySelector('#login-password').value=${JSON.stringify(key)};document.querySelector('#login-form').requestSubmit()`);
-  await until(()=>ev("document.querySelector('#app-shell')?.hidden===false && ui.forwarderEnabled===true && ui.forwarderOnline===true"));
+  assert(fs.existsSync(path.join(ROOT,'frontend','forwarding','dist','forwarding.js')),'Build frontend/forwarding first (npm ci && npm run build)');
+  const startForwarding=async(name,env={})=>{
+   forwardingServer=spawn(python,[path.join(__dirname,'forwarding_server.py'),path.join(dir,name)],{env:{...process.env,HOP_FORWARDER_BIN:'',...env,HOP_TEST_KEY:key},stdio:['ignore','pipe','inherit']});
+   // The real engine writes its log here too.
+   const address=new Promise(resolve=>forwardingServer.stdout.on('data',chunk=>{const found=/^http:\S+/m.exec(chunk);if(found)resolve(found[0])}));
+   return Promise.race([address,once(forwardingServer,'exit').then(()=>{throw Error('The forwarding server ended')}),wait(7500).then(()=>{throw Error('The forwarding server did not start')})]);
+  };
+  const signIn=async url=>{
+   await call('Page.navigate',{url:url+'/admin'});
+   await until(()=>ev("document.querySelector('#login-view')?.hidden===false && !!document.querySelector('#login-password')"));
+   await ev(`document.querySelector('#login-username').value='admin';document.querySelector('#login-password').value=${JSON.stringify(key)};document.querySelector('#login-form').requestSubmit()`);
+   await until(()=>ev("document.querySelector('#app-shell')?.hidden===false && ui.forwardingEnabled===true && ui.forwardingOnline===true"));
+  };
+  const forwardingUrl=await startForwarding('forwarding.sqlite3');
+  await signIn(forwardingUrl);
   await ev(`window.fl={
-   get doc(){return document.querySelector('#forwarder-frame').contentDocument},
-   get win(){return document.querySelector('#forwarder-frame').contentWindow},
+   get doc(){return $('forwarding-host').shadowRoot},
    route(name){return [...this.doc.querySelectorAll('.route-card,.lane-row')].find(x=>x.querySelector('.has-detail')?.textContent===name)},
    apply(name){return this.route(name)?.querySelector('.route-actions-main button')},
    node(name){return [...this.doc.querySelectorAll('.sb-card')].find(x=>x.querySelector('h3').textContent.startsWith(name))},
    button(label,root=this.doc){return [...root.querySelectorAll('button')].find(b=>(b.getAttribute('aria-label')||b.textContent).trim()===label)},
-   fill(el,value){Object.getOwnPropertyDescriptor(this.win.HTMLInputElement.prototype,'value').set.call(el,value);el.dispatchEvent(new this.win.Event('input',{bubbles:true}))},
+   fill(el,value){Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}))},
    newRoute(name,target){this.button('新建链路').click();return new Promise(r=>setTimeout(()=>{
     const form=this.doc.querySelector('.drawer-form'),inputs=form.querySelectorAll('input');
     this.fill(inputs[0],name);this.fill(inputs[1],target);
     this.button('添加一跳',form).click();setTimeout(()=>{form.requestSubmit();r(true)},50)},50))}
   };1`);
-  await ev("document.querySelector('[data-view=\"fl-routes\"]').click()");
+  // Real clicks and keys, for what depends on where the pointer and the focus are.
+  const clickAt=async expression=>{
+   const [x,y]=await ev(`(()=>{const el=${expression};el.scrollIntoView({block:'nearest'});const r=el.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`);
+   for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1});
+  };
+  const press=async(key,code)=>{for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:code})};
+  await call('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+
+  // 0. The pages load when first opened, share one mount, and keep their styles to themselves.
+  assert(await ev("!$('forwarding-host').shadowRoot && !performance.getEntriesByType('resource').some(r=>r.name.includes('/forwarding/'))"),'The pages load on demand');
+  const adminButton=await ev("(()=>{const s=getComputedStyle($('nav-toggle'));return [s.font,s.color,s.borderRadius].join()})()");
+  for(const [view,title] of [['subscriptions','订阅'],['singbox','节点'],['traffic-audit','流量审计'],['console','终端'],['routes','链路']]){
+   await ev(`document.querySelector('[data-view="fl-${view}"]').click()`);
+   await until(()=>ev(`location.hash==='#fl-${view}' && !$('view-forwarding').hidden && [...(fl.doc?.querySelectorAll('h1')||[])].some(h=>h.offsetWidth>0&&h.textContent.includes('${title}'))`));
+  }
+  assert.equal(await ev("(()=>{const s=getComputedStyle($('nav-toggle'));return [s.font,s.color,s.borderRadius].join()})()"),adminButton,'The pages leave the admin alone');
 
   // 1. A healthy route's button is quiet.
-  await until(()=>ev("!!document.querySelector('#forwarder-frame')?.contentDocument && fl.apply('香港直连')?.dataset.applyState==='synced'"));
-  assert(await ev("fl.apply('香港直连').textContent==='重下发' && fl.doc.title==='Hop · 控制台' && document.querySelectorAll('[style]').length===0"),'A healthy route offers a quiet 重下发');
+  await until(()=>ev("fl.apply('香港直连')?.dataset.applyState==='synced'"));
+  assert(await ev("fl.apply('香港直连').textContent==='重下发' && $('page-title').textContent.includes('转发') && document.querySelectorAll('[style]').length===0"),'A healthy route offers a quiet 重下发');
 
   // 2. Saving a route applies it in the background and the page follows without a reload.
   await ev("fl.newRoute('东京专线','198.51.100.10:31001')");
@@ -1607,10 +1621,10 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
 
   // 3. A deleted route leaves at once, a slow read cannot bring it back, and leftovers reach the admin.
   await ev(`(async()=>{
-   const stale=await (await fl.win.fetch('/fl/api/routes')).text(),real=fl.win.fetch.bind(fl.win);
+   const list='/api/admin/forwarding/routes',stale=await (await fetch(list)).text(),real=window.fetch;
    fl.staleReads=0;
-   fl.win.fetch=(url,init)=>String(url).endsWith('/api/routes')&&!init?.method?(fl.staleReads++,Promise.resolve(new fl.win.Response(stale))):real(url,init);
-   fl.restore=()=>{fl.win.fetch=real};
+   window.fetch=(url,init)=>url===list&&!init?.method?(fl.staleReads++,Promise.resolve(new Response(stale))):real(url,init);
+   fl.restore=()=>{window.fetch=real};
    fl.button('删除',fl.route('香港直连')).click();
   })()`);
   await until(()=>ev("!!fl.button('删除链路')"));
@@ -1620,19 +1634,27 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await ev("fl.restore()");
 
   // 4. A failed background apply asks for attention on the route and in the admin.
-  await fetch(forwarderUrls.fwd+'/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({route_id:3,next_apply_error:'realm port bind failed'})});
   await ev("fl.newRoute('异常告警链路','198.51.100.30:443')");
   await until(()=>ev("fl.apply('异常告警链路')?.dataset.applyState==='attention' && fl.apply('异常告警链路').textContent==='重新同步' && fl.route('异常告警链路').textContent.includes('下发异常') && document.querySelector('#notice').textContent.includes('realm port bind failed')"));
 
-  // 5. A frame that lost its query string still opens the right page; nodes keep their address and batch tools.
-  await ev("document.querySelector('[data-view=\"fl-singbox\"]').click();document.querySelector('#forwarder-frame').src='/fl/'");
-  await until(()=>ev("fl.doc?.documentElement?.dataset.hopEmbed==='1' && !!fl.node('Seed-v4')"));
-  await ev("fl.button('创建节点').click()");
+  // 5. Nodes keep their address; menus and dialogs open, take the focus and close inside the page.
+  await ev("document.querySelector('[data-view=\"fl-singbox\"]').click()");
+  await until(()=>ev("!!fl.node('Seed-v4')"));
+  await clickAt("fl.button('Seed-v4 的更多操作')");
+  await until(()=>ev("!!fl.doc.querySelector('.more-menu')"));
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',x:640,y:880,button:'left',clickCount:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:640,y:880,button:'left',clickCount:1});
+  await until(()=>ev("!fl.doc.querySelector('.more-menu')"));
+  await clickAt("fl.button('创建节点')");
+  await until(()=>ev("!!fl.doc.querySelector('.modal') && fl.doc.querySelector('.modal').contains(fl.doc.activeElement)"));
+  await press('Escape',27);
+  await until(()=>ev("!fl.doc.querySelector('.modal') && fl.doc.activeElement===fl.button('创建节点')"));
+  await clickAt("fl.button('创建节点')");
   await until(()=>ev("fl.doc.querySelectorAll('.hop-fam-btn').length===3"));
-  await ev("fl.fill(fl.doc.querySelector('.dialog-form input'),'HK-v6-A')");
+  await ev("fl.fill(fl.doc.querySelector('.modal .dialog-form input'),'HK-v6-A')");
   await ev("fl.doc.querySelectorAll('.hop-fam-btn')[1].click()");
   await ev("fl.fill(fl.doc.querySelector('.hop-nat-grid input[type=number]'),'46088')");
-  await ev("fl.doc.querySelector('.dialog-form').requestSubmit()");
+  await ev("fl.doc.querySelector('.modal .dialog-form').requestSubmit()");
   await until(()=>ev("fl.doc.querySelector('.node-task[data-kind=create] h2')?.textContent==='正在创建「HK-v6-A」'"));
   await until(()=>ev("fl.doc.querySelector('.node-task h2')?.textContent==='「HK-v6-A」创建好了'"));
   await until(()=>ev("!fl.doc.querySelector('.modal') && fl.node('HK-v6-A')?.querySelector('.family-badge')?.textContent==='IPv6 · 外:46088'"));
@@ -1653,7 +1675,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await ev("fl.button('全选当前 (2)').click()");
   await until(()=>ev("fl.doc.querySelector('.hop-bar-count').textContent==='已选 2 个节点' && fl.doc.querySelectorAll('.sb-card.selected').length===2"));
   // The selection mark never covers the node's name, in cards or in the list.
-  await ev("window.markClear=(sel)=>[...fl.doc.querySelectorAll(sel)].every(el=>{const m=fl.doc.defaultView.getComputedStyle(el,'::before'),b=el.getBoundingClientRect(),n=el.querySelector('h3').getBoundingClientRect(); return parseFloat(m.width)>=16 && (parseFloat(m.left)+parseFloat(m.width)<=n.left-b.left || parseFloat(m.top)+parseFloat(m.height)<=n.top-b.top);})");
+  await ev("window.markClear=(sel)=>[...fl.doc.querySelectorAll(sel)].every(el=>{const m=getComputedStyle(el,'::before'),b=el.getBoundingClientRect(),n=el.querySelector('h3').getBoundingClientRect(); return parseFloat(m.width)>=16 && (parseFloat(m.left)+parseFloat(m.width)<=n.left-b.left || parseFloat(m.top)+parseFloat(m.height)<=n.top-b.top);})");
   for(const [view,item] of [['紧凑卡片','.sb-card'],['横向列表','.sb-lane'],['宽松卡片','.sb-card']]){
     await ev(`fl.button('${view}').click()`);
     await until(()=>ev(`fl.button('${view}').getAttribute('aria-pressed')==='true' && fl.doc.querySelectorAll('${item}.selectable').length===2`));
@@ -1673,21 +1695,83 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await until(()=>ev("fl.doc.querySelector('.node-task[data-kind=delete] h2')?.textContent==='正在删除 2 个节点'"));
   await until(()=>ev("fl.doc.querySelector('.node-task h2')?.textContent==='2 个节点已删除'"));
   await until(()=>ev("!fl.doc.querySelector('.modal') && fl.doc.querySelectorAll('.sb-card').length===0 && !fl.doc.querySelector('.hop-batch-bar')"));
-  await call('Page.navigate',{url:forwarderUrls.app+'/fl/?tab=singbox'});
-  await until(()=>ev("location.pathname==='/admin' && location.hash==='#fl-singbox' && document.querySelector('#app-shell')?.hidden===false && ui.view==='fl-singbox'"));
-  // 6. On a phone every page is one tap away from 菜单, without scrolling sideways.
+
+  // 6. The terminal asks for the admin password, and a dark admin has dark pages.
+  await ev("document.querySelector('[data-view=\"fl-console\"]').click()");
+  await until(()=>ev("!!fl.doc.querySelector('.console-gate input[type=password]')"));
+  const unlock=async password=>ev(`fl.fill(fl.doc.querySelector('.console-gate input[type=password]'),${JSON.stringify(password)});fl.doc.querySelector('.console-gate form').requestSubmit()`);
+  await unlock('wrong password');
+  await until(()=>ev("!!fl.doc.querySelector('.console-gate .banner')"));
+  assert(await ev("$('login-view').hidden"),'A wrong terminal password does not sign anybody out');
+  await unlock(key);
+  await until(()=>ev("!fl.doc.querySelector('.console-gate') && fl.doc.textContent.includes('HK-Edge')"));
+  const shade=()=>ev("getComputedStyle(fl.doc.querySelector('.app')).colorScheme");
+  await ev("document.documentElement.dataset.theme!=='dark' && document.querySelector('[data-theme-toggle]').click()");
+  await until(async()=>await shade()==='dark');
+  await ev("document.querySelector('[data-theme-toggle]').click()");
+  await until(async()=>await shade()==='light');
+
+  // 7. On a phone every page is one tap away from 菜单, without scrolling sideways.
   await call('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:2,mobile:true});
   assert(await ev("$('nav-toggle').offsetWidth>0 && !$('side-nav').offsetWidth"),'The phone bar starts closed');
   await ev("$('nav-toggle').click()");
   assert(await ev("(()=>{const b=[...document.querySelectorAll('.navigation [data-view]')];return b.length===12&&b.every(x=>{const r=x.getBoundingClientRect();return r.width>100&&r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})&&document.documentElement.scrollWidth<=innerWidth&&$('nav-toggle').getAttribute('aria-expanded')==='true'})()"),'Every page fits in the open menu');
   await ev("document.querySelector('.sidebar').click()");
   assert(await ev("!$('side-nav').offsetWidth"),'A tap outside closes the menu');
+  for(const view of ['routes','singbox','subscriptions','traffic-audit']){
+   await ev(`location.hash='fl-${view}'`);
+   await until(()=>ev(`ui.view==='fl-${view}' && [...fl.doc.querySelectorAll('h1')].some(h=>h.offsetWidth>0)`));
+   assert(await ev("document.documentElement.scrollWidth<=innerWidth"),view+' fits a phone');
+  }
   await ev("$('nav-toggle').click();document.querySelector('.navigation [data-view=audit]').click()");
   await until(()=>ev("ui.view==='audit' && !$('side-nav').offsetWidth && $('nav-toggle').getAttribute('aria-expanded')==='false'"));
   await call('Emulation.clearDeviceMetricsOverride');
-  console.log('PASS forwarding pages: background apply, delete, node address, deletion impact, batch tools, the standalone redirect and the phone menu');
+
+  // 8. When the session ends, the pages lead back to the login.
+  await ev("location.hash='fl-routes'");
+  await until(()=>ev("ui.view==='fl-routes' && !!fl.route('东京专线')"));
+  await call('Network.clearBrowserCookies');
+  await ev("fl.apply('东京专线').click()");
+  await until(()=>ev("!$('login-view').hidden && $('app-shell').hidden"));
+  console.log('PASS forwarding pages: on demand, background apply, delete, node address, dialogs, batch tools, terminal lock, dark, phone and session end');
+
+  // 9. The Telegram page signs in with what Telegram signed for the bot, and shows the machines.
+  const checkTelegram=async url=>{
+   const bot='123456789:'+'T'.repeat(35),user=100010001;
+   await signIn(url);
+   await ev(`(async()=>{
+    await api('/api/admin/alerts',{body:{enabled:true,telegram:{enabled:true,bot_token:'${bot}',chat_id:'${user}'}}});
+    const {settings}=await api('/api/admin/forwarding-alerts');
+    await api('/api/admin/forwarding-alerts',{body:{...settings,telegram_control:true}});
+   })()`);
+   await Promise.all([call('Network.clearBrowserCookies'),call('Page.enable')]);
+   const open=async token=>{
+    const fields={auth_date:String(Math.floor(Date.now()/1000)),query_id:randomBytes(8).toString('hex'),user:JSON.stringify({id:user,first_name:'Test'})};
+    const signed=Object.keys(fields).sort().map(name=>name+'='+fields[name]).join('\n');
+    const hash=createHmac('sha256',createHmac('sha256','WebAppData').update(token).digest()).update(signed).digest('hex');
+    const {identifier}=await call('Page.addScriptToEvaluateOnNewDocument',{source:`window.Telegram={WebApp:{initData:${JSON.stringify(new URLSearchParams({...fields,hash}).toString())},initDataUnsafe:{},colorScheme:'dark',onEvent(){},ready(){},expand(){}}}`});
+    await call('Page.navigate',{url:url+'/telegram'});
+    await until(()=>ev("location.pathname==='/telegram' && document.readyState==='complete'"));
+    await call('Page.removeScriptToEvaluateOnNewDocument',{identifier});
+   };
+   await open('987654321:'+'F'.repeat(35));
+   await until(()=>ev("document.body.innerText.includes('Telegram 身份验证失败')"));
+   await open(bot);
+   await until(()=>ev("[...document.querySelectorAll('nav button')].length>=4 && document.body.innerText.includes('机器')"));
+   await ev("[...document.querySelectorAll('nav button')].find(b=>b.textContent.includes('机器')).click()");
+   await until(()=>ev("document.body.innerText.includes('HK-Edge') && document.body.innerText.includes('JP-Relay')"));
+   assert(await ev("!!document.querySelector('.app.dark') && !document.body.innerText.includes('添加机器') && document.documentElement.scrollWidth<=innerWidth"));
+  };
+  await call('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:2,mobile:true});
+  await checkTelegram(forwardingUrl);
+  if(process.env.HOP_FORWARDER_BIN){
+   forwardingServer.kill();
+   await checkTelegram(await startForwarding('engine.sqlite3',{HOP_FORWARDER_BIN:process.env.HOP_FORWARDER_BIN}));
+  }
+  await call('Emulation.clearDeviceMetricsOverride');
+  console.log('PASS Telegram page: signed start data, a session of its own and the machines'+(process.env.HOP_FORWARDER_BIN?', also with the real engine':''));
   assert.equal(errors.length,0,errors.join('\n'));
   console.log('PASS Agent → admin publish → public home → history → route picker → unpublish');
- }finally{ws?.close();for(const p of [edge,server,forwarderTestSrv])if(p?.exitCode===null){p.kill();await Promise.race([once(p,'exit'),wait(1500)]);}try{if(fs.realpathSync(dir)===dir)fs.rmSync(dir,{recursive:true,force:true});}catch{}}
+ }finally{ws?.close();for(const p of [edge,server,forwardingServer])if(p?.exitCode===null){p.kill();await Promise.race([once(p,'exit'),wait(1500)]);}try{if(fs.realpathSync(dir)===dir)fs.rmSync(dir,{recursive:true,force:true});}catch{}}
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

@@ -2,7 +2,6 @@ import type { EntryState, OnlinePeer } from "../api";
 import { describeAge } from "../lib/format";
 import { clientCount, isClient, useNow } from "../lib/online-ips";
 import { Banner, Modal } from "./Modal";
-import "./online-peers.css";
 
 const BLIND_REASON: Record<Exclude<EntryState, "ok" | "pending">, string> = {
   no_agent: "入口机没有连上的 agent，看不到是谁在连这条链路。",

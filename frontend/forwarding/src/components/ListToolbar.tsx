@@ -1,4 +1,5 @@
 import { Children, useEffect, useRef, useState, type ReactNode } from "react";
+import { targetOf } from "../place";
 import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 
 export interface FilterOption {
@@ -22,7 +23,7 @@ interface Props {
   onFilter: (value: string) => void;
 }
 
-function typingIn(target: EventTarget | null): boolean {
+function typingIn(target: Element): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 }
 
@@ -34,7 +35,7 @@ export function ListToolbar({ search, onSearch, searchLabel, placeholder, filter
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || typingIn(event.target)) return;
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || typingIn(targetOf(event))) return;
       event.preventDefault();
       inputRef.current?.focus();
     }

@@ -221,7 +221,7 @@ function renderMcpPanel() {
   $('acc-mcp-http-url').textContent = mcpHttpUrl();
   for (const [id, key] of [['enabled', 'enabled'], ['total', 'total'], ['ssh', 'ssh_enabled'], ['calls', 'total_calls']]) $('acc-mcp-stat-' + id).textContent = stats[key] || 0;
   $('acc-mcp-stat-last').textContent = time(stats.last_used_at);
-  $('acc-mcp-ssh-unavail').hidden = ui.mcpData?.ssh_available ?? ui.forwarderEnabled;
+  $('acc-mcp-ssh-unavail').hidden = ui.mcpData?.ssh_available ?? ui.forwardingEnabled;
   markPicked('mcp-new-scope', ui.mcpNewScope);
   $('acc-mcp-secret-box').hidden = !ui.mcpCreatedPlainToken;
   $('acc-mcp-secret-output').textContent = ui.mcpCreatedPlainToken;

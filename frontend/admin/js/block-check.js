@@ -73,6 +73,7 @@ async function loadBlockOverview() {
   const [overview, tasks] = await Promise.all([api('/api/admin/block/overview'), api('/api/admin/scheduled-tasks').catch(() => null)]);
   if (run !== ui.blockRun) return;
   ui.blockOverview = overview;
+  ui.shownSettings.add('block-targets');
   if (tasks) showScheduledTasks(tasks);
   renderBlockPage();
   renderNodes();

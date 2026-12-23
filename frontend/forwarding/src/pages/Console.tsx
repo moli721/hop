@@ -11,7 +11,6 @@ import {
   type TerminalHandle,
 } from "../components/TerminalPane";
 import { regionOf, toneOf } from "../lib/region";
-import "./management-redesign.css";
 
 const STATE_LABEL: Record<ConnectionState, string> = { open: "已连接", connecting: "连接中…", closed: "已断开" };
 
@@ -26,7 +25,7 @@ interface Tab {
   name: string;
 }
 
-export function Console({ initialNode }: { initialNode?: number | null }) {
+export function Console({ shown, wanted }: { shown: boolean; wanted: { node: number } | null }) {
   const [unlocked, setUnlocked] = useState<boolean | null>(null);
   const [nodes, setNodes] = useState<Node[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
@@ -40,7 +39,7 @@ export function Console({ initialNode }: { initialNode?: number | null }) {
 
   const handles = useRef(new Map<string, TerminalHandle>());
   const counter = useRef(0);
-  const openedInitial = useRef<number | null>(null);
+  const opened = useRef<typeof wanted>(null);
 
   const fail = (err: unknown) => setError(err instanceof ApiError ? err.message : "请求失败");
 
@@ -49,11 +48,16 @@ export function Console({ initialNode }: { initialNode?: number | null }) {
       .consoleStatus()
       .then((s) => setUnlocked(s.unlocked))
       .catch(() => setUnlocked(false));
+  }, []);
+
+  // Machines may have come and gone while another page was up.
+  useEffect(() => {
+    if (!shown) return;
     api
       .listNodes()
       .then((list) => setNodes(list ?? []))
       .catch(fail);
-  }, []);
+  }, [shown, wanted]);
 
   useEffect(() => {
     if (!unlocked) return;
@@ -63,15 +67,14 @@ export function Console({ initialNode }: { initialNode?: number | null }) {
       .catch(fail);
   }, [unlocked]);
 
-  // 父后台可以在终端页内切换机器，保留已打开的标签。等节点列表和解锁都就绪再打开。
+  // 从机器列表点进来的那台：等节点列表和解锁都就绪再打开，已打开的标签保留。
   useEffect(() => {
-    if (openedInitial.current === initialNode) return;
-    if (!initialNode || !unlocked || nodes.length === 0) return;
-    openedInitial.current = initialNode;
-    openTab(initialNode);
-    setPicked(initialNode);
+    if (!wanted || opened.current === wanted || !unlocked || !nodes.some((n) => n.id === wanted.node)) return;
+    opened.current = wanted;
+    openTab(wanted.node);
+    setPicked(wanted.node);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialNode, unlocked, nodes]);
+  }, [wanted, unlocked, nodes]);
 
   // 切回一个标签时必须重算尺寸：它被隐藏期间容器宽高是 0，xterm 记下的行列
   // 数是错的，不重算就会看到折行错位。
@@ -330,11 +333,10 @@ export function Console({ initialNode }: { initialNode?: number | null }) {
 
 // UnlockGate 要求在已登录的会话上再证明一次身份。
 //
-// 会话足够读面板、改转发，但不足以换来八台机器的 root shell —— 一个被偷走的
+// 会话足够读面板、改转发，但不足以换来机器的 root shell —— 一个被偷走的
 // cookie 应该止步于前者。
 function UnlockGate({ onUnlocked }: { onUnlocked: () => void }) {
   const [password, setPassword] = useState("");
-  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -343,14 +345,13 @@ function UnlockGate({ onUnlocked }: { onUnlocked: () => void }) {
     setBusy(true);
     setError("");
     try {
-      await api.consoleUnlock(password, code);
+      await api.consoleUnlock(password);
       onUnlocked();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "请求失败");
     } finally {
       setBusy(false);
       setPassword("");
-      setCode("");
     }
   }
 
@@ -371,17 +372,6 @@ function UnlockGate({ onUnlocked }: { onUnlocked: () => void }) {
             onChange={(e) => setPassword(e.target.value)}
             autoFocus
             required
-          />
-        </label>
-        <label>
-          两步验证码
-          <input
-            className="console-gate-code"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            inputMode="numeric"
-            maxLength={6}
-            placeholder="未开启两步验证则留空"
           />
         </label>
         <button className="btn primary console-gate-submit" disabled={busy}>

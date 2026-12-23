@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import "@xterm/xterm/css/xterm.css";
+import xtermCSS from "@xterm/xterm/css/xterm.css?inline";
 import { consoleSocketURL } from "../api";
 
 export type ConnectionState = "connecting" | "open" | "closed";
@@ -183,5 +183,10 @@ export const TerminalPane = forwardRef<TerminalHandle, Props>(function TerminalP
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nodeID]);
 
-  return <div className="terminal-host" ref={host} />;
+  return (
+    <>
+      <style>{xtermCSS}</style>
+      <div className="terminal-host" ref={host} />
+    </>
+  );
 });

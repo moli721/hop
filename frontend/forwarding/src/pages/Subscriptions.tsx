@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Check, ExternalLink, Info, KeyRound, Layers, Link2, ListChecks, Plus, RefreshCw, Rss, Trash2, Unplug, X, type LucideIcon } from "lucide-react";
-import { api, ApiError, getPublicOrigin } from "../api";
+import { api, ApiError } from "../api";
+import { place } from "../place";
 import type { Subscription, SubscriptionCandidate, SubscriptionFormat, SubscriptionInput } from "../api";
 import { useConfirm } from "../components/ConfirmDialog";
 import { CopyButton } from "../components/CopyButton";
@@ -12,7 +13,6 @@ import { PageHeader } from "../components/PageHeader";
 import { regionOf, TONE_CYCLE } from "../lib/region";
 import { subscriptionFormats, subscriptionImportURL, subscriptionInput, subscriptionMemberDetails, subscriptionURL } from "../lib/subscriptions";
 import { SwitchField } from "../components/DrawerForm";
-import "./management-redesign.css";
 import { protocolMeta } from "./SingBoxCreate";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -257,7 +257,7 @@ function SubscriptionLink({ name, token, infoNodes, onInfoNodes, onClose }: {
   const [format, setFormat] = useState<SubscriptionFormat>("clash");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const url = subscriptionURL(getPublicOrigin(), token, format);
+  const url = subscriptionURL(place.publicOrigin(), token, format);
   const importURL = subscriptionImportURL(format, url, name);
 
   async function toggleInfo(on: boolean) {

@@ -226,7 +226,6 @@
   padding: 22px 24px;
   border-radius: var(--card-radius);
   background: var(--tone-soft, var(--card));
-  box-shadow: var(--card-shadow);
 }
 .bento-card[class*="tone-"] .bento-eyebrow { color: var(--tone-ink); }
 .bento-card[class*="tone-"] .bento-link { border-color: transparent; }

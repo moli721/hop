@@ -1,11 +1,7 @@
-import { SortHandle, useManualOrder } from "../components/ManualOrder";
 import { useEffect, useId, useState } from "react";
 import {
   api,
   ApiError,
-  DEFAULT_PORT_END,
-  DEFAULT_PORT_START,
-  getPublicOrigin,
   type Node,
   type NodeAgent,
   type NodeInput,
@@ -25,12 +21,10 @@ import {
   MemoryStick,
   Network,
   Pencil,
-  Plus,
   Server,
-  Trash2,
   type LucideIcon,
 } from "lucide-react";
-import { CopyButton, CopyIconButton } from "../components/CopyButton";
+import { CopyIconButton } from "../components/CopyButton";
 import { Flag } from "../components/Flag";
 import { MetricBar } from "../components/MetricBar";
 import { MetricRing } from "../components/MetricRing";
@@ -38,31 +32,15 @@ import { formatBytes, formatRate, formatUptime, percentOf } from "../lib/format"
 import { memCaveat } from "../lib/metrics";
 import { NumberField } from "../components/NumberField";
 import { Banner, Modal } from "../components/Modal";
-import { useConfirm } from "../components/ConfirmDialog";
 import { ActionButton } from "../components/ActionButton";
 import { Card } from "../components/Card";
-import { EmptyState } from "../components/EmptyState";
+import { EmptyState, NO_MACHINES } from "../components/EmptyState";
 import { ListToolbar } from "../components/ListToolbar";
 import { PageHeader } from "../components/PageHeader";
 import { useLayoutView, ViewSwitch } from "../components/ViewSwitch";
 import { Drawer } from "../components/Drawer";
 import { ChoiceGroup, DrawerActions, FormBlock, SwitchField } from "../components/DrawerForm";
-import "./management-redesign.css";
 import { regionOf, toneOf } from "../lib/region";
-
-const emptyInput: NodeInput = {
-  name: "",
-  host: "",
-  ssh_port: 22,
-  ssh_user: "root",
-  auth_type: "password",
-  secret: "",
-  via_node_id: null,
-  port_start: DEFAULT_PORT_START,
-  port_end: DEFAULT_PORT_END,
-  skip_udp_probe: false,
-  ipv6_entry: "",
-};
 
 function v6Title(n: Node): string {
   return n.ipv6_entry
@@ -133,12 +111,7 @@ function ratioText(used: number | null, total: number | null) {
   return `${formatBytes(used)} / ${formatBytes(total)}`;
 }
 
-function uninstallCommand(): string {
-  const url = `${getPublicOrigin()}/uninstall.sh`.replaceAll("'", "'\\''");
-  return `curl -fsSL '${url}' | sh`;
-}
-
-export function Nodes({ initialCreateInput, onCreateDraftConsumed }: { initialCreateInput?: NodeInput; onCreateDraftConsumed: () => void }) {
+export function Nodes() {
   const detailsPrefix = useId();
   const [expandedDetails, setExpandedDetails] = useState<Record<number, boolean>>({});
   const [search, setSearch] = useState("");
@@ -147,20 +120,11 @@ export function Nodes({ initialCreateInput, onCreateDraftConsumed }: { initialCr
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [editing, setEditing] = useState<Node | null>(null);
-  const [creating, setCreating] = useState(!!initialCreateInput);
-  const [createInput, setCreateInput] = useState(initialCreateInput);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [probe, setProbe] = useState<{ node: string; result: ProbeResult } | null>(null);
-  const [removed, setRemoved] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<Record<string, NodeMetrics>>({});
   const [agents, setAgents] = useState<Record<string, NodeAgent>>({});
-  const [view, chooseView] = useLayoutView("hop-forwarder-nodes-view", "list");
-  const [confirm, confirmDialog] = useConfirm();
-
-  const order = useManualOrder({
-    items: nodes, setItems: setNodes, save: api.reorderNodes, reload: api.listNodes, onError: setError,
-    disabled: busyId !== null || creating || !!editing,
-  });
+  const [view, chooseView] = useLayoutView("hop-forwarding-nodes-view", "list");
 
   const fail = (err: unknown) =>
     setError(err instanceof ApiError ? err.message : "请求失败");
@@ -169,51 +133,31 @@ export function Nodes({ initialCreateInput, onCreateDraftConsumed }: { initialCr
     n.via_node_id ? nodes.find((x) => x.id === n.via_node_id)?.name ?? n.via_node_id : "直连";
 
   function nodeActions(n: Node, iconOnly: boolean) {
-    const busy = busyId === n.id || order.pending;
     const probing = busyId === n.id;
     return (
       <div className="machine-actions">
-        <div className="machine-actions-main">
-          <ActionButton iconOnly={iconOnly} label={probing ? "探测中…" : "探测"} icon={Activity} className={probing ? "is-busy" : ""} disabled={busy} onClick={() => void runProbe(n)} />
-          <ActionButton iconOnly={iconOnly} label="编辑" icon={Pencil} disabled={order.pending} onClick={() => setEditing(n)} />
-        </div>
-        <div className="machine-actions-side">
-          <ActionButton iconOnly={iconOnly} label="删除" icon={Trash2} className="ghost danger" disabled={busy} onClick={() => void remove(n)} />
-        </div>
+        <ActionButton iconOnly={iconOnly} label={probing ? "探测中…" : "探测"} icon={Activity} className={probing ? "is-busy" : ""} disabled={probing} onClick={() => void runProbe(n)} />
+        <ActionButton iconOnly={iconOnly} label="编辑" icon={Pencil} onClick={() => setEditing(n)} />
       </div>
     );
   }
 
   async function load() {
-    const version = order.readVersion();
-    try {
-      const [list, snapshot, installed] = await Promise.all([api.listNodes(), api.metrics(), api.agents()]);
-      if (order.acceptsRead(version)) setNodes(list ?? []);
-      setMetrics(snapshot ?? {});
-      setAgents(installed ?? {});
-    } catch (err) {
-      fail(err);
-    }
+    const [list, snapshot, installed] = await Promise.all([api.listNodes(), api.metrics(), api.agents()]);
+    setNodes(list ?? []);
+    setMetrics(snapshot ?? {});
+    setAgents(installed ?? {});
   }
 
   useEffect(() => {
-    void load();
+    load().catch(fail);
   }, []);
 
   // 后台每 10 秒采一次资源并据此判定在线，有 agent 时 3 秒。取失败不弹横幅：一次
   // 轮询失败会把用户正在做的事盖掉，而屏幕上的旧数字仍然是对的。
   const pollEvery = Object.keys(agents).length > 0 ? 3000 : 10000;
   useEffect(() => {
-    const timer = setInterval(() => {
-      const version = order.readVersion();
-      Promise.all([api.listNodes(), api.metrics(), api.agents()])
-        .then(([list, snapshot, installed]) => {
-          if (order.acceptsRead(version)) setNodes(list ?? []);
-          setMetrics(snapshot ?? {});
-          setAgents(installed ?? {});
-        })
-        .catch(() => {});
-    }, pollEvery);
+    const timer = setInterval(() => void load().catch(() => {}), pollEvery);
     return () => clearInterval(timer);
   }, [pollEvery]);
 
@@ -232,56 +176,10 @@ export function Nodes({ initialCreateInput, onCreateDraftConsumed }: { initialCr
     }
   }
 
-  async function remove(node: Node) {
-    // 连不上的机器没法上去清理，只能从面板里删记录；先说清楚，再删。
-    const panelOnly = (lead: string) =>
-      confirm({
-        title: `从面板删除 ${node.name}？`,
-        body: `${lead}只会删除面板里的记录，不再去机器上清理；机器上如果还装着 agent 或面板建的 sing-box 节点，会留在那里。`,
-        confirmLabel: "从面板删除",
-        danger: true,
-      });
-    const force = node.status === "offline";
-    const ok = force
-      ? await panelOnly("这台机器现在离线，")
-      : await confirm({
-          title: `删除节点 ${node.name}？`,
-          body: "将删除面板机器记录及其托管的 sing-box 服务和配置；仅扫描的外部配置不受影响。链路或跳板仍引用此机器时无法删除。realm 和面板登录公钥不会被清理，删除后会给出卸载命令。",
-          confirmLabel: "删除节点",
-          danger: true,
-        });
-    if (!ok) return;
-    setBusyId(node.id);
-    setError("");
-    try {
-      try {
-        await api.deleteNode(node.id, force);
-      } catch (err) {
-        if (force || !(err instanceof ApiError) || err.code !== "node_unreachable") throw err;
-        setBusyId(null);
-        if (!(await panelOnly("连不上这台机器，"))) return;
-        setBusyId(node.id);
-        await api.deleteNode(node.id, true);
-      }
-      // The panel cannot reach into a machine it no longer manages, so the
-      // leftovers — not least its own key in authorized_keys — have to be
-      // removed from the node. Say so at the one moment the operator is
-      // looking, instead of leaving root access behind silently.
-      setRemoved(node.name);
-      setNotice("");
-      await load();
-    } catch (err) {
-      fail(err);
-    } finally {
-      setBusyId(null);
-    }
-  }
-
   const query = search.trim().toLowerCase();
   const searchedNodes = nodes.filter((node) => `${node.name} ${node.host} ${node.os_id} ${node.arch}`.toLowerCase().includes(query));
   const shownNodes = searchedNodes.filter((node) => statusFilter === "all" || node.status === statusFilter);
   const unknownCount = searchedNodes.filter((n) => n.status === "unknown").length;
-  const visibleIDs = shownNodes.map(item => item.id);
   const shownCount = shownNodes.length;
   const totalCount = nodes.length;
 
@@ -297,14 +195,7 @@ export function Nodes({ initialCreateInput, onCreateDraftConsumed }: { initialCr
     <div className="management-page machines-management">
       <PageHeader
         title="机器"
-        actions={
-          <>
-            {nodes.length > 0 && <ViewSwitch view={view} onChange={chooseView} />}
-            <button className="btn" disabled={order.pending} onClick={() => setCreating(true)}>
-              手动添加
-            </button>
-          </>
-        }
+        actions={nodes.length > 0 && <ViewSwitch view={view} onChange={chooseView} />}
       />
 
       {error && <Banner kind="err">{error}</Banner>}
@@ -338,14 +229,7 @@ export function Nodes({ initialCreateInput, onCreateDraftConsumed }: { initialCr
         <Card>
           <EmptyState
             icon={<Server size={22} />}
-            title="还没有机器"
-            desc="添加并探测机器后，即可创建链路。"
-            action={
-              <button className="btn primary" onClick={() => setCreating(true)}>
-                <Plus size={15} />
-                添加机器
-              </button>
-            }
+            title={NO_MACHINES}
           />
         </Card>
       ) : view === "list" ? (
@@ -358,13 +242,11 @@ export function Nodes({ initialCreateInput, onCreateDraftConsumed }: { initialCr
               const caveat = memCaveat(m);
               const sshAddress = `${n.ssh_user}@${n.host.includes(":") ? `[${n.host}]` : n.host}:${n.ssh_port}`;
               const ipv6 = ipv6DialAddress(n);
-              const target = order.targetProps(n.id, visibleIDs);
               return (
-                <div role="listitem" key={n.id} {...target} className={`lane-row machine-lane tone-${toneOf(regionOf(n.name))} ${target.className}`} data-details-expanded={!!expandedDetails[n.id]}>
+                <div role="listitem" key={n.id} className={`lane-row machine-lane tone-${toneOf(regionOf(n.name))}`} data-details-expanded={!!expandedDetails[n.id]}>
                   <div className="machine-resource-row">
                     <div className="machine-identity-cell">
                       <div className="machine-list-identity">
-                        <SortHandle {...order.handleProps(n.id, n.name, visibleIDs)} />
                         <MachineBadge name={n.name} />
                         <div><div className="machine-list-name"><strong>{n.name}</strong><button type="button" className="machine-detail-toggle" aria-expanded={!!expandedDetails[n.id]} aria-controls={`${detailsPrefix}-${n.id}`} aria-label={`${expandedDetails[n.id] ? "收起" : "展开"} ${n.name} 连接详情`} title="连接详情" onClick={() => setExpandedDetails((current) => ({ ...current, [n.id]: !current[n.id] }))}><ChevronDown size={15} /></button></div><div className="machine-list-system">{systemCell(n)}</div>{m?.container && <span className="tag" title={caveat ?? "运行在容器里"}>{m.container}</span>}</div>
                       </div>
@@ -391,13 +273,11 @@ export function Nodes({ initialCreateInput, onCreateDraftConsumed }: { initialCr
           {shownNodes.map((n, cardIndex) => {
             const m = metrics[n.id];
             const caveat = memCaveat(m);
-            const target = order.targetProps(n.id, visibleIDs);
             const sshAddress = `${n.ssh_user}@${n.host.includes(":") ? `[${n.host}]` : n.host}:${n.ssh_port}`;
             const ipv6 = ipv6DialAddress(n);
             return (
-              <Card index={cardIndex} key={n.id} {...target} className={`machine-card tone-${toneOf(regionOf(n.name))} ${target.className}`}>
+              <Card index={cardIndex} key={n.id} className={`machine-card tone-${toneOf(regionOf(n.name))}`}>
                 <div className="machine-card-head">
-                  <SortHandle {...order.handleProps(n.id, n.name, visibleIDs)} />
                   <MachineBadge name={n.name} />
                   <div className="machine-card-title">
                     <h2>{n.name}</h2>
@@ -439,46 +319,16 @@ export function Nodes({ initialCreateInput, onCreateDraftConsumed }: { initialCr
         </div>
       )}
 
-      {removed && (
-        <Modal title={`节点 ${removed} 已从面板删除`} onClose={() => setRemoved(null)}>
-          <Banner kind="warn">
-            托管的 sing-box 服务和配置已删除；仅扫描的外部配置不受影响。机器上仍可能留有 realm 和面板登录公钥，面板已不再管理此机器，
-            需要在那台机器上执行卸载。
-          </Banner>
-          <p className="hint" style={{ marginTop: 0 }}>
-            以 root 执行：
-          </p>
-          <pre className="cmd">{uninstallCommand()}</pre>
-          <div className="row" style={{ marginBottom: 16 }}>
-            <CopyButton text={uninstallCommand()} label="复制卸载命令" />
-          </div>
-          <p className="hint">
-            脚本只删除注释以 <code>hop-forwarder-</code> 开头的公钥，你自己的密钥不受影响。
-            转发内核 realm 如果还被别的服务引用会被保留，加 <code>--purge-realm</code> 可强制删除。
-          </p>
-        </Modal>
-      )}
-
-      {(creating || editing) && (
+      {editing && (
         <NodeForm
           nodes={nodes}
           node={editing}
-          initialInput={createInput}
-          onClose={() => {
-            setCreating(false);
-            setCreateInput(undefined);
-            onCreateDraftConsumed();
+          onClose={() => setEditing(null)}
+          onSaved={async () => {
             setEditing(null);
+            setNotice(`机器 ${editing.name} 已更新`);
+            await load().catch(fail);
           }}
-          onSaved={async (msg) => {
-            setCreating(false);
-            setCreateInput(undefined);
-            onCreateDraftConsumed();
-            setEditing(null);
-            setNotice(msg);
-            await load();
-          }}
-          onError={fail}
         />
       )}
 
@@ -524,39 +374,30 @@ export function Nodes({ initialCreateInput, onCreateDraftConsumed }: { initialCr
           )}
         </Modal>
       )}
-
-      {confirmDialog}
     </div>
   );
 }
 
 interface NodeFormProps {
   nodes: Node[];
-  node: Node | null;
-  initialInput?: NodeInput;
+  node: Node;
   onClose: () => void;
-  onSaved: (message: string) => Promise<void>;
-  onError: (err: unknown) => void;
+  onSaved: () => Promise<void>;
 }
 
-function NodeForm({ nodes, node, initialInput, onClose, onSaved, onError }: NodeFormProps) {
-  const [form, setForm] = useState<NodeInput>(
-    node
-      ? {
-          name: node.name,
-          host: node.host,
-          ssh_port: node.ssh_port,
-          ssh_user: node.ssh_user,
-          auth_type: node.auth_type,
-          secret: "",
-          via_node_id: node.via_node_id,
-          port_start: node.port_start,
-          port_end: node.port_end,
-          skip_udp_probe: node.skip_udp_probe,
-          ipv6_entry: node.ipv6_entry,
-        }
-      : { ...(initialInput ?? emptyInput), secret: "" },
-  );
+function NodeForm({ nodes, node, onClose, onSaved }: NodeFormProps) {
+  const [form, setForm] = useState<NodeInput>({
+    host: node.host,
+    ssh_port: node.ssh_port,
+    ssh_user: node.ssh_user,
+    auth_type: node.auth_type,
+    secret: "",
+    via_node_id: node.via_node_id,
+    port_start: node.port_start,
+    port_end: node.port_end,
+    skip_udp_probe: node.skip_udp_probe,
+    ipv6_entry: node.ipv6_entry,
+  });
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState("");
 
@@ -568,38 +409,23 @@ function NodeForm({ nodes, node, initialInput, onClose, onSaved, onError }: Node
     setFormError("");
     setBusy(true);
     try {
-      if (node) {
-        await api.updateNode(node.id, form);
-        await onSaved(`节点 ${form.name} 已更新`);
-      } else {
-        await api.createNode(form);
-        await onSaved(`节点 ${form.name} 已添加，请执行探测`);
-      }
+      await api.updateNode(node.id, form);
+      await onSaved();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "请求失败");
-      onError(err);
       setBusy(false);
     }
   }
 
   return (
     <Drawer
-      title={node ? `编辑机器 · ${node.name}` : "添加机器"}
+      title={`编辑机器 · ${node.name}`}
       subtitle="面板通过 SSH 登录这台机器，下发并管理转发。"
       onClose={onClose}
     >
       {formError && <Banner kind="err">{formError}</Banner>}
       <form className="drawer-form" onSubmit={submit}>
-        <FormBlock title="基本信息" icon={Server}>
-          <label>
-            名称
-            <input
-              value={form.name}
-              onChange={(e) => set("name", e.target.value)}
-              placeholder="随便起，支持中文"
-              required
-            />
-          </label>
+        <FormBlock title="连接地址" icon={Server}>
           <div className="grid2 address-pair">
             <label>
               主机地址
@@ -616,7 +442,7 @@ function NodeForm({ nodes, node, initialInput, onClose, onSaved, onError }: Node
           </div>
         </FormBlock>
 
-        <FormBlock title="登录凭据" icon={KeyRound} note={node ? "密码或私钥不回显，留空表示不修改。" : undefined}>
+        <FormBlock title="登录凭据" icon={KeyRound} note="密码或私钥不回显，留空表示不修改。">
           <label>
             登录用户
             <input
@@ -640,8 +466,7 @@ function NodeForm({ nodes, node, initialInput, onClose, onSaved, onError }: Node
               type={form.auth_type === "key" ? "text" : "password"}
               value={form.secret}
               onChange={(e) => set("secret", e.target.value)}
-              placeholder={node ? "留空表示不修改" : ""}
-              required={!node}
+              placeholder="留空表示不修改"
             />
           </label>
         </FormBlock>
@@ -676,7 +501,7 @@ function NodeForm({ nodes, node, initialInput, onClose, onSaved, onError }: Node
             >
               <option value="">直连（无需跳板）</option>
               {nodes
-                .filter((n) => n.id !== node?.id)
+                .filter((n) => n.id !== node.id)
                 .map((n) => (
                   <option key={n.id} value={n.id}>
                     {n.name}
@@ -691,7 +516,7 @@ function NodeForm({ nodes, node, initialInput, onClose, onSaved, onError }: Node
             <input
               value={form.ipv6_entry}
               onChange={(e) => set("ipv6_entry", e.target.value)}
-              placeholder={node?.ipv6_address ? `已探测到 ${node.ipv6_address}，无需填写` : "例如 2400:c620:22:282::10"}
+              placeholder={node.ipv6_address ? `已探测到 ${node.ipv6_address}，无需填写` : "例如 2400:c620:22:282::10"}
               className="mono"
             />
           </label>

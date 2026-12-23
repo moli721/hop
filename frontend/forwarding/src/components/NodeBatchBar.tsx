@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { api, notifyAdmin, type NodeBatchAction, type SingBoxUser } from "../api";
+import { place } from "../place";
+import { api, type NodeBatchAction, type SingBoxUser } from "../api";
 import { toDateTimeLocal } from "../pages/SingBoxCreate";
 import { DateField } from "./DateField";
 import { Banner, Modal } from "./Modal";
@@ -28,7 +29,7 @@ async function runBatch(ids: number[], action: NodeBatchAction, verb: string) {
   const parts = [`成功 ${result.succeeded_count} 个`];
   if (result.skipped_count > 0) parts.push(`跳过 ${result.skipped_count} 个${reason(result.skipped[0]?.reason)}`);
   if (result.failed_count > 0) parts.push(`失败 ${result.failed_count} 个${reason(result.failed[0]?.error)}`);
-  notifyAdmin(result.failed_count > 0 ? "warn" : "info", `${verb}完成：${parts.join("，")}。`);
+  place.tell(`${verb}完成：${parts.join("，")}。`, result.failed_count > 0);
 }
 
 interface BarProps {
@@ -54,13 +55,12 @@ export function NodeBatchBar({ selected, visibleIds, onSelect, onExit, onDelete,
       await runBatch(ids, action, verb);
       await onDone();
     } catch (err) {
-      notifyAdmin("error", err instanceof Error ? err.message : String(err));
+      place.tell(err instanceof Error ? err.message : String(err), true);
     } finally {
       setBusy(false);
     }
   }
 
-  // Portal out of animated page containers: fixed must use the viewport.
   return createPortal(
     <>
       <div className="hop-batch-bar" role="toolbar" aria-label="代理节点批量操作">
@@ -82,7 +82,7 @@ export function NodeBatchBar({ selected, visibleIds, onSelect, onExit, onDelete,
       </div>
       {dialog && ids.length > 0 && <BatchDialog kind={dialog} selected={selected} onClose={() => setDialog(null)} onDone={onDone} />}
     </>,
-    document.body,
+    place.layer,
   );
 }
 

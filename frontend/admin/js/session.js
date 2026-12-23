@@ -17,7 +17,7 @@ function showLogin(message = '') {
   ui.revision++;
   ui.historyRun++;
   ui.authenticated = false;
-  setForwarderEnabled(false);
+  setForwardingEnabled(false);
   stopAdminStream();
   clearPendingRefresh();
   stopOverviewPolling();
@@ -98,7 +98,7 @@ function readAdminSnap() {
 }
 function writeAdminSnap(part, data) {
   // Keep SSH connection details out of persistent browser storage.
-  if (part === 'nodes') data = data.map(({ forwarder, ...node }) => node);
+  if (part === 'nodes') data = data.map(({ forwarding, ...node }) => node);
   try {
     localStorage.setItem(ADMIN_SNAP_KEY, JSON.stringify({ ...readAdminSnap(), [part]: { at: Date.now(), data } }));
   } catch { /* 快照写入失败不影响使用 */ }
@@ -118,7 +118,6 @@ function hydrateFromSnap() {
 // ── 地址栏记录当前页面：刷新 / 前进 / 后退都停留在原页面 ──
 function viewFromHash() {
   const h = (location.hash || '').replace(/^#\/?/, '');
-  if (h === 'fl-settings') return 'system';
   return Object.hasOwn(pageText, h) ? h : '';
 }
 

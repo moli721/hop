@@ -9,8 +9,6 @@ import { PageHeader } from "../components/PageHeader";
 import { describeAge } from "../lib/format";
 import { isStandIn, useNow } from "../lib/online-ips";
 import { regionOf } from "../lib/region";
-import "../components/online-peers.css";
-import "./management-redesign.css";
 
 const BLIND_SHORT: Record<EntryState, string> = {
   pending: "还没问过",

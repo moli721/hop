@@ -2,8 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { api } from "../src/api.ts";
+import { setPlace } from "../src/place.ts";
 import { subscriptionFormats, subscriptionInput, subscriptionMemberDetails, subscriptionName, subscriptionURL } from "../src/lib/subscriptions.ts";
 import { telegramTab } from "../src/lib/telegram.ts";
+
+setPlace({ telegram: false, api: "/api/admin/forwarding", token: "", onUnauthorized() {} });
 
 const candidates = [
   { user_id: 1, node_id: 4, name: "A", node_name: "server", protocol: "trojan", port: 24443 },
@@ -52,7 +55,7 @@ test("member dialog lists every node, removes one at a time, and uses shared dis
   const row = source.slice(source.indexOf("function MemberRow("), source.indexOf("function SummaryFigure("));
   for (const field of ["{name}", "{machine}", "protocolMeta(protocol).label", ":{port}"]) assert.ok(row.includes(field), field);
   assert.doesNotMatch(dialog, /api\.|token|onSave|<input|<form/);
-  assert.match(modal, /e.key === "Escape"/);
+  assert.match(modal, /useDialog\(backdropRef, true, onClose\)/);
   assert.match(modal, /onClick=\{onClose\}/);
 });
 
@@ -79,24 +82,22 @@ test("client URLs use individually encoded bearer token and explicit format", ()
 
 test("collection APIs send existing user IDs and retain authenticated node exports", async () => {
   const originalFetch = globalThis.fetch;
-  const originalWindow = globalThis.window;
   const calls = [];
-  globalThis.window = { location: { pathname: "/" } };
   globalThis.fetch = async (url, init) => { calls.push({ url, init }); return new Response("{}", { status: 200 }); };
   try {
     await api.listSubscriptionCandidates();
     await api.resetSubscriptionToken(7);
     await api.createSubscription({ name: "existing", user_ids: [1] });
     await api.exportSingBoxUser(19, "ipv6");
-    assert.equal(calls[0].url, "/api/subscriptions/candidates");
+    assert.equal(calls[0].url, "/api/admin/forwarding/subscriptions/candidates");
     assert.equal(calls[0].init.method ?? "GET", "GET");
     assert.equal(calls[0].init.body, undefined);
     assert.equal(calls[0].init.credentials, "same-origin");
-    assert.equal(calls[1].url, "/api/subscriptions/7/reset-token");
+    assert.equal(calls[1].url, "/api/admin/forwarding/subscriptions/7/reset-token");
     assert.deepEqual(JSON.parse(calls[2].init.body), { name: "existing", user_ids: [1] });
-    assert.equal(calls[3].url, "/api/singbox/users/19/export?address_family=ipv6");
+    assert.equal(calls[3].url, "/api/admin/forwarding/singbox/users/19/export?address_family=ipv6");
     assert.equal(calls[3].init.credentials, "same-origin");
-  } finally { globalThis.fetch = originalFetch; globalThis.window = originalWindow; }
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test("subscription page has no persistent bearer-token storage", () => {
@@ -108,9 +109,7 @@ test("subscription page has no persistent bearer-token storage", () => {
 
 test("viewing subscription links always retrieves the saved token with authenticated GET, never reset", async () => {
   const originalFetch = globalThis.fetch;
-  const originalWindow = globalThis.window;
   const calls = [];
-  globalThis.window = { location: { pathname: "/" } };
   globalThis.fetch = async (url, init) => {
     calls.push({ url, init });
     return new Response(JSON.stringify({ token: "saved-token" }), { status: 200 });
@@ -119,21 +118,19 @@ test("viewing subscription links always retrieves the saved token with authentic
     for (let index = 0; index < 2; index++) assert.deepEqual(await api.getSubscriptionLink(7), { token: "saved-token" });
     assert.equal(calls.length, 2);
     for (const { url, init } of calls) {
-      assert.equal(url, "/api/subscriptions/7/link");
+      assert.equal(url, "/api/admin/forwarding/subscriptions/7/link");
       assert.equal(init.method, "GET");
       assert.equal(init.credentials, "same-origin");
       assert.equal(init.cache, "no-store");
       assert.equal(init.body, undefined);
     }
-  } finally { globalThis.fetch = originalFetch; globalThis.window = originalWindow; }
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test("legacy subscription link failure preserves the server warning and never resets automatically", async () => {
   const originalFetch = globalThis.fetch;
-  const originalWindow = globalThis.window;
   const calls = [];
   const warning = "旧订阅需手动重置一次以启用查看；现有地址仍有效";
-  globalThis.window = { location: { pathname: "/" } };
   globalThis.fetch = async (url, init) => {
     calls.push({ url, init });
     return new Response(JSON.stringify({ error: warning, code: "subscription_link_unavailable" }), { status: 409 });
@@ -142,7 +139,7 @@ test("legacy subscription link failure preserves the server warning and never re
     await assert.rejects(api.getSubscriptionLink(7), (error) => error.status === 409 && error.message === warning);
     assert.equal(calls.length, 1);
     assert.equal(calls[0].init.method, "GET");
-  } finally { globalThis.fetch = originalFetch; globalThis.window = originalWindow; }
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test("view and reset have separate controls and failed views cannot leave a stale token modal", () => {
@@ -186,9 +183,7 @@ test("subscription rename validates trimmed Unicode names independently of membe
 
 test("subscription PATCH sends only the name and nodes and preserves server errors", async () => {
   const originalFetch = globalThis.fetch;
-  const originalWindow = globalThis.window;
   const calls = [];
-  globalThis.window = { location: { pathname: "/" } };
   globalThis.fetch = async (url, init) => {
     calls.push({ url, init });
     return new Response(JSON.stringify(calls.length === 1 ? { id: 7, name: "新名称" } : { error: "更新失败" }), { status: calls.length === 1 ? 200 : 400 });
@@ -198,13 +193,13 @@ test("subscription PATCH sends only the name and nodes and preserves server erro
     await assert.rejects(api.updateSubscription(7, { name: "重试" }), /更新失败/);
     assert.equal(calls.length, 2);
     for (const { url, init } of calls) {
-      assert.equal(url, "/api/subscriptions/7");
+      assert.equal(url, "/api/admin/forwarding/subscriptions/7");
       assert.equal(init.method, "PATCH");
       assert.equal(init.credentials, "same-origin");
     }
     assert.deepEqual(JSON.parse(calls[0].init.body), { name: "新名称", user_ids: [99] }, "policy fields never go out");
     assert.deepEqual(Object.keys(JSON.parse(calls[1].init.body)), ["name"]);
-  } finally { globalThis.fetch = originalFetch; globalThis.window = originalWindow; }
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test("the editor is prefilled from the subscription, blocks duplicate saves, and keeps the link", () => {

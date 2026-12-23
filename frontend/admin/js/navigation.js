@@ -19,23 +19,23 @@ function setView(v, focus = false, push = false) {
     window.history[push ? 'pushState' : 'replaceState'](null, '', '#' + v);
   }
   $('new-node').hidden = v !== 'overview' && v !== 'nodes';
-  const isForwarder = v.startsWith('fl-');
-  if (v !== 'fl-console') pendingConsoleForwarderNodeId = null;
-  $('workspace').classList.toggle('is-forwarder-workspace', isForwarder);
-  for (const view of document.querySelectorAll('#workspace > .view')) view.hidden = view.id !== (isForwarder ? 'view-forwarder-embed' : 'view-' + v);
+  const isForwarding = v.startsWith('fl-');
+  if (v !== 'fl-console') terminalNode = 0;
+  $('workspace').classList.toggle('is-forwarding-workspace', isForwarding);
+  for (const view of document.querySelectorAll('#workspace > .view')) view.hidden = view.id !== (isForwarding ? 'view-forwarding' : 'view-' + v);
   const markCurrent = (btn, on) => on ? btn.setAttribute('aria-current', 'page') : btn.removeAttribute('aria-current');
   for (const btn of document.querySelectorAll('.navigation [data-view]')) markCurrent(btn, btn.dataset.view === v);
   markCurrent($('side-user-card'), v === 'account');
   $('side-user-card').classList.toggle('is-active', v === 'account');
   $('page-title').textContent = pageText[v];
   if (focus) $('page-title').focus({preventScroll: true});
+  showForwardingView();
   if (v === 'overview') {
     renderOverviewDashboard();
     startOverviewPolling();
     return loadOverview(true);
   }
   stopOverviewPolling();
-  if (isForwarder) return showForwarderView();
   if (v === 'nodes') renderNodes();
   if (v === 'audit') return loadAuditView();
   if (v === 'latency') { renderTargets(); return loadLatencyTargets(); }

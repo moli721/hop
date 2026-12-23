@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { reorderVisible } from "../src/lib/manual-order.ts";
 import { api } from "../src/api.ts";
+import { setPlace } from "../src/place.ts";
+
+setPlace({ telegram: false, api: "/api/admin/forwarding", token: "", onUnauthorized() {} });
 
 test("full-list moves work in both directions without mutating input", () => {
   const ids = [1, 2, 3, 4];
@@ -19,7 +22,7 @@ test("stale, duplicate and missing IDs fail before persistence", () => {
     assert.throws(() => reorderVisible(...args), /列表已变化/);
   }
 });
-test("order APIs PUT the complete ID array and surface rejected saves", async () => {
+test("saving the order PUTs the complete ID array and surface rejected saves", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, init) => {
@@ -27,12 +30,10 @@ test("order APIs PUT the complete ID array and surface rejected saves", async ()
     return new Response(JSON.stringify({ ok: true }), {status: 200});
   };
   try {
-    await api.reorderNodes([3,1,2]);
     await api.reorderRoutes([2,5,4]);
-    assert.deepEqual(calls.map(call => call.url), ["/api/nodes/order", "/api/routes/order"]);
-    assert.ok(calls.every(call => call.init.method === "PUT"));
-    assert.deepEqual(JSON.parse(calls[0].init.body), {ids: [3,1,2]});
-    assert.deepEqual(JSON.parse(calls[1].init.body), {ids: [2,5,4]});
+    assert.equal(calls[0].url, "/api/admin/forwarding/routes/order");
+    assert.equal(calls[0].init.method, "PUT");
+    assert.deepEqual(JSON.parse(calls[0].init.body), {ids: [2,5,4]});
     globalThis.fetch = async () => new Response(JSON.stringify({error: "列表已变化"}), {status: 400});
     await assert.rejects(api.reorderRoutes([2,5,4]), /列表已变化/);
   } finally { globalThis.fetch = originalFetch; }

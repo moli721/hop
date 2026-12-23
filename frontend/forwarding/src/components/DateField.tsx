@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { addDays, addMonths, compareDays, formatDay, formatMoment, monthGrid, momentOf, parseMoment } from "../lib/calendar";
 import type { Day, Moment } from "../lib/calendar";
-import "./date-field.css";
+import { onAnyScroll, place as host, targetOf } from "../place";
 
 const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -106,16 +106,16 @@ function DatePopover({ anchor, value, withTime, min, presets, onChange, onClose 
     }
     position();
     window.addEventListener("resize", position);
-    window.addEventListener("scroll", position, true);
+    const stopScroll = onAnyScroll(position);
     return () => {
       window.removeEventListener("resize", position);
-      window.removeEventListener("scroll", position, true);
+      stopScroll();
     };
   }, [anchor, months, withTime]);
 
   useEffect(() => {
     function outside(event: PointerEvent) {
-      const target = event.target as Node;
+      const target = targetOf(event);
       if (!popRef.current?.contains(target) && !anchor.current?.contains(target)) onClose(false);
     }
     document.addEventListener("pointerdown", outside);
@@ -272,7 +272,7 @@ function DatePopover({ anchor, value, withTime, min, presets, onChange, onClose 
         {withTime && <button type="button" className="btn sm primary" onClick={() => onClose(true)}>完成</button>}
       </footer>
     </div>,
-    document.body,
+    host.layer,
   );
 }
 
@@ -289,7 +289,7 @@ function TimeUnit({ label, value, max, step, onChange }: { label: string; value:
     }
   }
   function onWheel(event: ReactWheelEvent<HTMLInputElement>) {
-    if (document.activeElement !== event.currentTarget) return;
+    if (host.root.activeElement !== event.currentTarget) return;
     nudge(event.deltaY < 0 ? 1 : -1);
   }
   function settle() {

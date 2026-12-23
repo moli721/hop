@@ -32,7 +32,7 @@ function renderAudit() {
       h('td.audit-target-cell', h('span.audit-target-name' + (gone ? '.is-deleted' : ''), target),
         node_id && action === 'delete' && [
           gone && [' ', h('span.audit-del-tag', '已删除')], ' ',
-          h('button.btn.small', { click: () => { try { showUninstall(node_id, name); } catch (err) { report(err); } } }, '卸载命令'),
+          h('button.btn.small', { click: () => { try { showUninstall(node_id, name, ui.forwardingEnabled); } catch (err) { report(err); } } }, '卸载命令'),
         ].flat()),
       h('td.audit-detail-cell' + (detail ? '' : '.is-empty'), detail || '—')));
   }
@@ -41,7 +41,7 @@ function renderAudit() {
   empty($('audit-empty'), rows.length ? '' : total ? '没有匹配的记录。清空搜索词或把分类改回「全部分类」。' : '还没有操作记录。');
 }
 function loadAuditView() {
-  return Promise.all([loadAudit(), ui.forwarderEnabled && loadForwarderAudit()]);
+  return Promise.all([loadAudit(), ui.forwardingEnabled && loadForwardingAudit()]);
 }
 async function loadAudit() {
   const run = ++ui.auditRun;

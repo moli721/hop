@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
-import { apiPrefix, isTelegramMode } from "../api";
+import { place } from "../place.ts";
 
-// 后台把流量审计和在线 IP 的变化经 /api/events 推过来。整站共用一条
+// 流量审计和在线 IP 的变化由服务端推过来。整站共用一条
 // 连接：有页面订阅就开着，最后一个订阅的页面离开就关掉。断线由 EventSource
 // 自己重连；页面各自保留一个慢速轮询，推送暂时不通只是没那么及时。
 
@@ -22,7 +22,7 @@ function setConnected(next: boolean) {
 }
 
 function open() {
-  const es = new EventSource(`${apiPrefix()}/events`);
+  const es = new EventSource(`${place.api}/events`);
   source = es;
   es.onopen = () => setConnected(true);
   es.onerror = () => {
@@ -60,7 +60,7 @@ export function useLiveEvents(handlers: LiveHandlers): boolean {
 
   useEffect(() => {
     // Telegram 小程序靠请求头鉴权，EventSource 带不了请求头，只能走轮询。
-    if (typeof EventSource === "undefined" || isTelegramMode()) return;
+    if (typeof EventSource === "undefined" || place.telegram) return;
     const entry: LiveHandlers = { audit: onAudit, online: onOnline };
     subscribers.add(entry);
     if (!source) open();

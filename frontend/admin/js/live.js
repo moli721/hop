@@ -64,7 +64,7 @@ function scheduleAdminRefresh(load, delay, view) {
   }, delay));
 }
 function handleAdminEvent({ kind }) {
-  if (['agent_enrolled', 'node_changed', 'ota_updated', 'forwarder_attach_failed'].includes(kind)) scheduleAdminRefresh(loadNodes, 250);
+  if (['agent_enrolled', 'node_changed', 'ota_updated'].includes(kind)) scheduleAdminRefresh(loadNodes, 250);
   else if (kind === 'block_done') scheduleAdminRefresh(loadBlockOverview, 300, 'block');
   else if (kind === 'targets_changed' || kind === 'observations_done') scheduleAdminRefresh(loadLatencyTargets, 2000, 'latency');
   else if (['speedtest_done', 'ipquality_done', 'route_done'].includes(kind)) scheduleAdminRefresh(loadTargets, 1000, 'targets');

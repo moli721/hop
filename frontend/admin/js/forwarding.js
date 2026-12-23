@@ -1,85 +1,61 @@
-let pendingConsoleForwarderNodeId = null, forwarderSSOPending = false, forwarderSSOError = '';
-function setForwarderEnabled(enabled) {
-  ui.forwarderEnabled = enabled;
-  $('forwarder-alert-panel').hidden = $('forwarder-audit-panel').hidden = !enabled;
-  const group = $('nav-forwarder-group');
-  group.hidden = $('nav-forwarder-label').hidden = !enabled;
+// ── 转发：五个页面是一个独立模块，第一次打开时才下载，画进 #forwarding-host ──
+let forwardingPages = null, forwardingLoading = false, forwardingLoadError = '', terminalNode = 0;
+function setForwardingEnabled(enabled) {
+  ui.forwardingEnabled = enabled;
+  $('forwarding-alert-panel').hidden = $('forwarding-audit-panel').hidden = !enabled;
+  const group = $('nav-forwarding-group');
+  group.hidden = $('nav-forwarding-label').hidden = !enabled;
   if (enabled) {
-    if (!group.childElementCount) group.append($('forwarder-nav-buttons').content.cloneNode(true));
+    if (!group.childElementCount) group.append($('forwarding-nav-buttons').content.cloneNode(true));
     return;
   }
   group.replaceChildren();
-  ui.forwarderOnline = null;
-  ui.forwarderNodes = [];
-  ui.forwarderAlertRun++;
-  ui.forwarderAuditRun++;
-  ui.forwarderAlertSettings = null;
-  ui.forwarderAuditEntries = [];
-  $('forwarder-audit-rows').replaceChildren();
-  $('forwarder-alert-excluded').replaceChildren();
-  $('forwarder-alert-settings').hidden = true;
-  pendingConsoleForwarderNodeId = null;
-  forwarderSSOError = '';
-  if ($('forwarder-frame').hasAttribute('src')) $('forwarder-frame').removeAttribute('src');
+  ui.forwardingOnline = null;
+  ui.forwardingAuditRun++;
+  ui.forwardingAuditEntries = [];
+  $('forwarding-audit-rows').replaceChildren();
+  $('forwarding-alert-settings').hidden = true;
+  $('forwarding-alert-save-btn').disabled = $('forwarding-alert-test-btn').disabled = true;
+  terminalNode = 0;
+  forwardingPages?.destroy();
+  forwardingPages = null;
 }
-function postForwarder(message) {
-  const frame = $('forwarder-frame');
-  if (frame.hasAttribute('src')) frame.contentWindow.postMessage(message, window.location.origin);
+async function loadForwardingPages() {
+  if (forwardingLoading) return;
+  forwardingLoading = true;
+  const { revision } = ui;
+  try {
+    const { mount } = await import($('view-forwarding').dataset.module);
+    if (revision === ui.revision) forwardingPages = mount($('forwarding-host'), {
+      publicOrigin: () => ui.origin || location.origin,
+      tell,
+      openView: view => setView(view, true, true),
+      onUnauthorized: () => showLogin('会话已失效，请重新登录。'),
+    });
+  } catch { forwardingLoadError = '转发页面没有加载出来，请检查网络后重试。'; }
+  forwardingLoading = false;
+  showForwardingView();
 }
-function showForwarderView() {
-  if (!ui.view.startsWith('fl-')) return;
-  const frame = $('forwarder-frame');
-  const error = !ui.forwarderEnabled ? '转发服务桥接未启用。' : ui.forwarderOnline === null ? '正在连接转发服务…'
-    : !ui.forwarderOnline ? '转发服务暂时离线，请稍后重试。' : forwarderSSOError;
-  $('forwarder-offline-text').textContent = error;
-  $('forwarder-offline-box').hidden = !error;
-  frame.hidden = !!error;
-  if (error) return;
-  const tab = ui.view.slice(3);
-  const nodeId = tab === 'console' ? pendingConsoleForwarderNodeId : null;
-  if (!frame.hasAttribute('src')) {
-    frame.src = '/fl/?embed=1&brand=' + encodeURIComponent('Hop · CONTROL PANEL') + '&theme=' + encodeURIComponent(document.documentElement.dataset.theme) + '&tab=' + encodeURIComponent(tab) + (nodeId ? '&node=' + nodeId : '');
-  } else {
-    postForwarder({ type: 'hop:navigate', tab, nodeId: nodeId || undefined });
-  }
+function showForwardingView() {
+  if (!ui.authenticated) return;
+  if (!ui.view.startsWith('fl-')) { forwardingPages?.show(null); return; }
+  const problem = !ui.forwardingEnabled ? '这套 Hop 没有开启转发功能。' : ui.forwardingOnline === null ? '正在连接转发服务…'
+    : !ui.forwardingOnline ? '转发服务暂时离线，请稍后重试。' : forwardingLoadError;
+  $('forwarding-offline-text').textContent = problem;
+  $('forwarding-offline-box').hidden = !problem;
+  $('forwarding-host').hidden = !!problem;
+  if (problem) return;
+  if (!forwardingPages) { loadForwardingPages(); return; }
+  forwardingPages.show(ui.view.slice(3), { node: terminalNode });
+  terminalNode = 0;
 }
-function openForwarderConsole(id) {
-  if (!integer(id)) return;
-  pendingConsoleForwarderNodeId = id;
+function openForwardingConsole(id) {
+  terminalNode = id;
   setView('fl-console', true, true);
 }
-$('forwarder-frame').addEventListener('load', () => {
-  if (!$('forwarder-frame').hasAttribute('src')) return;
-  // Navigation or a theme change can arrive before the child installs its listeners.
-  postForwarder({ type: 'hop:theme', theme: document.documentElement.dataset.theme });
-  showForwarderView();
-});
-async function renewForwarderSSO() {
-  if (forwarderSSOPending || !ui.authenticated || !ui.forwarderEnabled) return;
-  forwarderSSOPending = true;
-  try {
-    const res = await api('/api/admin/forwarder/sso', { body: {} });
-    if (!res.ok) throw new ApiError(res.error || '暂时无法登录转发服务。');
-    forwarderSSOError = '';
-    postForwarder({ type: 'hop:sso-ready' });
-  } catch (err) {
-    if (!err.silent) forwarderSSOError = err.message;
-  } finally {
-    forwarderSSOPending = false;
-    if (ui.authenticated) showForwarderView();
-  }
-}
-window.addEventListener('message', e => {
-  if (e.origin !== window.location.origin || e.source !== $('forwarder-frame').contentWindow) return;
-  if (e.data?.type === 'hop:open-nodes' && ui.authenticated && ui.forwarderEnabled) setView('nodes', true, true);
-  if (e.data?.type === 'hop:forwarder-need-sso') renewForwarderSSO();
-  if (e.data?.type === 'hop:forwarder-notice' && ui.authenticated && ui.forwarderEnabled) {
-    const msg = text(e.data.message);
-    if (msg) tell(msg, e.data.level === 'error' || e.data.level === 'warn');
-  }
-});
-$('forwarder-reconnect').addEventListener('click', e => busy(e.currentTarget, async () => {
+$('forwarding-reconnect').addEventListener('click', e => busy(e.currentTarget, async () => {
+  // A module that failed to load stays failed until the page is loaded again.
+  if (forwardingLoadError) return location.reload();
   await loadNodes();
-  if (ui.forwarderOnline && forwarderSSOError) await renewForwarderSSO();
-  else showForwarderView();
+  showForwardingView();
 }));

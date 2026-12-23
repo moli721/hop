@@ -1,3 +1,5 @@
+import { place } from "./place.ts";
+
 export type AuthType = "key" | "password";
 export type Protocol = "tcp" | "tcp+udp";
 export type NodeStatus = "unknown" | "online" | "offline";
@@ -111,13 +113,6 @@ export interface SingBoxDiscovery {
   port: number;
   running: boolean;
 }
-
-// Ports are allocated upward from the start of the pool, so starting at 1
-// would hand the first route a privileged port that scanners flag and cloud
-// security-group templates treat specially. 10000 keeps allocations in the
-// range operators expect to see.
-export const DEFAULT_PORT_START = 10000;
-export const DEFAULT_PORT_END = 65535;
 
 export interface Node {
   id: number;
@@ -446,51 +441,12 @@ export interface TrafficAuditPage {
   machines: string[] | null;
 }
 
-export interface Enrollment {
-  secret: string;
-  url: string;
-}
-
-export interface RecoveryProof {
-  username: string;
-  recovery_code: string;
-}
-
 export class ApiError extends Error {
   readonly status: number;
-  /** 页面要据此给出下一步的错误才带，例如 node_unreachable。 */
-  readonly code?: string;
-  constructor(status: number, message: string, code?: string) {
+  constructor(status: number, message: string) {
     super(message);
     this.status = status;
-    this.code = code;
   }
-}
-
-let telegramToken = "";
-
-export function setTelegramToken(token: string) {
-  telegramToken = token;
-}
-
-/** The page runs in one of two places: Telegram's Mini App, or a frame inside the admin. */
-export function isTelegramMode(): boolean {
-  return typeof window !== "undefined" && /^\/telegram\/?$/.test(window.location.pathname);
-}
-
-const embeddedBrand = typeof window !== "undefined" ? (new URLSearchParams(window.location.search).get("brand")?.trim() || "CONTROL PANEL") : "CONTROL PANEL";
-
-export function embedBrand(): string {
-  return embeddedBrand;
-}
-
-export function openMachines() {
-  window.parent.postMessage({ type: "hop:open-nodes" }, window.location.origin);
-}
-
-/** Shows a message in the admin around this page, where it outlives a tab change. */
-export function notifyAdmin(level: "info" | "warn" | "error", message: string) {
-  window.parent.postMessage({ type: "hop:forwarder-notice", level, message }, window.location.origin);
 }
 
 /** Asks the admin, not the forwarding engine: only it knows every machine. */
@@ -501,24 +457,9 @@ export async function resolveTargets(hosts: string[]): Promise<Record<string, Ta
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ hosts }),
   });
+  if (res.status === 401) place.onUnauthorized();
   if (!res.ok) throw new ApiError(res.status, `请求失败 (${res.status})`);
   return ((await res.json()) as { targets: Record<string, TargetPlace> }).targets;
-}
-
-export function isSubpathMount(): boolean {
-  return typeof window !== "undefined" && (window.location.pathname === "/fl" || window.location.pathname.startsWith("/fl/"));
-}
-
-export function apiPrefix(): string {
-  return isSubpathMount() ? "/fl/api" : "/api";
-}
-
-// External clients and managed nodes need the public panel URL, even when
-// the browser reaches its API through a same-origin proxy.
-let cachedPublicOrigin = "";
-
-export function getPublicOrigin(): string {
-  return cachedPublicOrigin || window.location.origin;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -526,16 +467,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 async function requestWithHeaders<T>(path: string, init?: RequestInit): Promise<{ body: T; headers: Headers }> {
-  const telegram = isTelegramMode();
-  if (telegram && path !== "/telegram/auth" && !telegramToken) {
-    throw new ApiError(401, "请从 Telegram Bot 重新打开面板");
-  }
   const headers = new Headers(init?.headers);
   if (init?.body) headers.set("Content-Type", "application/json");
-  if (telegram && telegramToken) headers.set("Authorization", `Bearer ${telegramToken}`);
-  const res = await fetch(`${apiPrefix()}${path}`, {
+  if (place.token) headers.set("Authorization", `Bearer ${place.token}`);
+  const res = await fetch(`${place.api}${path}`, {
     ...init,
-    credentials: telegram ? "omit" : "same-origin",
+    credentials: place.telegram ? "omit" : "same-origin",
     headers,
   });
 
@@ -547,8 +484,9 @@ async function requestWithHeaders<T>(path: string, init?: RequestInit): Promise<
       body && typeof body === "object" && "error" in body
         ? String(body.error)
         : `请求失败 (${res.status})`;
-    const code = body && typeof body === "object" && "code" in body ? String(body.code) : undefined;
-    throw new ApiError(res.status, message, code);
+    // A wrong password at the terminal gate is not the end of the session.
+    if (res.status === 401 && path !== "/console/unlock") place.onUnauthorized();
+    throw new ApiError(res.status, message);
   }
   return { body: body as T, headers: res.headers };
 }
@@ -583,34 +521,11 @@ export const api = {
   deleteSubscription: (id: number) => request<{ ok: boolean }>(`/subscriptions/${id}`, { method: "DELETE" }),
   resetSubscriptionToken: (id: number) => post<{ token: string }>(`/subscriptions/${id}/reset-token`),
   getSubscriptionLink: (id: number) => request<{ token: string }>(`/subscriptions/${id}/link`, { method: "GET", cache: "no-store" }),
-  telegramMachineDraft: (draft: string) => request<{ input: Omit<NodeInput, "secret">; expires_at: string }>(`/telegram/machine-draft?draft=${encodeURIComponent(draft)}`),
-  telegramAuth: (init_data: string) => post<{ token: string; expires_at: string }>("/telegram/auth", { init_data }),
-  setupStatus: () => request<{ setup_needed: boolean }>("/setup/status"),
-  setup: (username: string, password: string) =>
-    post<Enrollment>("/setup", { username, password }),
-  confirmSetup: (username: string, code: string) =>
-    post<{ enrolled: boolean }>("/setup/confirm", { username, code }),
-  login: (username: string, password: string, code: string) =>
-    post<{ username: string }>("/login", { username, password, code }),
-  me: async () => {
-    const account = await request<{ username: string; public_url?: string }>("/me");
-    const origin = account.public_url?.trim().replace(/\/+$/, "");
-    if (origin) cachedPublicOrigin = origin;
-    return account;
-  },
+  telegramAuth: (init_data: string) => post<{ token: string; expires_at: string }>("/auth", { init_data }),
 
-  recoveryQuestion: (proof: RecoveryProof) =>
-    post<{ question: string; totp_required: boolean }>("/recovery/question", proof),
-  resetForgottenPassword: (input: RecoveryProof & { answer: string; code: string; password: string }) =>
-    post<{ ok: boolean }>("/recovery/reset", input),
-
-  reorderNodes: (ids: number[]) => request<{ ok: boolean }>("/nodes/order", { method: "PUT", body: JSON.stringify({ ids }) }),
   listNodes: () => request<Node[] | null>("/nodes"),
-  createNode: (input: NodeInput) => post<Node>("/nodes", input),
   updateNode: (id: number, input: NodeInput) =>
     request<Node>(`/nodes/${id}`, { method: "PUT", body: JSON.stringify(input) }),
-  /** force 只删面板里的记录，不去机器上清理，给已经没了的机器用。 */
-  deleteNode: (id: number, force = false) => request<{ ok: boolean }>(`/nodes/${id}${force ? "?force=1" : ""}`, { method: "DELETE" }),
   probeNode: (id: number) => post<ProbeResult>(`/nodes/${id}/probe`),
   agents: () => request<Record<string, NodeAgent> | null>("/agents"),
 
@@ -618,7 +533,7 @@ export const api = {
   listRoutes: () => request<Route[] | null>("/routes"),
   createRoute: (input: RouteInput) => saveRoute("/routes", "POST", input),
   updateRoute: (id: number, input: RouteInput) => saveRoute(`/routes/${id}`, "PUT", input),
-  syncState: (since: number) => request<SyncState>(`/hop-orchestrator-state?since=${since}`),
+  syncState: (since: number) => request<SyncState>(`/routes/state?since=${since}`),
   deleteRoute: (id: number) => request<DeleteResult>(`/routes/${id}`, { method: "DELETE" }),
   applyRoute: (id: number) => post<ApplyResult>(`/routes/${id}/apply`),
   verifyRoute: (id: number) => post<VerifyReport>(`/routes/${id}/verify`),
@@ -634,7 +549,7 @@ export const api = {
   quotas: () => request<QuotaState[] | null>("/quotas"),
   listSingBoxUsers: () => request<SingBoxUser[] | null>("/singbox/users"),
   scanSingBox: (nodeID: number) => request<SingBoxDiscovery[] | null>(`/nodes/${nodeID}/singbox/scan`),
-  batchSingBoxUsers: (ids: number[], action: NodeBatchAction) => post<NodeBatchResult>("/hop-singbox/batch", { user_ids: ids, ...action }),
+  batchSingBoxUsers: (ids: number[], action: NodeBatchAction) => post<NodeBatchResult>("/singbox/batch", { user_ids: ids, ...action }),
   createSingBoxUser: (input: SingBoxUserInput) => post<SingBoxUser>("/singbox/users", input),
   updateSingBoxUser: (id: number, input: SingBoxUserUpdate) => request<{ ok: boolean }>(`/singbox/users/${id}`, { method: "PUT", body: JSON.stringify(input) }),
   changeSingBoxPort: (id: number, port: number) => request<SingBoxPortMove>(`/singbox/users/${id}/port`, { method: "PUT", body: JSON.stringify({ port }) }),
@@ -654,8 +569,7 @@ export const api = {
     ),
 
   consoleStatus: () => request<{ unlocked: boolean }>("/console/status"),
-  consoleUnlock: (password: string, code: string) =>
-    post<{ unlocked: boolean }>("/console/unlock", { password, code }),
+  consoleUnlock: (password: string) => post<{ unlocked: boolean }>("/console/unlock", { password }),
   consoleCommands: () => request<ConsoleCommand[] | null>("/console/commands"),
   createConsoleCommand: (name: string, command: string) =>
     post<ConsoleCommand>("/console/commands", { name, command }),
@@ -671,11 +585,10 @@ export const api = {
  */
 export function consoleSocketURL(nodeID: number): string {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${scheme}//${window.location.host}${apiPrefix()}/nodes/${nodeID}/console`;
+  return `${scheme}//${window.location.host}${place.api}/nodes/${nodeID}/console`;
 }
 
 export interface NodeInput {
-  name: string;
   host: string;
   ssh_port: number;
   ssh_user: string;

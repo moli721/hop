@@ -3,24 +3,22 @@ for (const id of ['group-filter','publication-filter']) $(id).addEventListener('
 $('enroll-node-select').addEventListener('change', e => { $('generate-enrollment').disabled = !e.target.value; });
 onClick('generate-enrollment', () => enrollment(nodeById(Number($('enroll-node-select').value))));
 
-function forwarderActionSummary(action, result) {
-  if (action === 'forwarder-probe') {
+function forwardingActionSummary(action, result) {
+  if (action === 'probe') {
     const { facts, udp } = result, version = text(facts?.RealmVersion);
     const status = udp?.Supported === true ? 'UDP 通' : udp?.Supported === false ? 'UDP 不通' : 'UDP 未知/跳过';
     return [[text(facts?.OSID), text(facts?.Arch)].filter(Boolean).join('/'), version && 'Realm ' + version, status].filter(Boolean).join(' · ');
   }
   const version = text(result.realm?.realm_version), connected = result.agent?.connected;
   const agent = connected === true ? '审计 Agent 已连接' : connected === false ? '审计 Agent 未连接' : '';
-  return [version && 'Realm ' + version, agent].filter(Boolean).join(' · ') || text(result.message);
+  return [version && 'Realm ' + version, agent].filter(Boolean).join(' · ');
 }
-async function runForwarderAction(action, n) {
-  const label = action === 'forwarder-probe' ? '转发连通性探测' : '转发组件修复';
+async function runForwardingAction(action, n) {
+  const label = action === 'probe' ? '转发连通性探测' : '转发组件修复';
   tell(`「${n.name}」正在进行${label}…`);
-  const result = await api(`/api/admin/nodes/${n.id}/${action}`, { body: {} });
+  const result = await api(`/api/admin/nodes/${n.id}/forwarding/${action}`, { body: {} });
   await loadNodes();
-  const warning = result.forwarder_warning || result.warning || result.error || result.realm?.error || result.agent?.error
-    || (result.ok === false ? text(result.message) || '请检查转发服务状态。' : '');
-  tell(`「${n.name}」${label}${warning ? '未完成。' + warning : '完成。' + forwarderActionSummary(action, result)}`, !!warning);
+  tell(`「${n.name}」${label}完成。${forwardingActionSummary(action, result)}`);
 }
 const triggerNode = (test, done, body = {}) => async n => {
   await api(`/api/admin/nodes/${n.id}/${test}/trigger`, { body });
@@ -42,10 +40,10 @@ function tellUnpublished(ids) {
   } });
 }
 const nodeActions = {
-  'forwarder-console': n => openForwarderConsole(n.forwarder?.forwarder_node_id),
-  'forwarder-attach': n => openForwarderAttach(n),
-  'forwarder-probe': n => runForwarderAction('forwarder-probe', n),
-  'forwarder-repair': n => runForwarderAction('forwarder-repair', n),
+  'forwarding-console': n => openForwardingConsole(n.id),
+  'forwarding-attach': n => openForwardingAttach(n),
+  'forwarding-probe': n => runForwardingAction('probe', n),
+  'forwarding-repair': n => runForwardingAction('repair', n),
   history: n => { openHeartbeatHistory(n); },
   report: n => showReport(n),
   speedtest: triggerNode('speedtest', '已下发单线程测速指令，Agent 将在 5 秒内按当前测速配置启动回程与去程测速。'),
@@ -78,7 +76,7 @@ function openNodeMenu(btn, n) {
     agentItem('bgp', '刷新 BGP 拓扑', '自动刷新双栈 BGP 与 RPKI'),
     agentItem('schedule_task', '定时预约测试', '为该机器预约指定时间点测试'),
     h('div.act-menu-label', '维护与详情'),
-    ui.forwarderEnabled && n.forwarder?.linked && [item('forwarder-probe', '探测转发连通性'), item('forwarder-repair', '修复转发组件')],
+    ui.forwardingEnabled && n.forwarding && [item('forwarding-probe', '探测转发连通性'), item('forwarding-repair', '修复转发组件')],
     item('history', '心跳详情'),
     item('report', '观测导入'),
     agentItem('upgrade', '升级 Agent', '生成原地升级指令'),
@@ -130,7 +128,7 @@ document.addEventListener('click', e => {
     const data = await api('/api/admin/session', {sessionCheck:true});
     if (!data.ok) { showLogin(); return; }
     ui.account = data.account;
-    setForwarderEnabled(data.forwarder_enabled);
+    setForwardingEnabled(data.forwarding_enabled);
     hydrateFromSnap();
     showApp();
     await loadNodes();

@@ -16,8 +16,8 @@ import {
   type VerifyReport,
   ipv6DialAddress,
   ipv6Reachable,
-  isTelegramMode,
 } from "../api";
+import { readPreference, writePreference } from "../lib/preferences";
 import { ArrowDown, ArrowUp, BarChart3, DoorOpen, Gauge, Globe, MapPin, Pencil, Play, Plus, ShieldCheck, Signpost, Square, Trash2, Waypoints, X } from "lucide-react";
 import { Banner, Modal } from "../components/Modal";
 import { useConfirm } from "../components/ConfirmDialog";
@@ -25,7 +25,7 @@ import { ActionButton } from "../components/ActionButton";
 import { Card } from "../components/Card";
 import { CopyIconButton } from "../components/CopyButton";
 import { Flag } from "../components/Flag";
-import { EmptyState, MachinesButton } from "../components/EmptyState";
+import { EmptyState, MachinesButton, needMachineText } from "../components/EmptyState";
 import { ListToolbar } from "../components/ListToolbar";
 import { PageHeader } from "../components/PageHeader";
 import { Drawer } from "../components/Drawer";
@@ -35,13 +35,12 @@ import { OnlineChip, OnlinePeersDialog } from "../components/OnlinePeers";
 import { useOnlineIPs } from "../lib/online-ips";
 import { useLandingPlaces } from "../lib/landing";
 import { useRouteSync } from "../lib/route-sync";
-import "./management-redesign.css";
 import { regionOf, toneOf } from "../lib/region";
 import { ageOf, describeAge, formatBytes, staleAfterMs } from "../lib/format";
 
 type Family = "v4" | "v6";
 
-const FAMILY_KEY = "hop-forwarder-routes-family";
+const FAMILY_KEY = "hop-forwarding-routes-family";
 
 const FAMILY_OPTIONS = [
   { id: "v4", label: "IPv4 转发" },
@@ -49,7 +48,7 @@ const FAMILY_OPTIONS = [
 ] as const;
 
 function storedFamily(): Family {
-  return localStorage.getItem(FAMILY_KEY) === "v6" ? "v6" : "v4";
+  return readPreference(FAMILY_KEY) === "v6" ? "v6" : "v4";
 }
 
 // entryAddress is what a client actually points at: the entry node's reachable
@@ -230,7 +229,7 @@ export function Routes() {
   const [enabledFilter, setEnabledFilter] = useState("all");
   const [allRoutes, setRoutes] = useState<Route[]>([]);
   const [nodes, setNodes] = useState<Node[]>([]);
-  const needsMachine = !isTelegramMode() && nodes.length === 0;
+  const needsMachine = nodes.length === 0;
   const [statuses, setStatuses] = useState<RouteStatus[]>([]);
   const [traffic, setTraffic] = useState<Record<string, Traffic>>({});
   const [quotas, setQuotas] = useState<QuotaState[]>([]);
@@ -245,7 +244,7 @@ export function Routes() {
   const [creating, setCreating] = useState(false);
   const [applyResult, setApplyResult] = useState<ApplyResult | null>(null);
   const [verifyReport, setVerifyReport] = useState<VerifyReport | null>(null);
-  const [view, chooseView] = useLayoutView("hop-forwarder-routes-view", "card");
+  const [view, chooseView] = useLayoutView("hop-forwarding-routes-view", "card");
   const [family, setFamily] = useState<Family>(storedFamily);
   const [confirm, confirmDialog] = useConfirm();
   const sync = useRouteSync(() => void refresh());
@@ -259,7 +258,7 @@ export function Routes() {
 
   function chooseFamily(next: Family) {
     setFamily(next);
-    localStorage.setItem(FAMILY_KEY, next);
+    writePreference(FAMILY_KEY, next);
   }
 
   const fail = (err: unknown) => setError(err instanceof ApiError ? err.message : "请求失败");
@@ -297,7 +296,7 @@ export function Routes() {
         api.status(),
         api.traffic(),
         api.quotas(),
-        // Hop can add the first machine without remounting this iframe.
+        // The first machine may be added while this page is open.
         needsMachine ? api.listNodes() : undefined,
       ]);
       if (order.acceptsRead(version)) setRoutes(r ?? []);
@@ -580,9 +579,9 @@ export function Routes() {
   const totalOut = counted.reduce((sum, t) => sum + t.bytes_out, 0);
 
   function emptyDescription() {
-    if (needsMachine) return "先在机器列表添加机器并开启转发，再来创建链路。";
+    if (needsMachine) return needMachineText("创建链路");
     if (familyRoutes.length > 0) return "试试其他搜索关键词或状态。";
-    if (routes.length === 0) return isTelegramMode() ? "先在节点页添加并探测节点，再来建第一条转发链路。" : "创建第一条转发链路。";
+    if (routes.length === 0) return "创建第一条转发链路。";
     return family === "v6"
       ? "新建链路时勾选「入口监听 IPv6」，或编辑已有链路打开它。首跳节点需要有全局 IPv6 地址。"
       : "现有链路都开了 IPv6 入口。";
@@ -707,7 +706,7 @@ export function Routes() {
             {shown.map((route, cardIndex) => {
               const target = order.targetProps(route.id, visibleIDs);
               return (
-              <Card index={cardIndex} key={route.id} {...target} data-sync={sync.syncing.has(route.id) ? "applying" : undefined} className={`route-card route-ticket health-${healthOf(route)} ${target.className}`}>
+              <Card index={cardIndex} key={route.id} {...target} data-sync={sync.syncing.has(route.id) ? "applying" : undefined} className={`route-card route-ticket ${target.className}`}>
                 <div className="ticket-body">
                 <div className="ticket-main">
                   <div className="route-head">

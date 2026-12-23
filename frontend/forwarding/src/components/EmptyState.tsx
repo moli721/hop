@@ -1,9 +1,14 @@
 import type { ReactNode } from "react";
-import { openMachines } from "../api";
+import { place } from "../place";
 import { Mascot } from "./Mascot";
 
+/** The Mini App cannot add machines, so there it only says where to. */
+export const NO_MACHINES = "还没有开启转发的机器，请在后台的「机器」里接入";
+export const needMachineText = (next: string) => place.telegram ? NO_MACHINES : `先在机器列表添加机器并开启转发，再来${next}。`;
+
 export function MachinesButton() {
-  return <button type="button" className="btn primary" onClick={openMachines}>前往机器列表添加 / 开启转发</button>;
+  if (place.telegram) return null;
+  return <button type="button" className="btn primary" onClick={() => place.openView("nodes")}>前往机器列表添加 / 开启转发</button>;
 }
 
 interface Props {

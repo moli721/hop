@@ -6,20 +6,12 @@ function setOptions(sel, options, fallback) {
   sel.value = options.some(o => o.value === before) ? before : fallback;
 }
 function renderFilters() {
-  const names = groups(), picker = $('enroll-node-select'), origin = ui.origin;
+  const names = groups(), picker = $('enroll-node-select');
   setOptions($('group-filter'), [option('all','全部分组'), option('none','未分组'), ...names.map(g => option('group:' + g, g))], 'all');
   $('group-options').replaceChildren(...names.map(g => option(g,g)));
   setOptions(picker, [option('', ui.nodes.length ? '请选择节点' : '暂无节点，请先新增'), ...ui.nodes.map(n => option(n.id, `${n.name} · ${n.location} (#${n.id})`))], '');
   picker.disabled = !ui.nodes.length;
   $('generate-enrollment').disabled = !picker.value;
-  $('service-command').textContent = origin ? [
-    'install -d -m 0700 "$HOME/.config/systemd/user"',
-    `curl -fsS ${quote(origin + '/hop-agent.service')} -o "$HOME/.config/systemd/user/hop-agent.service" &&`,
-    '  systemctl --user daemon-reload &&',
-    '  systemctl --user enable --now hop-agent',
-    'sudo loginctl enable-linger "$USER"',
-    'systemctl --user status hop-agent --no-pager'
-  ].join('\n') : '等待服务端返回 HTTPS 地址。';
 }
 // The saved list shows before the server names the latest version.
 const latestVersion = (prefix, fallback) => ui.latestAgentVersion ? prefix + ' v' + ui.latestAgentVersion : fallback;
@@ -70,13 +62,13 @@ function quotaTag({ id, traffic_quota: quota }) {
     click: () => openTrafficLedger(id),
   }, quota.exhausted ? `🛑 流量耗尽已停测 (${usage})` : `流量 ${Math.min(999, Math.round(quota.usage_pct))}% · ${usage}`);
 }
-function forwarderTag(n) {
-  const f = n.forwarder;
-  if (!ui.forwarderEnabled || !f) return null;
-  if (!f.linked) return nodeButton('btn.small.forwarder-open-attach-btn', '＋ 开启转发', 'forwarder-attach', n);
-  return h('span.badge.forwarder-badge',
-    { title: ui.forwarderOnline ? `SSH ${f.ssh_port} · 端口池 ${f.port_start}–${f.port_end} · Realm ${f.realm_version || '未知'}` : '转发服务暂时离线' },
-    f.route_count || f.singbox_count ? `转发 · ${f.route_count || 0}链路/${f.singbox_count || 0}节点` : '转发已接入');
+function forwardingTag({ id, forwarding: f }) {
+  // The saved list, shown while the fresh one loads, has no connection details.
+  if (!ui.forwardingEnabled || f === undefined) return null;
+  if (!f) return nodeButton('btn.small.forwarding-open-attach-btn', '＋ 开启转发', 'forwarding-attach', { id });
+  return h('span.badge.forwarding-badge',
+    { title: ui.forwardingOnline ? `SSH ${f.ssh_port} · 端口池 ${f.port_start}–${f.port_end} · Realm ${f.realm_version || '未知'}` : '转发服务暂时离线' },
+    f.route_count || f.singbox_count ? `转发 · ${f.route_count}链路/${f.singbox_count}节点` : '转发已接入');
 }
 function testsTag({ tests_config }) {
   const on = testsOn(tests_config), all = ALL_TEST_KEYS.length;
@@ -93,7 +85,7 @@ function nodeRow(n, i, items) {
       h('div.node-meta-row',
         h('span.node-meta-line', { title: summary.full }, summary.display),
         expiry && h('span.exp-tag' + (expiry.cls && '.' + expiry.cls), { title: expiry.title }, expiry.label),
-        quotaTag(n), forwarderTag(n), testsTag(n),
+        quotaTag(n), forwardingTag(n), testsTag(n),
         ui.cnDisplaySelected.size > 0 && ui.cnDisplayNodes.has(n.id) && h('span.tests-tag.is-fast',
           { title: `已加入全国三网延迟检测（重点省份每 ${ui.cnDisplayInterval} 秒采集，其余全国省份每 60 秒静默采集）` }, `三网已启用 · ${ui.cnDisplayInterval}s`))))),
     h('td.cell-group', h('span.group-pill' + (group ? '' : '.is-empty'), group || '未分组')),
@@ -104,7 +96,7 @@ function nodeRow(n, i, items) {
         isNodeOutdated(n) && h('button.agent-up-chip', { 'data-node-upgrade': n.id, title: `当前 ${version || '旧版'}，点击生成升级命令` }, latestVersion('↑ 可升', '↑ 可升级'))),
       h('span.agent-sub', { title: [text(n.os), text(n.agent_version)].filter(Boolean).join(' · ') }, [compactOs(n.os), version].filter(Boolean).join(' · ') || '—')),
     h('td.cell-ops', h('div.row-actions',
-      ui.forwarderEnabled && n.forwarder?.linked && nodeButton('btn.small', '终端', 'forwarder-console', n),
+      ui.forwardingEnabled && n.forwarding && nodeButton('btn.small', '终端', 'forwarding-console', n),
       nodeButton('btn.small', '编辑', 'edit', n),
       nodeButton('btn.small', n.published ? '下架' : '发布', 'publish', n, { disabled: !canPublish, title: canPublish ? null : '收到首次心跳后发布' }),
       h('button.btn.small.act-more-btn', { 'data-node-menu': n.id, 'aria-haspopup': 'menu', 'aria-expanded': false }, h('span', '更多'), h('i.act-more-caret')))));
@@ -141,15 +133,14 @@ async function loadNodes() {
   const run = ++ui.listRun;
   const data = await api('/api/admin/nodes');
   if (run !== ui.listRun) return;
-  const nodes = listIn(data.nodes, '节点清单'), wasOnline = ui.forwarderOnline;
-  setForwarderEnabled(data.forwarder_enabled);
-  ui.forwarderOnline = data.forwarder_online;
-  ui.forwarderNodes = data.forwarder_nodes;
-  if (ui.view === 'system' && ui.forwarderAlertSettings) renderForwarderExclusions();
-  if (wasOnline !== ui.forwarderOnline) showForwarderView();
+  const nodes = listIn(data.nodes, '节点清单'), wasOnline = ui.forwardingOnline;
+  setForwardingEnabled(data.forwarding_enabled);
+  ui.forwardingOnline = data.forwarding_online;
+  if (wasOnline !== ui.forwardingOnline) showForwardingView();
   ui.nodeSort = data.node_sort;
   ui.latestAgentVersion = data.latest_agent_version;
   ui.nodes = nodes;
+  if (ui.shownSettings.has('forwarding-alerts')) renderForwardingExclusions();
   writeAdminSnap('nodes', ui.nodes);
   writeAdminSnap('nodeSort', ui.nodeSort);
   ui.origin = safeOrigin(data.public_url);
@@ -165,7 +156,7 @@ async function loadNodes() {
   if (ui.view === 'latency') renderTargets();
   if (ui.view === 'targets') showRouteSettings();
   if (ui.view === 'block') renderBlockPage();
-  syncOpenForwarderAttachDialog();
+  showAttachDone();
   if ($('agent-upgrade-dialog').open && ui.upgradeNodeIds.length) renderUpgradeDialog();
   schedulePendingRefresh();
 }

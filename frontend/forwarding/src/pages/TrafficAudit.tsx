@@ -12,7 +12,6 @@ import { readPreference, writePreference } from "../lib/preferences";
 import { OnlineClients } from "./OnlineClients";
 import { regionOf } from "../lib/region";
 import { siteOf, splitTarget } from "../lib/sites";
-import "./management-redesign.css";
 
 const REFRESH_MS = 3000;
 // 推送在线时新记录随到随取，轮询只是兜底。
@@ -43,7 +42,7 @@ function timeOf(at: Date): string {
 }
 
 type AuditTab = "feed" | "online";
-const TAB_KEY = "hop-forwarder-audit-tab";
+const TAB_KEY = "hop-forwarding-audit-tab";
 
 /** 流量审计分两栏：访问记录看节点访问了什么，在线 IP 看此刻是谁在连。 */
 export function TrafficAudit() {

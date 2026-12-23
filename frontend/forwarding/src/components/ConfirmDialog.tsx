@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { place } from "../place";
+import { useDialog } from "./useDialog";
 
 export interface ConfirmRequest {
   title: string;
@@ -44,20 +46,13 @@ export function useConfirm(): [(request: ConfirmRequest) => Promise<boolean>, Re
     [pending],
   );
 
+  useDialog(backdropRef, pending !== null, () => settle(false));
+
   // 打开时焦点落在「取消」而不是「删除」：这些弹窗几乎都是拦破坏性操作的，
   // 一个回车不该就把东西删了。
   useEffect(() => {
     if (pending) cancelRef.current?.focus();
   }, [pending]);
-
-  useEffect(() => {
-    if (!pending) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && Array.from(document.querySelectorAll("body > .modal-backdrop")).pop() === backdropRef.current) settle(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [pending, settle]);
 
   const dialog = pending ? createPortal(
     <div
@@ -83,7 +78,7 @@ export function useConfirm(): [(request: ConfirmRequest) => Promise<boolean>, Re
         </div>
       </div>
     </div>,
-    document.body,
+    place.layer,
   ) : null;
 
   return [ask, dialog];

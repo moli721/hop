@@ -77,7 +77,7 @@ onClick('alert-save-btn', async () => {
   const { config } = await api('/api/admin/alerts', { body: alertPayload() });
   renderSystemAlerts({ config });
   tell('告警设置已保存。');
-  if (ui.forwarderEnabled) await loadForwarderAlerts({ channelOnly: true });
+  if (ui.forwardingEnabled) await loadForwardingAlerts(showForwardingChannel);
 });
 onClick('alert-test-btn', async () => {
   try {
@@ -147,140 +147,109 @@ onSubmit('acc-branding-form', 'acc-branding-error', async () => {
   tell('站点品牌已保存，公开页已更新。');
 });
 
-const forwarderAlertKeys = ['route_down', 'quota', 'expiry', 'node_offline', 'daily'];
-$('forwarder-alert-daily-hour').append(...Array.from({ length: 24 }, (_, hour) => option(hour, String(hour).padStart(2, '0') + ':00')));
+const forwardingAlertFields = Object.fromEntries(['route_down', 'quota', 'expiry', 'node_offline', 'daily'].map(key => [key, 'forwarding-alert-' + key]));
+$('forwarding-alert-daily-hour').append(...Array.from({ length: 24 }, (_, hour) => option(hour, String(hour).padStart(2, '0') + ':00')));
 
-const selectedForwarderExclusions = () => [...$('forwarder-alert-excluded').querySelectorAll('input:checked')].map(input => Number(input.value));
-function updateForwarderExclusionCount() {
-  $('forwarder-alert-exclusion-count').textContent = `免打扰机器 · 已选 ${selectedForwarderExclusions().length} 台`;
+const selectedForwardingExclusions = () => [...$('forwarding-alert-excluded').querySelectorAll('input:checked')].map(input => Number(input.value));
+function updateForwardingExclusionCount() {
+  $('forwarding-alert-exclusion-count').textContent = `免打扰机器 · 已选 ${selectedForwardingExclusions().length} 台`;
 }
-$('forwarder-alert-excluded').addEventListener('change', updateForwarderExclusionCount);
+$('forwarding-alert-excluded').addEventListener('change', updateForwardingExclusionCount);
 // The inventory and notification settings can arrive in either order.
-function renderForwarderExclusions(ids = selectedForwarderExclusions()) {
-  const names = new Map(ui.forwarderNodes.map(n => [n.id, n.name]));
-  for (const id of ids) if (!names.has(id)) names.set(id, '机器 #' + id);
-  $('forwarder-alert-excluded').replaceChildren(...[...names].map(([id, name]) =>
+function renderForwardingExclusions(ids = selectedForwardingExclusions()) {
+  const picked = ids.map(id => nodeById(id) || { id, name: '机器 #' + id });
+  const names = new Map([...ui.nodes.filter(n => n.forwarding), ...picked].map(n => [n.id, n.name]));
+  $('forwarding-alert-excluded').replaceChildren(...[...names].map(([id, name]) =>
     h('label.blk-sw', h('input', { type: 'checkbox', value: id, checked: ids.includes(id) }), h('span', name))));
-  if (!names.size) $('forwarder-alert-excluded').append(h('span.muted', '暂无可选转发机器。'));
-  updateForwarderExclusionCount();
+  if (!names.size) $('forwarding-alert-excluded').append(h('span.muted', '暂无可选转发机器。'));
+  updateForwardingExclusionCount();
 }
-
-function renderForwarderChannel(data) {
-  const at = name => name && '@' + name.replace(/^@/, ''), label = data.telegram_bound ? '已绑定 Telegram' : '未绑定接收通道';
-  setBadge('forwarder-alert-binding', data.telegram_bound, label);
-  $('forwarder-alert-bot').textContent = [at(data.bot_username), at(data.bound_username), data.bound_user_id && 'Chat ' + data.bound_user_id].filter(Boolean).join(' · ');
-  $('forwarder-alert-status').textContent = label + ' · 链路、代理节点、机器与每日汇总';
-  $('forwarder-alert-sync-btn').hidden = !data.monitor_telegram_ready;
-  $('forwarder-alert-sync-hint').textContent = data.monitor_telegram_ready
-    ? `同步后将使用上方已保存的机器人，接收 Chat ID 为 ${data.monitor_chat_id}。`
-    : '如需复用探针机器人，请先在上方保存 Bot Token 与纯数字 Chat ID。';
+function showForwardingChannel({ telegram_ready: ready }) {
+  $('forwarding-alert-status').textContent = ready ? '用上面同一个 Telegram 机器人发送' : '先在上面填好并启用 Telegram，转发通知才能发出去';
+  $('forwarding-alert-test-btn').disabled = !ready;
 }
-
-async function loadForwarderAlerts({ channelOnly = false } = {}) {
-  const run = ++ui.forwarderAlertRun;
-  if (!channelOnly || !ui.forwarderAlertSettings) {
-    ui.forwarderAlertSettings = null;
-    $('forwarder-alert-save-btn').disabled = $('forwarder-alert-test-btn').disabled = true;
-    $('forwarder-alert-settings').hidden = true;
-    $('forwarder-alert-status').textContent = '正在读取转发通知…';
-  }
-  try {
-    const data = await api('/api/admin/forwarder/alerts');
-    if (run !== ui.forwarderAlertRun) return;
-    renderForwarderChannel(data);
-    if (!channelOnly || !ui.forwarderAlertSettings) {
-      const { events, daily_hour = 9, excluded_nodes } = data.settings || {}, excluded = excluded_nodes?.node_offline ?? [];
-      if (events?.constructor !== Object || !Number.isInteger(daily_hour) || daily_hour < 0 || daily_hour > 23 || !Array.isArray(excluded)) {
-        $('forwarder-alert-status').textContent = '转发通知配置不完整，请刷新后重试。';
-        return;
-      }
-      for (const key of forwarderAlertKeys) $('forwarder-alert-' + key).checked = events[key];
-      $('forwarder-alert-daily-hour').value = daily_hour;
-      renderForwarderExclusions(excluded);
-      ui.forwarderAlertSettings = { events, excluded_nodes };
-      $('forwarder-alert-save-btn').disabled = $('forwarder-alert-settings').hidden = false;
-    }
-    $('forwarder-alert-test-btn').disabled = !data.telegram_bound;
-  } catch (err) {
-    if (run !== ui.forwarderAlertRun || err.silent) return;
-    $('forwarder-alert-status').textContent = '转发通知暂不可用，请稍后刷新重试。';
-    $('forwarder-alert-sync-btn').hidden = true;
-  }
+function renderForwardingAlerts(data) {
+  const { events, daily_hour, excluded_nodes, telegram_control } = ui.forwardingAlertSettings = data.settings;
+  ui.shownSettings.add('forwarding-alerts');
+  fillFields(forwardingAlertFields, events);
+  $('forwarding-alert-daily-hour').value = daily_hour;
+  $('forwarding-alert-telegram-control').checked = telegram_control;
+  renderForwardingExclusions(excluded_nodes.node_offline);
+  $('forwarding-alert-save-btn').disabled = $('forwarding-alert-settings').hidden = false;
+  showForwardingChannel(data);
 }
-onClick('forwarder-alert-save-btn', async () => {
-  const { events, excluded_nodes } = ui.forwarderAlertSettings;
-  await api('/api/admin/forwarder/alerts', { body: {
-    events: { ...events, ...Object.fromEntries(forwarderAlertKeys.map(key => [key, $('forwarder-alert-' + key).checked])) },
-    daily_hour: Number($('forwarder-alert-daily-hour').value),
-    excluded_nodes: { ...excluded_nodes, node_offline: selectedForwarderExclusions() },
-  } });
-  tell('转发通知配置已保存。');
+async function loadForwardingAlerts(render = renderForwardingAlerts) {
+  try { render(await api('/api/admin/forwarding-alerts')); }
+  catch (err) { if (!err.silent) $('forwarding-alert-status').textContent = '转发通知暂时读取不到，请稍后刷新重试。'; }
+}
+onClick('forwarding-alert-save-btn', async () => {
+  needSettings('forwarding-alerts');
+  renderForwardingAlerts(await api('/api/admin/forwarding-alerts', { body: {
+    events: readFields(forwardingAlertFields),
+    daily_hour: Number($('forwarding-alert-daily-hour').value),
+    excluded_nodes: { ...ui.forwardingAlertSettings.excluded_nodes, node_offline: selectedForwardingExclusions() },
+    telegram_control: $('forwarding-alert-telegram-control').checked,
+  } }));
+  tell('转发通知已保存。');
 });
-onClick('forwarder-alert-test-btn', async () => {
-  await api('/api/admin/forwarder/alerts/test', { body: {} });
+onClick('forwarding-alert-test-btn', async () => {
+  await api('/api/admin/forwarding-alerts/test', { body: {} });
   tell('转发测试通知已发送。');
 });
-onClick('forwarder-alert-sync-btn', async () => {
-  await api('/api/admin/forwarder/alerts/sync-telegram', { body: {} });
-  await loadForwarderAlerts({ channelOnly: true });
-  tell('已同步探针 Telegram 机器人。');
-});
 
-const forwarderAuditActions = new Map([
-  ['route.create', '创建链路'], ['route.update', '更新链路'], ['route.delete', '删除链路'], ['route.apply', '下发链路'],
-  ['route.start', '启动链路'], ['route.stop', '停止链路'], ['routes.reorder', '调整链路顺序'],
-  ['singbox.create', '创建节点'], ['singbox.update', '更新节点'], ['singbox.delete', '删除节点'],
-  ['subscription.create', '创建订阅'], ['subscription.update', '更新订阅'], ['subscription.delete', '删除订阅'],
-  ['node.create', '新增机器'], ['node.update', '更新机器'], ['node.delete', '删除机器'], ['node.bridge_create', 'SSH 直连部署机器'],
-  ['node.bridge_update', '更新转发配置与端口池'], ['nodes.reorder', '调整机器顺序'], ['node.rename', '重命名机器'], ['node.probe', '探测机器'],
-  ['node.install_realm', '安装 Realm'], ['node.install_agent', '安装审计 Agent'],
-  ['enroll.ticket', '签发接入票据'], ['enroll.ticket_update', '更新接入票据'], ['enroll.complete', '机器注册完成'],
-  ['enroll.reinstall_ticket', '生成重装命令'], ['enroll.reinstall_complete', '机器重装完成'],
-  ['console.unlock', '解锁 SSH 终端'], ['console.unlock_failed', '解锁终端失败'], ['console.open', '打开 SSH 终端'],
-  ['console.close', '关闭 SSH 终端'],
-  ['auth.login', '登录'], ['auth.login_failed', '登录失败'], ['auth.logout', '退出登录'], ['auth.sso_issue', '管理台单点登录'],
-  ['alerts.settings', '保存转发通知'],
-  ['telegram.configure', '保存 Telegram 设置'], ['telegram.bridge_sync', '同步探针 Telegram 通道'],
-  ['telegram.bind', '绑定 Telegram'], ['telegram.unbind', '解绑 Telegram'],
+const forwardingAuditActions = new Map([
+  ['route.create', '创建链路'], ['route.update', '更新链路'], ['route.delete', '删除链路'], ['route.apply', '下发链路'], ['route.verify', '检查链路'],
+  ['route.start', '启动链路'], ['route.stop', '停止链路'], ['route.orphan_removed', '清理残留链路'], ['routes.reorder', '调整链路顺序'],
+  ['singbox.create', '创建节点'], ['singbox.update', '更新节点'], ['singbox.delete', '删除节点'], ['singbox.set_enabled', '启停节点'],
+  ['singbox.port', '更换节点端口'], ['singbox.expiry_set', '修改节点到期时间'], ['singbox.top_up', '增加节点流量'],
+  ['singbox.reduce_quota', '减少节点流量'], ['singbox.reset_usage', '清零节点用量'], ['singbox.export', '查看节点配置'],
+  ['singbox.scan', '扫描已有节点'], ['singbox.adopt', '接管已有节点'],
+  ['subscription.create', '创建订阅'], ['subscription.update', '更新订阅'], ['subscription.delete', '删除订阅'], ['subscription.link_view', '查看订阅链接'],
+  ['node.create', '开启机器转发'], ['node.update', '更新转发连接资料'], ['node.delete', '移除机器转发'], ['node.probe', '探测机器'],
+  ['node.install_realm', '安装转发程序'], ['node.install_agent', '安装流量审计程序'], ['node.remove_agent', '卸载流量审计程序'],
+  ['node.stale_keys_removed', '清理过期登录公钥'],
+  ['enroll.ticket', '生成开启转发命令'], ['enroll.complete', '机器转发已开启'], ['enroll.reinstall_complete', '机器转发已重装'],
+  ['console.open', '打开 SSH 终端'], ['console.close', '关闭 SSH 终端'],
+  ['console.command_create', '保存常用命令'], ['console.command_delete', '删除常用命令'],
+  ['alerts.settings', '保存转发通知'], ['alerts.daily_sent', '发送每日汇总'],
 ]);
-const forwarderAuditCategories = {
-  route: 'route', routes: 'route', singbox: 'node', subscription: 'subscription', node: 'machine', nodes: 'machine', enroll: 'machine',
-  console: 'console', account: 'account', auth: 'account', alerts: 'account', telegram: 'account',
+const forwardingAuditCategories = {
+  route: 'route', routes: 'route', singbox: 'node', subscription: 'subscription', node: 'machine', enroll: 'machine', console: 'console', alerts: 'alerts',
 };
-function renderForwarderAudit() {
-  if (!ui.forwarderAuditEntries) return;
-  const query = val('forwarder-audit-search').toLowerCase(), category = $('forwarder-audit-cat').value;
+function renderForwardingAudit() {
+  if (!ui.forwardingAuditEntries) return;
+  const query = val('forwarding-audit-search').toLowerCase(), category = $('forwarding-audit-cat').value;
   const rows = [];
-  for (const { action, target, detail, actor, ip, ts } of ui.forwarderAuditEntries) {
-    const failed = action.endsWith('_failed'), label = forwarderAuditActions.get(action) || action;
-    if (category === 'failed' ? !failed : category !== 'all' && category !== forwarderAuditCategories[action.split('.')[0]]) continue;
+  for (const { action, target, detail, actor, ip, ts } of ui.forwardingAuditEntries) {
+    const failed = action.endsWith('_failed'), label = forwardingAuditActions.get(action) || action;
+    if (category === 'failed' ? !failed : category !== 'all' && category !== forwardingAuditCategories[action.split('.')[0]]) continue;
     if (query && ![label, action, target, detail, actor, ip].join(' ').toLowerCase().includes(query)) continue;
     rows.push(row(h('td.audit-time-cell', time(ts)),
       h('td', h('span.audit-act-pill' + (failed ? '.is-warn' : ''), { title: action }, failed && !label.endsWith('失败') ? label + ' · 失败' : label)),
       h('td.audit-target-cell', target || '—'), h('td.audit-detail-cell', detail || '—'), actor || '—', ip || '—'));
   }
-  $('forwarder-audit-rows').replaceChildren(...rows);
-  $('forwarder-audit-caption').textContent = `显示 ${rows.length} / ${ui.forwarderAuditEntries.length} 条记录`;
-  empty($('forwarder-audit-empty'), rows.length ? '' : ui.forwarderAuditEntries.length ? '没有匹配的转发记录。' : '暂无转发审计记录。');
+  $('forwarding-audit-rows').replaceChildren(...rows);
+  $('forwarding-audit-caption').textContent = `显示 ${rows.length} / ${ui.forwardingAuditEntries.length} 条记录`;
+  empty($('forwarding-audit-empty'), rows.length ? '' : ui.forwardingAuditEntries.length ? '没有匹配的转发记录。' : '暂无转发审计记录。');
 }
-async function loadForwarderAudit() {
-  const run = ++ui.forwarderAuditRun;
-  ui.forwarderAuditEntries = null;
-  $('forwarder-audit-caption').textContent = '正在读取转发记录…';
-  $('forwarder-audit-rows').replaceChildren();
-  empty($('forwarder-audit-empty'), '');
+async function loadForwardingAudit() {
+  const run = ++ui.forwardingAuditRun;
+  ui.forwardingAuditEntries = null;
+  $('forwarding-audit-caption').textContent = '正在读取转发记录…';
+  $('forwarding-audit-rows').replaceChildren();
+  empty($('forwarding-audit-empty'), '');
   try {
-    const { entries } = await api('/api/admin/forwarder/audit');
-    if (run !== ui.forwarderAuditRun) return;
-    ui.forwarderAuditEntries = entries.slice(0, 200);
-    renderForwarderAudit();
+    const { entries } = await api('/api/admin/forwarding-audit');
+    if (run !== ui.forwardingAuditRun) return;
+    ui.forwardingAuditEntries = entries.slice(0, 200);
+    renderForwardingAudit();
   } catch (err) {
-    if (run !== ui.forwarderAuditRun || err.silent) return;
-    $('forwarder-audit-caption').textContent = '转发记录暂不可用，请稍后点「刷新」重试。';
+    if (run !== ui.forwardingAuditRun || err.silent) return;
+    $('forwarding-audit-caption').textContent = '转发记录暂不可用，请稍后点「刷新」重试。';
   }
 }
-$('forwarder-audit-search').addEventListener('input', renderForwarderAudit);
-$('forwarder-audit-cat').addEventListener('change', renderForwarderAudit);
+$('forwarding-audit-search').addEventListener('input', renderForwardingAudit);
+$('forwarding-audit-cat').addEventListener('change', renderForwardingAudit);
 
 function showReportInterval(interval) {
   $('report-interval').value = $('report-interval').dataset.saved = interval;
@@ -304,7 +273,7 @@ async function loadSystemView() {
     load('backups', renderSystemBackups),
     load('branding', data => renderBranding(data.branding)),
     load('report-interval', data => showReportInterval(data.interval)),
-    ui.forwarderEnabled && loadForwarderAlerts(),
+    ui.forwardingEnabled && loadForwardingAlerts(),
   ]);
 }
 

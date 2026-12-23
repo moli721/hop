@@ -19,7 +19,7 @@ for (const dialog of document.querySelectorAll('dialog')) {
 }
 
 /* 默认只展开自定义延迟任务、全国三网延迟与告警通知，其余面板按本机偏好恢复。 */
-const collapsedPanels = { custom_latency: false, cn_display: false, intl_targets: false, ipq: true, speed: true, route: true, sys_alert: false, forwarder_alert: true, forwarder_audit: true, sys_backup: true, sys_brand: true, acc_mcp: true };
+const collapsedPanels = { custom_latency: false, cn_display: false, intl_targets: false, ipq: true, speed: true, route: true, sys_alert: false, forwarding_alert: true, forwarding_audit: true, sys_backup: true, sys_brand: true, acc_mcp: true };
 const panelNames = Object.keys(collapsedPanels);
 try { Object.assign(collapsedPanels, JSON.parse(localStorage.getItem('hop.admin.collapsed'))); } catch {}
 function applyPanelCollapse(key) {

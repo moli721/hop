@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { embedBrand, isTelegramMode } from "../api";
 
 interface Props {
   title: string;
@@ -14,7 +13,6 @@ export function PageHeader({ title, desc, actions, titleAside }: Props) {
   return (
     <div className="page-header">
       <div>
-        {!isTelegramMode() && <p className="embed-eyebrow">{embedBrand()}</p>}
         <div className="page-title-row">
           <h1>{title}</h1>
           {titleAside}

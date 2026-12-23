@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { api, isTelegramMode, notifyAdmin, type Route, type SyncState } from "../api";
+import { place } from "../place";
+import { api, type Route, type SyncState } from "../api";
 
 // Hop applies a saved route and cleans up a deleted one in the background.
 // This follows that work and tells the route page what to show meanwhile.
@@ -52,9 +53,9 @@ export function useRouteSync(onSettled: () => void): RouteSync {
 
     let settled = syncing.size > 0 && state.syncing_ids.length === 0;
     for (const event of events) {
-      if (event.kind === "apply_error") notifyAdmin("error", event.message);
+      if (event.kind === "apply_error") place.tell(event.message, true);
       if (event.kind === "delete_leftovers") {
-        notifyAdmin("warn", event.message);
+        place.tell(event.message, true);
         if (!event.ok) unhide(event.route_id);
       }
       settled = true;
@@ -73,7 +74,6 @@ export function useRouteSync(onSettled: () => void): RouteSync {
   });
 
   useEffect(() => {
-    if (isTelegramMode()) return;
     let cancelled = false;
     let timer: number | undefined;
     const poll = async () => {

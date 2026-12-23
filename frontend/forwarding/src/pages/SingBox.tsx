@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { ChevronDown, CircleMinus, CirclePlus, Info, Pencil, Plus, QrCode, RefreshCw, RotateCcw, ScanSearch, SquareCheck, Trash2 } from "lucide-react";
-import { api, isTelegramMode, type Node, type NodeAddress, type SingBoxDiscovery, type SingBoxPortMove, type SingBoxUser, type SingBoxUserInput } from "../api";
+import { place } from "../place";
+import { api, type Node, type NodeAddress, type SingBoxDiscovery, type SingBoxPortMove, type SingBoxUser, type SingBoxUserInput } from "../api";
 import { CopyButton } from "../components/CopyButton";
 import { DateField } from "../components/DateField";
 import { DeleteNodesDialog } from "../components/DeleteNodesDialog";
-import { MachinesButton } from "../components/EmptyState";
+import { MachinesButton, needMachineText } from "../components/EmptyState";
 import { Flag } from "../components/Flag";
 import { AddressBadge, defaultFamily, NodeAddressFields } from "../components/NodeAddressFields";
 import { NodeBatchBar } from "../components/NodeBatchBar";
@@ -16,7 +17,6 @@ import { Banner, Modal } from "../components/Modal";
 import { useConfirm } from "../components/ConfirmDialog";
 import { OnlineChip, OnlinePeersDialog } from "../components/OnlinePeers";
 import { useOnlineIPs } from "../lib/online-ips";
-import "./management-redesign.css";
 import { formatBytes } from "../lib/format";
 import { regionOf, toneOf } from "../lib/region";
 import { normalizeSingBoxExport, type SingBoxAddressFamily, type SingBoxExportView } from "../lib/singbox-export";
@@ -157,7 +157,7 @@ export function SingBox() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [externalOpen, setExternalOpen] = useState(false);
   const [scanNodeID, setScanNodeID] = useState(0);
-  const [view, chooseView] = useLayoutView("hop-forwarder-singbox-view", "card");
+  const [view, chooseView] = useLayoutView("hop-forwarding-singbox-view", "card");
   const online = useOnlineIPs();
   const [onlineFor, setOnlineFor] = useState<SingBoxUser | null>(null);
 
@@ -191,7 +191,7 @@ export function SingBox() {
 
   // A new node lands at the end of the list, which may be out of sight.
   useEffect(() => {
-    if (!creating && arrivedId) document.querySelector(".has-arrived")?.scrollIntoView({ block: "nearest" });
+    if (!creating && arrivedId) place.root.querySelector(".has-arrived")?.scrollIntoView({ block: "nearest" });
   }, [creating, arrivedId]);
 
   async function create() {
@@ -513,7 +513,7 @@ export function SingBox() {
     { value: "expired", label: "已过期", count: countOf("expired"), tone: "err" as const },
   ].filter((option) => option.value === "all" || option.value === "running" || option.count > 0 || option.value === filter);
   const shownManaged = managedUsers.filter(matches);
-  const needsMachine = !isTelegramMode() && nodes.length === 0;
+  const needsMachine = nodes.length === 0;
 
   return (
     <div className={`management-page singbox-management${selecting ? " selecting" : ""}`}>
@@ -554,7 +554,7 @@ export function SingBox() {
               </div>
             : <div className={`sb-grid${view === "compact" ? " dense" : ""}`}>{shownManaged.map(managedCard)}</div>
           : needsMachine
-            ? <div className="sb-empty"><p>先在机器列表添加机器并开启转发，再来创建节点。</p><MachinesButton /></div>
+            ? <div className="sb-empty"><p>{needMachineText("创建节点")}</p><MachinesButton /></div>
             : <p className="sb-empty">{managedUsers.length ? "没有符合筛选条件的节点。" : "还没有节点，点右上角「创建节点」部署第一个。"}</p>}
       </section>
 

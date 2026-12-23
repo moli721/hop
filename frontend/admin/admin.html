@@ -88,9 +88,9 @@
             <span class="nav-text">IP 封锁</span>
             <span id="nav-block-badge" class="nav-badge is-danger" hidden>0</span>
           </button>
-          <p class="nav-label nav-label-sep" id="nav-forwarder-label" hidden>转发与节点</p>
-          <div id="nav-forwarder-group" class="nav-sublist" hidden></div>
-          <template id="forwarder-nav-buttons">
+          <p class="nav-label nav-label-sep" id="nav-forwarding-label" hidden>转发与节点</p>
+          <div id="nav-forwarding-group" class="nav-sublist" hidden></div>
+          <template id="forwarding-nav-buttons">
             <button type="button" data-view="fl-routes">
               <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="17" r="3"/><circle cx="19" cy="7" r="3"/><path d="M8 17h9a2.5 2.5 0 0 0 0-5H7a2.5 2.5 0 0 1 0-5h9"/></svg></span>
               <span class="nav-text">转发链路</span>
@@ -471,25 +471,25 @@
           </div>
           <div id="audit-empty" class="empty" hidden></div>
         </section>
-        <section class="panel sys-card panel-collapsible" id="forwarder-audit-panel" aria-label="转发审计日志" data-collapse-panel="forwarder_audit" hidden>
+        <section class="panel sys-card panel-collapsible" id="forwarding-audit-panel" aria-label="转发审计日志" data-collapse-panel="forwarding_audit" hidden>
           <div class="panel-head">
             <div class="panel-head-title">
               <h2>转发审计日志</h2>
-              <p class="muted" id="forwarder-audit-caption" role="status">最近 200 条转发操作记录</p>
+              <p class="muted" id="forwarding-audit-caption" role="status">最近 200 条转发操作记录</p>
             </div>
           </div>
           <div class="panel-body">
             <div class="filters audit-filters">
-              <label class="field search"><span>搜索</span><input id="forwarder-audit-search" type="search" placeholder="动作、对象、详情、操作者或 IP" autocomplete="off"></label>
+              <label class="field search"><span>搜索</span><input id="forwarding-audit-search" type="search" placeholder="动作、对象、详情、操作者或 IP" autocomplete="off"></label>
               <label class="field"><span>分类</span>
-                <select id="forwarder-audit-cat">
+                <select id="forwarding-audit-cat">
                   <option value="all">全部分类</option>
                   <option value="route">转发链路</option>
                   <option value="node">代理节点</option>
                   <option value="subscription">客户端订阅</option>
                   <option value="machine">机器与注册</option>
                   <option value="console">SSH 终端</option>
-                  <option value="account">账号与通知</option>
+                  <option value="alerts">通知</option>
                   <option value="failed">仅看失败</option>
                 </select>
               </label>
@@ -497,10 +497,10 @@
             <div class="table-wrap" tabindex="0" aria-label="转发审计记录">
               <table>
                 <thead><tr><th scope="col">时间</th><th scope="col">动作</th><th scope="col">关联对象</th><th scope="col">详情摘要</th><th scope="col">操作者</th><th scope="col">来源 IP</th></tr></thead>
-                <tbody id="forwarder-audit-rows"></tbody>
+                <tbody id="forwarding-audit-rows"></tbody>
               </table>
             </div>
-            <div id="forwarder-audit-empty" class="empty" hidden></div>
+            <div id="forwarding-audit-empty" class="empty" hidden></div>
           </div>
         </section>
       </section>
@@ -636,49 +636,42 @@
           <div id="alert-logs-empty" class="empty" hidden></div>
           </div>
         </section>
-        <section class="panel sys-card panel-collapsible" id="forwarder-alert-panel" aria-label="转发业务通知" data-collapse-panel="forwarder_alert" hidden>
+        <section class="panel sys-card panel-collapsible" id="forwarding-alert-panel" aria-label="转发业务通知" data-collapse-panel="forwarding_alert" hidden>
           <div class="panel-head">
             <div class="panel-head-title">
               <h2>转发业务通知</h2>
-              <p class="muted" id="forwarder-alert-status" role="status">正在读取 Telegram 推送通道…</p>
+              <p class="muted" id="forwarding-alert-status" role="status">正在读取转发通知…</p>
             </div>
             <div class="head-actions">
-              <button id="forwarder-alert-test-btn" class="btn" type="button" disabled>发送测试通知</button>
-              <button id="forwarder-alert-save-btn" class="btn primary" type="button" disabled>保存转发通知</button>
+              <button id="forwarding-alert-test-btn" class="btn" type="button" disabled>发送测试通知</button>
+              <button id="forwarding-alert-save-btn" class="btn primary" type="button" disabled>保存转发通知</button>
             </div>
           </div>
           <div class="panel-body">
-            <div id="forwarder-alert-settings" hidden>
-              <div class="sys-subpanel">
-                <div class="sys-sub-head">
-                  <div class="sys-sub-title">
-                    <strong>Telegram 推送通道</strong>
-                    <span class="badge neutral" id="forwarder-alert-binding"></span>
-                    <span class="muted" id="forwarder-alert-bot"></span>
-                  </div>
-                  <button type="button" class="btn" id="forwarder-alert-sync-btn" hidden>⚡ 一键同步复用上方探针 Telegram 机器人</button>
-                </div>
-                <p class="muted" id="forwarder-alert-sync-hint"></p>
-              </div>
+            <div id="forwarding-alert-settings" hidden>
               <div class="sys-cfg-grid">
                 <div class="sys-subpanel">
                   <strong>链路与代理节点</strong>
-                  <label class="blk-sw"><input type="checkbox" id="forwarder-alert-route_down"><span>链路失效 / 恢复</span></label>
-                  <label class="blk-sw"><input type="checkbox" id="forwarder-alert-quota"><span>链路与代理节点流量预警 / 耗尽</span></label>
-                  <label class="blk-sw"><input type="checkbox" id="forwarder-alert-expiry"><span>代理节点（sing-box）即将到期 / 已过期</span></label>
+                  <label class="blk-sw"><input type="checkbox" id="forwarding-alert-route_down"><span>链路失效 / 恢复</span></label>
+                  <label class="blk-sw"><input type="checkbox" id="forwarding-alert-quota"><span>链路与代理节点流量预警 / 耗尽</span></label>
+                  <label class="blk-sw"><input type="checkbox" id="forwarding-alert-expiry"><span>代理节点（sing-box）即将到期 / 已过期</span></label>
                 </div>
                 <div class="sys-subpanel">
                   <strong>机器状态与日报</strong>
-                  <label class="blk-sw"><input type="checkbox" id="forwarder-alert-node_offline"><span>转发机器离线 / 恢复</span></label>
-                  <details class="forwarder-exclusions">
-                    <summary id="forwarder-alert-exclusion-count">选择免打扰机器</summary>
-                    <div class="sys-rules-checks" id="forwarder-alert-excluded" role="group" aria-label="免打扰机器"></div>
+                  <label class="blk-sw"><input type="checkbox" id="forwarding-alert-node_offline"><span>转发机器离线 / 恢复</span></label>
+                  <details class="forwarding-exclusions">
+                    <summary id="forwarding-alert-exclusion-count">选择免打扰机器</summary>
+                    <div class="sys-rules-checks" id="forwarding-alert-excluded" role="group" aria-label="免打扰机器"></div>
                   </details>
                   <div class="sys-sub-head">
-                    <label class="blk-sw"><input type="checkbox" id="forwarder-alert-daily"><span>每日转发汇总日报</span></label>
-                    <label class="field sys-inline-field"><span>发送时间（北京时间）</span><select id="forwarder-alert-daily-hour"></select></label>
+                    <label class="blk-sw"><input type="checkbox" id="forwarding-alert-daily"><span>每日转发汇总日报</span></label>
+                    <label class="field sys-inline-field"><span>发送时间（北京时间）</span><select id="forwarding-alert-daily-hour"></select></label>
                   </div>
                 </div>
+              </div>
+              <div class="sys-subpanel">
+                <label class="blk-sw"><input type="checkbox" id="forwarding-alert-telegram-control"><span>允许在 Telegram 里查看和管理转发</span></label>
+                <p class="muted">上面的 Chat ID 要填你自己的私聊，只有你能打开。同一个机器人不能同时给别的程序收消息。</p>
               </div>
             </div>
           </div>
@@ -1011,13 +1004,13 @@
           </div>
         </section>
       </section>
-      <section id="view-forwarder-embed" class="view forwarder-embed-view" aria-label="转发与节点工作区" hidden>
-        <div class="panel forwarder-offline" id="forwarder-offline-box" hidden>
+      <section id="view-forwarding" class="view" data-module="__HOP_FORWARDING_JS__" aria-label="转发与节点工作区" hidden>
+        <div class="panel forwarding-offline" id="forwarding-offline-box" hidden>
           <h2>转发与节点</h2>
-          <p class="muted" id="forwarder-offline-text" role="status"></p>
-          <button type="button" id="forwarder-reconnect" class="btn">重新连接</button>
+          <p class="muted" id="forwarding-offline-text" role="status"></p>
+          <button type="button" id="forwarding-reconnect" class="btn">重新连接</button>
         </div>
-        <iframe id="forwarder-frame" class="forwarder-frame" title="转发与节点管理" hidden></iframe>
+        <div id="forwarding-host"></div>
       </section>
     </main>
   </div>
@@ -1166,16 +1159,16 @@
           <div class="field" data-fields="edit:tests"></div>
           </div>
           </details>
-          <section id="edit-forwarder-section" class="field-span forwarder-form" hidden>
-            <div class="forwarder-section-head"><h3>转发连接与端口池</h3><span id="edit-forwarder-status" class="badge neutral"></span></div>
-            <div id="edit-forwarder-linked-box" hidden>
-              <fieldset id="edit-forwarder-fields" class="forwarder-fields" aria-label="编辑转发连接与端口池" disabled>
+          <section id="edit-forwarding-section" class="field-span forwarding-form" hidden>
+            <div class="forwarding-section-head"><h3>转发连接与端口池</h3><span id="edit-forwarding-status" class="badge neutral"></span></div>
+            <div id="edit-forwarding-linked-box" hidden>
+              <fieldset id="edit-forwarding-fields" class="forwarding-fields" aria-label="编辑转发连接与端口池" disabled>
                 <label class="field"><span>IPv6 映射入口（选填，原生 IPv6 留空）</span><input name="ipv6_entry" maxlength="128" autocomplete="off" spellcheck="false"></label>
               </fieldset>
             </div>
-            <div id="edit-forwarder-unlinked-box" hidden>
+            <div id="edit-forwarding-unlinked-box" hidden>
               <p class="muted">当前机器尚未开启转发连接，开启后即可用于创建转发链路、sing-box 代理节点与 Web SSH 终端。</p>
-              <button id="edit-forwarder-attach" type="button" class="btn">＋ 立即开启转发</button>
+              <button id="edit-forwarding-attach" type="button" class="btn">＋ 立即开启转发</button>
             </div>
           </section>
         </div>
@@ -1188,9 +1181,12 @@
   <dialog id="uninstall-dialog" class="modal wide" aria-labelledby="uninstall-title">
     <div class="modal-head"><div><h2 id="uninstall-title">清除 VPS 上的 Agent</h2><p id="uninstall-info" class="muted"></p></div></div>
     <div class="modal-body">
-      <p>请登录这台节点原来的 VPS，按当初的安装方式执行对应命令。命令会核对节点编号和管理站地址。</p>
-      <h3>新版 · 一键安装（root 或 sudo）</h3><pre id="uninstall-system" class="code" tabindex="0"></pre><button id="copy-uninstall-system" class="btn primary" type="button">复制新版卸载命令</button>
-      <h3>旧版 · 原安装用户执行</h3><pre id="uninstall-user" class="code" tabindex="0"></pre><button id="copy-uninstall-user" class="btn" type="button">复制旧版卸载命令</button>
+      <p>请登录这台机器，用 root 或能 sudo 的账号执行。命令会先核对机器编号和管理站地址。</p>
+      <pre id="uninstall-agent" class="code" tabindex="0"></pre><button id="copy-uninstall-agent" class="btn primary" type="button">复制卸载命令</button>
+      <div id="uninstall-forwarding-box" hidden>
+        <h3>这台机器开启过转发，再执行这一条</h3>
+        <pre id="uninstall-forwarding" class="code" tabindex="0"></pre><button id="copy-uninstall-forwarding" class="btn" type="button">复制转发卸载命令</button>
+      </div>
     </div>
   </dialog>
   <dialog id="report-dialog" class="modal wide">
@@ -1261,26 +1257,26 @@
     <div class="modal-head"><h2 id="confirm-title">确认撤销凭据</h2></div>
     <div class="modal-body">
       <p id="confirm-text"></p>
-      <label id="confirm-forwarder-ssh-wrap" class="enroll-check confirm-opt-check" hidden>
-        <input id="confirm-forwarder-ssh" type="checkbox">
-        <span>同时远程卸载转发组件（约 10 秒）</span>
+      <label id="confirm-cleanup-wrap" class="enroll-check confirm-opt-check" hidden>
+        <input id="confirm-cleanup" type="checkbox" checked>
+        <span>同时清理机器上的转发程序（约 10 秒）</span>
       </label>
       <p id="confirm-error" class="error-note" role="alert" hidden></p>
     </div>
     <div class="modal-foot modal-foot-end"><button class="btn" type="button" data-close="confirm-dialog" autofocus>取消</button><button id="confirm-action" class="btn danger" type="button">撤销凭据</button></div>
   </dialog>
-  <template id="forwarder-fields">
+  <template id="forwarding-fields">
     <label class="field field-span"><span data-host-label>映射公网 IP 或域名</span><input name="host" pattern="\S+" placeholder="留空自动使用机器公网 IP；NAT 机器必填映射入口" autocomplete="off" spellcheck="false"></label>
     <label class="field"><span data-port-label>SSH 端口</span><input name="ssh_port" type="number" min="1" max="65535" placeholder="留空自动识别 sshd 端口（默认 22）"></label>
     <label class="field"><span>SSH 用户</span><input name="ssh_user" required value="root" autocomplete="off"></label>
-    <div class="forwarder-pair">
+    <div class="forwarding-pair">
       <label class="field"><span>端口池起始 *</span><input name="port_start" type="number" min="1" max="65535" required value="10000"></label>
       <label class="field"><span>端口池结束 *</span><input name="port_end" type="number" min="1" max="65535" required value="65535"></label>
     </div>
     <label class="field"><span>跳板机</span><select name="via_node_id"></select></label>
     <label class="enroll-check"><input type="checkbox" name="skip_udp_probe"><span>跳过 UDP 检测（NAT 只映射 TCP 时推荐）</span></label>
   </template>
-  <template id="forwarder-auth-fields">
+  <template id="forwarding-auth-fields">
     <label class="field field-span"><span data-auth-label>认证方式</span><select name="auth_type"><option value="password">密码</option><option value="key">私钥</option></select></label>
     <div class="field field-span" data-auth="password">
       <span>SSH 密码 *</span>
@@ -1294,42 +1290,38 @@
     </div>
     <label class="field field-span" data-auth="key" hidden><span>PEM 私钥 *</span><textarea name="private_key" rows="5" autocomplete="off" spellcheck="false" placeholder="粘贴包含首尾标记的完整 PEM 私钥" disabled></textarea></label>
   </template>
-  <dialog id="forwarder-attach-dialog" class="modal wide" aria-labelledby="forwarder-attach-title">
+  <dialog id="forwarding-attach-dialog" class="modal wide" aria-labelledby="forwarding-attach-title">
     <div class="modal-head">
-      <div><h2 id="forwarder-attach-title">开启转发</h2><p class="muted">保留现有探针、分组与监控历史。</p></div>
+      <div><h2 id="forwarding-attach-title">开启转发</h2><p class="muted">保留现有探针、分组与监控历史。</p></div>
     </div>
     <div class="modal-body">
-      <div id="forwarder-attach-auto-box" class="forwarder-auto-attach-banner" role="status" aria-live="polite" hidden>
-        <span id="forwarder-attach-auto-dot" class="forwarder-auto-dot" aria-hidden="true"></span>
-        <div class="forwarder-auto-copy">
-          <strong id="forwarder-attach-auto-title">正在通过在线探针自动开启转发…</strong>
-          <p id="forwarder-attach-auto-desc" class="muted">已向该机器在线探针下发转发激活指令，将在后台自动安装免密 SSH 公钥与 Realm 转发内核（无需手动复制命令），完成后自动接入 SSH 终端并关闭窗口。</p>
+      <p id="forwarding-attach-done" class="forwarding-done" role="status" hidden></p>
+      <div id="forwarding-attach-ways">
+        <div class="enroll-tabs" role="tablist" aria-label="开启转发方式">
+          <button type="button" class="enroll-tab on" data-attach-tab="command" role="tab" aria-selected="true" aria-controls="forwarding-attach-pane-command">复制一条命令</button>
+          <button type="button" class="enroll-tab" data-attach-tab="ssh" role="tab" aria-selected="false" aria-controls="forwarding-attach-pane-ssh">用 SSH 直接连接</button>
         </div>
-      </div>
-      <div class="enroll-tabs" role="tablist" aria-label="开启转发方式">
-        <button type="button" class="enroll-tab on" data-attach-tab="command" role="tab" aria-selected="true" aria-controls="forwarder-attach-pane-command">单行命令激活</button>
-        <button type="button" class="enroll-tab" data-attach-tab="ssh" role="tab" aria-selected="false" aria-controls="forwarder-attach-pane-ssh">SSH 免登一键激活</button>
-      </div>
-      <div id="forwarder-attach-pane-command" class="enroll-pane" role="tabpanel">
-        <div id="forwarder-attach-result" class="term-card">
-          <div class="term-head"><span class="term-title">在目标机器执行</span><button id="forwarder-attach-copy" type="button" class="term-copy" disabled>复制命令</button></div>
-          <div class="term-body"><span class="term-prompt" aria-hidden="true">$</span><pre id="forwarder-attach-command" class="term-code" tabindex="0"></pre></div>
+        <div id="forwarding-attach-pane-command" class="enroll-pane" role="tabpanel">
+          <div class="term-card">
+            <div class="term-head"><span class="term-title">用 root 在这台机器上执行</span><button id="forwarding-attach-copy" type="button" class="term-copy" disabled>复制命令</button></div>
+            <div class="term-body"><span class="term-prompt" aria-hidden="true">$</span><pre id="forwarding-attach-command" class="term-code" tabindex="0"></pre></div>
+          </div>
+          <p id="forwarding-attach-status" class="field-hint" role="status"></p>
+          <details id="forwarding-attach-options" class="enroll-preset">
+            <summary>NAT 地址与端口池调整</summary>
+            <form id="forwarding-attach-form" class="enroll-pane">
+              <div class="forwarding-fields"></div>
+              <div class="enroll-preset-foot"><span class="field-hint">调整后请复制新命令。</span><button class="btn" type="submit">刷新命令</button></div>
+            </form>
+          </details>
         </div>
-        <p id="forwarder-attach-status" class="field-hint" role="status"></p>
-        <details id="forwarder-attach-options" class="enroll-preset">
-          <summary>NAT 地址与端口池调整</summary>
-          <form id="forwarder-attach-form" class="enroll-pane">
-            <div class="forwarder-fields"></div>
-            <div class="enroll-preset-foot"><span class="field-hint">调整后请复制新命令。</span><button class="btn" type="submit">刷新命令</button></div>
+        <div id="forwarding-attach-pane-ssh" class="enroll-pane" role="tabpanel" hidden>
+          <form id="forwarding-attach-ssh-form" method="dialog" class="forwarding-form" autocomplete="off">
+            <div class="forwarding-fields"></div>
+            <p class="error-note" role="alert" hidden></p>
+            <button class="btn primary" type="submit">连接并开启</button>
           </form>
-        </details>
-      </div>
-      <div id="forwarder-attach-pane-ssh" class="enroll-pane" role="tabpanel" hidden>
-        <form id="forwarder-attach-ssh-form" method="dialog" class="forwarder-form" autocomplete="off">
-          <div class="forwarder-fields"></div>
-          <p class="error-note" role="alert" hidden></p>
-          <button class="btn primary" type="submit">⚡ 连接并立即开启</button>
-        </form>
+        </div>
       </div>
     </div>
   </dialog>
@@ -1358,11 +1350,12 @@
             <button id="regen-enrollment" class="btn small" type="button">重新生成</button>
           </div>
         </div>
-        <details id="enroll-forwarder-box" class="enroll-preset" hidden>
+        <label id="enroll-probe-only-wrap" class="enroll-check" hidden><input id="enroll-probe-only" type="checkbox"><span>只装探针，不开启转发</span></label>
+        <details id="enroll-forwarding-box" class="enroll-preset" hidden>
           <summary>转发 SSH 与端口池（普通公网机器自动识别，NAT / 跳板机展开配置）</summary>
-          <form id="enroll-forwarder-form" class="enroll-pane">
-            <div class="forwarder-fields"></div>
-            <div class="enroll-preset-foot"><span class="field-hint">修改自动同步到上方命令。</span><button id="enroll-nat-preset" type="button" class="btn small">套用 NAT 机器推荐预设</button></div>
+          <form id="enroll-forwarding-form" class="enroll-pane">
+            <div class="forwarding-fields"></div>
+            <div class="enroll-preset-foot"><span class="field-hint">修改会自动保存，不用重新复制命令。</span><button id="enroll-nat-preset" type="button" class="btn small">套用 NAT 机器推荐预设</button></div>
           </form>
         </details>
         <details id="enroll-preset-box" class="enroll-preset">
@@ -1395,12 +1388,12 @@
         <p id="enroll-warning" class="enroll-warning"></p>
       </div>
       <div id="enroll-pane-ssh" class="enroll-pane" role="tabpanel" hidden>
-        <form id="enroll-ssh-form" method="dialog" class="forwarder-form" autocomplete="off">
+        <form id="enroll-ssh-form" method="dialog" class="forwarding-form" autocomplete="off">
           <div class="edit-grid">
             <label class="field"><span>机器名称</span><input name="name" maxlength="100" placeholder="留空自动取主机名"></label>
             <label class="field"><span>分组（选填）</span><input name="group_name" maxlength="80" list="group-options" placeholder="留空按 IP 自动识别"></label>
           </div>
-          <div class="forwarder-fields"></div>
+          <div class="forwarding-fields"></div>
           <label class="enroll-check"><input type="checkbox" name="auto_publish" checked><span>接入后自动上线到公开前台</span></label>
           <p class="error-note" role="alert" hidden></p>
           <button class="btn primary" type="submit">⚡ 连接并全自动部署</button>
@@ -1421,18 +1414,6 @@
           </div>
           <p id="reinstall-warning" class="enroll-warning"></p>
         </div>
-        <details class="legacy-service">
-          <summary>旧版手动注册 / 用户级 Agent 常驻配置</summary>
-          <p class="muted">仅用于无 root 权限或手动使用一次性令牌的场景：</p>
-          <div id="legacy-token" hidden>
-            <label class="field token-field"><span>一次性令牌</span><input id="enroll-token" readonly autocomplete="off" spellcheck="false"></label>
-            <div class="enroll-actions"><button id="copy-token" class="btn small" type="button">复制令牌</button></div>
-            <pre id="legacy-command" class="code" tabindex="0"></pre>
-          </div>
-          <p class="muted">旧版用户级 systemd 常驻配置命令：</p>
-          <pre id="service-command" class="code"></pre>
-          <a class="link" href="/hop-agent.service" download="hop-agent.service">下载旧版 Agent 服务 ↗</a>
-        </details>
       </div>
     </div>
     <div class="modal-foot modal-foot-end">

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Ellipsis, type LucideIcon } from "lucide-react";
+import { onAnyScroll, place, targetOf } from "../place";
 
 export interface MenuAction {
   label: string;
@@ -30,15 +31,15 @@ export function MoreMenu({ label, actions, disabled }: { label: string; actions:
     if (!open) return;
     const close = () => setOpen(false);
     const onPointer = (event: PointerEvent) => {
-      if (!menu.current?.contains(event.target as Element) && !button.current?.contains(event.target as Element)) close();
+      if (!menu.current?.contains(targetOf(event)) && !button.current?.contains(targetOf(event))) close();
     };
     document.addEventListener("pointerdown", onPointer);
-    window.addEventListener("scroll", close, true);
+    const stopScroll = onAnyScroll(close);
     window.addEventListener("resize", close);
     window.addEventListener("blur", close);
     return () => {
       document.removeEventListener("pointerdown", onPointer);
-      window.removeEventListener("scroll", close, true);
+      stopScroll();
       window.removeEventListener("resize", close);
       window.removeEventListener("blur", close);
     };
@@ -55,7 +56,7 @@ export function MoreMenu({ label, actions, disabled }: { label: string; actions:
     if (!step) return;
     event.preventDefault();
     const items = Array.from(menu.current?.querySelectorAll("button") ?? []);
-    items[(items.indexOf(document.activeElement as HTMLButtonElement) + step + items.length) % items.length]?.focus();
+    items[(items.indexOf(place.root.activeElement as HTMLButtonElement) + step + items.length) % items.length]?.focus();
   }
 
   return <>
@@ -70,7 +71,7 @@ export function MoreMenu({ label, actions, disabled }: { label: string; actions:
           </button>
         ))}
       </div>,
-      document.body,
+      place.layer,
     )}
   </>;
 }

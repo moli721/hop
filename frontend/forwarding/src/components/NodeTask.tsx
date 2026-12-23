@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { notifyAdmin } from "../api";
+import { place } from "../place";
+import { useDialog } from "./useDialog";
 
 export interface NodeTask {
   kind: "create" | "delete";
@@ -29,16 +30,16 @@ export function useNodeTask(onClose: () => void) {
     try {
       const problem = await work();
       if (problem) {
-        notifyAdmin("warn", problem);
+        place.tell(problem, true);
         if (watching.current) onClose();
       } else if (watching.current) setTask({ ...next, done: true });
-      else notifyAdmin("info", `${next.finished}。`);
+      else place.tell(`${next.finished}。`);
     } catch (cause) {
       if (watching.current) {
         setTask(null);
         throw cause;
       }
-      notifyAdmin("error", cause instanceof Error ? cause.message : String(cause));
+      place.tell(cause instanceof Error ? cause.message : String(cause), true);
     }
   }
 
@@ -49,22 +50,18 @@ function NodeTaskPanel({ task, done, onClose }: { task: NodeTask; done: boolean;
   const [phase, setPhase] = useState<"running" | "finished" | "leaving">("running");
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
+  const backdrop = useRef<HTMLDivElement>(null);
+  useDialog(backdrop, true, onClose);
 
   // The form's dialog stays mounted, unseen, underneath: this panel starts at its size and draws in.
   useLayoutEffect(() => {
     const el = panel.current!;
     el.focus({ preventScroll: true });
-    const form = document.querySelector<HTMLElement>(".modal-backdrop.is-covered .modal");
+    const form = place.layer.querySelector<HTMLElement>(".modal-backdrop.is-covered .modal");
     if (!form || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const size = (box: HTMLElement) => ({ width: `${box.offsetWidth}px`, height: `${box.offsetHeight}px`, maxWidth: "none" });
     el.animate([size(form), size(el)], { duration: 460, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
   }, []);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   // The finish is drawn from the pose a loop ends in, so the current one plays out first.
   useEffect(() => {
@@ -81,7 +78,7 @@ function NodeTaskPanel({ task, done, onClose }: { task: NodeTask; done: boolean;
   }, [done]);
 
   return createPortal(
-    <div className="modal-backdrop node-task-backdrop" data-phase={phase} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div ref={backdrop} className="modal-backdrop node-task-backdrop" data-phase={phase} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div ref={panel} className="modal node-task" data-kind={task.kind} data-phase={phase} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <button className="modal-close" onClick={onClose} aria-label="关闭" title="关闭"><X size={16} /></button>
         <div className="node-task-body">
@@ -93,7 +90,7 @@ function NodeTaskPanel({ task, done, onClose }: { task: NodeTask; done: boolean;
         </div>
       </div>
     </div>,
-    document.body,
+    place.layer,
   );
 }
 
