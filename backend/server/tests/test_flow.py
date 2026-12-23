@@ -156,7 +156,8 @@ with tempfile.TemporaryDirectory() as tmp:
             req('/api/agent/heartbeat',{'management_probe':{'ipv4':{'status':'failed','rtt_ms':0},'ipv6':probe['ipv6']}},quick_agent,400)
             req('/api/agent/heartbeat',{'hostname':'legacy'},quick_agent)
             assert rows()[0]['metrics']==sample and rows()[0]['management_probe']==probe and rows()[0]['metrics_at']
-            assert req(public_history+'?range=24h')['samples'][-1]['metrics']==sample
+            peak={k:sample[k] for k in ('cpu_percent','cpu_iowait_percent','cpu_steal_percent','rx_bytes_per_second')}
+            assert req(public_history+'?range=24h')['samples'][-1]['metrics']=={**sample,'peak':peak}
             assert req(public_history+'?range=7d')['samples'][-1]['management_probe']==probe
             req(f'/api/admin/nodes/{quick_id}/publish',{'published':False},admin)
             assert rows()==[]

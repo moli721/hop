@@ -971,6 +971,7 @@
 #live-app .km-page .km-quota-l,#live-app .km-page .km-quota-r{font-family:inherit;color:var(--ds-ink-2)}
 #live-app .km-page .km-std-up b{font-family:inherit;font-weight:600;color:var(--ds-ink-2)}
 #live-app .km-page .km-pline-name{font-size:12.5px;font-weight:500;color:var(--ds-ink-2)}
+#live-app .km-page .km-pline-name small{margin-left:6px;font-size:12px;font-weight:400;color:var(--ds-ink-3)}
 #live-app .km-page .km-pline-ms b{font-family:inherit;font-weight:600;color:var(--ds-ink)}
 #live-app .km-page .km-pline-ms small{color:var(--ds-ink-3)}
 #live-app .km-page .km-pline-loss.tone-warn{color:var(--ds-warn)}

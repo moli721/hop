@@ -745,41 +745,21 @@
           <div id="backup-list-empty" class="empty" hidden></div>
           </div>
         </section>
-        <section class="panel sys-card panel-collapsible" id="acc-branding-card" aria-label="站点品牌" data-collapse-panel="sys_brand">
+        <section class="panel sys-card panel-collapsible" id="acc-branding-card" aria-label="站点名称" data-collapse-panel="sys_brand">
           <div class="panel-head">
             <div class="panel-head-title">
-              <h2>站点品牌与首页展牌</h2>
-              <p class="muted">公开页的站点名称和首页横幅文字，保存后立即生效。</p>
+              <h2>站点名称</h2>
+              <p class="muted">显示在公开页的左上角和浏览器标签上，保存后立即生效。</p>
             </div>
           </div>
           <div class="panel-body">
             <form id="acc-branding-form" class="acc-form">
               <label class="field">
-                <span>站点名称</span>
-                <input id="brand-site-name" name="site_name" type="text" required maxlength="24" placeholder="Hop" autocomplete="off">
+                <input id="brand-site-name" name="site_name" type="text" aria-label="站点名称" required maxlength="24" placeholder="Hop" autocomplete="off">
               </label>
-              <label class="blk-sw"><input id="brand-deck-enabled" name="deck_enabled" type="checkbox" checked><span>在公开首页顶部展示插画展牌横幅</span></label>
-              <div class="sys-cfg-grid">
-                <label class="field">
-                  <span>展牌主标题</span>
-                  <input id="brand-deck-title" name="deck_title" type="text" required maxlength="16" placeholder="实时脉冲" autocomplete="off">
-                </label>
-                <label class="field">
-                  <span>展牌气泡语</span>
-                  <input id="brand-deck-bubble" name="deck_bubble" type="text" required maxlength="16" placeholder="仅供参考" autocomplete="off">
-                </label>
-                <label class="field">
-                  <span>展牌左铭牌</span>
-                  <input id="brand-deck-tag1" name="deck_tag1" type="text" required maxlength="16" placeholder="自建节点" autocomplete="off">
-                </label>
-                <label class="field">
-                  <span>展牌右铭牌</span>
-                  <input id="brand-deck-tag2" name="deck_tag2" type="text" required maxlength="16" placeholder="网络探针" autocomplete="off">
-                </label>
-              </div>
               <p id="acc-branding-error" class="error-note" role="alert" hidden></p>
               <div class="acc-form-foot">
-                <button id="acc-branding-save" class="btn primary" type="submit">保存站点品牌</button>
+                <button id="acc-branding-save" class="btn primary" type="submit">保存站点名称</button>
               </div>
             </form>
           </div>

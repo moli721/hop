@@ -157,7 +157,7 @@ function compareFilters(){
  const labels=new Set(countries.flatMap(c=>[c.label.toLowerCase(),c.code]));
  const chip=(attr,value,active,content)=>`<button type="button" class="cmp-filter ${active?'is-active':''}" data-cmp-${attr}="${esc(value)}" aria-pressed="${active}">${content}</button>`;
  return chip('filter','',!state.cmpLoc&&!state.cmpGroup,'全部')+
-  countries.map(c=>chip('loc',c.key,state.cmpLoc===c.key,`${flag(c.sample)}<span>${esc(c.label)}</span><small>${c.count}</small>`)).join('')+
+  countries.map(c=>chip('loc',c.code,state.cmpLoc===c.code,`${flag(c.sample)}<span>${esc(c.label)}</span><small>${c.count}</small>`)).join('')+
   groups.filter(g=>!labels.has(g.name.toLowerCase())).map(g=>chip('group',g.name,state.cmpGroup===g.name,`<span>${esc(g.name)}</span><small>${g.count}</small>`)).join('');
 }
 function compareOptions(){
@@ -165,11 +165,11 @@ function compareOptions(){
  return nodes.map(n=>{
   const picked=state.compare.includes(n.id),atLimit=!picked&&state.compare.length>=5;
   const place=displayLocation(n),info=[n.provider,place].filter(x=>x&&x!=='—').join(' · ')||place;
-  const bestMs=bestProbeLatency(n);
+  const bestMs=LiveMonitor.bestLine(n).ms;
   return `<button type="button" class="cmp-opt ${picked?'is-picked':''} ${atLimit?'is-disabled':''}" role="option" aria-selected="${picked}" data-cmp-pick="${n.id}" ${atLimit?'disabled':''}>
    <span class="cmp-chk" aria-hidden="true">${picked?'✓':''}</span><i class="lc-st-dot is-${esc(n.status)}" aria-hidden="true"></i>${flag(n)}
    <span class="cmp-opt-info"><b>${esc(n.name)}</b><small>${esc(info)}</small></span>
-   <span class="cmp-opt-meta">${Number.isFinite(bestMs)?`<em class="cmp-opt-ms">${Math.round(bestMs)}ms</em>`:''}${n.price?`<span class="cmp-opt-price">${esc(liveText(n.price))}</span>`:''}</span>
+   <span class="cmp-opt-meta">${isNum(bestMs)?`<em class="cmp-opt-ms">${Math.round(bestMs)}ms</em>`:''}${n.price?`<span class="cmp-opt-price">${esc(liveText(n.price))}</span>`:''}</span>
   </button>`;
  }).join('')||'<div class="cmp-pop-empty">没有匹配的机器</div>';
 }

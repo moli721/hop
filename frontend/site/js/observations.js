@@ -1310,7 +1310,7 @@ function renderOverviewLatencyCard(node){
   const named=new Set(pairs.map(x=>x.region)).size>1||(!picked&&checked.length!==3);
   return card(famSeg+provPicker,grid(pairs.map(({region,carrier})=>{
     const target=cnList.find(t=>t.region===region&&t.carrier===carrier);
-    const slot=summary[region]?.[carrier]?.[fam], sum=slot?.[state.window==='晚高峰'?'peak':'all'];
+    const slot=summary[region]?.[carrier]?.[fam], sum=slot?.all;
     const place=esc(region+carrier);
     const route=slot?.route_label?` <button type="button" class="ov-route-chip is-link" data-jump-route="${node.id}|${esc(region)}|${carrier}|${fam}" title="查看 ${place} 回程路由详情">${esc(slot.route_label)}</button>`:'';
     return overviewColumn('',(named?place:carrier)+route,sum?.last_ms??sum?.median_ms??target?.stats?.median_ms,sum?.fail_rate??target?.stats?.fail_rate,sparklineSvg(target?.points||[],wide));
@@ -1385,11 +1385,10 @@ window.LiveObs={
     }
     obs.menu='';
   },
-  /* Follow the site-wide province, address family and time window. */
+  /* Follow the site-wide province and address family. */
   syncFromSite(){
     if(state.site)obs.latRegion=state.site;
     obs.latFamily=state.family.toLowerCase();
-    obs.mapWindow=state.window==='晚高峰'?'peak':'all';
   },
   openRouteFor(region,carrier,family){
     Object.assign(obs,{routeDir:'return',routeProto:'tcp',routeFamily:family,routeRegion:region,routeCarrier:carrier,menu:''});

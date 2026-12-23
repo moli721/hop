@@ -1,4 +1,4 @@
-// ── 系统设置：上报间隔、告警、备份、站点品牌、转发通知与转发审计 ───────────
+// ── 系统设置：上报间隔、告警、备份、站点名称、转发通知与转发审计 ───────────
 // A settings card is a map from each setting to the input that shows it.
 const alertFields = { enabled: 'alert-enabled', offline_grace_sec: 'alert-offline-grace', expiry_days: 'alert-expiry-days', cooldown_sec: 'alert-cooldown-sec' };
 const telegramFields = { enabled: 'alert-tg-enabled', chat_id: 'alert-tg-chat' };
@@ -7,10 +7,7 @@ const alertRuleFields = {
   node_offline: 'alert-rule-offline', expiry: 'alert-rule-expiry', traffic: 'alert-rule-traffic', block: 'alert-rule-block', route: 'alert-rule-route',
 };
 const backupFields = { auto_enabled: 'backup-auto-enabled', compress: 'backup-compress', interval_hours: 'backup-interval-hours', retention_count: 'backup-retention-count' };
-const brandFields = {
-  site_name: 'brand-site-name', deck_enabled: 'brand-deck-enabled', deck_title: 'brand-deck-title',
-  deck_tag1: 'brand-deck-tag1', deck_tag2: 'brand-deck-tag2', deck_bubble: 'brand-deck-bubble',
-};
+const brandFields = { site_name: 'brand-site-name' };
 function fillFields(map, values) {
   for (const [key, id] of Object.entries(map)) $(id)[$(id).type === 'checkbox' ? 'checked' : 'value'] = values[key];
 }
@@ -136,7 +133,7 @@ function renderBranding(branding) {
 onSubmit('acc-branding-form', 'acc-branding-error', async () => {
   try { renderBranding((await api('/api/admin/branding', { body: readFields(brandFields) })).branding); }
   catch (err) { report(err); throw err; }
-  tell('站点品牌已保存，公开页已更新。');
+  tell('站点名称已保存，公开页已更新。');
 });
 
 const forwarderAlertKeys = ['route_down', 'quota', 'expiry', 'node_offline', 'daily'];
