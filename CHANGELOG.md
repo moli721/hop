@@ -2,6 +2,11 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [3.2.3] - 2026-12-23
+
+### Changed
+- The benchmark is called 「性能跑分」 everywhere. The tick, the menu and the result each had a different name.
+
 ## [3.2.2] - 2026-12-23
 
 ### Fixed

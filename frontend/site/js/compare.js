@@ -734,7 +734,7 @@ function matrix(ns) {
   }
 
   function benchmarks() {
-    section('性能基准跑分');
+    section('性能跑分');
     const latest = data.map(d => d.benchmarks?.latest || {});
     for (const [key, name] of [['geekbench6','Geekbench 6'],['geekbench5','Geekbench 5'],['sysbench','Sysbench CPU']]) {
       if (key !== 'sysbench' && !latest.some(l => l[key])) continue;

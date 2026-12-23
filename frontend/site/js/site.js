@@ -816,10 +816,10 @@ function buildBenchMiniCard(cfg,days,ctrl=''){
 }
 function renderBenchCard(nodeId){
  const data=benchState.nodeId===nodeId?benchState.data:null;
- const panel=(meta,body)=>`<section class="card live-card load-panel bench-panel" id="live-bench-box" data-bench-node="${nodeId}"><div class="load-panel-head"><h3>基准测试</h3><div class="load-panel-right"><span class="load-meta-txt">${meta}</span></div></div>${body}</section>`;
- if(!data)return panel('硬件跑分与读写速度 · 最近 30 天趋势',benchState.error
-  ?empty('读不到基准测试数据','网络或服务器暂时出了问题。',`<button type="button" class="btn sm" data-retry-bench="${nodeId}">重试</button>`)
-  :'<p class="muted tiny">正在读取基准测试数据…</p>');
+ const panel=(meta,body)=>`<section class="card live-card load-panel bench-panel" id="live-bench-box" data-bench-node="${nodeId}"><div class="load-panel-head"><h3>性能跑分</h3><div class="load-panel-right"><span class="load-meta-txt">${meta}</span></div></div>${body}</section>`;
+ if(!data)return panel('最近 30 天',benchState.error
+  ?empty('读不到跑分结果','网络或服务器暂时出了问题。',`<button type="button" class="btn sm" data-retry-bench="${nodeId}">重试</button>`)
+  :'<p class="muted tiny">正在读取跑分结果…</p>');
  const days=Array.isArray(data.series)?data.series:[], latest=data.latest||{}, {sysbench:sb,memory:mem}=latest;
  const {diskBlock:block,diskMode}=benchState, disk=latest.disk?.[block];
  const [unit,suffix,dec]=diskMode==='throughput'?['MB/s','mbs',1]:['IOPS','iops',0];
@@ -862,7 +862,7 @@ function renderBenchCard(nodeId){
    series:[diskSeries('读写','emerald','total'),diskSeries('读','blue','read'),diskSeries('写','orange','write')],
   },days,`<div class="bench-inline-ctrls">${segment('data-bench-block',['4k','64k','512k','1m'].map(b=>[b,b]),block)}${segment('data-bench-dmode',[['throughput','吞吐'],['iops','IOPS']],diskMode)}</div>`),
  ];
- return panel(`最近 30 天硬件跑分与读写速度趋势${data.latest_at?` · 更新于 ${dayClockText(data.latest_at)}`:''}`,`<div class="bench-grid">${cards.join('')}</div>`);
+ return panel(`最近 30 天${data.latest_at?` · 更新于 ${dayClockText(data.latest_at)}`:''}`,`<div class="bench-grid">${cards.join('')}</div>`);
 }
 function paintBenchBox(){
  const box=live$('live-bench-box');if(!box)return;
