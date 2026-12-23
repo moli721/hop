@@ -1098,7 +1098,7 @@ class CustomTargetOrderTests(unittest.TestCase):
             'node_ids': [nid],
             'interval_sec': 5,
         })
-        self.assertEqual(self.api(intl_ep, {'node_ids': [nid, nid]}), {'ok': True, 'node_ids': [nid]})
+        self.assertEqual(self.api(intl_ep, {'node_ids': [nid, nid]}), {'ok': True, 'node_ids': [nid], 'interval_sec': 300})
         pub1 = self.api('/api/nodes', admin=False)
         self.assertEqual(pub1['cn_display'], ['北京电信', '上海联通', '江苏电信', '江苏移动'])
         self.assertTrue(pub1['intl_enabled'])
@@ -1108,7 +1108,7 @@ class CustomTargetOrderTests(unittest.TestCase):
         self.assertTrue(live1['intl_enabled'])
         self.assertTrue(next(n for n in live1['nodes'] if n['id'] == nid)['intl_enabled'])
 
-        self.assertEqual(self.api(intl_ep, {'node_ids': []}), {'ok': True, 'node_ids': []})
+        self.assertEqual(self.api(intl_ep, {'node_ids': []}), {'ok': True, 'node_ids': [], 'interval_sec': 300})
         cleared = self.api(endpoint, {'items': [], 'node_ids': [], 'interval_sec': 60})
         self.assertEqual(cleared, {'ok': True, 'items': [], 'node_ids': [], 'interval_sec': 60})
         pub2 = self.api('/api/nodes', admin=False)
