@@ -27,7 +27,7 @@ function prepare() {
     update-ca-certificates >/dev/null
     grep -q hop.test /etc/hosts || echo '127.0.0.1 hop.test' >> /etc/hosts`);
   writeFileSync('/etc/nginx/conf.d/hop-test.conf', `server {
-    listen 443 ssl;
+    listen 127.0.0.1:443 ssl;
     server_name hop.test;
     ssl_certificate /usr/local/share/ca-certificates/hop-test.crt;
     ssl_certificate_key ${DATA}/tls.key;
