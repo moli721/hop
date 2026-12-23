@@ -18,6 +18,11 @@ Which provinces are measured and which are shown now follows one rule: what you 
 - Ticking a province did not start measuring it when the province had been switched off in an older version. The public pages then stayed empty without a word. The same switch no longer holds back the provinces chosen for return routes.
 - A page that is already open follows a change of the ticked provinces completely, including the buttons.
 
+## [3.0.1] - 2026-12-23
+
+### Fixed
+- Using Hop with the keyboard: when live readings refresh the page, the control you are on keeps the focus. Before, the focus went back to the top of the page every few seconds. The same now holds after pressing a button that redraws the page, choosing from a menu, or closing a dialog, in the public pages and in the admin.
+
 ## [3.0.0] - 2026-12-23
 
 Forwarding is now simply a part of Hop. It used to be a second program with its own accounts, its own list of machines and its own database.

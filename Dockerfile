@@ -1,6 +1,7 @@
 # The public pages.
 FROM --platform=$BUILDPLATFORM node:24-alpine AS site
-WORKDIR /src
+WORKDIR /src/site
+COPY frontend/keep-focus.js ../
 COPY frontend/site ./
 RUN node build.cjs
 
@@ -44,10 +45,10 @@ COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/hop-entrypoint
 COPY --from=forwarder --chmod=0755 /out/hop-forwarder /usr/local/bin/hop-forwarder
 COPY agent /app/agent
 COPY backend/server/hop /app/backend/server/hop
-COPY frontend/favicon.svg frontend/favicon.ico /app/frontend/
+COPY frontend/favicon.svg frontend/favicon.ico frontend/keep-focus.js /app/frontend/
 COPY frontend/admin /app/frontend/admin
 COPY frontend/site/fallback /app/frontend/site/fallback
-COPY --from=site /src/public /app/frontend/site/public
+COPY --from=site /src/site/public /app/frontend/site/public
 COPY --from=forwarding-pages /src/frontend/forwarding/dist /app/frontend/forwarding/dist
 RUN chmod -R a+rX /app
 WORKDIR /app/backend/server

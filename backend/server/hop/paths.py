@@ -8,6 +8,7 @@ FRONTEND_DIR = APP_ROOT / 'frontend'
 ADMIN_DIR = FRONTEND_DIR / 'admin'
 SITE_DIR = FRONTEND_DIR / 'site'
 FORWARDING_DIST = FRONTEND_DIR / 'forwarding' / 'dist'
+KEEP_FOCUS_SCRIPT = FRONTEND_DIR / 'keep-focus.js'
 DATA_DIR = SERVER_DIR / 'data'
 AGENT_SCRIPT = AGENT_DIR / 'agent.py'
 
@@ -31,7 +32,7 @@ STATIC_FILES = {
     '/uninstall-forwarding.sh': AGENT_DIR / 'uninstall-forwarding.sh',
 }
 
-# The admin page's script: js/<name>.js in this order, served as one /admin.js.
+# The admin page's script: js/<name>.js in this order and keep-focus.js, served as one /admin.js.
 ADMIN_SCRIPTS = (
     'theme', 'common', 'flags', 'page', 'machine-form', 'session', 'overview', 'live', 'machines', 'audit',
     'forwarding', 'navigation', 'enrollment', 'machine-actions', 'chips', 'latency-targets', 'custom-latency',

@@ -34,10 +34,8 @@ function renderCustomTasks() {
 }
 const noTasks = hint => ui.targetsLoaded ? hint : '正在读取自定义延迟任务…';
 function showTaskTable(tasks) {
-  const grip = document.activeElement?.getAttribute('data-ct-drag-id');
   empty($('custom-task-empty'), tasks.length ? '' : noTasks('尚未创建自定义延迟任务。点击右上角「＋ 新增任务」可添加任意地区或机器 IP，并勾选需要测量的机器。'));
   $('custom-task-rows').replaceChildren(...tasks.map(taskRow));
-  if (grip) $('custom-task-rows').querySelector(`[data-ct-drag-id="${grip}"]`)?.focus({ preventScroll: true });
 }
 function taskRow(t, i, tasks) {
   const names = t.node_ids.map(id => nodeById(id)?.name || `#${id}`), shownOn = ui.nodes.filter(n => isOnOverview(n, t));

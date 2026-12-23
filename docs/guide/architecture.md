@@ -30,6 +30,7 @@
 | `agent/` | 装在每台机器上的监控 Agent，以及接入、更新、卸载脚本 |
 | `frontend/site/` | 公开的前台页面 |
 | `frontend/admin/` | 后台页面，脚本按页面分在 `js/` 里 |
+| `frontend/keep-focus.js` | 前台和后台共用：页面刷新后，键盘焦点留在原来的按钮上 |
 | `frontend/forwarding/` | 后台里的转发、节点、订阅和终端页面（React） |
 | `deploy/` | 容器启动脚本、反向代理示例 |
 

@@ -158,12 +158,12 @@ function positionAdminElement(el, geometry) {
 let popup = null;
 function closePopup(restoreFocus = false) {
   if (!popup) return;
-  const { button, owner, el } = popup;
+  const { button, owner, el } = popup, hadFocus = restoreFocus || el.contains(document.activeElement);
   popup = null;
   owner.classList.remove('is-open');
   button.setAttribute('aria-expanded', 'false');
   el.remove();
-  if (restoreFocus && !button.disabled) button.focus();
+  if (hadFocus && !button.disabled) button.focus();
 }
 function openPopup(button, el, { owner = button, alignRight = false, closeOnScroll = false } = {}) {
   closePopup();
