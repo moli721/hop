@@ -706,11 +706,6 @@
   padding-top: 9px;
   border-top: 1px solid var(--km-hair);
   display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-.km-cfoot-top {
-  display: flex;
   align-items: center;
   justify-content: space-between;
   font-size: 11.5px;
@@ -723,12 +718,6 @@
   font-size: 11.5px;
   font-weight: 650;
   text-decoration: none;
-}
-.km-cfoot-tags {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
 }
 
 /* List / Table Layout (Fig 3) */

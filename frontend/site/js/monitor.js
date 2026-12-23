@@ -588,7 +588,7 @@
 
   /* Layout 1: Detail 4-Column Card (Fig 4). */
   function renderDetailCard(n) {
-    const rates = nodeRates(n), totals = nodeTotals(n), price = pricePill(n);
+    const rates = nodeRates(n), totals = nodeTotals(n);
     const rateBox = (cls, arrow, bps, totalLabel, total) => {
       const p = splitBytesParts(bps, true);
       return `<div class="km-rate-box">
@@ -597,7 +597,7 @@
           <div class="km-tot-line"><span class="km-tot-lbl is-${cls}">⊕ ${totalLabel}</span><b>${fmtBytes(total)}</b></div>
         </div>`;
     };
-    return machineCard('detail', n, `${regionTag(n)}${n.os ? `<span class="km-tag is-subtle">${esc(n.os)}</span>` : ''}`, `<div class="km-net-hero" data-km-slot="net">
+    return machineCard('detail', n, `${regionTag(n)}${n.os ? `<span class="km-tag is-subtle">${esc(n.os)}</span>` : ''}${pricePill(n)}`, `<div class="km-net-hero" data-km-slot="net">
       <div class="km-rate-cols">
         ${rateBox('up', '↑ 上行', rates.tx, '出站', totals.tx)}
         ${rateBox('dn', '↓ 下行', rates.rx, '入站', totals.rx)}
@@ -606,18 +606,15 @@
       ${renderQuotaBlock(n)}
       ${renderPulseRows(n)}
       <div class="km-cfoot" data-km-slot="foot">
-      <div class="km-cfoot-top">
         <span class="km-up-meta">↻ 在线 <b class="tone-info">${fmtUptime(n)}</b></span>
         <a class="km-detail-jump" href="#node/${n.id}">详情 ›</a>
-      </div>
-      ${price && `<div class="km-cfoot-tags">${price}</div>`}
-    </div>`);
+      </div>`);
   }
 
   /* Layout 2: Standard Compact 4-Column Card (Fig 5). */
   function renderStandardCard(n) {
     const rates = nodeRates(n), totals = nodeTotals(n);
-    return machineCard('standard', n, regionTag(n), `<div class="km-std-net" data-km-slot="net">
+    return machineCard('standard', n, regionTag(n) + pricePill(n), `<div class="km-std-net" data-km-slot="net">
       <div class="km-std-col">
         <span class="is-up">↑ <b>${fmtRate(rates.tx)}</b></span>
         <span class="is-dn">↓ <b>${fmtRate(rates.rx)}</b></span>
@@ -627,7 +624,6 @@
         <span>↓ ${fmtBytes(totals.rx)}</span>
       </div>
       <div class="km-std-col is-end">
-        ${pricePill(n)}
         <span class="km-std-up" data-km-slot="uptime">在线 <b>${fmtUptime(n)}</b></span>
       </div>
     </div>
@@ -654,7 +650,7 @@
             ${renderPulseBarSvg(best.pulses, 16, 'loss')}
           </div>
         </a>`;
-    return machineCard('mini', n, pricePill(n) + regionTag(n), `<div class="km-mini-net" data-km-slot="net">
+    return machineCard('mini', n, regionTag(n) + pricePill(n), `<div class="km-mini-net" data-km-slot="net">
       ${netRow('up', '↑', rates.tx, totals.tx)}
       ${netRow('dn', '↓', rates.rx, totals.rx)}
     </div>
@@ -675,7 +671,7 @@
       <td class="km-td-node">
         <a class="km-tnode-link" href="#node/${n.id}" title="${esc(n.name)}">
           <div class="km-tnode-top"><i class="km-st-dot ${STATUS[n.status][0]}" data-km-slot="status-dot"></i>${flag(n)}<strong>${esc(n.name)}</strong>${offlineSlot(n)}</div>
-          <div class="km-tnode-tags">${pricePill(n)}${regionTag(n)}</div>
+          <div class="km-tnode-tags">${regionTag(n)}${pricePill(n)}</div>
         </a>
         ${blockSlot(n)}
       </td>

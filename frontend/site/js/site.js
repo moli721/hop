@@ -333,6 +333,28 @@ function metricsCard(n){const m=n.metrics||{};return card('资源监控',`<div c
 function inventoryCard(n){const h=n.hardware;return h?card('机器识别',`<div class="live-kvs">${kv('CPU 型号',liveText(h.cpu_model))}${kv('逻辑核心',h.vcpu??'未采集')}${kv('系统架构',liveText(h.arch))}${kv('内存总量',bytes(h.memory_bytes))}${kv('根文件系统容量',bytes(h.root_disk_bytes))}</div>`):card('机器识别',`<p class="muted">暂无 Agent 自动识别的机器规格。</p>`);}
 const rangeDelta={live:600,'1h':3600,'4h':14400,'24h':86400,'7d':604800,'30d':2592000};
 const historyStore=new Map();
+/* Over a week or a month the five-minute readings merge into a solid block, so those charts draw the
+   average of each hour, or of each four hours, and keep the highest reading in `peak`. */
+const drawnStep={'7d':3600,'30d':14400};
+function averaged(samples,step,start){
+ const spans=new Map();
+ for(const p of samples){
+  if(p.metrics_at===null||p.metrics_at<start||!p.metrics)continue;
+  const at=Math.floor(p.metrics_at/step)*step;
+  if(!spans.has(at))spans.set(at,[]);
+  spans.get(at).push(p.metrics);
+ }
+ return [...spans].map(([at,list])=>{
+  const metrics={peak:{}};
+  for(const k of metricKeys){
+   const read=list.map(m=>m[k]).filter(v=>v!==null);
+   metrics[k]=read.length?read.reduce((a,b)=>a+b,0)/read.length:null;
+   metrics.peak[k]=read.length?Math.max(...list.map(m=>m.peak?.[k]??m[k]??0)):null;
+  }
+  return {metrics_at:Math.max(at,start),metrics};
+ });
+}
+const drawnSamples=entry=>entry?.drawn||entry?.samples||[];
 let currentRange='1h';
 const CHART_COLORS={blue:'#3b82f6',violet:'#8b5cf6',orange:'#f97316',emerald:'#10b981',cyan:'#06b6d4',amber:'#d97706'};
 /* What the pointer can read off each small chart on the page, by chart id. */
@@ -370,12 +392,13 @@ function loadAxis(cfg,values){
 }
 function buildLoadMiniCard(cfg,entry,range,node){
  const box={w:320,h:118,l:42,r:8,t:10,b:22}, {w,h,l,r,t,b}=box, plotH=h-t-b;
- const end=entry?.end||Math.floor(Date.now()/1000), start=end-rangeDelta[range], samples=entry?.samples||[];
+ const end=entry?.end||Math.floor(Date.now()/1000), start=end-rangeDelta[range], samples=drawnSamples(entry);
  const inRange=at=>at!==null&&at>=start&&at<=end;
- const values=cfg.series.flatMap(ser=>samples.filter(p=>inRange(p.metrics_at)).map(p=>nonnegative(ser.value(p))).filter(v=>v!==null));
+ const read=list=>cfg.series.flatMap(ser=>list.filter(p=>inRange(p.metrics_at)).map(p=>nonnegative(ser.value(p))).filter(v=>v!==null));
+ const values=read(samples);
  const [lo,hi]=loadAxis(cfg,values);
  const fx=at=>l+(at-start)*(w-l-r)/(end-start), fy=v=>t+plotH-(Math.max(lo,Math.min(hi,v))-lo)*plotH/(hi-lo);
- const gap=Math.max((entry?.step||300)*2.5,{live:180,'1h':600,'4h':900}[range]||1800);
+ const gap=drawnStep[range]*1.5||Math.max((entry?.step||300)*2.5,{live:180,'1h':600,'4h':900}[range]||1800);
  const drawn=cfg.series.map((ser,i)=>{
   const color=CHART_COLORS[ser.tone], fade=`lg-${cfg.id}-${i}`, points=[], runs=[];
   let run=null;
@@ -391,7 +414,7 @@ function buildLoadMiniCard(cfg,entry,range,node){
   const dots=runs.filter(q=>q.length===1).map(([q])=>`<circle cx="${q.x.toFixed(1)}" cy="${q.y.toFixed(1)}" r="2.6" fill="${color}"/>`);
   return {def:fadeDef(fade,color,0.02),svg:lines.map(q=>q.area).join('')+lines.map(q=>q.line).join('')+dots.join(''),series:{...ser,points}};
  });
- chartModels.set(cfg.id,{...box,tolerance:Math.max(600,(end-start)/28),timeText:secondsText,series:drawn.map(d=>d.series)});
+ chartModels.set(cfg.id,{...box,tolerance:Math.max(600,(end-start)/28),timeText:drawnStep[range]?dayClockText:secondsText,series:drawn.map(d=>d.series)});
  const tick=v=>cfg.unit==='%'?`${hi<=2?v.toFixed(1):Math.round(v)}%`:v<1?'0':v<1024?`${Math.round(v)}B`:v<1048576?`${Math.round(v/1024)}K`:`${(v/1048576).toFixed(1)}M`;
  const axisText=range==='7d'||range==='30d'?dayText:clockText;
  const note=!entry||entry.loading?'<p class="muted tiny load-empty">读取中…</p>':entry.error?`<p class="live-error tiny load-empty">${liveEsc(entry.error)}</p>`:'';
@@ -399,7 +422,7 @@ function buildLoadMiniCard(cfg,entry,range,node){
   y:[0,0.5,1].map(f=>[fy(lo+(hi-lo)*f),tick(lo+(hi-lo)*f)]),
   x:[[0,'start'],[0.33],[0.67],[1,'end']].map(([f,anchor])=>[fx(start+(end-start)*f),axisText(start+(end-start)*f),anchor]),
   defs:drawn.map(d=>d.def).join(''),layers:drawn.map(d=>d.svg).join(''),
-  ...cfg.header(node,values,drawn.flatMap(d=>d.series.points).map(p=>p.top??p.v)),note,nodata:values.length?'':'所选时段暂无样本',span:'历史趋势',
+  ...cfg.header(node,read(entry?.samples||[]),drawn.flatMap(d=>d.series.points).map(p=>p.top??p.v)),note,nodata:values.length?'':'所选时段暂无样本',span:'历史趋势',
  });
 }
 function loadGridMarkup(n,entry,range){
@@ -464,7 +487,7 @@ function clearLoadHover(){
 }
 function perfLoadSection(n){
  const entry=historyStore.get(n.id+':'+currentRange);
- const count=entry?.samples?.length||0;
+ const count=drawnSamples(entry).length;
  const end=entry?.end||Math.floor(Date.now()/1000), start=end-rangeDelta[currentRange];
  const meta=`<span class="load-meta-txt">覆盖 ${dayClockText(start)} - ${dayClockText(end)}</span><span class="load-meta-txt">采样 ${count} 个点</span>`;
  const switcher=`${segment('data-history-range-select',[['live','实时'],['1h','1h'],['4h','4h'],['24h','24h'],['7d','7d'],['30d','30d']],currentRange,'负载时段')}<button type="button" class="btn sm" id="live-history-refresh" aria-label="刷新负载">↻</button>`;
@@ -478,7 +501,7 @@ function updateHistoryViews(id,range,entry){
   const meta=root.closest('.load-panel')?.querySelectorAll('.load-meta-txt');
   if(meta&&meta.length>=2&&entry?.end){
    meta[0].textContent=`覆盖 ${dayClockText(entry.end-rangeDelta[range])} - ${dayClockText(entry.end)}`;
-   meta[1].textContent=`采样 ${entry.samples?.length||0} 个点`;
+   meta[1].textContent=`采样 ${drawnSamples(entry).length} 个点`;
   }
  }
 }
@@ -494,7 +517,8 @@ async function requestHistory(id,range,force=false,silent=false){
   const end=Math.floor(Date.now()/1000),start=end-rangeDelta[range];
   const samples=[...new Map(value.samples.filter(p=>p&&stamp(p.seen_at)!==null&&p.seen_at>=start&&p.seen_at<=end).map(p=>[p.seen_at,{seen_at:p.seen_at,metrics_at:stamp(p.metrics_at),metrics:cleanMetrics(p.metrics)}])).values()].sort((a,b)=>a.seen_at-b.seen_at);
   // A full 30-day response can contain 8,641 five-minute buckets.
-  historyStore.set(key,{requested,end,samples:range==='30d'?samples:samples.slice(-3600),step:nonnegative(value.step_seconds)});
+  historyStore.set(key,{requested,end,samples:range==='30d'?samples:samples.slice(-3600),step:nonnegative(value.step_seconds),
+   drawn:drawnStep[range]&&averaged(samples,drawnStep[range],start)});
  }catch(e){
   if(silent&&previous&&Array.isArray(previous.samples)){historyStore.set(key,{...previous,loading:false,requested});return;}
   historyStore.set(key,{requested,error:e.message||'历史读取失败'});

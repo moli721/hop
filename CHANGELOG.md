@@ -2,6 +2,12 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [3.1.1] - 2026-12-23
+
+### Changed
+- The load charts over 7 and 30 days are readable again: they draw the average of each hour, or of each four hours, instead of every five-minute reading. The highest value is still there when you point at the curve, and P95 and peak are still worked out from all readings. Pointing at these charts now shows the date as well.
+- On Monitor the price sits under the machine's name in every layout; in the detailed one that is next to the system.
+
 ## [3.1.0] - 2026-12-23
 
 Which provinces are measured and which are shown now follows one rule: what you tick under "全国三网延迟" is measured and can be chosen on the public pages, and nothing else is. Upgrading needs no extra steps. Provinces that are already ticked start by themselves.

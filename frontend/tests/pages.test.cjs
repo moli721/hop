@@ -887,6 +887,12 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await ev("document.querySelector('[data-bench-dmode=iops]').click()");
   await until(()=>ev("document.querySelector('#live-bench-box')?.textContent.includes('40,000')"));
   assert(await ev("document.querySelector('#live-perf-steal').textContent.includes('0.4%') && document.querySelector('#live-perf-iowait').textContent.includes('1.2%')"));
+  // A week is drawn as one average an hour that still knows its highest reading.
+  assert.deepEqual(await ev(`(()=>{
+    const start=1766361600, reading=(i,cpu,peak)=>({metrics_at:start+i*300,metrics:cleanMetrics({cpu_percent:cpu,peak:{cpu_percent:peak}})});
+    const week=averaged(Array.from({length:2016},(_,i)=>reading(i,i%12?10:70,i%12?20:95)),3600,start);
+    return [week.length,week[0].metrics.cpu_percent,week[0].metrics.peak.cpu_percent,week[0].metrics.load_1];
+  })()`),[168,15,95,null]);
   await until(()=>ev(publicStreamOpen));
   await until(()=>ev(`historyStore.get('${id}:1h')?.samples.length>0`));
   await ev("document.querySelector('[data-history-range-select=live]').click()");
