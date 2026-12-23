@@ -1206,9 +1206,12 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await cmpClick('[data-cmp-close]');
   assert(await ev(cmpClosed));
   await openPicker('.cmp-picked-bar [data-cmp-open]');
-  await call('Page.bringToFront');  // a window that never had the focus drops its first key
-  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  // Headless Chrome now and then drops a key before the page sees it, so press until one arrives.
+  await ev("window.__escapes=0;addEventListener('keydown',e=>{if(e.key==='Escape')__escapes++},true)");
+  await until(async()=>{
+   for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+   return ev('__escapes');
+  });
   assert(await ev(cmpClosed),'Escape must dismiss the picker');
   await openPicker('#cmp-add-toggle');
   await cmpClick('#live-app h1');
