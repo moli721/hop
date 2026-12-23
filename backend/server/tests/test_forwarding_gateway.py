@@ -1,6 +1,7 @@
 """Who gets through to the forwarding engine, and what it is told about them."""
 import json
 import socket
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -86,9 +87,10 @@ class GatewayTests(HopWithEngine):
         self.request(link, method='HEAD')
         self.assertEqual(self.request('/api/enroll/key?token=x'), 'ssh-ed25519 AAAA')
         before = self.app.settings_version
-        with patch.object(self.app, 'node_changed') as changed:
+        told = threading.Event()  # once the answer is out
+        with patch.object(self.app, 'node_changed', told.set):
             self.request('/api/enroll/report', {'token': 'x'})
-        changed.assert_called_once_with()
+            self.assertTrue(told.wait(5))
         self.assertEqual(self.app.settings_version, before)
         self.request('/api/telegram/auth', {'init_data': 'x'}, headers={'Origin': 'https://web.telegram.org'})
         self.request('/api/telegram/nodes', headers={'Authorization': 'Bearer theirs', 'X-Hop-Actor': 'admin'})

@@ -43,7 +43,7 @@ function prepare() {
       proxy_set_header Connection $http_connection;
     }
   }\n`);
-  sh('systemctl start ssh; systemctl restart nginx || { journalctl -u nginx -n 20 --no-pager >&2; exit 1; }');
+  sh('systemctl start ssh; systemctl restart nginx || { journalctl -u nginx -n 20 --no-pager >&2; ss -ltnp >&2; exit 1; }');
 }
 
 let cookie = '';
