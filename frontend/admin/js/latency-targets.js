@@ -28,11 +28,12 @@ function autoSaved({ path, label, read, apply, render }) {
 }
 const cnSettings = autoSaved({
   path: '/api/admin/latency/cn-display', label: '全国三网延迟配置',
-  read: () => ({ items: [...ui.cnDisplaySelected], node_ids: [...ui.cnDisplayNodes], interval_sec: ui.cnDisplayInterval }),
-  apply({ items, node_ids, interval_sec }) {
+  read: () => ({ items: [...ui.cnDisplaySelected], node_ids: [...ui.cnDisplayNodes], interval_sec: ui.cnDisplayInterval, default_province: ui.cnDefaultProvince }),
+  apply({ items, node_ids, interval_sec, default_province }) {
     ui.cnDisplaySelected = new Set(items);
     ui.cnDisplayNodes = new Set(node_ids);
     ui.cnDisplayInterval = interval_sec;
+    ui.cnDefaultProvince = default_province;
   },
   render() { showCnDisplay(); updateSidebarStats(); renderNodes(); },
 });
@@ -84,9 +85,7 @@ function cnDisplaySummary() {
   if (!items && !machines) return '默认不检测、前台不展示。在下方勾选检测机器和省份后开始采集。';
   if (!machines) return `已勾选 ${provinces} 个省份（共 ${items} 项），但尚未勾选「检测机器」——请在下方勾选参与检测的机器（或点击「全选机器」）后开始采集与展示。`;
   if (!items) return `已勾选 ${machines} 台检测机器，但尚未勾选任何省份——请在下方勾选至少 1 项三网省份后开始采集与展示。`;
-  // The provinces not picked are measured as well, once a minute, unless their targets are switched off.
-  const others = new Set(ui.targets.filter(t => t.category === 'cn' && t.enabled && !isProvincePicked(t.region)).map(t => t.region)).size;
-  return `运行中：${machines} 台机器每 ${every} 秒检测已勾选的 ${provinces} 省（${items} 项），并在前台展示${others ? `；其余 ${others} 省每 60 秒检测一次` : ''}。`;
+  return `运行中：${machines} 台机器每 ${every} 秒检测已勾选的 ${provinces} 省（${items} 项），并在前台展示。`;
 }
 function pickCnItems(prov, keys, on, name) {
   const every = ui.cnDisplayInterval;
@@ -104,7 +103,7 @@ function cnProvinceBox(prov) {
       click: () => pickCnItems(prov, keys, !allOn, `「${prov}」三网`),
     }, h('span.tbl-check' + (allOn ? '.is-checked' : count ? '.is-mixed' : '')), h('strong', prov)),
     h('div.speed-prov-btns', keys.map((key, i) => chip(CN_CARRIERS[i], picked.has(key), () => pickCnItems(prov, [key], !picked.has(key), `「${key}」`),
-      { 'data-cn-item': key, title: `${key} · 点击${picked.has(key) ? '取消检测与默认展示' : '加入重点检测与默认展示'}` }))));
+      { 'data-cn-item': key, title: `${key} · 点击${picked.has(key) ? '停止检测' : '开始检测并在前台展示'}` }))));
 }
 function showCnDisplay() {
   showCnMachines();
@@ -113,7 +112,16 @@ function showCnDisplay() {
   $('cn-display-all').disabled = ui.cnDisplaySelected.size >= CN_PROVINCES.length * CN_CARRIERS.length;
   $('cn-display-clear').disabled = !ui.cnDisplaySelected.size;
   $('cn-display-grid').replaceChildren(...CN_PROVINCES.map(cnProvinceBox));
+  // With one province there is nothing to choose.
+  const provinces = CN_PROVINCES.filter(isProvincePicked), select = $('cn-default-province');
+  $('cn-default-box').hidden = provinces.length < 2;
+  select.replaceChildren(option('', '自动（排最前的三条）'), ...provinces.map(prov => option(prov, prov)));
+  select.value = provinces.includes(ui.cnDefaultProvince) ? ui.cnDefaultProvince : '';
 }
+$('cn-default-province').addEventListener('change', e => {
+  ui.cnDefaultProvince = e.target.value;
+  cnSettings.save(e.target.value ? `前台默认显示「${e.target.value}」。` : '前台默认显示排最前的三条线路。');
+});
 $('cn-display-interval').addEventListener('change', e => {
   const every = Number(e.target.value), provinces = cnProvinceCount();
   if (every < 60 && provinces > MAX_FAST_PROVINCES) {

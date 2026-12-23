@@ -391,6 +391,17 @@ async function main(){
   await ev("document.querySelector('[data-cn-prov=\"江苏\"]').click()");
   await until(()=>ev("document.querySelector('#cn-display-count')?.textContent.includes('运行中') && document.querySelector('#cn-display-count')?.textContent.includes('每 5 秒检测') && document.querySelector('#nav-latency-badge')?.textContent==='4'"));
   await until(async()=>{const r=await api('/api/admin/latency/cn-display'); return r.items.join(',')==='江苏电信,江苏联通,江苏移动' && r.node_ids.join(',')===String(id) && r.interval_sec===5;});
+  // The province shown first can be chosen once there are two, and goes back to automatic when it is dropped.
+  assert(await ev("document.querySelector('#cn-default-box').hidden"));
+  await ev("document.querySelector('[data-cn-prov=\"四川\"]').click()");
+  await until(()=>ev("!document.querySelector('#cn-default-box').hidden && [...document.querySelector('#cn-default-province').options].map(o=>o.value).join()===',江苏,四川'"));
+  await ev("document.querySelector('[data-psel-btn=\"cn-default-province\"]').click()");
+  await until(()=>ev("!!document.querySelector('.psel-pop .psel-opt')"));
+  await ev("Array.from(document.querySelectorAll('.psel-pop .psel-opt')).find(b=>b.textContent.includes('四川')).click()");
+  await until(async()=>(await api('/api/admin/latency/cn-display')).default_province==='四川');
+  await ev("document.querySelector('[data-cn-prov=\"四川\"]').click()");
+  await until(async()=>(await api('/api/admin/latency/cn-display')).default_province==='');
+  await until(()=>ev("document.querySelector('#cn-default-box').hidden && document.querySelector('#nav-latency-badge')?.textContent==='4'"));
   // International latency runs on the machines picked here; clearing them stops it (with undo).
   await ev(`document.querySelector('#intl-node-chips [data-intl-node-id="${id}"]').click()`);
   await until(()=>ev("document.querySelector('#intl-latency-badge')?.textContent==='运行中 · 1 台机器' && document.querySelector('#nav-latency-badge')?.textContent==='5'"));
@@ -651,6 +662,8 @@ async function main(){
   const ctLine="document.querySelector('.km-pline[data-jump-route]')";
   await until(()=>ev(`${ctLine}?.querySelector('.km-pline-name').textContent==='四川电信CN2 GIA' && ${ctLine}.querySelector('.km-pline-ms').textContent==='18ms' && document.querySelectorAll('.km-pline').length===3`));
   // Visitor temporary province switch & restore default
+  await api('/api/admin/latency/cn-display',{items:['四川电信','四川联通','四川移动','北京电信'],default_province:'四川'});
+  await until(()=>ev("state.cnDisplay.length===4 && document.querySelector('[data-km-menu=prov]').textContent.includes('四川')"));
   await ev("document.querySelector('[data-km-menu=prov]').click()");
   await until(()=>ev("!!document.querySelector('.km-prov-pop [data-km-pick-prov=\"北京\"]')"));
   await ev("document.querySelector('.km-prov-pop [data-km-pick-prov=\"北京\"]').click()");
@@ -659,6 +672,8 @@ async function main(){
   await until(()=>ev("!!document.querySelector('.km-prov-pop [data-km-pick-prov=\"\"]')"));
   await ev("document.querySelector('.km-prov-pop [data-km-pick-prov=\"\"]').click()");
   await until(()=>ev("state.tempSite==='' && document.querySelector('.km-pline-name').textContent==='四川电信CN2 GIA'"));
+  await api('/api/admin/latency/cn-display',{items:['四川电信','四川联通','四川移动']});
+  await until(()=>ev("state.cnDisplay.length===3"));
   assert(await ev("document.documentElement.dataset.theme==='dark' && document.querySelector('[data-theme-toggle]').getAttribute('aria-pressed')==='true'"));
   await ev("document.querySelector('[data-theme-toggle]').click()");
   assert(await ev("document.documentElement.dataset.theme==='light' && document.querySelector('[data-theme-toggle]').getAttribute('aria-pressed')==='false'"));
@@ -908,6 +923,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   // Give both series common timestamps, distinct medians and a partial loss sample.
   const cdnTarget=await api('/api/admin/targets',{name:'CDN 样本',category:'intl',region:'亚洲',carrier:'CDN',host:'127.0.0.1',port:portNum});
   const jsTarget=await api('/api/admin/targets',{name:'江苏移动测试',category:'cn',region:'江苏',carrier:'移动',host:'127.0.0.1',port:portNum});
+  await api('/api/admin/latency/cn-display',{items:['四川电信','四川联通','四川移动','江苏移动'],default_province:'四川'});
   await api('/api/agent/heartbeat',{ipv6_configured:true,public_ips:{ipv4:'127.0.0.1',ipv6:'::1'}},st1.token);
   const cmpNow=Math.floor(Date.now()/1000);
   for(const [agentToken,rtt] of [[st1.token,18.4],[tok2,38.4]]){
@@ -1059,7 +1075,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
    !document.querySelector('#cmp-add-toggle').textContent.includes('2') && !document.querySelector('#live-app').textContent.includes('到期')`),'Both columns must appear immediately with the picker still open');
   assert(await ev(`['.cmp-deck-card','.cmp-stat-card','.cmp-chart-card','.cmp-matrix-card',
    '[data-cmp-family=ipv4][aria-pressed=true]','[data-cmp-range="24h"][aria-pressed=true]',
-   '[data-cmp-prov-toggle]','[data-cmp-carrier=电信][aria-pressed=true]'].every(s=>document.querySelector(s))`));
+   '[data-cmp-prov=四川][aria-pressed=true]','[data-cmp-carrier=电信][aria-pressed=true]'].every(s=>document.querySelector(s))`));
   assert.deepEqual(await ev("[...document.querySelectorAll('[data-cmp-range]')].map(b=>b.dataset.cmpRange)"),['live','4h','24h','7d','30d']);
   await until(()=>ev(`document.querySelector('.cmp-verdict')?.textContent.includes('中位延迟最低') &&
    document.querySelector('.cmp-matrix-tbl')?.textContent.includes('1,450') &&
@@ -1173,10 +1189,17 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await cmpPressed('[data-cmp-carrier=移动]');
   assert(await ev("document.querySelector('#cmp-chart-svg').textContent.includes('当前范围暂无样本')"));
   assert.deepEqual(cmpRequests(carrierStart,'四川','4h'),[],'Switching carrier must only read cached targets');
-  await cmpClick('[data-cmp-prov-toggle]');
-  assert.equal(await ev("new Set([...document.querySelectorAll('.cmp-prov-pop [data-cmp-pick-prov]')].map(b=>b.dataset.cmpPickProv)).size"),31);
-  await cmpClick('[data-cmp-pick-prov=江苏]');
-  assert(await ev("!document.querySelector('.cmp-prov-pop') && document.querySelector('.cmp-stat-card').textContent.includes('江苏')"));
+  // Only the measured provinces and their carriers are offered; the carrier returns with the province that has it.
+  const cmpChoices=()=>ev("['Prov','Carrier'].map(k=>[...document.querySelectorAll('[data-cmp-'+k.toLowerCase()+']')].map(b=>b.dataset['cmp'+k]+(b.getAttribute('aria-pressed')==='true'?'*':'')).join())");
+  await cmpPressed('[data-cmp-carrier=电信]');
+  assert.deepEqual(await cmpChoices(),['四川*,江苏','电信*,联通,移动']);
+  assert(await ev("!document.querySelector('[data-cmp-prov-toggle]')"),'A handful of provinces needs no menu');
+  await cmpClick('[data-cmp-prov=江苏]');
+  assert.deepEqual(await cmpChoices(),['四川,江苏*','移动*']);
+  await cmpClick('[data-cmp-prov=四川]');
+  assert.deepEqual(await cmpChoices(),['四川*,江苏','电信*,联通,移动']);
+  await cmpClick('[data-cmp-prov=江苏]');
+  assert(await ev("document.querySelector('.cmp-stat-card').textContent.includes('江苏')"));
   await until(()=>ev(`document.querySelectorAll('${cmpSeries}').length===2`));
   assert.deepEqual(cmpRequests(carrierStart,'江苏','4h'),[`${id},${id2}`]);
   assert.deepEqual(await cmpStats(),[expectedStats('62.4 ms','0.0%'),expectedStats('82.4 ms','25.0%')]);
@@ -1222,6 +1245,10 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   assert.deepEqual(cmpRequests(cmpReqStart,'四川','live'),[`${id},${id2}`]);
   assert(!requests.slice(cmpReqStart).some(p=>/\/api\/nodes\/\d+\/(reports|benchmarks|speedtests|latency)(?:\?|$)/.test(p)),
    'Changing range must not fetch matrix data');
+  // From the fifth province on, the rest is in a menu.
+  const picked=['四川电信','四川联通','四川移动','江苏移动'];
+  await api('/api/admin/latency/cn-display',{items:[...picked,'北京电信','上海电信','广东电信']});
+  await until(()=>ev("document.querySelectorAll('[data-cmp-prov]').length===4 && !!document.querySelector('[data-cmp-prov-toggle]') && !!document.querySelector('#cmp-chart-svg polyline') && !!document.querySelector('.cmp-matrix-tbl')"));
   await ev("window.scrollTo({top:0,behavior:'instant'})");
   await call('Emulation.setTouchEmulationEnabled',{enabled:true});
   for(const width of [320,375,390,768]){
@@ -1276,7 +1303,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await cmpClick('[data-cmp-close]');
   assert(!requests.slice(cmpStart).some(p=>/\/api\/nodes\/\d+\/routes(?:\?|$)/.test(p)),'Compare must use public route labels');
 
-  // Komari multi-layout Monitor view (#monitor): 4 layouts, redacted OS icons, quota bar, 32-slot pulses, on-demand province pulses, zero expiry leak & zero inline styles
+  // Komari multi-layout Monitor view (#monitor): 4 layouts, redacted OS icons, quota bar, 32-slot pulses, zero expiry leak & zero inline styles
   const monNow=Math.floor(Date.now()/1000);
   await api('/api/agent/heartbeat',{hostname:'secret-host-1',os:'Debian 13 (6.12.113+deb13-amd64)',agent_version:'2.11.0',uptime_seconds:14*86400,ipv6_configured:true,metrics:{cpu_percent:23.4,load_1:0.48,memory_used_bytes:512*1024*1024,memory_total_bytes:1024*1024*1024,root_disk_used_bytes:8*1024**3,root_disk_total_bytes:20*1024**3,rx_bytes_per_second:65536,tx_bytes_per_second:32768}},st1.token);
   await api('/api/agent/heartbeat',{hostname:'secret-host-2',os:'Ubuntu 24.04.1 LTS (6.8.0-generic)',agent_version:'2.11.0',uptime_seconds:6*3600,ipv6_configured:false,metrics:{cpu_percent:6.2,load_1:0.11,memory_used_bytes:256*1024*1024,memory_total_bytes:1024*1024*1024,root_disk_used_bytes:3*1024**3,root_disk_total_bytes:20*1024**3,rx_bytes_per_second:8192,tx_bytes_per_second:4096}},tok2);
@@ -1323,13 +1350,16 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await until(()=>ev("document.querySelectorAll('.km-table tbody tr.km-trow').length===2 && !!document.querySelector('.km-os-ico.is-debian') && !!document.querySelector('.km-os-ico.is-ubuntu') && document.querySelector('.km-table').textContent.includes('Debian 13') && document.querySelector('.km-table').textContent.includes('Ubuntu 24.04') && !document.querySelector('.km-table').textContent.includes('到期') && document.querySelectorAll('#live-app [style]').length===0"));
   await pickMonitorView('data-km-layout=detail');
   await until(()=>ev("document.querySelectorAll('.km-card.is-detail').length===2"));
-  // Force CN pulses mode & switch to non-inline province '江苏' to verify on-demand /api/nodes/pulses fetch
+  await api('/api/admin/latency/cn-display',{items:picked});
+  await until(()=>ev("state.cnDisplay.length===4"));
+  // Show the provinces on the cards and pick another one; only the measured ones can be picked.
   await pickMonitorView('data-km-custom-mode=cn');
   await until(()=>ev("window.LiveMonitor.state.customMode==='cn'"));
   await ev("document.querySelector('[data-km-menu=prov]').click()");
   await until(()=>ev("!!document.querySelector('[data-km-pick-prov=江苏]')"));
+  assert.deepEqual(await ev("[document.querySelectorAll('[data-km-pick-prov]').length,[...document.querySelectorAll('[data-km-pick-prov]:not(:disabled)')].map(b=>b.dataset.kmPickProv).sort().join()]"),[31,'四川,江苏']);
   await ev("document.querySelector('[data-km-pick-prov=江苏]').click()");
-  await until(()=>ev("document.querySelector('#km-board-body')?.textContent.includes('江苏移动') && document.querySelector('#km-board-body')?.textContent.includes('62') && !!window.LiveMonitor.state.regionPulses.get('江苏|ipv4')"));
+  await until(()=>ev("document.querySelector('#km-board-body')?.textContent.includes('江苏移动') && document.querySelector('#km-board-body')?.textContent.includes('62')"));
   await until(()=>ev(publicStreamOpen+" && !loading"));
   await ev(`window.__monitorCard=document.querySelector('[data-km-node="${id}"]')`);
   await checkLive('monitor bandwidth + latency SSE',()=>Promise.all([
@@ -1338,6 +1368,9 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   ]),`window.__monitorCard.isConnected && window.__monitorCard.querySelector('[data-km-slot=net]').textContent.includes('384KB/s') &&
     window.__monitorCard.querySelector('[data-km-slot=pulses] .km-pline[title*="84.2 ms"] .km-pline-ms')?.textContent.includes('84ms')`,['live','latency']);
   assert(await ev("document.querySelectorAll('#live-app [style]').length===0"));
+  // Dropping the province a visitor is looking at brings the page back to the default one.
+  await api('/api/admin/latency/cn-display',{items:['四川电信','四川联通','四川移动']});
+  await until(()=>ev("document.querySelector('[data-km-menu=prov]').textContent.includes('四川') && document.querySelector('#km-board-body').textContent.includes('四川电信') && !document.querySelector('#km-board-body').textContent.includes('江苏')"));
   // Region filter pill + jump to node detail and back
   await ev("document.querySelector('[data-km-region=SG]').click()");
   await until(()=>ev("document.querySelectorAll('[data-km-node]').length===1 && document.querySelector('#km-board-body').textContent.includes('SG-Landing')"));

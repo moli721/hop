@@ -6,7 +6,6 @@
 (function () {
   const esc = liveEsc;
   const KM_PREFS_KEY = 'hop.live.monitor.v1';
-  const INLINE_PROVS = new Set(['四川', '北京', '上海', '广东']);
   const LATENCY_SORTS = ['rtt', 'loss'];
 
   const km = {
@@ -17,7 +16,6 @@
     sortDir: 'desc',
     customMode: 'auto',   // 'auto' (respect node overview_latency.mode==='custom') | 'custom' (any bound custom) | 'cn' (always CN 3-carrier)
     openMenu: '',         // '' | 'prov' | 'sort' | 'lat'
-    regionPulses: new Map(), // `${region}|${family}` -> { at, data: { [nid]: { '电信': [[rtt,loss],...] } } }
   };
 
   const LAYOUTS = [['detail', '详细'], ['standard', '标准'], ['mini', '迷你'], ['list', '列表']];
@@ -217,32 +215,13 @@
   }
 
   /* ---------- Latency of a machine ---------- */
-  const shownPairs = () => (state.tempSite
-    ? CARRIERS.map(carrier => ({ region: state.tempSite, carrier, name: state.tempSite + carrier }))
-    : state.cnDisplayPairs.slice(0, 3));
+  /* The lines of one province, the visitor's or the default one, else the first three picked. */
+  const shownPairs = () => {
+    const province = state.tempSite || state.cnDefault;
+    return province ? state.cnDisplayPairs.filter(p => p.region === province) : state.cnDisplayPairs.slice(0, 3);
+  };
 
-  /* Pulses of provinces that /api/nodes does not carry. Live updates pass repaint=false: they
-     redraw the board themselves and the next one shows what arrived. */
-  function loadPulses(repaint) {
-    const family = state.family.toLowerCase();
-    for (const region of new Set(shownPairs().map(p => p.region))) {
-      if (INLINE_PROVS.has(region)) continue;
-      const key = `${region}|${family}`, before = km.regionPulses.get(key)?.data;
-      cachedFetch(km.regionPulses, key, `/api/nodes/pulses?region=${encodeURIComponent(region)}&family=${family}`, 25000, false, d => d.pulses)
-        .then(entry => { if (repaint && entry.data !== before && routeFromHash().view === 'monitor') patchLive(); });
-    }
-  }
-  /* Append a fresh live latency observation to cached regionPulses if present. */
-  function appendLiveRegionPulse(nodeId, region, carrier, family, pulse) {
-    const entry = km.regionPulses.get(`${region}|${family}`);
-    if (!entry?.data) return;
-    entry.at = Date.now();
-    const pulses = (entry.data[nodeId] ??= {})[carrier] ??= [];
-    pulses.push(pulse);
-    if (pulses.length > 32) pulses.shift();
-  }
-
-  /* Synthesize fallback pulses from 24h spark + fail_rate while on-demand pulses load or if raw window is empty. */
+  /* Synthesize fallback pulses from 24h spark + fail_rate if raw window is empty. */
   function fallbackPulses(spark, lastMs, failRate) {
     const points = (spark || []).filter(isNum);
     if (points.length >= 2) {
@@ -277,8 +256,7 @@
     const family = state.family.toLowerCase();
     return shownPairs().map(({ region, carrier, name }) => {
       const slot = n.network_summary?.cn?.[region]?.[carrier]?.[family], route = slot?.route_label;
-      const fetched = km.regionPulses.get(`${region}|${family}`)?.data?.[n.id]?.[carrier];
-      return line(name, slot?.all, slot?.pulses?.length ? slot.pulses : fetched, slot?.spark,
+      return line(name, slot?.all, slot?.pulses, slot?.spark,
         route ? { route, jump: `data-jump-route="${n.id}|${esc(region)}|${carrier}|${family}"` } : {});
     });
   }
@@ -486,15 +464,14 @@
   }
   function renderToolbar(regions) {
     if (!regions.some(r => r.code === km.regionFilter)) km.regionFilter = '';
-    const { nodes, site, tempSite, cnDisplayPairs, cnDisplayProvinces } = state;
+    const { nodes, site, tempSite, cnDefault, cnDisplayProvinces } = state;
     const anyCustom = hasAnyCustomTasks(), anyCn = hasAnyCnActive();
     const sortKeys = Object.keys(SORT_LABELS).filter(k => anyCn || anyCustom || !LATENCY_SORTS.includes(k));
     if (!sortKeys.includes(km.sort)) km.sort = 'default';
 
-    // Name the provinces the cards actually show (the first three checked pairs), not a count.
-    const provLabel = tempSite || [...new Set(cnDisplayPairs.slice(0, 3).map(p => p.region))].join(' · ');
+    const provLabel = [...new Set(shownPairs().map(p => p.region))].join(' · ');
     const provMenu = menuButton('prov', false, `${PIN_ICON}<span>${esc(provLabel)}</span><span aria-hidden="true">▾</span>`,
-      () => provincePopover('km-prov-pop', '选择监控省份', 'data-km-pick-prov', tempSite || (cnDisplayProvinces.length === 1 ? site : ''), { reset: tempSite && '恢复默认省份' }), '切换卡片上的三网省份');
+      () => provincePopover('km-prov-pop', '选择监控省份', 'data-km-pick-prov', tempSite || cnDefault || (cnDisplayProvinces.length === 1 ? site : ''), { available: new Set(cnDisplayProvinces), reset: tempSite && '恢复默认省份' }), '切换卡片上的三网省份');
     const familySeg = `<div class="km-fam-seg" role="group" aria-label="延迟地址族">
             <button type="button" class="${state.family === 'IPv4' ? 'on' : ''}" data-km-family="IPv4">v4</button>
             <button type="button" class="${state.family === 'IPv6' ? 'on' : ''}" data-km-family="IPv6">v6</button>
@@ -563,12 +540,13 @@
     }
     return `<div class="km-pulse-stack" data-km-slot="pulses">${lines.map(l => {
       const measured = l.ms !== null, loss = fmtLoss(l.failRate);
-      const tip = `${l.label}${l.route || l.note ? ` · ${l.route || l.note}` : ''}：延迟 ${measured ? `${l.ms.toFixed(1)} ms` : '未采集'} · 丢包 ${loss}`;
+      const waiting = !measured && l.failRate === null && n.status === 'online';
+      const tip = `${l.label}${l.route || l.note ? ` · ${l.route || l.note}` : ''}：延迟 ${measured ? `${l.ms.toFixed(1)} ms` : waiting ? '等待第一次结果' : '未采集'} · 丢包 ${loss}`;
       const body = `
         <div class="km-pline-head">
           <span class="km-pline-name">${esc(l.label)}${l.route ? `<small>${esc(l.route)}</small>` : ''}</span>
-          <span class="km-pline-ms ${rttTone(l.ms, l.failRate)}"><b>${measured ? Math.round(l.ms) : '—'}</b>${measured ? '<small>ms</small>' : ''}</span>
-          <span class="km-pline-loss ${lossTone(l.failRate)}">${loss}</span>
+          ${waiting ? '<span class="km-pline-wait">等待第一次结果</span>' : `<span class="km-pline-ms ${rttTone(l.ms, l.failRate)}"><b>${measured ? Math.round(l.ms) : '—'}</b>${measured ? '<small>ms</small>' : ''}</span>
+          <span class="km-pline-loss ${lossTone(l.failRate)}">${loss}</span>`}
         </div>
         ${renderPulseBarSvg(l.pulses)}
       `;
@@ -731,7 +709,6 @@
     const { sub } = routeFromHash();
     if (sub) return SUB_PAGES[sub]();
     const rows = boardNodes();
-    loadPulses(true);
     return `<div class="km-page" id="km-monitor-root">
       ${renderTopSummary()}
       ${renderToolbar(buildRegions())}
@@ -763,7 +740,6 @@
     }
     const board = live$('km-board-body');
     if (!board) return false;
-    loadPulses(false);
     patchSlots(live$('km-top-summary'), renderTopSummary());
     const rows = boardNodes(), cards = [...board.querySelectorAll('[data-km-node]')];
     const sameOrder = cards.length === rows.length && cards.every((el, i) => Number(el.dataset.kmNode) === rows[i].id);
@@ -832,5 +808,5 @@
     return wasOpen;
   }
 
-  window.LiveMonitor = { state: km, render, patchLive, bestLine, clicks, closeOutside, handleInput, closeMenus, appendLiveRegionPulse };
+  window.LiveMonitor = { state: km, render, patchLive, bestLine, clicks, closeOutside, handleInput, closeMenus };
 })();

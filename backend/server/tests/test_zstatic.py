@@ -10,6 +10,7 @@ import unittest
 import urllib.request
 from pathlib import Path
 
+from hop.monitoring.latency_settings import ALL_CN_DISPLAY_ITEMS, save_cn_latency_display
 from hop.monitoring.observations import build_node_latency_detail, validate_observation_batch
 from hop.schema import SCHEMA
 from hop.server import HopServer
@@ -106,6 +107,7 @@ class ZstaticCatalogTests(unittest.TestCase):
                 'INSERT INTO latency_samples(node_id,target_id,family,bucket,measured_at,status,rtt_ms) VALUES(?,?,?,?,?,?,?)',
                 (1, item['target_id'], item['family'], now // 300 * 300, item['measured_at'], item['status'], item['rtt_ms']),
             )
+        save_cn_latency_display(conn, {'items': ALL_CN_DISPLAY_ITEMS})
         detail = build_node_latency_detail(conn, 1, '24h', 'ipv4', now=now)
         self.assertEqual(len(detail['cn_targets']), 93)
         self.assertEqual(len(detail['province_map']), 31)
@@ -152,6 +154,14 @@ class ZstaticCatalogTests(unittest.TestCase):
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+            # Provinces that an older version had switched off can be measured again after a restart.
+            with sqlite3.connect(db) as c:
+                c.execute("UPDATE observation_targets SET enabled=0 WHERE region='广东' OR category='intl'")
+            HopServer(('127.0.0.1', 0), db, admin_key, 'http://127.0.0.1:1').server_close()
+            with sqlite3.connect(db) as c:
+                self.assertEqual(c.execute('SELECT category,sum(enabled) FROM observation_targets GROUP BY 1 ORDER BY 1').fetchall(),
+                                 [('cn', 93), ('intl', 0)])
 
 
 if __name__ == '__main__':

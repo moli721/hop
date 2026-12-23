@@ -19,8 +19,15 @@ ALL_CN_DISPLAY_ITEMS: tuple[str, ...] = tuple(
 )
 
 
+_CN_FIELDS = ('items', 'node_ids', 'interval_sec', 'default_province')
+
+
 def _in_catalog_order(items) -> list[str]:
     return [name for name in ALL_CN_DISPLAY_ITEMS if name in items]
+
+
+def _picked_province(province: object, items: list[str]) -> str:
+    return province if any(name[:-2] == province for name in items) else ''
 
 
 def _too_many_fast(items: list[str], interval_sec: int) -> bool:
@@ -41,18 +48,28 @@ def _chosen_node_ids(c: sqlite3.Connection, chosen: object) -> list[int]:
 
 
 def load_cn_latency_display(c: sqlite3.Connection) -> dict[str, object]:
-    """Load unified CN 3-carrier task & display configuration (default all-empty = zero probing & zero display)."""
+    """The mainland lines that are measured, by which machines and how often. The pages show these lines
+    and no others; `default_province` is the one they open on, '' when the administrator chose none."""
     raw = read_setting(c, CN_DISPLAY_SETTING_KEY)
     items = _in_catalog_order(raw['items'] if isinstance(raw.get('items'), list) else ())
     interval = raw.get('interval_sec')
     if type(interval) is not int or interval not in CN_INTERVAL_CHOICES or _too_many_fast(items, interval):
         interval = 60
-    return {'items': items, 'node_ids': sorted(stored_node_ids(c, raw.get('node_ids'))), 'interval_sec': interval}
+    return {
+        'items': items, 'node_ids': sorted(stored_node_ids(c, raw.get('node_ids'))), 'interval_sec': interval,
+        'default_province': _picked_province(raw.get('default_province'), items),
+    }
+
+
+def public_cn_display(cfg: dict[str, object]) -> dict[str, object]:
+    """What the public pages are told: the lines, those of the default province first."""
+    default = cfg['default_province']
+    return {'cn_display': sorted(cfg['items'], key=lambda name: name[:-2] != default), 'cn_default': default}
 
 
 def validate_cn_latency_display(c: sqlite3.Connection, body: dict, existing: dict[str, object]) -> dict[str, object]:
     """Validate admin-submitted unified CN 3-carrier task & display configuration."""
-    cfg = {**existing, **{key: body[key] for key in ('items', 'node_ids', 'interval_sec') if key in body}}
+    cfg = {**existing, **{key: body[key] for key in _CN_FIELDS if key in body}}
     if not cfg.keys() & body.keys():
         raise ValueError('全国三网延迟配置缺少有效字段')
     if not isinstance(cfg['items'], list) or len(cfg['items']) > len(ALL_CN_DISPLAY_ITEMS):
@@ -64,6 +81,9 @@ def validate_cn_latency_display(c: sqlite3.Connection, body: dict, existing: dic
     cfg['node_ids'] = _chosen_node_ids(c, cfg['node_ids'])
     if type(cfg['interval_sec']) is not int or cfg['interval_sec'] not in CN_INTERVAL_CHOICES:
         raise ValueError('三网探测频率仅支持 5 / 10 / 15 / 30 / 60 秒')
+    if cfg['default_province'] not in ('', *CN_PROVINCES):
+        raise ValueError('默认省份须为全国 31 省之一')
+    cfg['default_province'] = _picked_province(cfg['default_province'], cfg['items'])
     if _too_many_fast(cfg['items'], cfg['interval_sec']):
         raise ValueError(
             f'秒级高频模式（5–30 秒）最多同时勾选 {MAX_FAST_CN_PROVINCES} 个省份；如需默认展示更多省份请将频率设为每 60 秒'

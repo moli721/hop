@@ -113,7 +113,6 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
         }
         self.latency_cache = {}
         self.compare_latency_cache = {}
-        self.pulses_cache = {}
         self.live_latencies = {}
         self.public_nodes_cache = None
         self.public_live_cache = None
@@ -171,6 +170,8 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
             if auto_seed_cn and c.execute("SELECT count(*) FROM observation_targets WHERE category='intl'").fetchone()[0] == 0:
                 sync_intl_targets(c, builtin_intl_targets())
                 audit(c, 'target_sync_intl')
+            # Up to 2.2 a province could be switched off where no page shows it; picking it then measured nothing.
+            c.execute("UPDATE observation_targets SET enabled=1 WHERE category='cn' AND enabled=0")
             for kind_key, sql_q in (
                 ('speedtest', 'SELECT node_id, MAX(round_at) FROM speed_samples GROUP BY node_id'),
                 ('ipquality', "SELECT node_id, MAX(collected_at) FROM node_reports WHERE kind='ipquality' GROUP BY node_id"),

@@ -979,6 +979,7 @@
 #live-app .km-page .km-pline-ms.tone-bad b,#live-app .km-page .km-pline-loss.tone-bad{color:var(--ds-bad)}
 #live-app .km-page .km-pline-ms.tone-muted b{color:var(--ds-ink-3)}
 #live-app .km-page .km-pline-loss{font-family:inherit;color:var(--ds-ink-3)}
+#live-app .km-page .km-pline-wait{grid-column:2/-1;color:var(--ds-ink-3)}
 #live-app .km-page .km-pline.is-clickable:hover{background:var(--ds-fill)}
 #live-app .km-page .km-pbar.is-empty{fill:var(--ds-fill-2)}
 /* Same scale as the summary cards: green is healthy, pale green a little slower, amber slow, red failing. */

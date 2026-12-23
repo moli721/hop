@@ -35,6 +35,7 @@ const obs={
   latFamily:'ipv4',
   latSource:'auto',   // 'auto' | 'custom' | 'cn'
   customHidden:new Set(),
+  cnDefault:'',       // province the pages open on, '' when the admin chose none
   cnDisplayPairs:[],  // [{name, region, carrier}] configured globally in admin
   cnHidden:new Set(),
   tempOvProv:'',      // visitor temporary province override on overview card
@@ -783,8 +784,8 @@ function renderLatencyBox(node){
   const find=line=>cnList.find(t=>t.region===line.region&&t.carrier===line.carrier);
   const checked=obs.cnDisplayPairs.filter(find);
   const checkedProvs=[...new Set(checked.map(p=>p.region))];
-  // A single province: the visitor's pick, or the only one checked in the admin with all three carriers.
-  const prov=cnList.some(t=>t.region===obs.tempLatProv)?obs.tempLatProv:checkedProvs.length===1&&checked.length===3?checkedProvs[0]:'';
+  // A single province: the visitor's pick, the default, or the only one checked with all three carriers.
+  const prov=[obs.tempLatProv,obs.cnDefault].find(p=>p&&checkedProvs.includes(p))||(checkedProvs.length===1&&checked.length===3?checkedProvs[0]:'');
   obs.latRegion=prov||checkedProvs[0]||'';
   const provPicker=label=>dropdown('prov','mon-prov-pill',label,()=>renderMatrixDropdown('base',cnList));
   if(!obs.latRegion)return withMap(`<div class="mon-controls"><div class="mon-series-bar"><div class="mon-series-row">${provPicker('选择省份')}</div></div></div>`,unavailable('选一个省份查看三网延迟'));
@@ -800,9 +801,9 @@ function renderLatencyBox(node){
   const pinnedRow=pins.length?`<div class="mon-pinned-row">${pins.map((s,i)=>`<button type="button" class="mon-chip on is-pinned" data-obs-pin-remove="${i}" aria-label="移除 ${esc(s.label)}"><i class="mon-sw ${s.sw}"></i><span>${esc(s.label)}</span><em aria-hidden="true">×</em></button>`).join('')}</div>`:'';
   const noData=obs.latFamily==='ipv6'&&!anySample?{html:'<div class="mon-chart-empty is-nov6"><p>这段时间没有 IPv6 数据。</p><button type="button" class="nov6-switch-btn" data-obs-lat-family="ipv4">切换到 IPv4</button></div>'}:'';
   if(prov){
-    const chips=CARRIER_LIST.filter(c=>c!=='教育网'||find({region:prov,carrier:c})).map(c=>{
+    const chips=CARRIER_LIST.filter(c=>find({region:prov,carrier:c})).map(c=>{
       const on=obs.latCarriers.has(c);
-      return `<button type="button" class="mon-chip ${on?'on':'off'}" data-obs-toggle-carrier="${c}" aria-pressed="${on}"${find({region:prov,carrier:c})?'':' disabled'}><i class="mon-sw ${CARRIER_META[c].sw}"></i><span>${c}</span></button>`;
+      return `<button type="button" class="mon-chip ${on?'on':'off'}" data-obs-toggle-carrier="${c}" aria-pressed="${on}"><i class="mon-sw ${CARRIER_META[c].sw}"></i><span>${c}</span></button>`;
     }).join('');
     return withMap(monitorBody(data,[...own,...pins],{row:provPicker(prov)+chips+pinPicker,below:pinnedRow,noData}));
   }
@@ -1176,9 +1177,10 @@ function chainCard(ev,idx){
 
   const clear=(name,text)=>chain[name]?`<button type="button" class="net-dd-clear" data-net-pick-${name}="${id}:">${text}</button>`:'';
   const origin=chainPicker('origin',chain,'起点省份',chain.origin?`<span class="mon-pin-ico" aria-hidden="true">⌖</span> ${esc(chain.origin)}`:'选择起点省份',
-    ()=>`<div class="net-dd-pop net-dd-prov" role="dialog" aria-label="选择起点省份">${clear('origin','清除省份选择')}${provinceButtons('data-net-pick-origin',chain.origin,{prefix:`${id}:`})}</div>`);
+    ()=>`<div class="net-dd-pop net-dd-prov" role="dialog" aria-label="选择起点省份">${clear('origin','清除省份选择')}${provinceButtons('data-net-pick-origin',chain.origin,{prefix:`${id}:`,available:new Set(obs.cnDisplayPairs.map(p=>p.region))})}</div>`);
+  const carriers=CARRIERS.filter(c=>obs.cnDisplayPairs.some(p=>p.carrier===c&&(!chain.origin||p.region===chain.origin)));
   const carrier=chainPicker('carrier',chain,'起点运营商',chain.carrier?`<i class="sw ${CARRIER_META[chain.carrier].sw}"></i> ${chain.carrier}`:'运营商',
-    ()=>`<div class="net-dd-pop net-dd-list" role="listbox" aria-label="选择起点运营商">${CARRIER_LIST.map(c=>`<button type="button" class="net-dd-opt${c===chain.carrier?' on':''}" data-net-pick-carrier="${id}:${c}"><i class="sw ${CARRIER_META[c].sw}"></i><span>${c}</span></button>`).join('')}${clear('carrier','清除选择')}</div>`);
+    ()=>`<div class="net-dd-pop net-dd-list" role="listbox" aria-label="选择起点运营商">${carriers.map(c=>`<button type="button" class="net-dd-opt${c===chain.carrier?' on':''}" data-net-pick-carrier="${id}:${c}"><i class="sw ${CARRIER_META[c].sw}"></i><span>${c}</span></button>`).join('')}${clear('carrier','清除选择')}</div>`);
   const candidates=state.nodes.filter(n=>!chain.hops.includes(n.id));
   const destPicker=chainPicker('dest',chain,'选择落地终点',dest?`${flag(dest)}<span>${esc(dest.name)}</span><small class="muted">· ${esc(dest.location||'未标地区')}</small>`:'＋ 选择终点（落地机）',
     ()=>`<div class="net-dd-pop net-dd-dest" role="listbox" aria-label="选择落地终点">${candidates.map(n=>`<button type="button" class="net-dd-node${n===dest?' on':''}" data-net-pick-dest="${id}:${n.id}">${flag(n)}<span class="net-dd-node-name">${esc(n.name)}</span><small class="net-dd-node-loc">${esc(n.location||'未标地区')}</small></button>`).join('')||'<div class="net-dd-empty">暂无可选已发布机器</div>'}${clear('dest','取消终点')}</div>`,
@@ -1292,16 +1294,13 @@ function renderOverviewLatencyCard(node){
 
   const fam=state.family.toLowerCase(), summary=node.network_summary?.cn||{};
   const cnList=obs.latencyCache.get(latKey(node.id,'24h',fam,'cn'))?.data?.cn_targets||[];
-  const picked=obs.tempOvProv, checked=obs.cnDisplayPairs;
-  const pairs=picked?CARRIERS.map(carrier=>({region:picked,carrier})):checked.slice(0,6);
+  const picked=obs.tempOvProv||obs.cnDefault, checked=obs.cnDisplayPairs;
+  const pairs=picked?checked.filter(p=>p.region===picked):checked.slice(0,6);
   const checkedProvs=[...new Set(checked.map(x=>x.region))];
   const onlyProv=checkedProvs.length===1?checkedProvs[0]:'';
   const label=picked||(onlyProv&&checked.length===3?onlyProv:`已选三网 (${pairs.length}${checked.length>6?'/'+checked.length:''})`);
-  const provPicker=dropdown('ovProv','ov-prov-btn',label,()=>{
-    const measured=new Set([...cnList.map(t=>t.region),...Object.keys(summary)]);
-    const groups=PROVINCE_GROUPS.map(([name,list])=>[name,list.filter(p=>!measured.size||measured.has(p))]).filter(([,list])=>list.length);
-    return provincePopover('','选择延迟观测省份','data-ov-pick-prov',picked||onlyProv,{groups,reset:picked&&'恢复默认省份'});
-  });
+  const provPicker=dropdown('ovProv','ov-prov-btn',label,()=>provincePopover('','选择延迟观测省份','data-ov-pick-prov',picked||onlyProv,
+    {available:new Set(checkedProvs),reset:obs.tempOvProv&&'恢复默认省份'}));
   const famSeg=`<div class="seg tight ov-fam-seg" role="group" aria-label="国内三网协议族">${['IPv4','IPv6'].map(f=>`<button type="button" data-setting="family" data-value="${f}" aria-pressed="${state.family===f}" class="${state.family===f?'on':''}">${f.slice(2)}</button>`).join('')}</div>`;
   if(fam==='ipv6'&&(node.ipv6_egress===false||node.ipv6_configured===false)&&!cnList.some(t=>isNum(t.stats?.median_ms))){
     return card(famSeg+provPicker,'<div class="ov-nov6-banner"><span>这台机器没有公网 IPv6</span><button type="button" class="nov6-switch-btn" data-switch-global-v4>切换到 IPv4</button></div>');
@@ -1353,8 +1352,10 @@ window.LiveObs={
     obs.ovViewByNode.set(nodeId,{mode:'custom',targetId:target==='all'?target:Number(target)});
     obs.menu='';
   },
-  setCnDisplay(pairs){
+  setCnDisplay(pairs,preferred){
     obs.cnDisplayPairs=pairs;
+    obs.cnDefault=preferred;
+    for(const key of ['tempOvProv','tempLatProv'])if(!pairs.some(p=>p.region===obs[key]))obs[key]='';
     const shown=new Set(pairs.map(lineKey));
     for(const key of obs.cnHidden)if(!shown.has(key))obs.cnHidden.delete(key);
   },
@@ -1378,7 +1379,7 @@ window.LiveObs={
     if(at<0&&obs.pinned.length>=MAX_PINNED)obs.menu='';
   },
   addPinAll(region){
-    for(const carrier of CARRIERS){
+    for(const {carrier} of obs.cnDisplayPairs.filter(p=>p.region===region)){
       if(obs.pinned.length>=MAX_PINNED)break;
       if(region===obs.latRegion&&obs.latCarriers.has(carrier))continue;
       if(!obs.pinned.some(p=>p.region===region&&p.carrier===carrier))obs.pinned.push({region,carrier});

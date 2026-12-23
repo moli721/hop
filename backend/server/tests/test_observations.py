@@ -22,6 +22,7 @@ from hop.paths import AGENT_DIR
 sys.path.insert(0, str(AGENT_DIR))
 import agent
 from hop.monitoring import observations
+from hop.monitoring.latency_settings import save_cn_latency_display
 from hop.monitoring.latency_rollup import PEAK_HOURS, WM_1H_KEY, WM_5M_KEY, tiered_samples
 from hop.schema import SCHEMA
 from hop.server import HopServer
@@ -179,6 +180,7 @@ class ObservationUnitTests(unittest.TestCase):
                         'host': '127.0.0.1', 'port': srv.server_port,
                     }, admin, 201)['id']
 
+                    api('/api/admin/latency/cn-display', {'items': ['广东电信'], 'node_ids': [hk_id]}, admin)
                     # Heartbeat returns targets excluding self-mesh
                     hb_hk = api('/api/agent/heartbeat', {'hostname': 'HK-Relay'}, hk_tok)
                     hb_jp = api('/api/agent/heartbeat', {'hostname': 'JP-Land'}, jp_tok)
@@ -790,7 +792,7 @@ class ObservationUnitTests(unittest.TestCase):
                     srv.shutdown()
                     th.join(5)
 
-    def test_public_monitor_fields_redaction_and_pulses_endpoint(self):
+    def test_public_monitor_fields_redaction_and_pulses(self):
         from hop.nodes.view import public_os_label
         from hop.server import HopServer
         self.assertEqual(public_os_label('Debian 13 (6.12.113+deb13-amd64)'), 'Debian 13')
@@ -846,6 +848,7 @@ class ObservationUnitTests(unittest.TestCase):
                     t_js = api('/api/admin/targets', {
                         'name': '江苏联通', 'category': 'cn', 'region': '江苏', 'carrier': '联通', 'host': '127.0.0.1', 'port': port,
                     }, admin)
+                    api('/api/admin/latency/cn-display', {'items': ['四川电信', '江苏联通'], 'node_ids': [nid]}, admin)
                     t_ct = api('/api/admin/targets', {
                         'name': 'DE-Peer', 'category': 'custom', 'protocol': 'tcp', 'target': f'127.0.0.1:{port}',
                         'interval_sec': 60, 'node_ids': [nid], 'enabled': True,
@@ -899,11 +902,7 @@ class ObservationUnitTests(unittest.TestCase):
                     self.assertEqual(sc_pulses, [[41.2, 0], [None, 100], [43.8, 33]])
                     ct_pulses = pn['network_summary']['custom'][0]['pulses']
                     self.assertEqual(ct_pulses, [[168.4, 0]])
-                    # Non-inline province '江苏' is fetched via /api/nodes/pulses on demand
-                    self.assertNotIn('pulses', pn['network_summary']['cn']['江苏']['联通']['ipv4'])
-                    js_res = api('/api/nodes/pulses?region=%E6%B1%9F%E8%8B%8F&family=ipv4')
-                    self.assertEqual(js_res['pulses'][str(nid)]['联通'], [[55.6, 25]])
-                    api('/api/nodes/pulses?region=InvalidProv&family=ipv4', status=400)
+                    self.assertEqual(pn['network_summary']['cn']['江苏']['联通']['ipv4']['pulses'], [[55.6, 25]])
 
                     live = api('/api/nodes/live')
                     ln = live['nodes'][0]
@@ -1012,7 +1011,7 @@ class CustomTargetOrderTests(unittest.TestCase):
         self.create('移动V6', sort_order=-1)
         self.check_public_order(['移动V6', '电信', '联通V6', '电信V6'])
 
-    def test_batch_toggle_global_targets_atomic_and_protects_custom(self):
+    def test_batch_toggle_is_for_international_nodes_only(self):
         t_cn1 = self.api('/api/admin/targets', {
             'name': '四川电信', 'category': 'cn', 'region': '四川', 'carrier': '电信', 'host': 'sc-ct-dualstack.ip.zstaticcdn.com', 'port': 80, 'enabled': True,
         }, 201)['id']
@@ -1034,15 +1033,15 @@ class CustomTargetOrderTests(unittest.TestCase):
         ):
             self.api(endpoint, bad, 400)
 
-        # Toggle cn1 & intl off, cn2 on, and attempt to disable custom task (must be ignored)
+        # Only international nodes have this switch: provinces are picked on their card, custom tasks are edited.
         res = self.api(endpoint, {
             'enable_ids': [t_cn2],
             'disable_ids': [t_cn1, t_intl, t_custom],
         })
-        self.assertEqual(res, {'ok': True, 'enabled': 1, 'disabled': 2})
+        self.assertEqual(res, {'ok': True, 'enabled': 0, 'disabled': 1})
         by_id = {t['id']: t for t in self.api('/api/admin/targets')['targets']}
-        self.assertFalse(by_id[t_cn1]['enabled'])
-        self.assertTrue(by_id[t_cn2]['enabled'])
+        self.assertTrue(by_id[t_cn1]['enabled'])
+        self.assertFalse(by_id[t_cn2]['enabled'])
         self.assertFalse(by_id[t_intl]['enabled'])
         self.assertTrue(by_id[t_custom]['enabled'])
 
@@ -1080,6 +1079,7 @@ class CustomTargetOrderTests(unittest.TestCase):
             {'items': [123]},
             {'node_ids': [999999]},
             {'interval_sec': 7},
+            {'default_province': '未知省'},
         ):
             self.api(endpoint, bad, 400)
         for bad in ({'enabled': True}, {'node_ids': 'all'}, {'node_ids': [0]}, {'node_ids': [999999]}):
@@ -1096,6 +1096,7 @@ class CustomTargetOrderTests(unittest.TestCase):
             'items': ['北京电信', '上海联通', '江苏电信', '江苏移动'],
             'node_ids': [nid],
             'interval_sec': 5,
+            'default_province': '',
         })
         self.assertEqual(self.api(intl_ep, {'node_ids': [nid, nid]}), {'ok': True, 'node_ids': [nid], 'interval_sec': 300})
         pub1 = self.api('/api/nodes', admin=False)
@@ -1107,9 +1108,18 @@ class CustomTargetOrderTests(unittest.TestCase):
         self.assertTrue(live1['intl_enabled'])
         self.assertTrue(next(n for n in live1['nodes'] if n['id'] == nid)['intl_enabled'])
 
+        # The default province comes first on the pages, and only as long as it is picked.
+        self.assertEqual(self.api(endpoint, {'default_province': '江苏'})['default_province'], '江苏')
+        for path in ('/api/nodes', '/api/nodes/live'):
+            page = self.api(path, admin=False)
+            self.assertEqual((page['cn_default'], page['cn_display']),
+                             ('江苏', ['江苏电信', '江苏移动', '北京电信', '上海联通']))
+        self.assertEqual(self.api(endpoint, {'items': ['北京电信', '上海联通']})['default_province'], '')
+        self.assertEqual(self.api('/api/nodes', admin=False)['cn_default'], '')
+
         self.assertEqual(self.api(intl_ep, {'node_ids': []}), {'ok': True, 'node_ids': [], 'interval_sec': 300})
         cleared = self.api(endpoint, {'items': [], 'node_ids': [], 'interval_sec': 60})
-        self.assertEqual(cleared, {'ok': True, 'items': [], 'node_ids': [], 'interval_sec': 60})
+        self.assertEqual(cleared, {'ok': True, 'items': [], 'node_ids': [], 'interval_sec': 60, 'default_province': ''})
         pub2 = self.api('/api/nodes', admin=False)
         self.assertEqual(pub2['cn_display'], [])
         self.assertFalse(pub2['intl_enabled'])
@@ -1164,9 +1174,10 @@ class CompareLatencyTests(unittest.TestCase):
                 "INSERT INTO observation_targets(id,name,category,region,carrier,enabled,host,port,created_at) "
                 "VALUES(?,?,?,?,?,?,'203.0.113.9',12345,0)",
                 [(1, '四川电信', 'cn', '四川', '电信', 1), (2, '四川联通', 'cn', '四川', '联通', 1),
-                 (3, '江苏电信', 'cn', '江苏', '电信', 1), (4, '停用', 'cn', '四川', '移动', 0),
+                 (3, '江苏电信', 'cn', '江苏', '电信', 1), (4, '没勾选', 'cn', '四川', '移动', 1),
                  (5, '国际', 'intl', '四川', 'AWS', 1)],
             )
+            save_cn_latency_display(c, {'items': ['四川电信', '四川联通', '江苏电信']})
             c.executemany('INSERT OR REPLACE INTO app_settings(key,value) VALUES(?,?)',
                           [(WM_1H_KEY, hour), (WM_5M_KEY, five)])
             for table, samples in (('latency_samples', raw), ('latency_rollup_5m', minutes),

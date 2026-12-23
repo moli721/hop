@@ -3,7 +3,7 @@ window.LiveCompare=(()=>{
 const $=live$;
 let latGen=0,matGen=0,matrixPending=false,latTimer=0,chartModel=null;
 const ui={
- family:'ipv4',range:'24h',prov:'',carrier:'电信',manualScope:false,
+ family:'ipv4',range:'24h',prov:'',carrier:'电信',wantedCarrier:'电信',manualScope:false,
  metric:'latency',smooth:false,hidden:new Set(),
  sec:'all',intlGroup:'all',awsFilter:'all',folded:new Set()
 };
@@ -88,7 +88,7 @@ async function hydrateLatency(ns=compareNodes(),force=false){
  latTimer=0;
  if(!ns.length)return;
  const pending=new Set(),missing=[];
- for(const {id} of ns){
+ for(const {id} of ui.prov?ns:[]){
   const key=cnKey(id);
   if(cnInflight.has(key))pending.add(cnInflight.get(key));
   else if(force||!fresh(cnRegionCache.get(key)))missing.push({id,key});
@@ -101,7 +101,7 @@ async function hydrateLatency(ns=compareNodes(),force=false){
   pending.add(fetchRegion(missing));
   if(retry)redraw();
  }
- if(!document.hidden){
+ if(ui.prov&&!document.hidden){
   // Directory refreshes can hit the cache just before its timer fires.
   // Keep the original deadline instead of postponing polling another period.
   const interval=ui.range==='live'?10000:30000;
@@ -232,32 +232,26 @@ function option(attr,key,label,on){
 function segment(attr,title,labels){
  return `<div class="seg tight cmp-seg" role="group" aria-label="${title}">${Object.entries(labels).map(([key,label])=>option(attr,key,label,ui[attr]===key)).join('')}</div>`;
 }
-function carriers(ns){
- const list=['电信','联通','移动'];
- if(ns.some(n=>Object.values(n.network_summary?.cn||{}).some(r=>r['教育网'])))list.push('教育网');
- return list;
+/* The carriers measured in the chosen province. */
+function carriers(){
+ return state.cnDisplayPairs.filter(p=>p.region===ui.prov).map(p=>p.carrier);
 }
-function selectScope(ns){
- if(!carriers(ns).includes(ui.carrier))ui.carrier='电信';
- if(ui.manualScope)return;
- const prefProvs=[...(state.cnDisplayProvinces||[]),...(state.site?[state.site]:[])];
- const provinces=[...new Set([...prefProvs,...ns.flatMap(n=>Object.keys(n.network_summary?.cn||{}))])].filter(Boolean);
- const available=(prov,car)=>ns.some(n=>{
-  const s=n.network_summary?.cn?.[prov]?.[car]?.[ui.family]?.all;
-  return s?.samples>0||Number.isFinite(s?.median_ms)||Number.isFinite(s?.last_ms);
- });
- const list=carriers(ns);
- ui.prov=provinces.find(p=>list.some(c=>available(p,c)))||prefProvs[0]||provinces[0]||'';
- ui.carrier=list.find(c=>available(ui.prov,c))||'电信';
+/* Open on the default province. A carrier that this province lacks gives way to one it has, and
+   comes back with the next province that has it. */
+function selectScope(){
+ const provinces=state.cnDisplayProvinces;
+ if(!ui.manualScope||!provinces.includes(ui.prov))ui.prov=provinces[0]||'';
+ const list=carriers();
+ ui.carrier=list.includes(ui.wantedCarrier)?ui.wantedCarrier:list[0]||'';
 }
-function scopeBar(ns){
- const quick=(state.cnDisplayProvinces||[]).slice(0,4),extra=!quick.includes(ui.prov);
+function scopeBar(){
+ const provinces=state.cnDisplayProvinces,quick=provinces.slice(0,4),extra=!quick.includes(ui.prov);
  return `<div class="cmp-scope-bar">
   <div class="cmp-scope-group"><b>测试点</b><div class="seg tight cmp-seg" role="group" aria-label="测试点">
    ${quick.map(p=>option('prov',p,p,p===ui.prov)).join('')}
-   <div class="cmp-prov-wrap"><button type="button" data-cmp-prov-toggle aria-expanded="false" aria-haspopup="dialog" class="${extra&&ui.prov?'on':''}">${extra?(ui.prov?esc(ui.prov):'选择省份'):'更多省份'} ▾</button></div>
+   ${provinces.length>quick.length?`<div class="cmp-prov-wrap"><button type="button" data-cmp-prov-toggle aria-expanded="false" aria-haspopup="dialog" class="${extra?'on':''}">${extra?esc(ui.prov):'更多省份'} ▾</button></div>`:''}
   </div></div>
-  <div class="cmp-scope-group"><b>运营商</b>${segment('carrier','运营商',Object.fromEntries(carriers(ns).map(c=>[c,c])))}</div>
+  <div class="cmp-scope-group"><b>运营商</b>${segment('carrier','运营商',Object.fromEntries(carriers().map(c=>[c,c])))}</div>
  </div>`;
 }
 function provinceOpen(open){
@@ -271,7 +265,7 @@ function provinceOpen(open){
   btn.closest('.cmp-scope-bar').classList.remove('pop-span-anchor');
   return;
  }
- wrap.insertAdjacentHTML('beforeend',provincePopover('cmp-prov-pop','选择省份','data-cmp-pick-prov',ui.prov));
+ wrap.insertAdjacentHTML('beforeend',provincePopover('cmp-prov-pop','选择省份','data-cmp-pick-prov',ui.prov,{available:new Set(state.cnDisplayProvinces)}));
  clampOpenPopups();
 }
 function anyCompareCn(ns){
@@ -289,11 +283,11 @@ function deckBody(ns){
    <span class="cmp-chip-info"><a class="cmp-chip-name" href="#node/${n.id}">${esc(n.name)}</a><small>${esc(displayLocation(n))}${n.price?' · '+esc(liveText(n.price)):''}</small></span>
    <button type="button" class="cmp-chip-x" data-compare="${n.id}" aria-label="移除 ${esc(n.name)}">×</button></span>`).join('')}
   ${ns.length<5?`<button type="button" class="cmp-chip-add" data-cmp-open>＋ 继续添加</button>`:''}
- </div>${anyCompareCn(ns)?scopeBar(ns):''}`;
+ </div>${anyCompareCn(ns)?scopeBar():''}`;
 }
 function render(){
  const ns=compareNodes(),count=ns.length,hasCn=anyCompareCn(ns);
- selectScope(ns);
+ selectScope();
  queueMicrotask(()=>{if(active('cmp-body'))hydrate();});
  const rows=hasCn?ns.map(stats):[];
  return `<div class="nhead live-detail-head"><h1>机器对比</h1></div>
@@ -348,7 +342,7 @@ function patchSelection(refreshDirectory=false){
  }
  for(const id of ui.hidden)if(!state.compare.includes(id))ui.hidden.delete(id);
  if(!count)ui.manualScope=false;
- selectScope(ns);
+ selectScope();
  toggle.classList.toggle('pri',!count);
  toggle.innerHTML=compareLabel(count);
  const clear=$('clear-compare');
@@ -428,13 +422,19 @@ function patchLive(latencyId){
  if(!latencyId)matrixPatchSteal(ns);
 }
 
+/* Why a machine has nothing to compare. The scope can always be chosen; the row tells the reason. */
+function missingReason(n){
+ if(!n.cn_enabled)return '没有参与三网检测';
+ if(ui.family==='ipv6'&&nodeLacksIpv6(n))return '无公网 IPv6';
+ return n.status==='online'?'等待第一次结果':'离线，这段时间没有数据';
+}
 function stats(n,i){
  const key=cnKey(n.id),data=cnRegionCache.get(key),error=cnError.has(key);
  const t=cnTarget(n.id),s=t?.stats||{},points=t?.points||[];
  // A cache miss is already pending during the first render, before hydration.
  const loading=!data&&!error;
  return {n,i,data,loading,error,points,avg:s.avg_ms,median:s.median_ms,p95:s.p95_ms,jitter:s.jitter_ms,loss:s.fail_rate,
-  noV6:!loading&&ui.family==='ipv6'&&nodeLacksIpv6(n)&&!points.length};
+  missing:loading||points.length?'':missingReason(n)};
 }
 function statCard(rows){
  const ranked=rows.filter(r=>Number.isFinite(r.median)).sort((a,b)=>a.median-b.median);
@@ -454,7 +454,7 @@ function statCard(rows){
   <div class="cmp-stat-scroll"><table class="cmp-stat-tbl">
    <thead><tr>${['机器','平均','中位','P95','抖动','丢包','最新'].map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
    <tbody>${rows.map(r=>`<tr><th scope="row">${swatch(r.i)}${esc(r.n.name)}</th>
-    ${r.loading?'<td>…</td>'.repeat(6):r.noV6?'<td colspan="6" class="cmp-muted">无公网 IPv6</td>':`<td>${ms(r.avg)}</td><td>${ms(r.median)}</td><td>${ms(r.p95)}</td><td>${ms(r.jitter)}</td>
+    ${r.loading?'<td>…</td>'.repeat(6):r.missing&&!r.error?`<td colspan="6" class="cmp-muted">${r.missing}</td>`:`<td>${ms(r.avg)}</td><td>${ms(r.median)}</td><td>${ms(r.p95)}</td><td>${ms(r.jitter)}</td>
     <td class="${r.loss>=1?'is-loss':''}">${pct(r.loss)}</td><td>${live(r.n,'lat-last')}</td>`}</tr>`).join('')}</tbody>
   </table></div>
  </section>`;
@@ -517,7 +517,7 @@ function chartCard(rows){
  const failed=rows.some(r=>r.error);
  if(!series.some(s=>s.raw.length)){
   const message=!series.length?'点击图例显示曲线':rows.some(r=>r.loading)?'正在加载延迟趋势…':
-   failed?'延迟趋势加载失败':rows.every(r=>r.noV6)?'所选机器均无公网 IPv6':'当前范围暂无样本';
+   failed?'延迟趋势加载失败':rows.every(r=>r.missing==='无公网 IPv6')?'所选机器均无公网 IPv6':'当前范围暂无样本';
   svg.push(`<text class="cmp-chart-message" x="${(left+right)/2}" y="${(top+bottom)/2}" text-anchor="middle">${message}</text>`);
  }
  return `<section class="card live-card cmp-chart-card">
@@ -674,7 +674,7 @@ function matrix(ns) {
 
   function network() {
     section('线路与网络连通');
-    for (const car of ['电信', '联通', '移动']) {
+    for (const car of carriers()) {
       const routes = ns.map(n => {
         const label = n.network_summary?.cn?.[prov]?.[car]?.[family]?.route_label;
         const rank = /CN2\s*GIA|CTGGIA|CTGNet|9929|CMIN2|CUII/i.test(label) ? 3
@@ -830,11 +830,11 @@ function matrix(ns) {
   function domestic() {
     section('国内主要地区延迟');
     const cn = ns.map(n => n.network_summary?.cn || {});
-    const regions = new Set([...(prov ? [prov] : []), ...(state.cnDisplayProvinces || []), ...cn.flatMap(Object.keys)]);
+    const regions = new Set([...(prov ? [prov] : []), ...state.cnDisplayProvinces]);
     let count = 0;
     for (const region of regions) {
       const statsFor = car => cn.map(node => node[region]?.[car]?.[family]?.all);
-      const carriers = [...new Set([carrier, '电信', '联通', '移动', '教育网'])];
+      const carriers = [...new Set([carrier, ...CARRIERS])];
       const choices = carriers.map(car => {
         const stats = statsFor(car);
         return {car, stats, size: stats.filter(s => Number.isFinite(s?.median_ms ?? s?.last_ms ?? s?.fail_rate)).length};
@@ -981,10 +981,11 @@ function handleClick(target){
   }
  }else if(d.cmpProv||d.cmpPickProv||d.cmpCarrier){
   ui.manualScope=true;
-  if(d.cmpCarrier)ui.carrier=d.cmpCarrier;
+  if(d.cmpCarrier)ui.wantedCarrier=d.cmpCarrier;
   else ui.prov=d.cmpProv||d.cmpPickProv;
+  selectScope();
   const ns=compareNodes();
-  document.querySelector('.cmp-scope-bar').outerHTML=scopeBar(ns);
+  document.querySelector('.cmp-scope-bar').outerHTML=scopeBar();
   patchStatsAndChart(ns);
   patchMatrix(ns);
   if(!d.cmpCarrier||ns.some(n=>!fresh(cnRegionCache.get(cnKey(n.id)))))hydrateLatency(ns);

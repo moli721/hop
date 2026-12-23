@@ -31,9 +31,9 @@ const PROVINCE_GROUPS=[
 const PROVINCES=PROVINCE_GROUPS.flatMap(([,list])=>list);
 /* Province picker, region by region; the click handler reads the name from `attr`. Provinces
    outside `available` are shown but cannot be picked. */
-function provinceButtons(attr,current,{groups=PROVINCE_GROUPS,available=null,prefix=''}={}){
+function provinceButtons(attr,current,{available=null,prefix=''}={}){
  const button=p=>`<button type="button" class="ov-pg-btn${p===current?' on':''}${available&&!available.has(p)?' is-dim':''}" ${attr}="${prefix}${p}"${available&&!available.has(p)?' disabled':''}>${p}</button>`;
- return groups.map(([group,list])=>{
+ return PROVINCE_GROUPS.map(([group,list])=>{
   const html=`<div class="ov-pg-title">${group}</div><div class="ov-pg-grid">${list.map(button).join('')}</div>`;
   return available?`<div class="ov-pg-sec">${html}</div>`:html;
  }).join('');

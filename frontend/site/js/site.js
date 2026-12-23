@@ -39,22 +39,25 @@ function flag(n){
  return liveFlagSvg(r,'live-flag',23,16)||`<span class="live-flag-fallback" aria-label="地区">${liveEsc(r?r.toUpperCase():'⌖')}</span>`;
 }
 const DEFAULT_SITE_NAME='Hop';
-const state={nodes:[],loading:true,error:'',updated:null,cnDisplay:[],cnDisplayPairs:[],cnDisplayProvinces:[],intlEnabled:false,tempSite:'',family:'IPv4',site:'',compare:[],cmpOpen:false,cmpQ:'',cmpLoc:'',cmpGroup:'',tab:'概览',detailPickerOpen:false,detailPickerQuery:''};
-function applyCnDisplay(raw){
+const state={nodes:[],loading:true,error:'',updated:null,cnDisplay:[],cnDefault:'',cnDisplayPairs:[],cnDisplayProvinces:[],intlEnabled:false,tempSite:'',family:'IPv4',site:'',compare:[],cmpOpen:false,cmpQ:'',cmpLoc:'',cmpGroup:'',tab:'概览',detailPickerOpen:false,detailPickerQuery:''};
+/* The mainland lines picked in the admin, those of the default province first. Every province choice
+   on the pages comes from them, so one that is no longer picked cannot stay chosen. */
+function applyCnDisplay({cn_display:raw,cn_default:preferred=''}){
  const shown=Array.isArray(raw)?raw.filter(x=>typeof x==='string'):[];
- const changed=shown.join()!==state.cnDisplay.join();
+ const changed=shown.join()!==state.cnDisplay.join()||preferred!==state.cnDefault;
  state.cnDisplay=shown;
+ state.cnDefault=preferred;
  state.cnDisplayPairs=shown.map(name=>{
   const carrier=CARRIERS.find(c=>name.endsWith(c)&&name!==c);
   return carrier&&{name,region:name.slice(0,-carrier.length),carrier};
  }).filter(Boolean);
  state.cnDisplayProvinces=[...new Set(state.cnDisplayPairs.map(p=>p.region))];
- state.site=state.tempSite||state.cnDisplayProvinces[0]||'';
- LiveObs.setCnDisplay(state.cnDisplayPairs);
+ setHomeTempProvince(state.tempSite);
+ LiveObs.setCnDisplay(state.cnDisplayPairs,state.cnDefault);
  return changed;
 }
 function setHomeTempProvince(prov){
- state.tempSite=PROVINCES.includes(prov)?prov:'';
+ state.tempSite=state.cnDisplayProvinces.includes(prov)?prov:'';
  state.site=state.tempSite||state.cnDisplayProvinces[0]||'';
 }
 function applySiteBranding(raw){
@@ -1013,18 +1016,15 @@ function changeCompare(id){
  if(routeFromHash().view==='compare')LiveCompare.patchSelection();
  else render();
 }
-/* Add a live reading newer than the last one to a slot's pulse bar. Returns the pulse, or null when
-   there is nothing new. */
+/* Add a live reading newer than the last one to a slot's pulse bar. Returns whether there was one. */
 function pushPulse(slot,info,lastAt){
- if(!(info.at>0&&info.at>(slot._lastPulseAt??lastAt)))return null;
+ if(!(info.at>0&&info.at>(slot._lastPulseAt??lastAt)))return false;
  slot._lastPulseAt=info.at;
  const ms=isNum(info.pulse_ms)?info.pulse_ms:info.status==='ok'&&isNum(info.last_ms)?info.last_ms:null;
  const pulse=[ms===null?null:Math.round(ms*10)/10,isNum(info.loss)?Math.round(info.loss):ms===null?100:0];
- if(Array.isArray(slot.pulses)){
-  slot.pulses.push(pulse);
-  slot.pulses.splice(0,slot.pulses.length-32);
- }
- return pulse;
+ (slot.pulses??=[]).push(pulse);
+ slot.pulses.splice(0,slot.pulses.length-32);
+ return true;
 }
 /* Fold a live reading into the summaries the lists show. Returns whether anything changed. */
 function applyLiveLatencyDelta(n,ll){
@@ -1040,8 +1040,7 @@ function applyLiveLatencyDelta(n,ll){
    all.last_at=info.at;
    all.median_ms??=info.last_ms;
   }
-  const pulse=pushPulse(slot,info,lastAt);
-  if(pulse){LiveMonitor.appendLiveRegionPulse(n.id,reg,car,fam,pulse);changed=true;}
+  if(pushPulse(slot,info,lastAt))changed=true;
  }
  for(const item of nodeCustomList(n)){
   const info=ll.custom?.[item.target_id], lastAt=item.last_at||0;
@@ -1055,7 +1054,7 @@ function applyLiveLatencyDelta(n,ll){
  }
  return changed;
 }
-function ingestNodes(data){if(!Array.isArray(data.nodes))throw Error('节点响应格式异常');if(data.site&&typeof data.site==='object')applySiteBranding(data.site);if('cn_display' in data)applyCnDisplay(data.cn_display);if('intl_enabled' in data)state.intlEnabled=Boolean(data.intl_enabled);const prevById=new Map(state.nodes.map(n=>[n.id,n]));const ids=new Set();state.nodes=data.nodes.filter(n=>n&&Number.isSafeInteger(n.id)&&n.id>0&&typeof n.name==='string'&&typeof n.location==='string'&&!ids.has(n.id)&&ids.add(n.id)).map(n=>{const prev=prevById.get(n.id);let metrics=cleanMetrics(n.metrics),metricsAt=stamp(n.metrics_at),lastSeen=typeof n.last_seen==='number'?n.last_seen:null,status=['online','offline','pending'].includes(n.status)?n.status:'pending',traffic=n.traffic_summary&&typeof n.traffic_summary==='object'?n.traffic_summary:null,uptime=nonnegative(n.uptime_seconds),quota=cleanTrafficQuota(n.traffic_quota);if(prev&&prev.metrics_at!==null&&(metricsAt===null||prev.metrics_at>metricsAt)){metrics=prev.metrics;metricsAt=prev.metrics_at;if(prev.last_seen!==null&&(lastSeen===null||prev.last_seen>lastSeen)){lastSeen=prev.last_seen;status=prev.status;if(prev.uptime_seconds!==null)uptime=prev.uptime_seconds;}if(prev.traffic_summary)traffic=prev.traffic_summary;if(prev.traffic_quota)quota=prev.traffic_quota;}const cnOn='cn_enabled' in n?Boolean(n.cn_enabled):state.cnDisplayPairs.length>0;const built={id:n.id,intl_enabled:Boolean(n.intl_enabled),name:n.name,provider:typeof n.provider==='string'?n.provider:'',group_name:typeof n.group_name==='string'?n.group_name.trim():'',location:n.location,specs:typeof n.specs==='string'?n.specs:'',price:typeof n.price==='string'?n.price:'',os:typeof n.os==='string'?n.os.trim().slice(0,40):'',uptime_seconds:uptime,last_seen:lastSeen,ipv6_configured:typeof n.ipv6_configured==='boolean'?n.ipv6_configured:null,ipv6_egress:typeof n.ipv6_egress==='boolean'?n.ipv6_egress:null,status,metrics,metrics_at:metricsAt,hardware:cleanHardware(n.hardware),geo:cleanGeo(n.geo),reports_summary:n.reports_summary&&typeof n.reports_summary==='object'?n.reports_summary:null,network_summary:n.network_summary&&typeof n.network_summary==='object'?n.network_summary:null,traffic_summary:traffic,traffic_quota:quota,block_summary:cleanBlockSummary(n.block_summary),overview_latency:cleanOverviewLatency(n.overview_latency),cn_enabled:cnOn,cn_probe_interval:cnOn&&Number.isInteger(n.cn_probe_interval)&&n.cn_probe_interval>0?n.cn_probe_interval:60};if(prev?.last_live_latency)applyLiveLatencyDelta(built,prev.last_live_latency);built.last_live_latency=prev?.last_live_latency||null;return built;});const valid=new Set(state.nodes.map(n=>n.id));LiveObs.pruneDeletedNodes(valid);const prevCmpLen=state.compare.length;state.compare=state.compare.filter(id=>valid.has(id));if(state.compare.length!==prevCmpLen)saveLivePrefs();if(state.cmpGroup&&!state.nodes.some(n=>n.group_name===state.cmpGroup))state.cmpGroup='';if(state.cmpLoc&&!state.nodes.some(n=>nodeCountryCode(n)===state.cmpLoc))state.cmpLoc='';}
+function ingestNodes(data){if(!Array.isArray(data.nodes))throw Error('节点响应格式异常');if(data.site&&typeof data.site==='object')applySiteBranding(data.site);if('cn_display' in data)applyCnDisplay(data);if('intl_enabled' in data)state.intlEnabled=Boolean(data.intl_enabled);const prevById=new Map(state.nodes.map(n=>[n.id,n]));const ids=new Set();state.nodes=data.nodes.filter(n=>n&&Number.isSafeInteger(n.id)&&n.id>0&&typeof n.name==='string'&&typeof n.location==='string'&&!ids.has(n.id)&&ids.add(n.id)).map(n=>{const prev=prevById.get(n.id);let metrics=cleanMetrics(n.metrics),metricsAt=stamp(n.metrics_at),lastSeen=typeof n.last_seen==='number'?n.last_seen:null,status=['online','offline','pending'].includes(n.status)?n.status:'pending',traffic=n.traffic_summary&&typeof n.traffic_summary==='object'?n.traffic_summary:null,uptime=nonnegative(n.uptime_seconds),quota=cleanTrafficQuota(n.traffic_quota);if(prev&&prev.metrics_at!==null&&(metricsAt===null||prev.metrics_at>metricsAt)){metrics=prev.metrics;metricsAt=prev.metrics_at;if(prev.last_seen!==null&&(lastSeen===null||prev.last_seen>lastSeen)){lastSeen=prev.last_seen;status=prev.status;if(prev.uptime_seconds!==null)uptime=prev.uptime_seconds;}if(prev.traffic_summary)traffic=prev.traffic_summary;if(prev.traffic_quota)quota=prev.traffic_quota;}const cnOn='cn_enabled' in n?Boolean(n.cn_enabled):state.cnDisplayPairs.length>0;const built={id:n.id,intl_enabled:Boolean(n.intl_enabled),name:n.name,provider:typeof n.provider==='string'?n.provider:'',group_name:typeof n.group_name==='string'?n.group_name.trim():'',location:n.location,specs:typeof n.specs==='string'?n.specs:'',price:typeof n.price==='string'?n.price:'',os:typeof n.os==='string'?n.os.trim().slice(0,40):'',uptime_seconds:uptime,last_seen:lastSeen,ipv6_configured:typeof n.ipv6_configured==='boolean'?n.ipv6_configured:null,ipv6_egress:typeof n.ipv6_egress==='boolean'?n.ipv6_egress:null,status,metrics,metrics_at:metricsAt,hardware:cleanHardware(n.hardware),geo:cleanGeo(n.geo),reports_summary:n.reports_summary&&typeof n.reports_summary==='object'?n.reports_summary:null,network_summary:n.network_summary&&typeof n.network_summary==='object'?n.network_summary:null,traffic_summary:traffic,traffic_quota:quota,block_summary:cleanBlockSummary(n.block_summary),overview_latency:cleanOverviewLatency(n.overview_latency),cn_enabled:cnOn,cn_probe_interval:cnOn&&Number.isInteger(n.cn_probe_interval)&&n.cn_probe_interval>0?n.cn_probe_interval:60};if(prev?.last_live_latency)applyLiveLatencyDelta(built,prev.last_live_latency);built.last_live_latency=prev?.last_live_latency||null;return built;});const valid=new Set(state.nodes.map(n=>n.id));LiveObs.pruneDeletedNodes(valid);const prevCmpLen=state.compare.length;state.compare=state.compare.filter(id=>valid.has(id));if(state.compare.length!==prevCmpLen)saveLivePrefs();if(state.cmpGroup&&!state.nodes.some(n=>n.group_name===state.cmpGroup))state.cmpGroup='';if(state.cmpLoc&&!state.nodes.some(n=>nodeCountryCode(n)===state.cmpLoc))state.cmpLoc='';}
 const NODES_SNAP_KEY='hop.live.snap.v1';
 function saveNodesSnap(data){try{localStorage.setItem(NODES_SNAP_KEY,JSON.stringify({t:Date.now(),d:data}));}catch{}}
 function loadNodesSnap(){try{const s=JSON.parse(localStorage.getItem(NODES_SNAP_KEY)||'null');if(!s||typeof s.t!=='number'||!s.d||Date.now()-s.t>6*3600e3)return false;ingestNodes(s.d);if(!state.nodes.length)return false;state.updated=new Date(s.t);state.loading=false;return true;}catch{state.nodes=[];return false;}}
@@ -1076,7 +1075,9 @@ function friendlyFetchError(err){
  if(!msg||/failed to fetch|networkerror|load failed|fetch|aborted|network/i.test(msg))return '网络暂时连接不上';
  return msg;
 }
-async function refresh(silent=false){if(loading)return;loading=true;clearTimeout(retryTimer);retryTimer=0;const prevIds=state.nodes.map(n=>n.id).join(',');const hadNodes=state.nodes.length>0;const hadErr=Boolean(state.error);let suppressSilentErr=false,notModified=false;try{const reqHeaders=(hadNodes&&nodesEtag)?{'If-None-Match':nodesEtag}:{};const r=await fetch('/api/nodes',{credentials:'same-origin',cache:'no-store',redirect:'error',headers:reqHeaders});if(r.status===304&&hadNodes){notModified=true;state.updated=new Date();state.error='';silentFailCount=0;}else{if(!r.ok)throw Error('服务暂时不可用（HTTP '+r.status+'）');nodesEtag=r.headers.get('ETag')||'';const data=await r.json();ingestNodes(data);saveNodesSnap(data);state.updated=new Date();state.error='';silentFailCount=0;}markConnOk();}catch(e){markConnFail();const msg=friendlyFetchError(e);if(silent&&hadNodes&&silentFailCount<1){silentFailCount++;suppressSilentErr=true;retryTimer=setTimeout(()=>refresh(true),2500);}else{silentFailCount++;state.error=msg;live$('live-status').textContent=msg;}}finally{loading=false;state.loading=false;if(suppressSilentErr)return;const curIds=state.nodes.map(n=>n.id).join(',');const r=routeFromHash();if(r.view==='compare'&&live$('cmp-body')){if(notModified)LiveCompare.refreshDetails();else LiveCompare.patchSelection(true);return;}if(silent&&hadNodes){if(notModified&&!hadErr&&!state.error)return;if(r.view==='monitor'&&prevIds===curIds){if(!LiveMonitor.patchLive()&&!isTypingField())render();}else if(r.view==='node'){if(!patchNodeDetailLive(r.id)){if(!isTypingField())render();}else{const bc=live$('live-block-card');const cur=nodeById(r.id);if(bc&&cur)bc.outerHTML=renderBlockCard(cur);if(state.tab==='概览')fillOverviewLatency(r.id);}}else if(r.view==='network'){if(prevIds!==curIds&&!obs.netMenu&&!isTypingField())render();}else if(prevIds!==curIds&&!isTypingField()){render();}}else{render();}}}
+/* What is measured where. The page is drawn anew when this changes, not only its numbers. */
+const latencySetup=()=>JSON.stringify([state.cnDisplay,state.cnDefault,state.intlEnabled,state.nodes.map(n=>[n.id,n.cn_enabled,n.cn_probe_interval,n.intl_enabled])]);
+async function refresh(silent=false){if(loading)return;loading=true;clearTimeout(retryTimer);retryTimer=0;const prevIds=state.nodes.map(n=>n.id).join(',');const prevSetup=latencySetup();const hadNodes=state.nodes.length>0;const hadErr=Boolean(state.error);let suppressSilentErr=false,notModified=false;try{const reqHeaders=(hadNodes&&nodesEtag)?{'If-None-Match':nodesEtag}:{};const r=await fetch('/api/nodes',{credentials:'same-origin',cache:'no-store',redirect:'error',headers:reqHeaders});if(r.status===304&&hadNodes){notModified=true;state.updated=new Date();state.error='';silentFailCount=0;}else{if(!r.ok)throw Error('服务暂时不可用（HTTP '+r.status+'）');nodesEtag=r.headers.get('ETag')||'';const data=await r.json();ingestNodes(data);saveNodesSnap(data);state.updated=new Date();state.error='';silentFailCount=0;}markConnOk();}catch(e){markConnFail();const msg=friendlyFetchError(e);if(silent&&hadNodes&&silentFailCount<1){silentFailCount++;suppressSilentErr=true;retryTimer=setTimeout(()=>refresh(true),2500);}else{silentFailCount++;state.error=msg;live$('live-status').textContent=msg;}}finally{loading=false;state.loading=false;if(suppressSilentErr)return;const curIds=state.nodes.map(n=>n.id).join(',');if(silent&&hadNodes&&latencySetup()!==prevSetup&&!isTypingField()){render();return;}const r=routeFromHash();if(r.view==='compare'&&live$('cmp-body')){if(notModified)LiveCompare.refreshDetails();else LiveCompare.patchSelection(true);return;}if(silent&&hadNodes){if(notModified&&!hadErr&&!state.error)return;if(r.view==='monitor'&&prevIds===curIds){if(!LiveMonitor.patchLive()&&!isTypingField())render();}else if(r.view==='node'){if(!patchNodeDetailLive(r.id)){if(!isTypingField())render();}else{const bc=live$('live-block-card');const cur=nodeById(r.id);if(bc&&cur)bc.outerHTML=renderBlockCard(cur);if(state.tab==='概览')fillOverviewLatency(r.id);}}else if(r.view==='network'){if(prevIds!==curIds&&!obs.netMenu&&!isTypingField())render();}else if(prevIds!==curIds&&!isTypingField()){render();}}else{render();}}}
 async function refreshLive(){
  if(sseActive||liveLoading||loading||document.hidden||state.loading||!state.nodes.length||live$('relay-dialog')?.open)return;
  liveLoading=true;
@@ -1120,7 +1121,7 @@ function appendLiveHistory(cur){
 }
 function applyLiveSnapshot(data){
   if(!Array.isArray(data?.nodes))return;
-  const cnDispChanged=('cn_display' in data)&&applyCnDisplay(data.cn_display);
+  const cnDispChanged=('cn_display' in data)&&applyCnDisplay(data);
   let intlChanged=false;
   if('intl_enabled' in data&&Boolean(data.intl_enabled)!==state.intlEnabled){
    state.intlEnabled=Boolean(data.intl_enabled);
@@ -1478,7 +1479,11 @@ const otherClicks={
   else if(v==='reset')bgpFitView();
   else bgpZoomAt(v==='in'?1.2:1/1.2);
  },
- netPickOrigin:pickInChain((c,v)=>{c.origin=v;}),
+ netPickOrigin:pickInChain((c,v)=>{
+  c.origin=v;
+  const carriers=state.cnDisplayPairs.filter(p=>p.region===v).map(p=>p.carrier);
+  if(v&&c.carrier&&!carriers.includes(c.carrier))c.carrier=carriers[0];
+ }),
  netPickCarrier:pickInChain((c,v)=>{c.carrier=v;}),
  netPickDest:pickInChain((c,v)=>{c.dest=v;c.destFamily='ipv4';c.hops=c.hops.filter(id=>id!==Number(v));}),
  clearChain(v){editChain(v,c=>Object.assign(c,{origin:'',carrier:'',hops:[],dest:'',destFamily:'ipv4',hopFamily:{}}),'已清空这条线路');},
