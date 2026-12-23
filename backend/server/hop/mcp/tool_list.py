@@ -219,7 +219,7 @@ TOOLS = (
             'auto_renew': _flag('是否开启到期自动续期顺延'),
             'renew_cycle': _text('续费周期：auto / monthly / quarterly / semiannual / annual / biennial / triennial'),
             'published': _flag('set_published 时的目标公开状态'),
-            'tests_config': _object('单机探针检测开关配置（ipquality IP 质量、bgp BGP/RPKI、block 封锁检测、benchmark 性能跑分；延迟、测速与去回程路由追踪统一由延迟任务与质量检测配置）'),
+            'tests_config': _object('这台机器定时做哪些检测，只写要改的项（true 开、false 关）：cn 三网延迟、route 路由追踪、block IP 封锁、ipquality IP 质量、bgp BGP、speedtest 单线程测速、intl 国际延迟、benchmark 性能跑分。新机器默认只开前三项；测速和国际延迟费流量，跑分会占满机器'),
             'cleanup_forwarding': _flag('删除机器时是否登录机器清掉上面的转发程序，默认 true；false 只删记录'),
             'force_forwarding': _flag('不连接机器、只删除转发记录，默认 false'),
             'confirm': _flag('action=delete 时必须显式传 true 确认删除'),

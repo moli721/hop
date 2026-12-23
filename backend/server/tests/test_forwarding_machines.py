@@ -302,7 +302,7 @@ class CommandLineTests(HopWithEngine):
         preset = json.loads(row['preset_json'])
         self.assertEqual((preset['name'], preset['provider'], preset['group_name']), ('AWS-SG', 'AWS', 'Asia'))
         for key in TEST_KEYS:
-            self.assertIs(preset['tests_config'][key], key == 'ipquality')
+            self.assertIs(preset['tests_config'][key], key in ('cn', 'route'))
 
     def test_defaults_and_refusals(self):
         for args in (('--disable-tests', 'typo'), ('--public-url', 'http://example.test'), ('--group', 'g' * 81)):

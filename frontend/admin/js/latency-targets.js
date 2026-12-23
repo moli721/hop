@@ -1,4 +1,4 @@
-// 全国三网延迟 and 国际节点延迟: which machines measure, and what they measure.
+// 全国三网延迟 and 国际节点延迟: what the machines ticked for them measure, and how often.
 // Both save by themselves: quick clicks go out together, one save at a time so that they land in order, and a failure puts the last saved choice back.
 function autoSaved({ path, label, read, apply, render }) {
   const blank = read();
@@ -28,10 +28,9 @@ function autoSaved({ path, label, read, apply, render }) {
 }
 const cnSettings = autoSaved({
   path: '/api/admin/latency/cn-display', label: '全国三网延迟配置',
-  read: () => ({ items: [...ui.cnDisplaySelected], node_ids: [...ui.cnDisplayNodes], interval_sec: ui.cnDisplayInterval, default_province: ui.cnDefaultProvince }),
-  apply({ items, node_ids, interval_sec, default_province }) {
+  read: () => ({ items: [...ui.cnDisplaySelected], interval_sec: ui.cnDisplayInterval, default_province: ui.cnDefaultProvince }),
+  apply({ items, interval_sec, default_province }) {
     ui.cnDisplaySelected = new Set(items);
-    ui.cnDisplayNodes = new Set(node_ids);
     ui.cnDisplayInterval = interval_sec;
     ui.cnDefaultProvince = default_province;
   },
@@ -39,11 +38,8 @@ const cnSettings = autoSaved({
 });
 const intlSettings = autoSaved({
   path: '/api/admin/latency/intl-config', label: '国际节点延迟',
-  read: () => ({ node_ids: [...ui.intlNodes], interval_sec: ui.intlInterval }),
-  apply({ node_ids, interval_sec }) {
-    ui.intlNodes = new Set(node_ids);
-    ui.intlInterval = interval_sec;
-  },
+  read: () => ({ interval_sec: ui.intlInterval }),
+  apply({ interval_sec }) { ui.intlInterval = interval_sec; },
   render() { showIntlLatency(); updateSidebarStats(); },
 });
 // Clearing takes effect at once; the notice offers to take it back.
@@ -56,23 +52,6 @@ function clearWithUndo(settings, key, cleared, unit) {
     settings.save(`已恢复 ${before.size} ${unit}。`);
   } });
 }
-// The machine chips of one of the two cards; the picked ids live in ui[key].
-function machinePicker({ kind, key, settings, what, stopped }) {
-  onPick(kind + '-node-pick', which => {
-    if (which === 'none') return clearWithUndo(settings, key, `已清空检测机器，${stopped}已停止`, '台检测机器');
-    ui[key] = machineIds(which);
-    settings.save(`${which === 'all' ? '已全选' : '已选择'} ${ui[key].size} 台${which === 'all' ? '' : '在线'}机器参与${what}。`);
-  });
-  return () => {
-    if (ui.nodes.length) dropUnknown(ui[key], ui.nodes);
-    showMachineChips(kind, ui[key], n => {
-      flip(ui[key], n.id);
-      settings.save(ui[key].has(n.id) ? `已将「${n.name}」加入${what}。` : `已停止「${n.name}」的${what}。`);
-    }, kind === 'intl' ? { emptyText: '还没有机器，请先到「机器」页添加。' } : {});
-  };
-}
-const showCnMachines = machinePicker({ kind: 'cn', key: 'cnDisplayNodes', settings: cnSettings, what: '全国三网检测', stopped: '三网检测' });
-const showIntlMachines = machinePicker({ kind: 'intl', key: 'intlNodes', settings: intlSettings, what: '国际节点检测', stopped: '国际节点检测' });
 
 // Measuring more often than once a minute is limited to this many provinces.
 const MAX_FAST_PROVINCES = 8;
@@ -80,7 +59,7 @@ const cnKeys = prov => CN_CARRIERS.map(car => prov + car);
 const isProvincePicked = prov => cnKeys(prov).some(key => ui.cnDisplaySelected.has(key));
 const cnProvinceCount = () => CN_PROVINCES.filter(isProvincePicked).length;
 function cnDisplaySummary() {
-  const items = ui.cnDisplaySelected.size, machines = ui.cnDisplayNodes.size, provinces = cnProvinceCount(), every = ui.cnDisplayInterval;
+  const items = ui.cnDisplaySelected.size, machines = machinesWith('cn').length, provinces = cnProvinceCount(), every = ui.cnDisplayInterval;
   if (!ui.targetsLoaded) return '正在读取全国三网延迟配置…';
   if (!items && !machines) return '默认不检测、前台不展示。在下方勾选检测机器和省份后开始采集。';
   if (!machines) return `已勾选 ${provinces} 个省份（共 ${items} 项），但尚未勾选「检测机器」——请在下方勾选参与检测的机器（或点击「全选机器」）后开始采集与展示。`;
@@ -106,7 +85,7 @@ function cnProvinceBox(prov) {
       { 'data-cn-item': key, title: `${key} · 点击${picked.has(key) ? '停止检测' : '开始检测并在前台展示'}` }))));
 }
 function showCnDisplay() {
-  showCnMachines();
+  showCheckMachines('cn');
   $('cn-display-interval').value = ui.cnDisplayInterval;
   $('cn-display-count').textContent = cnDisplaySummary();
   $('cn-display-all').disabled = ui.cnDisplaySelected.size >= CN_PROVINCES.length * CN_CARRIERS.length;
@@ -174,9 +153,9 @@ function showIntlTargets() {
   $('intl-target-grid').replaceChildren(...all.length ? rows.map(intlRow) : [h('p.muted', '还没有国际节点。刷新页面后仍为空，请重启服务端，它会自动补上内置节点。')]);
 }
 function showIntlLatency() {
-  showIntlMachines();
+  showCheckMachines('intl');
   $('intl-interval').value = ui.intlInterval;
-  const machines = ui.intlNodes.size;
+  const machines = machinesWith('intl').length;
   $('intl-latency-badge').classList.toggle('is-idle', !machines);
   $('intl-latency-badge').textContent = machines ? `运行中 · ${machines} 台机器` : '已关闭';
   showIntlTargets();

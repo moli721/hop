@@ -30,22 +30,22 @@ from hop.checks.tasks import (
 )
 from hop.errors import Problem
 from hop.monitoring.observations import normalize_trace_payload, record_route_trace
-from hop.monitoring.traffic_ledger import CN_PROVINCES
+from hop.monitoring.traffic_ledger import CN_PROVINCES, nodes_running
 from hop.nodes.view import save_node_report
 
 
-def _connected_nodes(c: sqlite3.Connection) -> list[int]:
-    return [r['id'] for r in c.execute('SELECT id FROM nodes WHERE agent_hash IS NOT NULL')]
+def _chosen_nodes(body: dict) -> list[int] | None:
+    return None if body.get('node_ids') is None else parse_target_node_ids(body['node_ids'])
 
 
-def _chosen_nodes(body: dict, key: str = 'node_ids') -> list[int] | None:
-    return None if body.get(key) is None else parse_target_node_ids(body[key])
-
-
-def _nodes_to_check(c: sqlite3.Connection, chosen: list[int] | None, everywhere: object) -> list[int]:
+def _nodes_to_check(c: sqlite3.Connection, kind: str, chosen: list[int] | None, everywhere: object) -> list[int]:
+    """The machines asked for, or with `everywhere` all that are ticked for this check."""
     if chosen is not None:
         return resolve_connected_node_ids(c, chosen)
-    return _connected_nodes(c) if everywhere else []
+    if not everywhere:
+        return []
+    connected = {r['id'] for r in c.execute('SELECT id FROM nodes WHERE agent_hash IS NOT NULL')}
+    return [nid for nid in nodes_running(c, kind) if nid in connected]
 
 
 class ChecksApi(Request):
@@ -262,7 +262,7 @@ class ChecksApi(Request):
             )
             save_block_config(c,cfg)
             audit(c,'block_config_save')
-            node_ids=_nodes_to_check(c,chosen,body.get('trigger_all'))
+            node_ids=_nodes_to_check(c,'block',chosen,body.get('trigger_all'))
         self._start_check('block',node_ids)
         return self.reply(200,{'ok':True,'config':cfg,'triggered':len(node_ids)})
 
@@ -270,7 +270,7 @@ class ChecksApi(Request):
     def trigger_block_checks(self):
         chosen=_chosen_nodes(self.body())
         with self.transaction() as c:
-            node_ids=_nodes_to_check(c,chosen,everywhere=True)
+            node_ids=_nodes_to_check(c,'block',chosen,everywhere=True)
             audit(c,'block_trigger')
         self._start_check('block',node_ids)
         return self.reply(200,{'ok':True,'triggered':len(node_ids)})
@@ -300,16 +300,12 @@ class ChecksApi(Request):
     @route('POST', '/api/admin/route/config')
     def save_route_settings(self):
         body=self.body()
-        chosen=_chosen_nodes(body,'trigger_node_ids')
+        chosen=_chosen_nodes(body)
         with self.transaction() as c:
-            cfg=valid_or_400(validate_route_config,body,c=c,existing=load_route_config(c))
+            cfg=valid_or_400(validate_route_config,body,load_route_config(c))
             save_route_config(c,cfg)
             audit(c,'route_config_save')
-            if chosen is None and 'node_ids' in body and not {'targets','trigger_all'} & body.keys():
-                chosen=cfg['node_ids'] or None  # older pages sent only the machines and meant "start now"
-            node_ids=_nodes_to_check(c,chosen,body.get('trigger_all')) if cfg['targets'] else []
-            if chosen is None:
-                node_ids=[nid for nid in node_ids if nid in cfg['node_ids']]
+            node_ids=_nodes_to_check(c,'route',chosen,body.get('trigger_all')) if cfg['targets'] else []
         self._start_check('route',node_ids)
         return self.reply(200,{'ok':True,'config':cfg,'triggered':len(node_ids)})
 
@@ -327,7 +323,7 @@ class ChecksApi(Request):
             cfg=valid_or_400(validate_and_merge_ipq_config,body,load_ipq_config(c))
             save_ipq_config(c,cfg)
             audit(c,'ipquality_config_save')
-            node_ids=_nodes_to_check(c,chosen,body.get('trigger_all'))
+            node_ids=_nodes_to_check(c,'ipquality',chosen,body.get('trigger_all'))
         self._start_check('ipquality',node_ids)
         return self.reply(200,{'ok':True,'config':mask_ipq_config(cfg),'triggered':len(node_ids)})
 
@@ -350,6 +346,6 @@ class ChecksApi(Request):
         with self.transaction() as c:
             save_speed_config(c,cfg)
             audit(c,'speed_config_save')
-            node_ids=_nodes_to_check(c,chosen,body.get('trigger_all')) if cfg['targets'] else []
+            node_ids=_nodes_to_check(c,'speedtest',chosen,body.get('trigger_all')) if cfg['targets'] else []
         self._start_check('speedtest',node_ids)
         return self.reply(200,{'ok':True,'config':cfg,'triggered':len(node_ids)})

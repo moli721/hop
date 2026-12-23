@@ -7,7 +7,7 @@ import time
 
 _NON_NODE_AUDIT_ACTIONS = frozenset({
     'target_create', 'target_edit', 'target_delete',
-    'cn_latency_display_save', 'intl_latency_config_save',
+    'cn_latency_display_save', 'intl_latency_config_save', 'node_tests_save',
     'mcp_token_create', 'mcp_token_update', 'mcp_token_revoke', 'mcp_auth_failed',
 })
 

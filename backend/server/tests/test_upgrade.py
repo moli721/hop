@@ -1,4 +1,4 @@
-"""The two databases of Hop 2.1 become the one of 3.0, or stay exactly as they are."""
+"""Data of older versions is carried over, or stays exactly as it is."""
 import json
 import os
 import sqlite3
@@ -121,6 +121,8 @@ class UpgradeTests(unittest.TestCase):
         # Machines
         self.assertEqual(self.rows('SELECT id,name,published,price FROM nodes ORDER BY sort_order'), [
             (HK, '香港', 1, '$5/月'), (TOKYO, '东京', 1, '$5/月'), (WATCHED, '只监控', 1, '$5/月'), (NAT, 'NAT 入口', 0, '')])
+        self.assertEqual({key for raw, in self.rows('SELECT tests_config_json FROM nodes') for key, on in json.loads(raw).items() if on},
+                         {'block', 'ipquality', 'bgp', 'benchmark', 'speedtest'})
         self.assertEqual(self.rows('SELECT id,host,ssh_port,CAST(auth_secret AS TEXT),via_node_id,skip_udp_probe,ipv6_entry,last_seen '
                                    'FROM forwarding_nodes ORDER BY id'), [
             (HK, '198.51.100.2', 2202, 'sealed2', None, 0, '', AT), (TOKYO, '198.51.100.1', 2201, 'sealed1', None, 0, '', AT),

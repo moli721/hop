@@ -20,12 +20,15 @@ TRAFFIC_MODE_LABELS: dict[str, str] = {
 }
 TRAFFIC_RESET_MODES: tuple[str, ...] = ('auto', 'day', 'never')
 
-TEST_KEYS: tuple[str, ...] = (
-    'ipquality',
-    'bgp',
-    'block',
-    'benchmark',
-)
+# What a machine can be told to do by itself. Each machine keeps its own ticks and they are the only
+# place this is written down: the machine's form and the cards of the checks show the same ones.
+TEST_NAMES = {
+    'cn': '三网延迟', 'route': '路由追踪', 'block': 'IP 封锁', 'ipquality': 'IP 质量', 'bgp': 'BGP',
+    'speedtest': '单线程测速', 'intl': '国际延迟', 'benchmark': '性能跑分',
+}
+TEST_KEYS: tuple[str, ...] = tuple(TEST_NAMES)
+# A new machine starts with these; the others cost a small traffic allowance or keep the machine busy.
+LIGHT_TESTS = frozenset(('cn', 'route', 'block'))
 CN_PROVINCES: tuple[str, ...] = (
     '北京', '天津', '河北', '山西', '内蒙古',
     '辽宁', '吉林', '黑龙江',
@@ -161,9 +164,15 @@ def serialize_traffic_config(cfg: dict[str, int | str] | None) -> str | None:
 
 
 def parse_tests_config(raw: str | dict | None) -> dict[str, bool]:
-    """Which single-machine checks run; all of them unless switched off."""
+    """Which checks a machine runs by itself."""
     data = stored_dict(raw)
-    return {key: data.get(key) is not False for key in TEST_KEYS}
+    return {key: data[key] if type(data.get(key)) is bool else key in LIGHT_TESTS for key in TEST_KEYS}
+
+
+def nodes_running(c: sqlite3.Connection, key: str) -> list[int]:
+    """The machines ticked for a check."""
+    rows = c.execute('SELECT id,tests_config_json FROM nodes ORDER BY id')
+    return [nid for nid, raw in rows if parse_tests_config(raw)[key]]
 
 
 def validate_tests_config(raw: object, existing: dict[str, object] | None = None) -> dict[str, bool]:
@@ -182,32 +191,30 @@ def validate_tests_config(raw: object, existing: dict[str, object] | None = None
     return cfg
 
 
-def serialize_tests_config(cfg: dict[str, object] | None) -> str | None:
-    """Return None if all 4 per-node tests are enabled (default), else compact JSON."""
-    cfg = parse_tests_config(cfg)
-    return None if all(cfg.values()) else json.dumps(cfg, ensure_ascii=False, separators=(',', ':'))
+def serialize_tests_config(cfg: dict[str, object] | None) -> str:
+    return json.dumps(parse_tests_config(cfg), separators=(',', ':'))
 
 
 def build_agent_observation_targets(
     targets: list[dict],
     *,
-    node_id: int,
+    tests: dict[str, bool],
     cn_cfg: dict[str, object],
     intl_cfg: dict[str, object],
 ) -> list[dict]:
     """The latency targets one machine measures.
 
     - Custom / mesh targets are already limited to this machine by the query and always delivered.
-    - Mainland targets are delivered only to the machines chosen for them, and only the lines picked.
-    - International targets are delivered only to the machines chosen for them, at the interval chosen for them.
+    - Mainland targets are delivered only to the machines ticked for them, and only the lines picked.
+    - International targets are delivered only to the machines ticked for them, at the interval chosen for them.
     """
     out = []
     for t in targets:
         if t['category'] == 'cn':
-            if node_id in cn_cfg['node_ids'] and t['region'] + t['carrier'] in cn_cfg['items']:
+            if tests['cn'] and t['region'] + t['carrier'] in cn_cfg['items']:
                 out.append({**t, 'interval_sec': cn_cfg['interval_sec']})
         elif t['category'] == 'intl':
-            if node_id in intl_cfg['node_ids']:
+            if tests['intl']:
                 out.append({**t, 'interval_sec': intl_cfg['interval_sec']})
         else:
             out.append(t)

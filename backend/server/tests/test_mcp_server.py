@@ -300,7 +300,7 @@ class McpServerTestCase(unittest.TestCase):
             )
             self.assertEqual(code, 200)
             self.assertEqual(rpc['result']['protocolVersion'], exp_ver)
-            self.assertEqual(rpc['result']['serverInfo'], {'name': 'hop', 'version': '3.1.1'})
+            self.assertEqual(rpc['result']['serverInfo'], {'name': 'hop', 'version': '3.2.0'})
             self.assertEqual(rpc['result']['capabilities'], {'tools': {'listChanged': False}})
             self.assertTrue(rpc['result']['instructions'])
             sid = hdrs.get('mcp-session-id', '')
@@ -662,7 +662,7 @@ class McpServerTestCase(unittest.TestCase):
                 "VALUES(1,'广东电信','cn','广东','电信','203.0.113.200',443,1,1,'tcp',60,1,?)",
                 (now,),
             )
-            save_cn_latency_display(c, {'items': ['广东电信'], 'node_ids': [nid_hk]})
+            save_cn_latency_display(c, {'items': ['广东电信']})
             bucket = (now // 60) * 60
             c.execute(
                 "INSERT INTO latency_samples(node_id,target_id,family,bucket,measured_at,status,rtt_ms,sent,lost) "

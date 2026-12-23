@@ -46,15 +46,27 @@ $('report-form').addEventListener('submit', e => {
 
 // The cards of 质量检测 load on their own and show as soon as each one has its reply.
 async function loadTargets() {
+  showCheckCards();
   const jobs = [['speed/config', showSpeedConfig], ['ipquality/config', showIpqConfig], ['route/config', showRouteConfig], ['scheduled-tasks', showScheduledTasks]]
     .map(([path, show]) => api('/api/admin/' + path).then(show));
   if (!ui.loaded) jobs.push(loadNodes());
   const failed = (await Promise.allSettled(jobs)).find(job => job.status === 'rejected' && !job.reason.silent);
   if (failed) throw failed.reason;
 }
+// The parts that depend on which machines there are and what is ticked for them.
+function showCheckCards() {
+  showCheckMachines('ipq');
+  showSpeedTargets();
+  showRouteSettings();
+}
 // The two buttons of a card: 保存, and 保存并立即检测.
 function onSaveOrRun(prefix, save) {
-  for (const [id, run] of [['-save', false], ['-save-run', true]]) onClick(prefix + id, async () => { needSettings(prefix); await save(run); });
+  for (const [id, run] of [['-save', false], ['-save-run', true]]) onClick(prefix + id, async () => {
+    needSettings(prefix);
+    await saveTicks();
+    if (run && !machinesWith(CARD_CHECKS[prefix.split('-')[0]]).length) throw new ApiError('请先勾选至少 1 台检测机器。');
+    await save(run);
+  });
 }
 
 // ── IP 质量 ──
@@ -100,10 +112,10 @@ function showSpeedConfig({ config }) {
   showSpeedTargets();
 }
 function showSpeedTargets() {
-  const picked = ui.speedTargets, room = MAX_SPEED_TARGETS - picked.size;
-  $('speed-cfg-count').textContent = picked.size
-    ? `已选 ${picked.size} / ${MAX_SPEED_TARGETS} 个测速点（定时自动串行测速）`
-    : `当前未勾选测速点（默认不选，最多可选 ${MAX_SPEED_TARGETS} 个；勾选保存后按周期串行测速）`;
+  const picked = ui.speedTargets, room = MAX_SPEED_TARGETS - picked.size, machines = machinesWith('speedtest').length;
+  $('speed-cfg-count').textContent = !picked.size ? `还没有选测速点，不会测速。最多可选 ${MAX_SPEED_TARGETS} 个。`
+    : `已选 ${picked.size} / ${MAX_SPEED_TARGETS} 个测速点，${machines ? `${machines} 台机器定时测速。` : '还没有勾选检测机器，不会定时测速。'}`;
+  showCheckMachines('speed');
   showProvinces('speed-cfg-grid', picked, (prov, car) => prov + car, (keys, on, prov) => {
     if (on && keys.filter(key => !picked.has(key)).length > room) return tell(`最多选 ${MAX_SPEED_TARGETS} 个测速点，还能再选 ${room} 个。先取消一些再选${prov}。`, true);
     setAll(picked, keys, on);
@@ -129,25 +141,21 @@ function showRouteConfig({ config }) {
   $('route-cfg-enabled').checked = config.enabled;
   $('route-cfg-outbound').checked = config.include_outbound;
   ui.routeTargets = new Set(config.targets);
-  ui.routeNodes = new Set(config.node_ids);
   showRouteSettings();
 }
 function showRouteSummary() {
-  const total = CN_PROVINCES.length * CN_CARRIERS.length, count = ui.routeTargets.size, machines = ui.routeNodes.size;
+  const total = CN_PROVINCES.length * CN_CARRIERS.length, count = ui.routeTargets.size, machines = machinesWith('route').length;
   const provinces = new Set([...ui.routeTargets].map(key => key.split(':')[0])).size;
   const range = count >= total ? '全国 31 省三网' : count ? `已选 ${provinces} 省（${count} 项）` : '未勾选省份';
   const delay = Number($('route-cfg-delay').value), interval = Number($('route-cfg-interval').value), protocol = $('route-cfg-proto').value;
-  $('route-cfg-summary').textContent = !$('route-cfg-enabled').checked ? '自动路由追踪已停用（仍支持点击右侧「选机 / 定时」或「保存并立即追踪」手动触发）。'
+  $('route-cfg-summary').textContent = !$('route-cfg-enabled').checked ? '自动路由追踪已停用（仍支持点击右侧「测一次 / 预约」或「保存并立即追踪」手动触发）。'
     : !machines || !count ? `当前未启用自动追踪（已选 ${machines} 台机器 · ${range}）· 勾选机器与追踪省份并保存后按周期自动更新。`
     : `已选 ${machines} 台机器 · ${range} · ${delay ? `上线 ${delay / 60} 分钟首跑` : '上线立即首跑'} · ${interval ? `每 ${interval / 3600} 小时更新` : '仅手动周期'}`
       + ` · ${protocol === 'both' ? 'TCP+ICMP' : protocol.toUpperCase()}${$('route-cfg-outbound').checked ? ' + 去程' : ''}（依赖节点安装 mtr，新版脚本已自动安装）。`;
 }
-$('route-nodes-count').textContent = '（已选 0 / 0 台 · 新接入机器默认不勾选）';
 function showRouteSettings() {
   const total = CN_PROVINCES.length * CN_CARRIERS.length, targets = ui.routeTargets, count = targets.size;
-  if (ui.nodes.length) dropUnknown(ui.routeNodes, ui.nodes);
-  $('route-nodes-count').textContent = `（已选 ${ui.routeNodes.size} / ${ui.nodes.length} 台 · 新接入机器默认不勾选）`;
-  showMachineChips('route', ui.routeNodes, n => { flip(ui.routeNodes, n.id); showRouteSettings(); });
+  showCheckMachines('route');
   $('route-targets-count').textContent = count >= total ? `（已全选全国 31 省三网 ${count} / ${total} 个端点 · 点击省名可整省切换）`
     : count ? `（已选 ${count} / ${total} 个端点 · 点击省名可整省切换）`
     : `（当前未勾选追踪省份 0 / ${total} · 请点选省份或点击右侧「全选全国三网」）`;
@@ -155,19 +163,17 @@ function showRouteSettings() {
   showProvinces('route-cfg-grid', targets, (prov, car) => `${prov}:${car}`, (keys, on) => { setAll(targets, keys, on); showRouteSettings(); });
   showRouteSummary();
 }
-onPick('route-node-pick', which => { ui.routeNodes = machineIds(which); showRouteSettings(); });
 onPick('route-preset', which => { ui.routeTargets = which === 'all' ? allRouteTargets() : new Set(); showRouteSettings(); });
 for (const id of ['interval', 'delay', 'proto', 'enabled', 'outbound']) $('route-cfg-' + id).addEventListener('change', showRouteSummary);
 onSaveOrRun('route-cfg', async trigger_all => {
-  const targets = [...ui.routeTargets], node_ids = [...ui.routeNodes], protocol = $('route-cfg-proto').value;
-  if (trigger_all && !node_ids.length) throw new ApiError('请先勾选至少 1 台要执行路由追踪的检测机器。');
+  const targets = [...ui.routeTargets], machines = machinesWith('route').length, protocol = $('route-cfg-proto').value;
   if (trigger_all && !targets.length) throw new ApiError('请先勾选至少 1 个要追踪的省份运营商。');
   const saved = await api('/api/admin/route/config', { body: {
     enabled: $('route-cfg-enabled').checked, interval: Number($('route-cfg-interval').value), initial_delay: Number($('route-cfg-delay').value),
-    protocols: protocol === 'both' ? ['tcp', 'icmp'] : [protocol], include_outbound: $('route-cfg-outbound').checked, targets, node_ids, trigger_all,
+    protocols: protocol === 'both' ? ['tcp', 'icmp'] : [protocol], include_outbound: $('route-cfg-outbound').checked, targets, trigger_all,
   } });
   showRouteConfig(saved);
-  tell(!targets.length || !node_ids.length ? '路由追踪配置已保存（当前未同时勾选机器与省份，暂不自动执行定时追踪）。'
+  tell(!targets.length || !machines ? '路由追踪配置已保存（当前未同时勾选机器与省份，暂不自动执行定时追踪）。'
     : trigger_all ? `路由配置已保存，并向 ${saved.triggered} 台已选机器下发立即路由追踪。`
-    : `回程与去程路由追踪配置已保存（${node_ids.length} 台机器 · ${targets.length} 个端点）。`);
+    : `回程与去程路由追踪配置已保存（${machines} 台机器 · ${targets.length} 个端点）。`);
 });

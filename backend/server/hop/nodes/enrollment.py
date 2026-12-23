@@ -9,7 +9,7 @@ from hop.accounts import digest
 from hop.audit import audit
 from hop.errors import Problem
 from hop.monitoring.traffic_ledger import (
-    apply_cycle_used_target, serialize_tests_config, serialize_traffic_config, validate_tests_config,
+    apply_cycle_used_target, parse_tests_config, serialize_tests_config, serialize_traffic_config, validate_tests_config,
     validate_traffic_config,
 )
 from hop.nodes.fields import text
@@ -39,7 +39,7 @@ def enrollment_preset(ebody: dict) -> dict:
     settings = new_node_settings(ebody)
     if settings['traffic_config']['limit_bytes'] <= 0:
         settings['traffic_config'] = None
-    if all(settings['tests_config'].values()):
+    if settings['tests_config'] == parse_tests_config(None):
         settings['tests_config'] = None
     return {
         **{key: text(ebody, key, limit) for key, limit in (

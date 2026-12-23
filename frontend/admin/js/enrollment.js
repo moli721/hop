@@ -10,22 +10,25 @@ function editNode(n) {
   fillExpiryCombo('edit', text(n.expires_at), n.auto_renew, n.renew_cycle);
   fillTrafficCombo('edit', n.traffic_config);
   showEditQuota(n.traffic_quota);
+  ui.editingTests = { ...n.tests_config };
   pickTests('edit', key => n.tests_config[key]);
   const detected = autoSpecs(n.hardware), geo = n.geo;
   $('auto-specs').textContent = detected ? `自动规格：${detected}。留空即可沿用自动规格。` : '尚无自动规格。可留空，等待 Agent 上报。';
   const place = geo && [geo.country_code, geo.city || geo.region || geo.country].filter(Boolean).join(' · ');
   $('auto-geo').textContent = place ? `IP 自动识别：${place}。留空自动采用，也可手动填写城市覆盖。` : '尚无 IP 地理识别。可留空等待 Agent 上报，或手动填写城市。';
   // 更多设置 opens by itself when this machine already uses one of its options.
-  $('edit-more').open = n.traffic_config.limit_bytes > 0 || testsOn(n.tests_config) < ALL_TEST_KEYS.length;
+  $('edit-more').open = n.traffic_config.limit_bytes > 0 || !isPreset('nat', n.tests_config);
   fillEditForwarding(n);
   empty($('node-form-error'), '');
   open('node-dialog');
 }
 onSubmit('node-form', 'node-form-error', async () => {
   const form = $('node-form').elements;
+  // Only the ticks changed here, so that one changed elsewhere in the meantime stays.
+  const ticks = Object.entries(readTestsCombo('edit')).filter(([key, on]) => on !== ui.editingTests[key]);
   const body = {
     ...Object.fromEntries(nodeFields.map(name => [name, form[name].value.trim()])),
-    price: readPriceCombo('edit'), ...readExpiryCombo('edit'), traffic_config: readTrafficCombo('edit'), tests_config: readTestsCombo('edit'),
+    price: readPriceCombo('edit'), ...readExpiryCombo('edit'), traffic_config: readTrafficCombo('edit'), tests_config: Object.fromEntries(ticks),
   };
   if (!editForwardingFields.disabled) body.forwarding_config = readForwardingFields(editForwardingFields);
   if (!body.name) throw new ApiError('名称为必填项。');
@@ -342,7 +345,7 @@ function enrollPresetSummary(p) {
     expires && `到期 ${expires === 'permanent' ? '长期/永久' : expires}${p.auto_renew ? `（自动续费·${renewLabel(months)}）` : ''}`,
     !p.auto_publish && '接入后手动发布',
     traffic && `限流 ${fmtQuotaBytes(traffic.limit_bytes)}（${TRAFFIC_MODE_SHORT[traffic.mode]}${traffic.set_used_bytes ? ` · 已用 ${fmtQuotaBytes(traffic.set_used_bytes)}` : ''}）`,
-    tests && (testsOn(tests) ? `单机探针 ${testsOn(tests)}/${ALL_TEST_KEYS.length} 项` : '仅保持在线（零单机探针）'),
+    tests && (testsOn(tests).map(key => CHECK_NAMES[key]).join('、') || '仅保持在线'),
   ].filter(Boolean);
 }
 function renderEnrollPresetSummary(pending = false) {
@@ -409,7 +412,7 @@ function readEnrollPreset() {
     name: val('preset-name'), provider: val('preset-provider'), group_name: val('preset-group'),
     price: readPriceCombo('preset'), ...readExpiryCombo('preset'), auto_publish: $('preset-auto-publish').checked,
     traffic_config: traffic?.limit_bytes ? traffic : null,
-    tests_config: testsOn(tests) < ALL_TEST_KEYS.length ? tests : null
+    tests_config: isPreset('nat', tests) ? null : tests
   };
 }
 // Without a machine this enrols a new one, otherwise it reinstalls the agent of that machine.
@@ -465,7 +468,7 @@ function resetEnrollForms() {
   fillPriceCombo('preset', '');
   fillExpiryCombo('preset');
   fillTrafficCombo('preset');
-  pickTests('preset', testsPresets.all);
+  pickTests('preset', testsPresets.nat);
   $('preset-auto-publish').checked = true;
   $('enroll-probe-only').checked = false;
   $('enroll-preset-box').open = $('enroll-forwarding-box').open = false;

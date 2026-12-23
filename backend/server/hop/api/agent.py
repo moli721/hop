@@ -22,6 +22,7 @@ from hop.monitoring.alerts import evaluate_block_alerts, evaluate_route_alerts
 from hop.monitoring.latency_rollup import delete_node_samples
 from hop.monitoring.latency_settings import load_cn_latency_display
 from hop.monitoring.observations import record_route_trace, validate_observation_batch
+from hop.monitoring.traffic_ledger import parse_tests_config
 from hop.nodes.enrollment import insert_node
 from hop.nodes.fields import geo_value, hardware_value, public_ips_value, telemetry_value, text
 from hop.nodes.view import save_node_report
@@ -263,7 +264,7 @@ class AgentApi(Request):
         agent=self.bearer(); body=self.body(262144)
         now=int(time.time())
         with self.transaction() as c:
-            node=self._agent_node(c,agent,'id,published')
+            node=self._agent_node(c,agent,'id,published,tests_config_json')
             nid=node['id']
             valid={r['id']:dict(r) for r in c.execute(
                 'SELECT t.id,t.name,t.category,t.region,t.carrier,t.trace_enabled,t.protocol,t.interval_sec '
@@ -275,7 +276,7 @@ class AgentApi(Request):
             latencies,traces=valid_or_400(validate_observation_batch,body,valid,now)
             readings=[(valid[item['target_id']],item) for item in latencies if item['status']!='unavailable']
             cn=load_cn_latency_display(c)
-            fast_lines=cn['items'] if nid in cn['node_ids'] else ()
+            fast_lines=cn['items'] if parse_tests_config(node['tests_config_json'])['cn'] else ()
             for target,item in readings:
                 interval=60
                 if target['category']=='custom':

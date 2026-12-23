@@ -80,9 +80,8 @@ class ManageTools:
             renewal = _renewal(args, row)
             if not group and not manual:
                 group = _group_by_region(row['geo_json'], location)
-            tests_config = parse_tests_config(row['tests_config_json'])
-            if 'tests_config' in args:
-                tests_config = validate_tests_config(args['tests_config'], tests_config)
+            before = parse_tests_config(row['tests_config_json'])
+            tests_config = validate_tests_config(args.get('tests_config'), before)
             c.execute(
                 'UPDATE nodes SET name=?,provider=?,location=?,specs=?,price=?,expires_at=?,auto_renew=?,'
                 'renew_cycle=?,group_name=?,group_manual=?,tests_config_json=? WHERE id=?',
@@ -91,8 +90,11 @@ class ManageTools:
             summary = ' · '.join(filter(None, (provider, location, price, renewal[0])))
             audit(c, 'edit', nid, target_name=name, detail=summary)
             self._log_write(token, 'hop_node_manage', f'更新机器配置（{summary or "常规字段"}）', node_id=nid, target=name, c=c)
-        self.server.invalidate_public_nodes()
-        self.server.node_changed(nid)
+        if tests_config != before:
+            self.server.tests_changed(nid)
+        else:
+            self.server.invalidate_public_nodes()
+            self.server.node_changed(nid)
         return {'node_id': nid, 'name': name}
 
     def _publish_nodes(self, args: dict[str, Any], token: dict[str, Any]) -> dict[str, Any]:

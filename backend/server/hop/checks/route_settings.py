@@ -5,7 +5,7 @@ import re
 import sqlite3
 
 from hop.monitoring.traffic_ledger import CN_PROVINCES
-from hop.schema import read_setting, stored_node_ids, write_setting
+from hop.schema import read_setting, write_setting
 
 
 ROUTE_CARRIERS: tuple[str, ...] = ('电信', '联通', '移动')
@@ -19,7 +19,6 @@ DEFAULT_ROUTE_CONFIG: dict[str, object] = {
     'include_outbound': True,
     'protocols': ['tcp', 'icmp'],
     'targets': list(ALL_ROUTE_TARGETS),
-    'node_ids': [],
 }
 _SIMPLE_FIELDS = {
     'enabled': (bool, (True, False), 'enabled 须为布尔值'),
@@ -45,7 +44,7 @@ def _in_order(targets) -> list[str]:
 def load_route_config(c: sqlite3.Connection) -> dict[str, object]:
     """Load persisted route tracing settings with safe defaults."""
     raw = read_setting(c, 'route_config')
-    cfg = {**DEFAULT_ROUTE_CONFIG, 'targets': list(ALL_ROUTE_TARGETS), 'node_ids': stored_node_ids(c, raw.get('node_ids'))}
+    cfg = {**DEFAULT_ROUTE_CONFIG, 'targets': list(ALL_ROUTE_TARGETS)}
     for key, (kind, choices, _) in _SIMPLE_FIELDS.items():
         if type(raw.get(key)) is kind and raw[key] in choices:
             cfg[key] = raw[key]
@@ -60,7 +59,7 @@ def save_route_config(c: sqlite3.Connection, cfg: dict[str, object]) -> None:
     write_setting(c, 'route_config', cfg)
 
 
-def validate_route_config(body: dict[str, object], c: sqlite3.Connection, existing: dict[str, object]) -> dict[str, object]:
+def validate_route_config(body: dict[str, object], existing: dict[str, object]) -> dict[str, object]:
     """Validate the administrator's route settings; fields left out keep their value."""
     cfg = {**existing, **{key: body[key] for key in (*_SIMPLE_FIELDS, 'protocols') if key in body}}
     for key, (kind, choices, error) in _SIMPLE_FIELDS.items():
@@ -85,14 +84,4 @@ def validate_route_config(body: dict[str, object], c: sqlite3.Connection, existi
         cfg['targets'] = _in_order(wanted)
     else:
         cfg['targets'] = cfg['targets'] or list(ALL_ROUTE_TARGETS)
-    if 'node_ids' in body:
-        if not isinstance(body['node_ids'], list):
-            raise ValueError('node_ids 须为节点编号列表')
-        existing_ids = {r[0] for r in c.execute('SELECT id FROM nodes')}
-        for item in body['node_ids']:
-            if type(item) is not int or not 1 <= item <= 10**14:
-                raise ValueError('节点编号格式无效')
-            if item not in existing_ids:
-                raise ValueError(f'所选机器不存在（#{item}）')
-        cfg['node_ids'] = list(dict.fromkeys(body['node_ids']))
     return cfg

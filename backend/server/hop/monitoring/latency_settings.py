@@ -1,10 +1,10 @@
-"""Which machines measure which mainland and international latency."""
+"""Which mainland and international latency is measured, and how often. Which machines do it is ticked on each machine."""
 from __future__ import annotations
 
 import sqlite3
 
 from hop.monitoring.traffic_ledger import CN_INTERVAL_CHOICES, CN_PROVINCES, MAX_FAST_CN_PROVINCES
-from hop.schema import read_setting, stored_node_ids, write_setting
+from hop.schema import read_setting, write_setting
 
 
 CN_DISPLAY_SETTING_KEY = 'cn_latency_display'
@@ -19,7 +19,7 @@ ALL_CN_DISPLAY_ITEMS: tuple[str, ...] = tuple(
 )
 
 
-_CN_FIELDS = ('items', 'node_ids', 'interval_sec', 'default_province')
+_CN_FIELDS = ('items', 'interval_sec', 'default_province')
 
 
 def _in_catalog_order(items) -> list[str]:
@@ -35,20 +35,8 @@ def _too_many_fast(items: list[str], interval_sec: int) -> bool:
     return interval_sec < 60 and len(provinces) > MAX_FAST_CN_PROVINCES
 
 
-def _chosen_node_ids(c: sqlite3.Connection, chosen: object) -> list[int]:
-    if not isinstance(chosen, list) or len(chosen) > 1000:
-        raise ValueError('检测机器列表格式错误')
-    existing = {r[0] for r in c.execute('SELECT id FROM nodes')}
-    for x in chosen:
-        if type(x) is not int or x <= 0:
-            raise ValueError('检测机器 ID 须为正整数')
-        if x not in existing:
-            raise ValueError(f'所选检测机器不存在（#{x}）')
-    return sorted(set(chosen))
-
-
 def load_cn_latency_display(c: sqlite3.Connection) -> dict[str, object]:
-    """The mainland lines that are measured, by which machines and how often. The pages show these lines
+    """The mainland lines that are measured and how often. The pages show these lines
     and no others; `default_province` is the one they open on, '' when the administrator chose none."""
     raw = read_setting(c, CN_DISPLAY_SETTING_KEY)
     items = _in_catalog_order(raw['items'] if isinstance(raw.get('items'), list) else ())
@@ -56,7 +44,7 @@ def load_cn_latency_display(c: sqlite3.Connection) -> dict[str, object]:
     if type(interval) is not int or interval not in CN_INTERVAL_CHOICES or _too_many_fast(items, interval):
         interval = 60
     return {
-        'items': items, 'node_ids': sorted(stored_node_ids(c, raw.get('node_ids'))), 'interval_sec': interval,
+        'items': items, 'interval_sec': interval,
         'default_province': _picked_province(raw.get('default_province'), items),
     }
 
@@ -67,7 +55,7 @@ def public_cn_display(cfg: dict[str, object]) -> dict[str, object]:
     return {'cn_display': sorted(cfg['items'], key=lambda name: name[:-2] != default), 'cn_default': default}
 
 
-def validate_cn_latency_display(c: sqlite3.Connection, body: dict, existing: dict[str, object]) -> dict[str, object]:
+def validate_cn_latency_display(body: dict, existing: dict[str, object]) -> dict[str, object]:
     """Validate admin-submitted unified CN 3-carrier task & display configuration."""
     cfg = {**existing, **{key: body[key] for key in _CN_FIELDS if key in body}}
     if not cfg.keys() & body.keys():
@@ -78,7 +66,6 @@ def validate_cn_latency_display(c: sqlite3.Connection, body: dict, existing: dic
         if x not in ALL_CN_DISPLAY_ITEMS:
             raise ValueError(f'不支持的国内三网项：{x}')
     cfg['items'] = _in_catalog_order(cfg['items'])
-    cfg['node_ids'] = _chosen_node_ids(c, cfg['node_ids'])
     if type(cfg['interval_sec']) is not int or cfg['interval_sec'] not in CN_INTERVAL_CHOICES:
         raise ValueError('三网探测频率仅支持 5 / 10 / 15 / 30 / 60 秒')
     if cfg['default_province'] not in ('', *CN_PROVINCES):
@@ -96,20 +83,16 @@ def save_cn_latency_display(c: sqlite3.Connection, cfg: dict[str, object]) -> No
 
 
 def load_intl_latency_config(c: sqlite3.Connection) -> dict[str, object]:
-    """Machines that measure the international nodes, and how often; no machine means the feature is off."""
-    raw = read_setting(c, INTL_LATENCY_SETTING_KEY)
-    nids, interval = raw.get('node_ids'), raw.get('interval_sec')
-    return {
-        'node_ids': sorted({x for x in nids if type(x) is int and x > 0}) if isinstance(nids, list) else [],
-        'interval_sec': interval if interval in INTL_INTERVAL_CHOICES else INTL_DEFAULT_INTERVAL,
-    }
+    """How often the international nodes are measured."""
+    interval = read_setting(c, INTL_LATENCY_SETTING_KEY).get('interval_sec')
+    return {'interval_sec': interval if interval in INTL_INTERVAL_CHOICES else INTL_DEFAULT_INTERVAL}
 
 
-def validate_intl_latency_config(c: sqlite3.Connection, body: dict, existing: dict[str, object]) -> dict[str, object]:
-    interval = body.get('interval_sec', existing['interval_sec'])
+def validate_intl_latency_config(body: dict) -> dict[str, object]:
+    interval = body.get('interval_sec')
     if type(interval) is not int or interval not in INTL_INTERVAL_CHOICES:
         raise ValueError('国际节点检测间隔仅支持 1 / 5 / 10 / 30 分钟')
-    return {'node_ids': _chosen_node_ids(c, body.get('node_ids')), 'interval_sec': interval}
+    return {'interval_sec': interval}
 
 
 def save_intl_latency_config(c: sqlite3.Connection, cfg: dict[str, object]) -> None:

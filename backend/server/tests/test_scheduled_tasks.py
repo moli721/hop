@@ -148,11 +148,12 @@ def run_tests() -> None:
             _, listed3 = _req(base, '/api/admin/scheduled-tasks', token=admin_key)
             assert all(t['node_id'] != n1 for t in listed3['tasks']), listed3  # type: ignore[union-attr]
 
-            # 8. Config save with legacy node_ids triggers only those nodes; new targets + node_ids persists cleanly
+            # 8. A save can start the check at once, on the machines that are ticked for it
+            assert _req(base, '/api/admin/nodes/tests', body={'test': 'route', 'on': [n2]}, token=admin_key) == (200, {'ok': True, 'node_ids': [n2]})
             code, cfg_res = _req(
                 base,
                 '/api/admin/route/config',
-                body={'enabled': True, 'interval': 21600, 'initial_delay': 600, 'protocols': ['tcp', 'icmp'], 'scope': 'all', 'include_outbound': True, 'node_ids': [n2]},
+                body={'enabled': True, 'interval': 21600, 'initial_delay': 600, 'protocols': ['tcp', 'icmp'], 'scope': 'all', 'include_outbound': True, 'trigger_all': True},
                 token=admin_key,
             )
             assert code == 200 and cfg_res['triggered'] == 1, cfg_res
@@ -170,14 +171,12 @@ def run_tests() -> None:
                     'protocols': ['tcp'],
                     'include_outbound': True,
                     'targets': ['江苏:电信', '浙江:移动'],
-                    'node_ids': [n2],
                     'trigger_all': False,
                 },
                 token=admin_key,
             )
             assert code == 200 and cfg_new['triggered'] == 0, cfg_new
             assert cfg_new['config']['targets'] == ['江苏:电信', '浙江:移动'], cfg_new  # type: ignore[index]
-            assert cfg_new['config']['node_ids'] == [n2], cfg_new  # type: ignore[index]
 
             # 9. Scoped quick route test (provinces / carriers / protocol) reaches only the target node
             code, scoped = _req(

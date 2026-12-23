@@ -2,6 +2,24 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [3.2.0] - 2026-12-23
+
+Each machine now has one set of ticks for what it checks, and you can change it in two places: in the form of the machine, or on the card of a check. Both show and change the same ticks. Every machine keeps what it did before, except that the speed test, which used to run on all of them, stays on only where IP quality, BGP or the benchmark is on too.
+
+The database is converted at the first start. Version 3.1.1 cannot open it afterwards, so keep a backup if you may want to go back.
+
+### Added
+- The machine form lists all eight checks: latency to the three carriers, route tracing, IP blocking, IP quality, BGP, benchmark, speed test and international latency. The last two are marked as using traffic, the benchmark as using the whole machine.
+- "检测机器" on the cards of the speed test, IP quality and IP blocking. Until now the speed test ran on every machine and could not be switched off for one of them.
+- API: `POST /api/admin/nodes/tests` ticks or unticks one check on several machines.
+
+### Changed
+- A new machine starts with the three checks that need little traffic: latency to the three carriers, route tracing and IP blocking. The others are ticked by hand, so that a NAT machine with a small allowance does not use it up. Before, a new machine did IP quality, BGP, the benchmark and the speed test, but no latency and no routes.
+- "仅保持在线" switches off everything, also latency, routes and the speed test. "NAT / 省流" keeps the three checks above.
+- A click on a machine in "检测机器" is saved at once on every card, and clearing or selecting all of them can be undone.
+- "立即全检" and "保存并立即…" run on the ticked machines. "选机 / 定时" is now called "测一次 / 预约"; it also runs a check once on a machine that is not ticked for it.
+- API and MCP: `tests_config` of a machine has all eight checks and can be sent in part. The settings of latency, international latency and routes no longer contain `node_ids`; in the route settings `node_ids` now names the machines to run on right away, as it does for the other checks.
+
 ## [3.1.1] - 2026-12-23
 
 ### Changed

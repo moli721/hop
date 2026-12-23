@@ -206,18 +206,15 @@ $('edit-traffic-used').addEventListener('input', () => { if (val('edit-traffic-u
 $('edit-traffic-reset-now').addEventListener('change', e => { if (e.target.checked) $('edit-traffic-used').value = ''; });
 
 // ── 监控测试项目 ──
-const ALL_TEST_KEYS = ['ipquality', 'bgp', 'block', 'benchmark'];
-const testsOn = config => ALL_TEST_KEYS.filter(key => config[key]).length;
-const testsPresets = { all: () => true, nat: key => key === 'block', online: () => false };
 const testBoxes = form => [...document.querySelectorAll(`[data-test-chk="${form}"]`)];
 const readTestsCombo = form => Object.fromEntries(testBoxes(form).map(box => [box.dataset.testKey, box.checked]));
 function syncTests(form) {
-  const config = readTestsCombo(form), on = testsOn(config), total = ALL_TEST_KEYS.length, count = $(form + '-tests-count');
+  const config = readTestsCombo(form), on = testsOn(config).length, total = CHECK_KEYS.length, count = $(form + '-tests-count');
   count.classList.toggle('is-idle', !on);
   count.classList.toggle('is-partial', on > 0 && on < total);
   count.textContent = `${on === total ? '全部启用' : on ? '已启用' : '仅保持在线'} ${on} / ${total}`;
   for (const btn of document.querySelectorAll(`[data-tests-preset^="${form}:"]`)) {
-    const wants = testsPresets[btn.dataset.testsPreset.split(':')[1]], picked = ALL_TEST_KEYS.every(key => wants(key) === config[key]);
+    const picked = isPreset(btn.dataset.testsPreset.split(':')[1], config);
     btn.classList.toggle('on', picked);
     btn.setAttribute('aria-pressed', picked);
   }

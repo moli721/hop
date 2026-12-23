@@ -353,20 +353,25 @@ class Heartbeats:
                 upgrade_at = 0
         is_https = self.public_url.startswith('https://')
         stagger_sec = nid * 47 % 540 if is_https else 0
-        allowed = {kind: tests.get(kind, True) and not paused for kind in last_runs}
 
-        def check(kind, enabled, interval, **options):
+        def check(kind, enabled, interval, *, possible=False, **options):
+            """The ticks of the machine are about what it does by itself; asking for a check works without one."""
+            asked = 0 if paused else triggers[kind]
+            enabled = bool(enabled and tests[kind] and not paused)
+            if possible and not enabled and asked > last_runs[kind]:
+                # Agents refuse these while they are switched off. Without an interval they run once.
+                enabled, interval = True, 0
             return {
-                'enabled': bool(enabled and allowed[kind]),
+                'enabled': enabled,
                 'interval': interval,
-                'trigger_at': triggers[kind] if allowed[kind] else 0,
+                'trigger_at': asked,
                 'last_run_at': last_runs[kind],
                 'stagger_sec': stagger_sec,
                 **options,
             }
 
         speed_targets = [] if paused else speed_targets_payload(scfg['targets'])
-        block_v4, block_v6 = block_targets_for_agent(bcfg) if allowed['block'] else ([], [])
+        block_v4, block_v6 = ([], []) if paused else block_targets_for_agent(bcfg)
         traceable = [] if paused else [
             {
                 **{key: t[key] for key in ('id', 'category', 'region', 'carrier', 'host', 'port')},
@@ -378,7 +383,7 @@ class Heartbeats:
         # A trace asked for with its own scope may go to lines that are not on the schedule.
         trace_pool = traceable if triggers['route'] and trace_filter else chosen
         route_cfg = check(
-            'route', rcfg['enabled'] and nid in rcfg['node_ids'] and chosen, rcfg['interval'],
+            'route', rcfg['enabled'] and chosen, rcfg['interval'],
             initial_delay=rcfg['initial_delay'], include_outbound=rcfg['include_outbound'],
             protocols=rcfg['protocols'], trigger_filter=trace_filter,
         )
@@ -388,23 +393,23 @@ class Heartbeats:
             route_cfg['trace_targets'] = trace_pool
         config = {
             'targets': [] if paused else build_agent_observation_targets(
-                targets, node_id=nid, cn_cfg=cn_cfg, intl_cfg=intl_cfg,
+                targets, tests=tests, cn_cfg=cn_cfg, intl_cfg=intl_cfg,
             ),
             'probe_interval': OBS_BUCKET_SECONDS,
             'speed_config': check(
                 'speedtest', is_https and scfg['enabled'] and speed_targets, scfg['interval'],
-                duration=SPEED_DURATION, targets=speed_targets,
+                possible=is_https and speed_targets, duration=SPEED_DURATION, targets=speed_targets,
             ),
             'ipquality_config': check(
-                'ipquality', is_https and icfg['enabled'], icfg['interval'],
-                keys={k: v for k, v in icfg['keys'].items() if v} if is_https and allowed['ipquality'] else {},
+                'ipquality', is_https and icfg['enabled'], icfg['interval'], possible=is_https,
+                keys={k: v for k, v in icfg['keys'].items() if v} if is_https and not paused else {},
             ),
             # Hardware rarely changes: benchmark once after the machine joins, then only on request.
             'benchmark_config': check(
-                'benchmark', is_https, 0 if last_runs['benchmark'] else 604800,
-                include_geekbench=bool(allowed['benchmark'] and benchmark.get('include_geekbench')),
+                'benchmark', is_https, 0 if last_runs['benchmark'] else 604800, possible=is_https,
+                include_geekbench=bool(benchmark.get('include_geekbench') and not paused),
             ),
-            'bgp_config': check('bgp', is_https, 86400),
+            'bgp_config': check('bgp', is_https, 86400, possible=is_https),
             'route_config': route_cfg,
             'block_config': check('block', bcfg['enabled'], bcfg['interval'], targets_v4=block_v4, targets_v6=block_v6),
         }
@@ -458,7 +463,6 @@ class Heartbeats:
         with self.connection() as c:
             rows, _, traffic, quotas, latencies = self._node_snapshot(c, admin=admin)
             cn_cfg = load_cn_latency_display(c)
-            intl_nodes = load_intl_latency_config(c)['node_ids']
         now = int(time.time())
         today = datetime.datetime.fromtimestamp(now, BEIJING_TZ).date()
         items = []
@@ -492,8 +496,9 @@ class Heartbeats:
                 if row['metrics_at'] is not None and any(rate is not None for rate in rates):
                     item['bw_point'] = [row['metrics_at'], *rates]
             else:
-                item['cn_enabled'] = bool(cn_cfg['items']) and nid in cn_cfg['node_ids']
-                item['intl_enabled'] = nid in intl_nodes
+                tests = parse_tests_config(row['tests_config_json'])
+                item['cn_enabled'] = bool(cn_cfg['items']) and tests['cn']
+                item['intl_enabled'] = tests['intl']
                 if item['cn_enabled'] and cn_cfg['interval_sec'] < 60:
                     item['cn_probe_interval'] = cn_cfg['interval_sec']
                 if quota := public_traffic_quota(quotas.get(nid), today):

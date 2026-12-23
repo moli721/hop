@@ -147,7 +147,7 @@ class TargetsApi(Request):
     def save_cn_latency_settings(self):
         body=self.body()
         with self.transaction() as c:
-            cfg=valid_or_400(validate_cn_latency_display, c, body, load_cn_latency_display(c))
+            cfg=valid_or_400(validate_cn_latency_display, body, load_cn_latency_display(c))
             save_cn_latency_display(c,cfg)
             audit(c,'cn_latency_display_save')
         self.server.targets_changed()
@@ -167,9 +167,9 @@ class TargetsApi(Request):
     def save_intl_latency_settings(self):
         body=self.body()
         with self.transaction() as c:
-            cfg=valid_or_400(validate_intl_latency_config,c,body,load_intl_latency_config(c))
+            cfg=valid_or_400(validate_intl_latency_config,body)
             save_intl_latency_config(c,cfg)
-            audit(c,'intl_latency_config_save',detail=f"{len(cfg['node_ids'])} 台机器，每 {cfg['interval_sec']//60} 分钟" if cfg['node_ids'] else '关闭')
+            audit(c,'intl_latency_config_save',detail=f"每 {cfg['interval_sec']//60} 分钟")
         self.server.targets_changed()
         return self.reply(200,{'ok':True,**cfg})
 

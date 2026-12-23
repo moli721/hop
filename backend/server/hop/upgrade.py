@@ -1,4 +1,10 @@
-"""Carries the two databases of Hop 2.1 over into the single one of 3.0, once.
+"""Carries the data of older versions over, once.
+
+Up to 3.1 the machines of three checks were lists in the settings of those
+checks, four other checks were ticked on the machine, and speed tests ran
+everywhere. Now every check is ticked on the machine.
+
+The rest is about the two databases of Hop 2.1, which became a single one.
 
 In 2.1 port forwarding ran as a service of its own: it had its own list of
 machines, with ids of its own, in forwarder/forwarder.db, and Hop kept a table
@@ -16,7 +22,8 @@ from pathlib import Path
 from hop.backups import backups_dir_for, ensure_backup_disk_space, online_sqlite_copy
 from hop.errors import Problem
 from hop.forwarding.engine import forwarding_data_dir
-from hop.schema import COUNTERS, SCHEMA, SCHEMA_VERSION, stored_dict, write_setting
+from hop.monitoring.traffic_ledger import serialize_tests_config
+from hop.schema import COUNTERS, SCHEMA, SCHEMA_VERSION, read_setting, stored_dict, write_setting
 
 FORWARDER_VERSION = 103
 # What the last step of 2.1 left behind; without all of them the database is older.
@@ -53,6 +60,33 @@ class UpgradeRefused(Problem):
         super().__init__(500, message)
 
 
+def upgrade_from_3_1(c: sqlite3.Connection) -> None:
+    c.execute('BEGIN IMMEDIATE')
+    try:
+        _tick_checks_on_machines(c)
+        c.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
+        c.execute('COMMIT')
+    except BaseException:
+        c.execute('ROLLBACK')
+        raise
+
+
+def _tick_checks_on_machines(c: sqlite3.Connection) -> None:
+    chosen = {}
+    for check, setting in (('cn', 'cn_latency_display'), ('intl', 'intl_latency_config'), ('route', 'route_config')):
+        value = read_setting(c, setting)
+        chosen[check] = value.pop('node_ids', None) or ()
+        if value:
+            write_setting(c, setting, value)
+    for nid, raw in c.execute('SELECT id,tests_config_json FROM nodes').fetchall():
+        old = stored_dict(raw)
+        ticks = {key: old.get(key) is not False for key in ('ipquality', 'bgp', 'block', 'benchmark')}
+        # A machine that was set to save traffic was still tested for speed, as nothing could be ticked for that.
+        ticks['speedtest'] = ticks['ipquality'] or ticks['bgp'] or ticks['benchmark']
+        ticks.update((check, nid in machines) for check, machines in chosen.items())
+        c.execute('UPDATE nodes SET tests_config_json=? WHERE id=?', (serialize_tests_config(ticks), nid))
+
+
 def upgrade_from_2_1(db: Path, c: sqlite3.Connection) -> None:
     """Bring `db`, open as `c`, up to 3.0 in one transaction. A failure leaves everything as it was."""
     _check_main_database(c)
@@ -82,6 +116,7 @@ def upgrade_from_2_1(db: Path, c: sqlite3.Connection) -> None:
         if old:
             _import_forwarder(c)
         _drop_leftovers(c)
+        _tick_checks_on_machines(c)
         broken = [table for _, table, _ in FORWARDER_TABLES if c.execute(f'PRAGMA main.foreign_key_check({table})').fetchone()]
         if broken:
             raise UpgradeRefused(f'转发服务的数据前后对不上（{"、".join(broken)}），没有升级，数据保持原样。')

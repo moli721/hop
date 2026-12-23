@@ -71,8 +71,8 @@ function forwardingTag({ id, forwarding: f }) {
     f.route_count || f.singbox_count ? `转发 · ${f.route_count}链路/${f.singbox_count}节点` : '转发已接入');
 }
 function testsTag({ tests_config }) {
-  const on = testsOn(tests_config), all = ALL_TEST_KEYS.length;
-  return on < all && h('span.tests-tag', { title: on ? `已启用 ${on} / ${all} 项单机探针测试` : '已关闭全部单机探针测试，仅维持心跳在线' }, on ? `探针 ${on}/${all}` : '仅保持在线');
+  const on = testsOn(tests_config), all = CHECK_KEYS.length;
+  return on.length < all && h('span.tests-tag', { title: on.length ? on.map(key => CHECK_NAMES[key]).join('、') : '没有勾选任何检测' }, on.length ? `检测 ${on.length}/${all}` : '仅保持在线');
 }
 function nodeRow(n, i, items) {
   const isPicked = ui.selectedNodes.has(n.id), summary = compactNodeSummary(n), expiry = expiryInfo(n), group = text(n.group_name);
@@ -86,7 +86,7 @@ function nodeRow(n, i, items) {
         h('span.node-meta-line', { title: summary.full }, summary.display),
         expiry && h('span.exp-tag' + (expiry.cls && '.' + expiry.cls), { title: expiry.title }, expiry.label),
         quotaTag(n), forwardingTag(n), testsTag(n),
-        ui.cnDisplaySelected.size > 0 && ui.cnDisplayNodes.has(n.id) && h('span.tests-tag.is-fast',
+        ui.cnDisplaySelected.size > 0 && n.tests_config.cn && h('span.tests-tag.is-fast',
           { title: `已加入全国三网延迟检测（已勾选省份每 ${ui.cnDisplayInterval} 秒检测一次）` }, `三网已启用 · ${ui.cnDisplayInterval}s`))))),
     h('td.cell-group', h('span.group-pill' + (group ? '' : '.is-empty'), group || '未分组')),
     h('td.cell-hb', h('div.hb-stack', badge(n.status), h('span.hb-time', n.connected && n.status === 'pending' ? '等待首次上报（约 5–15 秒）' : time(n.last_seen)))),
@@ -130,7 +130,7 @@ function renderNodes() {
   $('node-rows').replaceChildren(...items.map(nodeRow));
 }
 async function loadNodes() {
-  const run = ++ui.listRun;
+  const run = ++ui.listRun, askedAt = performance.now();
   const data = await api('/api/admin/nodes');
   if (run !== ui.listRun) return;
   const nodes = listIn(data.nodes, '节点清单'), wasOnline = ui.forwardingOnline;
@@ -139,6 +139,7 @@ async function loadNodes() {
   if (wasOnline !== ui.forwardingOnline) showForwardingView();
   ui.nodeSort = data.node_sort;
   ui.latestAgentVersion = data.latest_agent_version;
+  keepTicks(nodes, askedAt);
   ui.nodes = nodes;
   if (ui.shownSettings.has('forwarding-alerts')) renderForwardingExclusions();
   writeAdminSnap('nodes', ui.nodes);
@@ -153,9 +154,7 @@ async function loadNodes() {
   renderFilters();
   overview();
   renderNodes();
-  if (ui.view === 'latency') renderTargets();
-  if (ui.view === 'targets') showRouteSettings();
-  if (ui.view === 'block') renderBlockPage();
+  showMachinesInView();
   showAttachDone();
   if ($('agent-upgrade-dialog').open && ui.upgradeNodeIds.length) renderUpgradeDialog();
   schedulePendingRefresh();

@@ -126,8 +126,8 @@ function updateSidebarStats() {
     $(id).textContent = label;
     $(id).hidden = !ui.authenticated || !count;
   };
-  const cnActive = ui.cnDisplayNodes.size ? ui.cnDisplaySelected.size : 0;
-  show('nav-latency-badge', ui.targets.filter(t => t.category === 'custom' && t.enabled).length + cnActive + (ui.intlNodes.size ? 1 : 0));
+  const cnActive = machinesWith('cn').length ? ui.cnDisplaySelected.size : 0;
+  show('nav-latency-badge', ui.targets.filter(t => t.category === 'custom' && t.enabled).length + cnActive + (machinesWith('intl').length ? 1 : 0));
   show('nav-block-badge', ui.nodes.filter(n => nodeBlockStates(n).some(s => isBlockedVerdict(s.kind))).length);
   // The machines badge stays a quiet count and turns red only when something is offline.
   const offline = ui.nodes.filter(n => n.status === 'offline').length;

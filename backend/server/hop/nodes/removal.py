@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from hop.checks.route_settings import load_route_config, save_route_config
 from hop.monitoring.latency_rollup import enqueue_latency_purge
-from hop.monitoring.latency_settings import load_cn_latency_display, save_cn_latency_display
 from hop.nodes.overview import prune_overview_latency_for_target
 
 NODE_TABLES = (
@@ -40,8 +38,3 @@ def delete_node_records(c: sqlite3.Connection, node_id: int) -> None:
         c.execute('DELETE FROM observation_targets WHERE id=?', (target_id,))
         prune_overview_latency_for_target(c, target_id, keep_node_ids=set())
     c.execute('DELETE FROM nodes WHERE id=?', (node_id,))
-    for load, save in ((load_cn_latency_display, save_cn_latency_display), (load_route_config, save_route_config)):
-        settings = load(c)
-        if node_id in settings['node_ids']:
-            settings['node_ids'] = [x for x in settings['node_ids'] if x != node_id]
-            save(c, settings)

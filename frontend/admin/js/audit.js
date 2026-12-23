@@ -15,7 +15,7 @@ const auditWarn = new Set([
 const auditGood = new Set([
   'login', 'create', 'publish', 'batch_publish', 'agent_enrolled', 'enroll', 'auto_renew', 'backup_create', 'mcp_token_create'
 ]);
-const auditProbe = /^(target|scheduled|task|report)_|_(trigger|config_save)$|^(node_custom_targets|node_overview_latency|cn_latency_display_save)$/;
+const auditProbe = /^(target|scheduled|task|report)_|_(trigger|config_save)$|^(node_custom_targets|node_overview_latency|node_tests_save|cn_latency_display_save)$/;
 const auditCategoryOf = action => auditSecurity.has(action) ? 'security' : auditSystem.has(action) ? 'system' : auditProbe.test(action) ? 'probe' : 'node';
 const auditToneOf = action => auditWarn.has(action) ? 'warn' : auditGood.has(action) ? 'good' : 'neutral';
 

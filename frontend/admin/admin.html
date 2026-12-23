@@ -367,8 +367,9 @@
       </section>
       <section id="view-targets" class="view" aria-labelledby="page-title" hidden>
         <section class="panel ipq-cfg-panel panel-collapsible" data-collapse-panel="ipq">
-          <div class="panel-head"><div class="panel-head-title"><h2>IP 质量检测</h2><p class="muted" id="ipq-cfg-hint">Key 都可不填，不填时使用免 Key 的公开数据源。</p></div><div class="head-actions"><select id="ipq-cfg-interval" class="btn" aria-label="IP 质量检测周期"><option value="604800" selected>每 7 天</option><option value="259200">每 3 天</option><option value="86400">每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="ipquality" title="手动选择机器立即检测，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>选机 / 定时</span><span class="sched-badge" id="sched-badge-ipquality" hidden>0</span></button><button id="ipq-cfg-save" class="btn" type="button">保存 Key</button><button id="ipq-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发检测">保存并立即检测</button></div></div>
+          <div class="panel-head"><div class="panel-head-title"><h2>IP 质量检测</h2><p class="muted" id="ipq-cfg-hint">Key 都可不填，不填时使用免 Key 的公开数据源。</p></div><div class="head-actions"><select id="ipq-cfg-interval" class="btn" aria-label="IP 质量检测周期"><option value="604800" selected>每 7 天</option><option value="259200">每 3 天</option><option value="86400">每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="ipquality" title="手动选择机器立即检测，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>测一次 / 预约</span><span class="sched-badge" id="sched-badge-ipquality" hidden>0</span></button><button id="ipq-cfg-save" class="btn" type="button">保存 Key</button><button id="ipq-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发检测">保存并立即检测</button></div></div>
           <div class="panel-body">
+            <div class="cn-nodes-box" data-fields="ipq:machine-picker:IP 质量检测"></div>
             <div class="ipq-key-grid">
               <label class="field"><span>AbuseIPDB Key <small id="ipq-st-abuseipdb" class="muted">（免费 1,000 次/天）</small></span><div class="key-row"><input id="ipq-key-abuseipdb" type="password" maxlength="160" autocomplete="off" placeholder="留空保持不变，填入新 Key 覆盖"><button type="button" class="btn small" data-clear-ipq-key="abuseipdb">清除</button></div></label>
               <label class="field"><span>IP2Location.io Key <small id="ipq-st-ip2location" class="muted">（免费 30,000 次/月）</small></span><div class="key-row"><input id="ipq-key-ip2location" type="password" maxlength="160" autocomplete="off" placeholder="留空保持不变，填入新 Key 覆盖"><button type="button" class="btn small" data-clear-ipq-key="ip2location">清除</button></div></label>
@@ -377,14 +378,15 @@
           </div>
         </section>
         <section class="panel speed-cfg-panel panel-collapsible" data-collapse-panel="speed">
-          <div class="panel-head"><div class="panel-head-title"><h2>单线程测速配置</h2><p class="muted" id="speed-cfg-count" aria-live="polite">自由选择全国 31 省 × 三网全球网测公开测速点（默认不选，勾选后按周期测速，最多 18 个）。</p></div><div class="head-actions"><select id="speed-cfg-interval" class="btn" aria-label="定时测速周期"><option value="604800" selected>每 7 天</option><option value="86400">每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="speedtest" title="手动选择机器立即测速，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>选机 / 定时</span><span class="sched-badge" id="sched-badge-speedtest" hidden>0</span></button><button id="speed-cfg-save" class="btn" type="button">保存配置</button><button id="speed-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发测速">保存并立即测速</button></div></div>
+          <div class="panel-head"><div class="panel-head-title"><h2>单线程测速配置</h2><p class="muted" id="speed-cfg-count" aria-live="polite">自由选择全国 31 省 × 三网全球网测公开测速点（默认不选，勾选后按周期测速，最多 18 个）。</p></div><div class="head-actions"><select id="speed-cfg-interval" class="btn" aria-label="定时测速周期"><option value="604800" selected>每 7 天</option><option value="86400">每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="speedtest" title="手动选择机器立即测速，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>测一次 / 预约</span><span class="sched-badge" id="sched-badge-speedtest" hidden>0</span></button><button id="speed-cfg-save" class="btn" type="button">保存配置</button><button id="speed-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发测速">保存并立即测速</button></div></div>
           <div class="panel-body">
+            <div class="cn-nodes-box" data-fields="speed:machine-picker:单线程测速"></div>
             <div class="speed-cfg-bar"><button type="button" class="btn small" data-speed-preset="clear">清空</button></div>
             <div id="speed-cfg-grid" class="speed-cfg-grid"></div>
           </div>
         </section>
         <section class="panel route-cfg-panel panel-collapsible" data-collapse-panel="route">
-          <div class="panel-head"><div class="panel-head-title"><h2>回程与去程路由追踪配置</h2><p class="muted" id="route-cfg-summary" aria-live="polite">新机器上线后默认 10 分钟首次跑一次，之后默认每 24 小时自动更新国内三网回程与去程路由（依赖节点安装 mtr，新版一键安装已自动配置）。</p></div><div class="head-actions"><select id="route-cfg-interval" class="btn" aria-label="路由追踪周期"><option value="86400" selected>每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="10800">每 3 小时</option><option value="3600">每 1 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="route" title="手动选择机器立即追踪，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>选机 / 定时</span><span class="sched-badge" id="sched-badge-route" hidden>0</span></button><button id="route-cfg-save" class="btn" type="button">保存配置</button><button id="route-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发追踪">保存并立即追踪</button></div></div>
+          <div class="panel-head"><div class="panel-head-title"><h2>回程与去程路由追踪配置</h2><p class="muted" id="route-cfg-summary" aria-live="polite">新机器上线后默认 10 分钟首次跑一次，之后默认每 24 小时自动更新国内三网回程与去程路由（依赖节点安装 mtr，新版一键安装已自动配置）。</p></div><div class="head-actions"><select id="route-cfg-interval" class="btn" aria-label="路由追踪周期"><option value="86400" selected>每 24 小时</option><option value="43200">每 12 小时</option><option value="21600">每 6 小时</option><option value="10800">每 3 小时</option><option value="3600">每 1 小时</option><option value="0">仅手动触发</option></select><button type="button" class="btn sched-btn" data-open-task-run="route" title="手动选择机器立即追踪，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>测一次 / 预约</span><span class="sched-badge" id="sched-badge-route" hidden>0</span></button><button id="route-cfg-save" class="btn" type="button">保存配置</button><button id="route-cfg-save-run" class="btn primary" type="button" title="保存配置并向全部已接入节点立即触发追踪">保存并立即追踪</button></div></div>
           <div class="panel-body">
             <div class="route-cfg-checks">
               <label class="enroll-check"><input id="route-cfg-enabled" type="checkbox" checked><span>启用自动路由追踪（已选机器上线首跑 + 定时更新）</span></label>
@@ -443,10 +445,11 @@
                 <option value="0">仅手动触发</option>
               </select>
               <button id="block-open-targets" class="btn" type="button">⚙ 测试点</button>
-              <button type="button" class="btn sched-btn" data-open-task-run="block" title="手动选择机器立即检测，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>选机 / 定时</span><span class="sched-badge" id="sched-badge-block" hidden>0</span></button>
+              <button type="button" class="btn sched-btn" data-open-task-run="block" title="手动选择机器立即检测，或预约指定时间点执行"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span>测一次 / 预约</span><span class="sched-badge" id="sched-badge-block" hidden>0</span></button>
               <button id="block-run-all" class="btn primary" type="button">↻ 立即全检</button>
             </div>
           </div>
+          <div class="cn-nodes-box" data-fields="block:machine-picker:IP 封锁检测"></div>
           <div class="table-wrap" tabindex="0" aria-label="IP 封锁状态表格">
             <table class="blk-table">
               <thead>
@@ -1100,18 +1103,22 @@
   </template>
   <template id="tests-fields">
     <div class="tests-cfg-head">
-      <span class="tests-cfg-label">监控测试项目 <small id="{form}-tests-count" class="tests-count-pill">全部启用 4 / 4</small></span>
+      <span class="tests-cfg-label">监控测试项目 <small id="{form}-tests-count" class="tests-count-pill"></small></span>
       <div class="ov-seg tests-preset-btns" role="group" aria-label="测试项目快捷预设">
-        <button type="button" class="ov-seg-btn on" data-tests-preset="{form}:all" aria-pressed="true">全部测试</button>
+        <button type="button" class="ov-seg-btn" data-tests-preset="{form}:all" aria-pressed="false">全部测试</button>
         <button type="button" class="ov-seg-btn" data-tests-preset="{form}:nat" aria-pressed="false">NAT / 省流</button>
         <button type="button" class="ov-seg-btn" data-tests-preset="{form}:online" aria-pressed="false">仅保持在线</button>
       </div>
     </div>
     <div class="tests-chk-grid" role="group" aria-label="接入后启用的测试项目">
-      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="ipquality" checked><span>IP 质量与解锁</span></label>
-      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="bgp" checked><span>BGP 路由与 RPKI</span></label>
-      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="block" checked><span>IP 封锁检测</span></label>
-      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="benchmark" checked><span>硬件性能跑分</span></label>
+      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="cn"><span>三网延迟</span></label>
+      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="route"><span>路由追踪</span></label>
+      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="block"><span>IP 封锁</span></label>
+      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="ipquality"><span>IP 质量</span></label>
+      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="bgp"><span>BGP</span></label>
+      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="benchmark"><span>性能跑分</span><small>占满机器</small></label>
+      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="speedtest"><span>单线程测速</span><small>费流量</small></label>
+      <label class="test-chk-item"><input type="checkbox" data-test-chk="{form}" data-test-key="intl"><span>国际延迟</span><small>费流量</small></label>
     </div>
   </template>
   <dialog id="node-dialog" class="modal" aria-labelledby="node-dialog-title">

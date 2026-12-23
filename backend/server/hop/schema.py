@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 
-SCHEMA_VERSION = 3  # PRAGMA user_version; Hop 2 left it at 0
+SCHEMA_VERSION = 4  # PRAGMA user_version; Hop 2 left it at 0, 3.0 and 3.1 had 3
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS nodes(
  id INTEGER PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL, location TEXT NOT NULL,
@@ -174,13 +174,6 @@ def write_setting(c: sqlite3.Connection, key: str, value: dict | str) -> None:
         'INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
         (key, value),
     )
-
-
-def stored_node_ids(c: sqlite3.Connection, value: object) -> list[int]:
-    """The machines of a saved list that still exist, each one once."""
-    existing = {r[0] for r in c.execute('SELECT id FROM nodes')}
-    ids = value if isinstance(value, list) else ()
-    return list(dict.fromkeys(nid for nid in ids if type(nid) is int and nid in existing))
 
 
 def next_node_id(c):

@@ -194,8 +194,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                             'rules': {'node_offline': True, 'expiry': True, 'block': True, 'route': True, 'traffic': True},
                         })
 
-                        # 1. Create enrollment preset with 10 GB 'out' (outbound-only) quota & all 4 per-node probes disabled
-                        self.assertEqual(traffic_ledger.TEST_KEYS, ('ipquality', 'bgp', 'block', 'benchmark'))
+                        # 1. Create enrollment preset with 10 GB 'out' (outbound-only) quota & every check unticked
                         limit_10g = 10 * (1024**3)
                         nat_tests = {k: False for k in traffic_ledger.TEST_KEYS}
                         enr = req('/api/admin/enrollments', {
@@ -388,16 +387,14 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
 
                     req('/api/admin/session', {'username': 'admin', 'password': 'AdminPass123456!'})
 
-                    chosen = traffic_ledger.validate_tests_config({'block': False})
-                    self.assertEqual(chosen, {key: key != 'block' for key in traffic_ledger.TEST_KEYS})
-                    self.assertRaises(ValueError, traffic_ledger.validate_tests_config, {'route': True})
-
-                    # Enroll two nodes: by default BOTH must have ZERO latency targets (no CN, no Intl, no Custom)
+                    # Without a province ticked nothing is measured, whatever is ticked on the machines
                     enr = req('/api/admin/enrollments', {'name': 'Fast-SC-Node', 'auto_publish': True})
                     enrolled = req('/api/agent/enroll', {'token': enr['token']})
                     nid, agent_tok = enrolled['id'], enrolled['token']
 
-                    enr2 = req('/api/admin/enrollments', {'name': 'Idle-Node', 'auto_publish': True})
+                    enr2 = req('/api/admin/enrollments', {
+                        'name': 'Idle-Node', 'auto_publish': True, 'tests_config': dict.fromkeys(traffic_ledger.TEST_KEYS, False),
+                    })
                     enrolled2 = req('/api/agent/enroll', {'token': enr2['token']})
                     nid2, agent_tok2 = enrolled2['id'], enrolled2['token']
 
@@ -410,11 +407,9 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                     }, bearer=agent_tok)
                     self.assertEqual(hb0['targets'], [])
                     self.assertFalse(hb0['speed_config']['enabled'])
-                    # Newly enrolled nodes default to unchecked in route_config.node_ids until explicitly opted in
-                    self.assertFalse(hb0['route_config']['enabled'])
-                    self.assertNotIn('trace_targets', hb0['route_config'])
+                    self.assertEqual(len(hb0['route_config']['trace_targets']), 93)
 
-                    # Opt nid into route tracing with 2 specific targets (Jiangsu Telecom & Unicom)
+                    # Trace the route to 2 specific targets (Jiangsu Telecom & Unicom)
                     rt_saved = req('/api/admin/route/config', {
                         'enabled': True,
                         'interval': 86400,
@@ -422,9 +417,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                         'protocols': ['tcp', 'icmp'],
                         'include_outbound': True,
                         'targets': ['江苏:电信', '江苏:联通'],
-                        'node_ids': [nid],
                     })
-                    self.assertEqual(rt_saved['config']['node_ids'], [nid])
                     self.assertEqual(rt_saved['config']['targets'], ['江苏:电信', '江苏:联通'])
 
                     hb0_rt = req('/api/agent/heartbeat', {
@@ -452,20 +445,17 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                     with self.assertRaises(urllib.error.HTTPError) as ctx400:
                         req('/api/admin/latency/cn-display', {
                             'items': nine_provs,
-                            'node_ids': [nid],
                             'interval_sec': 5,
                         })
                     self.assertEqual(ctx400.exception.code, 400)
                     ctx400.exception.close()
 
-                    # Measure the three lines of Sichuan every 5 seconds, on nid only
+                    # Measure the three lines of Sichuan every 5 seconds; only nid is ticked for that
                     cn_saved = req('/api/admin/latency/cn-display', {
                         'items': ['四川电信', '四川联通', '四川移动'],
-                        'node_ids': [nid],
                         'interval_sec': 5,
                     })
                     self.assertEqual(cn_saved['items'], ['四川电信', '四川联通', '四川移动'])
-                    self.assertEqual(cn_saved['node_ids'], [nid])
                     self.assertEqual(cn_saved['interval_sec'], 5)
 
                     # Create a 5-second custom latency task bound to nid
@@ -508,12 +498,9 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                     }, bearer=agent_tok2)
                     self.assertEqual(hb_idle['targets'], [])
 
-                    # Choose nid2 for international latency -> it receives the 61 intl targets; clearing the choice -> 0
-                    intl_on = req('/api/admin/latency/intl-config', {'node_ids': [nid2]})
-                    self.assertEqual((intl_on['node_ids'], intl_on['interval_sec']), ([nid2], 300))
-                    intl_on = req('/api/admin/latency/intl-config', {'node_ids': [nid2], 'interval_sec': 1800})
-                    # A save that says nothing about the interval leaves it as it is.
-                    self.assertEqual(req('/api/admin/latency/intl-config', {'node_ids': [nid2]})['interval_sec'], 1800)
+                    # Tick nid2 for international latency -> it receives the 61 intl targets; unticking it -> 0
+                    self.assertEqual(req('/api/admin/nodes/tests', {'test': 'intl', 'on': [nid2]})['node_ids'], [nid2])
+                    self.assertEqual(req('/api/admin/latency/intl-config', {'interval_sec': 1800})['interval_sec'], 1800)
                     hb_intl = req('/api/agent/heartbeat', {
                         'hostname': 'idle-node',
                         'os': 'Debian 13',
@@ -525,7 +512,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                     pub_intl = req('/api/nodes')
                     self.assertTrue(pub_intl['intl_enabled'])
                     self.assertEqual({n['id']: n['intl_enabled'] for n in pub_intl['nodes']}, {nid: False, nid2: True})
-                    req('/api/admin/latency/intl-config', {'node_ids': []})
+                    req('/api/admin/nodes/tests', {'test': 'intl', 'off': [nid2]})
                     self.assertFalse(req('/api/nodes')['intl_enabled'])
 
                     # Report 3 samples 5s apart within the same minute
@@ -748,7 +735,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                     self.assertEqual(adm_n2['traffic_quota']['used_bytes'], target_61_01)
 
                     # 4. Enable a latency task, calibrate upward to 500 GB -> triggers pause; then calibrate downward to 12.5 GB -> resumes!
-                    req('/api/admin/latency/intl-config', {'node_ids': [nid]})
+                    req('/api/admin/nodes/tests', {'test': 'intl', 'on': [nid]})
                     req(f'/api/admin/nodes/{nid}/edit', {
                         'name': 'JP-Pro-Node-Renamed',
                         'provider': 'ExampleCloud',

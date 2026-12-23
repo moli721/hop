@@ -30,6 +30,7 @@ function pollBlockResults() {
   }, delay));
 }
 function renderBlockPage() {
+  showCheckMachines('block');
   const config = ui.blockOverview?.config, connected = ui.nodes.filter(n => n.connected), count = filter => connected.filter(blockFilters[filter]).length;
   if (config) $('block-cfg-interval').value = config.enabled ? config.interval : 0;
   const stats = { total: connected.length, ok: count('ok'), blocked: count('blocked'), other: count('partial') };
@@ -61,7 +62,7 @@ function blockRow(n) {
     h('td.profile-cell', h('div.node-profile-wrap', buildFlagElement(n), h('div.node-profile-info',
       h('div.node-title-row', h('span.node-name', n.name), buildProtoTags(n)),
       h('span.node-meta-line', [n.location || resolveCountryCode(n), n.provider, statusNames.get(n.status)].filter(Boolean).join(' · '))))),
-    h('td', h('div.blk-pills', !n.connected ? mutedPill('未接入 Agent') : !states.length ? mutedPill('等待检测（需 Agent 2.8+）')
+    h('td', h('div.blk-pills', !n.connected ? mutedPill('未接入 Agent') : !states.length ? mutedPill(n.tests_config.block ? '等待检测（需 Agent 2.8+）' : '没有勾选检测')
       : states.map(s => h('button.blk-pill.' + blockTone(s.kind), { title: `${s.note || s.label}（点击查看测试点明细）`, click: showDetail }, h('i'), h('em', `v${s.family}`), h('span', s.label))))),
     h('td', h('span.blk-time', time(latest || null)), latest > 0 && h('span.blk-time-sub', `双栈共 ${states.flatMap(s => s.targets).length} 个测试点`)),
     h('td.cell-ops', h('div.row-actions',
@@ -107,11 +108,13 @@ function blockTargetResult({ name, ip, port, icmp_loss: loss, tcp_ok: ok, tcp_to
     loss === null ? cell('—', 'muted') : cell(`${loss}%`, loss === 0 ? 'ok' : loss >= 100 ? 'bad' : 'warn'),
     total ? cell(`${ok} / ${total}`, ok === total ? 'ok' : ok ? 'warn' : 'bad') : cell('—', 'muted'));
 }
-// Checks one machine, or every connected one.
+// Checks one machine, or every one that is ticked.
 async function runBlockCheck(n = null) {
+  await saveTicks();
+  if (!n && !machinesWith('block').length) throw new ApiError('请先勾选至少 1 台检测机器。');
   const { triggered } = await api(n ? `/api/admin/nodes/${n.id}/block/trigger` : '/api/admin/block/trigger', { body: {} });
   pollBlockResults();
-  tell(n ? `已向 「${n.name}」 下发 IP 封锁检测指令，约 8～15 秒内更新结果。` : `已向 ${triggered} 台已接入机器下发 IP 封锁全检指令，约 10～20 秒内陆续更新结果。`);
+  tell(n ? `已向 「${n.name}」 下发 IP 封锁检测指令，约 8～15 秒内更新结果。` : `已向 ${triggered} 台机器下发 IP 封锁检测指令，约 10～20 秒内陆续更新结果。`);
 }
 onClick('block-run-all', () => runBlockCheck());
 onClick('block-detail-retest', () => runBlockCheck(nodeById(ui.blockDetailNodeId)));

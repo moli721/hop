@@ -181,7 +181,7 @@ class SpeedtestApiTests(unittest.TestCase):
         admin_h = {'Cookie': cookie, 'X-Requested-With': 'HopAdmin'}
 
         _, _, created = self._req('POST', '/api/admin/nodes', {
-            'name': '测速测试机', 'provider': 'Test', 'location': 'US', 'specs': '', 'price': '',
+            'name': '测速测试机', 'provider': 'Test', 'location': 'US', 'specs': '', 'price': '', 'tests_config': {'speedtest': True},
         }, admin_h)
         nid = created['id']
         _, _, enr = self._req('POST', f'/api/admin/nodes/{nid}/enrollment', {}, admin_h)

@@ -15,7 +15,7 @@ from hop.checks.benchmark import query_node_benchmarks
 from hop.checks.block import query_block_summaries
 from hop.errors import Problem
 from hop.heartbeats import BUCKET_SECONDS
-from hop.monitoring.latency_settings import load_cn_latency_display, load_intl_latency_config, public_cn_display
+from hop.monitoring.latency_settings import load_cn_latency_display, public_cn_display
 from hop.monitoring.load_history import per_minute
 from hop.monitoring.observations import (
     RANGE_WINDOWS, build_compare_latency, build_node_latency_detail, build_node_route_changes,
@@ -24,7 +24,7 @@ from hop.monitoring.observations import (
 from hop.monitoring.peer_probes import (
     PEER_PROBE_CACHE_SECONDS, parse_probe_pairs_post, parse_probe_pairs_query,
 )
-from hop.monitoring.traffic_ledger import CN_PROVINCES
+from hop.monitoring.traffic_ledger import CN_PROVINCES, parse_tests_config
 from hop.nodes.agents import ONLINE_SECONDS
 from hop.nodes.fields import telemetry_data
 from hop.nodes.renewal import BEIJING_TZ
@@ -88,8 +88,8 @@ class PublicApi(Request):
             blocks=query_block_summaries(c,pub_ids,public=True)
             site=load_site_branding(c)
             cn_cfg=load_cn_latency_display(c)
-            intl_nodes=set(load_intl_latency_config(c)['node_ids'])
         today=datetime.datetime.fromtimestamp(now, BEIJING_TZ).date()
+        tests={r['id']:parse_tests_config(r['tests_config_json']) for r in rows}
         answer=encode_json({
             'nodes':[
                 node_json(
@@ -99,16 +99,16 @@ class PublicApi(Request):
                     traffic_summary=traffic.get(r['id']),
                     block_summary=blocks.get(r['id']),
                     traffic_quota=public_traffic_quota(quotas.get(r['id']),today),
-                    cn_enabled=bool(cn_cfg['items']) and r['id'] in cn_cfg['node_ids'],
+                    cn_enabled=bool(cn_cfg['items']) and tests[r['id']]['cn'],
                     cn_probe_interval=cn_cfg['interval_sec'],
-                    intl_enabled=r['id'] in intl_nodes,
+                    intl_enabled=tests[r['id']]['intl'],
                 )
                 for r in rows
             ],
             'node_sort':sort_cfg,
             'site':site,
             **public_cn_display(cn_cfg),
-            'intl_enabled':not intl_nodes.isdisjoint(pub_ids),
+            'intl_enabled':any(ticks['intl'] for ticks in tests.values()),
         })
         if is_prod:
             goes_offline=[r['last_seen']+ONLINE_SECONDS for r in rows if r['agent_hash'] and r['last_seen']]

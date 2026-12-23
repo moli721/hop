@@ -232,10 +232,11 @@ async function main(){
   await until(()=>ev("!document.querySelector('#preset-auto-renew').disabled"));
   await ev("document.querySelector('#preset-auto-renew').click()");
   await until(()=>ev("document.querySelector('#preset-renew-hint').textContent.includes('1 年')"));
-  await ev("document.querySelector('#preset-traffic-limit').value='200'; document.querySelector('#preset-traffic-limit').dispatchEvent(new Event('input',{bubbles:true})); document.querySelector('[data-tests-preset=\"preset:nat\"]').click()");
-  assert(await ev("!document.querySelector('#preset-cn-fast-box') && document.querySelectorAll('input[data-test-chk=\"preset\"]').length===4 && !document.querySelector('#preset-traffic-used').disabled && document.querySelector('[data-tests-preset=\"preset:nat\"]').classList.contains('on') && !document.querySelector('[data-tests-preset=\"preset:all\"]').classList.contains('on') && document.querySelector('#preset-tests-count').classList.contains('is-partial')"));
+  await ev("document.querySelector('#preset-traffic-limit').value='200'; document.querySelector('#preset-traffic-limit').dispatchEvent(new Event('input',{bubbles:true}))");
+  assert(await ev("!document.querySelector('#preset-cn-fast-box') && document.querySelectorAll('input[data-test-chk=\"preset\"]').length===8 && !document.querySelector('#preset-traffic-used').disabled && document.querySelector('[data-tests-preset=\"preset:nat\"]').classList.contains('on') && !document.querySelector('[data-tests-preset=\"preset:all\"]').classList.contains('on') && document.querySelector('#preset-tests-count').textContent==='已启用 3 / 8'"));
+  await ev("document.querySelector('[data-test-chk=preset][data-test-key=speedtest]').click()");
   await ev("document.querySelector('#apply-preset').click()");
-  await until(()=>ev("!document.querySelector('#enroll-preset-summary').hidden && !document.querySelector('#enroll-preset-summary').classList.contains('is-pending') && document.querySelector('#enroll-preset-summary').textContent.includes('Jcloud-ES') && document.querySelector('#enroll-preset-summary').textContent.includes('$12.5 / 年') && document.querySelector('#enroll-preset-summary').textContent.includes('自动续费·按年') && document.querySelector('#enroll-preset-summary').textContent.includes('限流 200 GB') && document.querySelector('#enroll-preset-summary').textContent.includes('1/4 项')"));
+  await until(()=>ev("!document.querySelector('#enroll-preset-summary').hidden && !document.querySelector('#enroll-preset-summary').classList.contains('is-pending') && document.querySelector('#enroll-preset-summary').textContent.includes('Jcloud-ES') && document.querySelector('#enroll-preset-summary').textContent.includes('$12.5 / 年') && document.querySelector('#enroll-preset-summary').textContent.includes('自动续费·按年') && document.querySelector('#enroll-preset-summary').textContent.includes('限流 200 GB') && document.querySelector('#enroll-preset-summary').textContent.includes('三网延迟、路由追踪、IP 封锁、单线程测速')"));
   assert.equal(await ev("document.querySelector('#install-command').textContent"), origEnrollCmd, 'In-place preset sync must keep the same install command token');
   await ev("document.querySelector('[data-psel-btn=\"preset-price-currency\"]').click()");
   await until(()=>ev("!!document.querySelector('#enroll-dialog .psel-pop .psel-opt')"));
@@ -257,7 +258,7 @@ async function main(){
   await until(()=>ev("document.querySelector('#node-dialog').open"));
   assert(await ev("!document.querySelector('#edit-more').open"));
   await ev("document.querySelector('#edit-more summary').click()");
-  assert(await ev("document.querySelector('#edit-more').open && !document.querySelector('#edit-cn-fast-box') && document.querySelectorAll('input[data-test-chk=\"edit\"]').length===4 && Array.from(document.querySelectorAll('input[data-test-chk=\"edit\"]')).every(b=>{const r=b.getBoundingClientRect();return Math.round(r.width)===16 && Math.round(r.height)===16}) && document.querySelector('#edit-auto-renew').getBoundingClientRect().height<=18 && document.querySelector('[data-tests-preset=\"edit:all\"]').classList.contains('on') && document.querySelector('#edit-tests-count').textContent==='全部启用 4 / 4'"));
+  assert(await ev("document.querySelector('#edit-more').open && !document.querySelector('#edit-cn-fast-box') && document.querySelectorAll('input[data-test-chk=\"edit\"]').length===8 && Array.from(document.querySelectorAll('input[data-test-chk=\"edit\"]')).every(b=>{const r=b.getBoundingClientRect();return Math.round(r.width)===16 && Math.round(r.height)===16}) && document.querySelector('#edit-auto-renew').getBoundingClientRect().height<=18 && document.querySelector('[data-tests-preset=\"edit:nat\"]').classList.contains('on') && document.querySelector('#edit-tests-count').textContent==='已启用 3 / 8'"));
   await ev("document.querySelector('#edit-price-amount').value='9.9'");
   await ev("document.querySelector('[data-psel-btn=\"edit-price-currency\"]').click()");
   await until(()=>ev("!!document.querySelector('#node-dialog .psel-pop .psel-opt')"));
@@ -266,16 +267,54 @@ async function main(){
   await until(()=>ev("document.querySelector('#edit-expiry-mode').value==='date' && /^\\d{4}-\\d{2}-\\d{2}$/.test(document.querySelector('#edit-expiry-date').value) && !document.querySelector('#edit-auto-renew').disabled"));
   await ev("document.querySelector('#edit-auto-renew').click()");
   await until(()=>ev("document.querySelector('#edit-renew-hint').textContent.includes('跟随价格周期') && document.querySelector('#edit-renew-hint').textContent.includes('1 个月')"));
-  await ev("document.querySelector('#edit-traffic-limit').value='500'; document.querySelector('#edit-traffic-limit').dispatchEvent(new Event('input',{bubbles:true})); document.querySelector('#edit-traffic-used').value='61.01'; document.querySelector('#edit-traffic-used').dispatchEvent(new Event('input',{bubbles:true})); document.querySelector('[data-tests-preset=\"edit:nat\"]').click()");
+  await ev("document.querySelector('#edit-traffic-limit').value='500'; document.querySelector('#edit-traffic-limit').dispatchEvent(new Event('input',{bubbles:true})); document.querySelector('#edit-traffic-used').value='61.01'; document.querySelector('#edit-traffic-used').dispatchEvent(new Event('input',{bubbles:true})); document.querySelector('[data-tests-preset=\"edit:online\"]').click()");
   await ev("document.querySelector('#node-form').requestSubmit()");
-  await until(()=>ev("!document.querySelector('#node-dialog').open && document.querySelector('#node-rows').textContent.includes('€9.9 / 月') && !!document.querySelector('#node-rows .exp-tag.is-renew') && document.querySelector('#node-rows .exp-tag').textContent.includes('↻') && !!document.querySelector('#node-rows .quota-tag') && document.querySelector('#node-rows').textContent.includes('探针 1/4')"));
+  await until(()=>ev("!document.querySelector('#node-dialog').open && document.querySelector('#node-rows').textContent.includes('€9.9 / 月') && !!document.querySelector('#node-rows .exp-tag.is-renew') && document.querySelector('#node-rows .exp-tag').textContent.includes('↻') && !!document.querySelector('#node-rows .quota-tag') && document.querySelector('#node-rows').textContent.includes('仅保持在线')"));
   await ev("document.querySelector('#node-rows [data-node-action=edit]').click()");
-  await until(()=>ev("document.querySelector('#node-dialog').open && document.querySelector('#edit-price-amount').value==='9.9' && document.querySelector('#edit-price-currency').value==='€' && document.querySelector('#edit-price-period').value==='/ 月' && document.querySelector('#edit-expiry-mode').value==='date' && document.querySelector('#edit-auto-renew').checked===true && document.querySelector('#edit-renew-cycle').value==='auto' && document.querySelector('#edit-more').open && document.querySelector('#edit-traffic-limit').value==='500' && document.querySelector('#edit-traffic-used').value==='' && document.querySelector('#edit-traffic-used-unit').value==='GB' && !document.querySelector('#edit-traffic-quota-box').hidden && document.querySelector('#edit-traffic-quota-text').textContent.includes('61.01 GB / 500 GB') && document.querySelector('[data-tests-preset=\"edit:nat\"]').classList.contains('on')"));
+  await until(()=>ev("document.querySelector('#node-dialog').open && document.querySelector('#edit-price-amount').value==='9.9' && document.querySelector('#edit-price-currency').value==='€' && document.querySelector('#edit-price-period').value==='/ 月' && document.querySelector('#edit-expiry-mode').value==='date' && document.querySelector('#edit-auto-renew').checked===true && document.querySelector('#edit-renew-cycle').value==='auto' && document.querySelector('#edit-more').open && document.querySelector('#edit-traffic-limit').value==='500' && document.querySelector('#edit-traffic-used').value==='' && document.querySelector('#edit-traffic-used-unit').value==='GB' && !document.querySelector('#edit-traffic-quota-box').hidden && document.querySelector('#edit-traffic-quota-text').textContent.includes('61.01 GB / 500 GB') && document.querySelector('[data-tests-preset=\"edit:online\"]').classList.contains('on')"));
   await ev("document.querySelector('[data-psel-btn=\"edit-traffic-used-unit\"]').click()");
   await until(()=>ev("!!document.querySelector('#node-dialog .psel-pop .psel-opt')"));
   await ev("Array.from(document.querySelectorAll('#node-dialog .psel-pop .psel-opt')).find(b=>b.textContent.includes('MB')).click()");
   await ev("document.querySelector('#edit-traffic-used').value='381.11'; document.querySelector('#edit-traffic-used').dispatchEvent(new Event('input',{bubbles:true})); document.querySelector('[data-tests-preset=\"edit:all\"]').click(); document.querySelector('#node-form').requestSubmit()");
-  await until(()=>ev("!document.querySelector('#node-dialog').open && !document.querySelector('#node-rows').textContent.includes('探针 1/4') && document.querySelector('#node-rows').textContent.includes('381.11 MB/500 GB')"));
+  await until(()=>ev("!document.querySelector('#node-dialog').open && !document.querySelector('#node-rows .tests-tag') && document.querySelector('#node-rows').textContent.includes('381.11 MB/500 GB')"));
+  // A machine has one set of ticks: what its form says is on the cards of the checks, and the other way round.
+  const ticked=async key=>(await api('/api/admin/nodes')).nodes.filter(n=>n.tests_config[key]).map(n=>n.id).sort((a,b)=>a-b).join(',');
+  const cards={latency:{cn:'cn',intl:'intl'},targets:{ipq:'ipquality',speed:'speedtest',route:'route'},block:{block:'block'}};
+  const formBox=key=>`document.querySelector('[data-test-chk=edit][data-test-key=${key}]')`;
+  for (const [view,kinds] of Object.entries(cards)) {
+   await ev(`document.querySelector('[data-view=${view}]').click()`);
+   for (const [kind,key] of Object.entries(kinds)) {
+    const card=`document.querySelector('#${kind}-node-chips [data-${kind}-node-id="${id}"]')`;
+    await until(()=>ev(`${card}?.getAttribute('aria-pressed')==='true' && $('${kind}-nodes-count').textContent==='（已选 1 / 1 台）'`));
+    await ev(`${card}.click()`);
+    assert.equal(await ev(`${card}.getAttribute('aria-pressed')`),'false');
+    await until(async()=>await ticked(key)==='');
+   }
+  }
+  await ev("document.querySelector('[data-view=nodes]').click(); document.querySelector('#node-rows [data-node-action=edit]').click()");
+  assert.deepEqual(await ev("[...document.querySelectorAll('[data-test-chk=edit]')].filter(b=>b.checked).map(b=>b.dataset.testKey)"),['bgp','benchmark']);
+  // While the form is open a check is ticked elsewhere: saving the form keeps that.
+  await api('/api/admin/nodes/tests',{test:'ipquality',on:[id]});
+  await ev(`${formBox('speedtest')}.click(); ${formBox('bgp')}.click(); document.querySelector('#node-form').requestSubmit()`);
+  await until(()=>ev("!$('node-dialog').open && document.querySelector('#node-rows .tests-tag')?.title==='IP 质量、性能跑分、单线程测速'"));
+  await ev("document.querySelector('[data-view=targets]').click()");
+  await until(()=>ev("document.querySelector('#speed-node-chips .ct-chip.on') && document.querySelector('#ipq-node-chips .ct-chip.on') && !document.querySelector('#route-node-chips .ct-chip.on')"));
+  // A tick changed in another tab shows up here by itself, and one that cannot be saved goes back.
+  await api('/api/admin/nodes/tests',{test:'route',on:[id]});
+  await until(()=>ev("!!document.querySelector('#route-node-chips .ct-chip.on')"));
+  await ev("window.realFetch=fetch; window.fetch=(url,o)=>url==='/api/admin/nodes/tests'?Promise.reject(Error('offline')):realFetch(url,o); document.querySelector('#route-node-chips .ct-chip').click()");
+  await until(()=>ev("$('notice').textContent.includes('路由追踪的检测机器没有保存，已恢复') && !!document.querySelector('#route-node-chips .ct-chip.on')"));
+  await ev("window.fetch=realFetch; 0");
+  // Clearing can be taken back; clicks in a row end where the last one left it.
+  await ev("document.querySelector('[data-speed-node-pick=none]').click()");
+  await until(async()=>await ticked('speedtest')==='');
+  await ev("document.querySelector('#notice .notice-act').click()");
+  await until(async()=>await ticked('speedtest')===String(id));
+  await ev("for (let i=0;i<5;i++) document.querySelector('#speed-node-chips .ct-chip').click()");
+  await until(async()=>await ticked('speedtest')==='');
+  assert.equal(await ev("document.querySelectorAll('#speed-node-chips .ct-chip.on').length"),0);
+  await ev("document.querySelector('#route-node-chips .ct-chip').click(); document.querySelector('[data-view=nodes]').click()");
+  await until(async()=>await ticked('route')==='');
   assert(await ev("!document.querySelector('#status-filter') && document.querySelectorAll('#view-nodes .filters > .field').length===3"));
   await ev("document.querySelector('#stats [data-open-status=offline]').click()");
   await until(()=>ev("ui.nodeStatus==='offline' && document.querySelector('#stats [data-open-status=offline]').classList.contains('is-active') && $('node-rows').rows.length===0"));
@@ -308,7 +347,7 @@ async function main(){
   await until(()=>ev("document.querySelector('#sched-queue-panel').hidden"));
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=speed]').click()");
   await until(()=>ev("!document.querySelector('#panel-body-speed').hidden"));
-  assert.deepEqual(await ev("[document.querySelectorAll('[data-speed-preset]').length, document.querySelector('[data-speed-preset]')?.dataset.speedPreset, document.querySelector('#speed-cfg-count')?.textContent.includes('未勾选'), document.querySelector('#speed-cfg-grid .speed-prov-box strong')?.textContent]"), [1, 'clear', true, '北京']);
+  assert.deepEqual(await ev("[document.querySelectorAll('[data-speed-preset]').length, document.querySelector('[data-speed-preset]')?.dataset.speedPreset, document.querySelector('#speed-cfg-count')?.textContent.includes('还没有选测速点'), document.querySelector('#speed-cfg-grid .speed-prov-box strong')?.textContent]"), [1, 'clear', true, '北京']);
   // A card whose settings never arrived must not save its blank fields over them.
   await ev("ui.shownSettings.delete('speed-cfg'); document.querySelector('#speed-cfg-save').click()");
   await until(()=>ev("document.querySelector('#notice')?.textContent.includes('还没有读取出来')"));
@@ -418,7 +457,7 @@ async function main(){
   await ev("Array.from(document.querySelectorAll('.psel-pop .psel-opt')).find(b=>b.textContent.includes('每 5 秒')).click()");
   await ev("document.querySelector('[data-cn-prov=\"江苏\"]').click()");
   await until(()=>ev("document.querySelector('#cn-display-count')?.textContent.includes('运行中') && document.querySelector('#cn-display-count')?.textContent.includes('每 5 秒检测') && document.querySelector('#nav-latency-badge')?.textContent==='4'"));
-  await until(async()=>{const r=await api('/api/admin/latency/cn-display'); return r.items.join(',')==='江苏电信,江苏联通,江苏移动' && r.node_ids.join(',')===String(id) && r.interval_sec===5;});
+  await until(async()=>{const r=await api('/api/admin/latency/cn-display'); return r.items.join(',')==='江苏电信,江苏联通,江苏移动' && await ticked('cn')===String(id) && r.interval_sec===5;});
   // The province shown first can be chosen once there are two, and goes back to automatic when it is dropped.
   assert(await ev("document.querySelector('#cn-default-box').hidden"));
   await ev("document.querySelector('[data-cn-prov=\"四川\"]').click()");
@@ -433,14 +472,14 @@ async function main(){
   // International latency runs on the machines picked here; clearing them stops it (with undo).
   await ev(`document.querySelector('#intl-node-chips [data-intl-node-id="${id}"]').click()`);
   await until(()=>ev("document.querySelector('#intl-latency-badge')?.textContent==='运行中 · 1 台机器' && document.querySelector('#nav-latency-badge')?.textContent==='5'"));
-  await until(async()=>(await api('/api/admin/latency/intl-config')).node_ids.join(',')===String(id));
+  await until(async()=>await ticked('intl')===String(id));
   await ev("document.querySelector('[data-psel-btn=\"intl-interval\"]').click()");
   await until(()=>ev("!!document.querySelector('.psel-pop .psel-opt')"));
   await ev("Array.from(document.querySelectorAll('.psel-pop .psel-opt')).find(b=>b.textContent.includes('每 10 分钟')).click()");
   await until(async()=>(await api('/api/admin/latency/intl-config')).interval_sec===600);
   await ev("document.querySelector('[data-intl-node-pick=none]').click()");
   await until(()=>ev("document.querySelector('#intl-latency-badge')?.textContent==='已关闭' && document.querySelector('#nav-latency-badge')?.textContent==='4'"));
-  await until(async()=>(await api('/api/admin/latency/intl-config')).node_ids.length===0);
+  await until(async()=>await ticked('intl')==='');
   // International nodes are listed by group: one chip toggles one node, the row name toggles the row (with undo).
   await api('/api/admin/targets/sync-intl',{groups:['Telegram']});
   await ev("loadLatencyTargets()");
@@ -456,7 +495,7 @@ async function main(){
   await until(async()=>{const r=await api('/api/admin/targets'); return (r.targets||r).filter(x=>x.category==='intl').every(x=>x.enabled);});
   await ev("document.querySelector('#cn-display-clear').click(); document.querySelector('[data-cn-node-pick=\"none\"]').click()");
   await until(()=>ev("document.querySelector('#cn-display-count')?.textContent.includes('默认不检测') && document.querySelector('#nav-latency-badge')?.textContent==='1'"));
-  await until(async()=>{const r=await api('/api/admin/latency/cn-display'); return r.items.length===0 && r.node_ids.length===0;});
+  await until(async()=>{const r=await api('/api/admin/latency/cn-display'); return r.items.length===0 && await ticked('cn')==='';});
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=cn_display]').click()");
   await until(()=>ev("document.querySelector('#panel-body-cn_display')?.hidden===true && document.querySelector('.panel-toggle-btn[data-panel-toggle=cn_display]')?.textContent.includes('展开')"));
   await ev("document.querySelector('.panel-toggle-btn[data-panel-toggle=cn_display]').click()");
@@ -674,14 +713,15 @@ async function main(){
   await until(()=>ev("!!document.querySelector('#ov-lat-card')"));
   assert.deepEqual(await ev("[!!document.querySelector('[data-detail-tab=国际]'), !!document.querySelector('[data-ov-lat-mode$=\":cn\"]'), document.querySelector('#ov-lat-card')?.dataset.ovMode]"), [false, false, 'custom']);
   // Test >6 checked CN items on node: overview card caps at 6 columns while latency tab displays all checked items
-  await api('/api/admin/latency/cn-display',{items:['北京电信','北京联通','北京移动','上海电信','上海联通','上海移动','四川电信'],node_ids:[id],interval_sec:60});
+  await api('/api/admin/latency/cn-display',{items:['北京电信','北京联通','北京移动','上海电信','上海联通','上海移动','四川电信'],interval_sec:60});
+  await api('/api/admin/nodes/tests',{test:'cn',on:[id]});
   await ev("refresh()");
   await until(()=>ev("state.cnDisplay.length===7 && !!document.querySelector('[data-ov-lat-mode$=\":cn\"]')"));
   await ev("document.querySelector('[data-ov-lat-mode$=\":cn\"]').click()");
   await until(()=>ev("document.querySelector('#ov-lat-card')?.dataset.ovMode==='cn' && document.querySelectorAll('#ov-lat-card .ov-lat-col').length===6 && document.querySelector('#ov-lat-card')?.textContent.includes('6/7')"));
   // Now enable Sichuan 3-carrier @ 5s high-freq + international latency on this machine so subsequent home/overview/compare E2E assertions verify live dual-track CN & Intl display
-  await api('/api/admin/latency/cn-display',{items:['四川电信','四川联通','四川移动'],node_ids:[id],interval_sec:5});
-  await api('/api/admin/latency/intl-config',{node_ids:[id]});
+  await api('/api/admin/latency/cn-display',{items:['四川电信','四川联通','四川移动'],interval_sec:5});
+  await api('/api/admin/nodes/tests',{test:'intl',on:[id]});
   await navigate('/');
   await until(()=>ev("document.querySelector('[data-km-node]')?.textContent.includes('现场测试 VPS') && state.cnDisplay.length===3 && state.intlEnabled===true"));
   // The machine shows its custom task until the visitor asks for the domestic lines
@@ -921,7 +961,7 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await api(`/api/admin/nodes/${id2}/edit`,{name:'SG-Landing',provider:'RackNerd.com',location:'SG',specs:'c6g.medium · 1 vCPU',price:'$2/月'});
   await api('/api/agent/heartbeat',{hostname:'sg-peer-2',os:'Linux 6.6',agent_version:'2.6.0',ipv6_configured:false,public_ips:{ipv4:'127.0.0.1'}},tok2);
   await api(`/api/admin/nodes/${id2}/publish`,{published:true});
-  await api('/api/admin/latency/cn-display',{items:['四川电信','四川联通','四川移动'],node_ids:[id,id2],interval_sec:5});
+  await api('/api/admin/latency/cn-display',{items:['四川电信','四川联通','四川移动'],interval_sec:5});
   // Update node 1 to 2.6.0 with public IPv4 as well
   const st1=JSON.parse(fs.readFileSync(path.join(dir,'agent.json'),'utf8'));
   await api('/api/agent/heartbeat',{hostname:'test-node-1',os:'Linux 6.6',agent_version:'2.6.0',ipv6_configured:false,public_ips:{ipv4:'127.0.0.1'}},st1.token);
@@ -1166,8 +1206,9 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await cmpClick('[data-cmp-close]');
   assert(await ev(cmpClosed));
   await openPicker('.cmp-picked-bar [data-cmp-open]');
-  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
-  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
+  await call('Page.bringToFront');  // a window that never had the focus drops its first key
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   assert(await ev(cmpClosed),'Escape must dismiss the picker');
   await openPicker('#cmp-add-toggle');
   await cmpClick('#live-app h1');

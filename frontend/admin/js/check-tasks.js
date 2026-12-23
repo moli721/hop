@@ -1,4 +1,4 @@
-/* 定向选机执行与定时预约 */
+/* 对选中的机器测一次，或预约一个时间 */
 const TASK_KINDS = {
   ipquality: { label: 'IP 质量检测', short: 'IP 质量', subtitle: '针对所选机器立即执行双栈 IP 质量检测，或预约在特定时间点自动执行一次。' },
   speedtest: { label: '单线程测速', short: '单线程测速', subtitle: '针对所选机器按当前已保存的测速点立即跑一次单线程测速，或预约在晚高峰等时间点执行。' },
@@ -60,7 +60,7 @@ function showScheduledTasks({ tasks, pending_counts }) {
 }
 const loadScheduledTasks = async () => showScheduledTasks(await api('/api/admin/scheduled-tasks'));
 
-// ── 选机弹窗 ──
+// ── 测一次 / 预约的弹窗 ──
 const taskDialog = { kind: 'speedtest', mode: 'now', picked: new Set() };
 function showDialogQueue() {
   const tasks = pendingTasks().filter(t => t.kind === taskDialog.kind);
@@ -113,7 +113,7 @@ function showTaskMachineCards() {
 }
 function showTaskDialog(change) {
   const { kind, mode } = Object.assign(taskDialog, change);
-  $('task-run-title').textContent = `${TASK_KINDS[kind].label} · 选机执行与定时预约`;
+  $('task-run-title').textContent = `${TASK_KINDS[kind].label} · 测一次 / 预约`;
   $('task-run-subtitle').textContent = TASK_KINDS[kind].subtitle;
   markPicked('task-kind', kind, 'aria-selected');
   markPicked('task-mode', mode, 'aria-checked');

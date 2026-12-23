@@ -202,7 +202,7 @@ class TestSource(unittest.TestCase):
 
                 _, h_ses, _ = call('/api/admin/session', {'username': 'admin', 'password': admin_key})
                 cookie = h_ses['Set-Cookie'].split(';', 1)[0]
-                _, _, created = call('/api/admin/nodes', {'name': 'n1', 'location': 'US'}, {'Cookie': cookie})
+                _, _, created = call('/api/admin/nodes', {'name': 'n1', 'location': 'US', 'tests_config': {'bgp': True}}, {'Cookie': cookie})
                 nid = created['id']
                 _, _, enr = call(f'/api/admin/nodes/{nid}/enrollment', {}, {'Cookie': cookie})
                 _, _, enrolled = call('/api/agent/enroll', {'token': enr['token'], 'hostname': 'h1'})

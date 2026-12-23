@@ -180,7 +180,7 @@ class ObservationUnitTests(unittest.TestCase):
                         'host': '127.0.0.1', 'port': srv.server_port,
                     }, admin, 201)['id']
 
-                    api('/api/admin/latency/cn-display', {'items': ['广东电信'], 'node_ids': [hk_id]}, admin)
+                    api('/api/admin/latency/cn-display', {'items': ['广东电信']}, admin)
                     # Heartbeat returns targets excluding self-mesh
                     hb_hk = api('/api/agent/heartbeat', {'hostname': 'HK-Relay'}, hk_tok)
                     hb_jp = api('/api/agent/heartbeat', {'hostname': 'JP-Land'}, jp_tok)
@@ -848,7 +848,7 @@ class ObservationUnitTests(unittest.TestCase):
                     t_js = api('/api/admin/targets', {
                         'name': '江苏联通', 'category': 'cn', 'region': '江苏', 'carrier': '联通', 'host': '127.0.0.1', 'port': port,
                     }, admin)
-                    api('/api/admin/latency/cn-display', {'items': ['四川电信', '江苏联通'], 'node_ids': [nid]}, admin)
+                    api('/api/admin/latency/cn-display', {'items': ['四川电信', '江苏联通']}, admin)
                     t_ct = api('/api/admin/targets', {
                         'name': 'DE-Peer', 'category': 'custom', 'protocol': 'tcp', 'target': f'127.0.0.1:{port}',
                         'interval_sec': 60, 'node_ids': [nid], 'enabled': True,
@@ -1051,20 +1051,17 @@ class CustomTargetOrderTests(unittest.TestCase):
         self.api(endpoint, None, 401, admin=False)
         self.api(endpoint, {'items': ['江苏电信']}, 403, admin=False)
         self.api(intl_ep, None, 401, admin=False)
-        self.api(intl_ep, {'node_ids': [1]}, 403, admin=False)
-        self.api(intl_ep, {'node_ids': [], 'interval_sec': 7}, 400)
+        self.api(intl_ep, {'interval_sec': 60}, 403, admin=False)
 
         init_cfg = self.api(endpoint)
         self.assertEqual(init_cfg['items'], [])
-        self.assertEqual(init_cfg['node_ids'], [])
         self.assertEqual(init_cfg['interval_sec'], 60)
         self.assertEqual(init_cfg['max_fast_provinces'], 8)
         self.assertEqual(len(init_cfg['provinces']), 31)
         self.assertEqual(init_cfg['provinces'][:2], ['北京', '天津'])
         self.assertEqual(init_cfg['carriers'], ['电信', '联通', '移动'])
 
-        intl_init = self.api(intl_ep)
-        self.assertEqual((intl_init['node_ids'], intl_init['interval_sec']), ([], 300))
+        self.assertEqual(self.api(intl_ep)['interval_sec'], 300)
 
         pub0 = self.api('/api/nodes', admin=False)
         self.assertEqual(pub0['cn_display'], [])
@@ -1077,28 +1074,26 @@ class CustomTargetOrderTests(unittest.TestCase):
             {'items': 'not-a-list'},
             {'items': ['未知省电信']},
             {'items': [123]},
-            {'node_ids': [999999]},
             {'interval_sec': 7},
             {'default_province': '未知省'},
         ):
             self.api(endpoint, bad, 400)
-        for bad in ({'enabled': True}, {'node_ids': 'all'}, {'node_ids': [0]}, {'node_ids': [999999]}):
+        for bad in ({'enabled': True}, {'interval_sec': 7}, {'interval_sec': '300'}):
             self.api(intl_ep, bad, 400)
 
         nid = self.api('/api/admin/nodes')['nodes'][0]['id']
         saved = self.api(endpoint, {
             'items': ['江苏移动', '上海联通', '江苏电信', '江苏移动', '北京电信'],
-            'node_ids': [nid],
             'interval_sec': 5,
         })
         self.assertEqual(saved, {
             'ok': True,
             'items': ['北京电信', '上海联通', '江苏电信', '江苏移动'],
-            'node_ids': [nid],
             'interval_sec': 5,
             'default_province': '',
         })
-        self.assertEqual(self.api(intl_ep, {'node_ids': [nid, nid]}), {'ok': True, 'node_ids': [nid], 'interval_sec': 300})
+        self.assertEqual(self.api(intl_ep, {'interval_sec': 600}), {'ok': True, 'interval_sec': 600})
+        self.assertEqual(self.api('/api/admin/nodes/tests', {'test': 'intl', 'on': [nid]}), {'ok': True, 'node_ids': [nid]})
         pub1 = self.api('/api/nodes', admin=False)
         self.assertEqual(pub1['cn_display'], ['北京电信', '上海联通', '江苏电信', '江苏移动'])
         self.assertTrue(pub1['intl_enabled'])
@@ -1117,9 +1112,9 @@ class CustomTargetOrderTests(unittest.TestCase):
         self.assertEqual(self.api(endpoint, {'items': ['北京电信', '上海联通']})['default_province'], '')
         self.assertEqual(self.api('/api/nodes', admin=False)['cn_default'], '')
 
-        self.assertEqual(self.api(intl_ep, {'node_ids': []}), {'ok': True, 'node_ids': [], 'interval_sec': 300})
-        cleared = self.api(endpoint, {'items': [], 'node_ids': [], 'interval_sec': 60})
-        self.assertEqual(cleared, {'ok': True, 'items': [], 'node_ids': [], 'interval_sec': 60, 'default_province': ''})
+        self.assertEqual(self.api('/api/admin/nodes/tests', {'test': 'intl', 'off': [nid]}), {'ok': True, 'node_ids': []})
+        cleared = self.api(endpoint, {'items': [], 'interval_sec': 60})
+        self.assertEqual(cleared, {'ok': True, 'items': [], 'interval_sec': 60, 'default_province': ''})
         pub2 = self.api('/api/nodes', admin=False)
         self.assertEqual(pub2['cn_display'], [])
         self.assertFalse(pub2['intl_enabled'])

@@ -80,7 +80,7 @@ class BenchmarkAndIpqConfigTests(unittest.TestCase):
 
                 _, hdrs, _ = call('/api/admin/session', {'username': 'admin', 'password': admin_key})
                 cookie = hdrs['Set-Cookie'].split(';', 1)[0]
-                _, _, created = call('/api/admin/nodes', {'name': 'bench-node', 'location': '美国'}, {'Cookie': cookie})
+                _, _, created = call('/api/admin/nodes', {'name': 'bench-node', 'location': '美国', 'tests_config': {'ipquality': True}}, {'Cookie': cookie})
                 nid = created['id']
                 _, _, enr = call(f'/api/admin/nodes/{nid}/enrollment', {}, {'Cookie': cookie})
                 _, _, enrolled = call('/api/agent/enroll', {'token': enr['token'], 'hostname': 'b1'})

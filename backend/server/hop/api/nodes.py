@@ -20,8 +20,8 @@ from hop.forwarding.nodes import (
 )
 from hop.heartbeats import BUCKET_SECONDS, HISTORY_SECONDS
 from hop.monitoring.traffic_ledger import (
-    apply_cycle_used_target, parse_tests_config, parse_traffic_config, query_daily_traffic_ledger,
-    serialize_tests_config, serialize_traffic_config, validate_tests_config, validate_traffic_config,
+    TEST_KEYS, TEST_NAMES, apply_cycle_used_target, nodes_running, parse_tests_config, parse_traffic_config,
+    query_daily_traffic_ledger, serialize_tests_config, serialize_traffic_config, validate_tests_config, validate_traffic_config,
 )
 from hop.nodes.agents import REGISTER_SECONDS, parse_semver
 from hop.nodes.enrollment import (
@@ -273,6 +273,24 @@ class NodesApi(Request):
         self.server.node_changed()
         return self.reply(200,{'ok':True,'action':b_action,'updated':len(rows),'skipped':skipped})
 
+    @route('POST', '/api/admin/nodes/tests')
+    def switch_test(self):
+        """Tick one check on some machines and untick it on others; what is not named stays as it is."""
+        body=self.body(65536)
+        key=body.get('test')
+        if key not in TEST_KEYS: raise Problem(400,'检测项目无效')
+        wanted={nid:name=='on' for name in ('off','on') for nid in _chosen_ids(body.get(name,[]),'机器列表格式错误')}
+        with self.server.node_mutation() as (c, prepare):
+            prepare(*wanted)
+            for nid,raw in c.execute('SELECT id,tests_config_json FROM nodes').fetchall():
+                if nid in wanted:
+                    c.execute('UPDATE nodes SET tests_config_json=? WHERE id=?',
+                              (serialize_tests_config({**parse_tests_config(raw),key:wanted[nid]}),nid))
+            running=nodes_running(c,key)
+            audit(c,'node_tests_save',detail=f'{TEST_NAMES[key]}：{len(running)} 台机器')
+        self.server.tests_changed()
+        return self.reply(200,{'ok':True,'node_ids':running})
+
     @route('POST', '/api/admin/nodes')
     def add_node(self):
         cbody=self.body()
@@ -308,12 +326,13 @@ class NodesApi(Request):
                     nf[5]=_auto_group(row,nf[2])
                 next_tr_cfg,target_used_bytes=valid_or_400(
                     validate_traffic_config,body.get('traffic_config'),parse_traffic_config(row['traffic_config_json']))
-                next_ts_cfg=valid_or_400(validate_tests_config,body.get('tests_config'),parse_tests_config(row['tests_config_json']))
+                tests=parse_tests_config(row['tests_config_json'])
+                next_tests=valid_or_400(validate_tests_config,body.get('tests_config'),tests)
                 if target_used_bytes is not None:
                     next_tr_cfg = apply_cycle_used_target(c, i, next_tr_cfg, expiry[0], target_used_bytes)
                 if 'traffic_config' in body:
                     c.execute("DELETE FROM alert_states WHERE state_key=?", (f'traffic:{i}',))
-                c.execute('UPDATE nodes SET name=?,provider=?,location=?,specs=?,price=?,expires_at=?,auto_renew=?,renew_cycle=?,group_name=?,group_manual=?,traffic_config_json=?,tests_config_json=? WHERE id=?',(*nf[:5],*expiry,nf[5],manual_flag,serialize_traffic_config(next_tr_cfg),serialize_tests_config(next_ts_cfg),i))
+                c.execute('UPDATE nodes SET name=?,provider=?,location=?,specs=?,price=?,expires_at=?,auto_renew=?,renew_cycle=?,group_name=?,group_manual=?,traffic_config_json=?,tests_config_json=? WHERE id=?',(*nf[:5],*expiry,nf[5],manual_flag,serialize_traffic_config(next_tr_cfg),serialize_tests_config(next_tests),i))
                 with self.server.live_lock:
                     self.server.traffic_cache = None
                     self.server.admin_traffic_cache = None
@@ -351,6 +370,8 @@ class NodesApi(Request):
                     self.ask_engine('PUT', f'/nodes/{i}', connection)
                 except EngineError as exc:
                     result['forwarding_warning'] = without_secret(exc.message, connection['secret'])
-        if action != 'enrollment':
+        if action == 'edit' and next_tests != tests:
+            self.server.tests_changed(i)
+        elif action != 'enrollment':
             self.server.node_changed(i)
         return self.reply(200,result)

@@ -1,4 +1,4 @@
-"""Creates the database, or has one of Hop 2.1 carried over."""
+"""Creates the database, or has one of an older version carried over."""
 from __future__ import annotations
 
 import sqlite3
@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 
 from hop.schema import COUNTERS, SCHEMA, SCHEMA_VERSION
-from hop.upgrade import UpgradeRefused, upgrade_from_2_1
+from hop.upgrade import UpgradeRefused, upgrade_from_2_1, upgrade_from_3_1
 
 
 def prepare_database(db: Path) -> None:
@@ -18,6 +18,8 @@ def prepare_database(db: Path) -> None:
             return
         if version > SCHEMA_VERSION:
             raise UpgradeRefused('这份数据来自更新的 Hop 版本，请改用那个版本启动。')
+        if version == 3:
+            return upgrade_from_3_1(c)
         if c.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
             return upgrade_from_2_1(db, c)
         if (db.parent / 'pulse.sqlite3').exists():

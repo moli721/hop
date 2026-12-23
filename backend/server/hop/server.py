@@ -238,6 +238,12 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
         self.admin_event('node_changed', nid)
         self.invalidate_event('nodes', nid)
 
+    def tests_changed(self, nid=None):
+        """Another set of checks is ticked: the agents and every open page have to know."""
+        self.invalidate_public_nodes()
+        self.targets_changed(nid)
+        self.node_changed(nid)
+
     def shutdown(self):
         self.sse.stop()
         self.tunnels.stop()
