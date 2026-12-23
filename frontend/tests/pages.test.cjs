@@ -976,9 +976,11 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await call('Emulation.clearDeviceMetricsOverride');
   await detailClick('[data-detail-tab=规格]');
   await openDetailPicker();
-  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
-  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
-  await until(()=>ev("!document.querySelector('.detail-node-pop') && document.activeElement.matches('[data-detail-sw-toggle]')"));
+  // Pressed and checked in one go: the next live reading draws the page again.
+  assert(await ev(`(()=>{
+   document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+   return !document.querySelector('.detail-node-pop') && document.activeElement.matches('[data-detail-sw-toggle]');
+  })()`));
   await openDetailPicker();
   assert(await ev(`(()=>{
    const input=document.querySelector('#detail-node-search'), list=document.querySelector('#detail-node-pop-list');
