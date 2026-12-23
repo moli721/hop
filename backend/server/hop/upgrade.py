@@ -75,8 +75,9 @@ def _tick_checks_on_machines(c: sqlite3.Connection) -> None:
     chosen = {}
     for check, setting in (('cn', 'cn_latency_display'), ('intl', 'intl_latency_config'), ('route', 'route_config')):
         value = read_setting(c, setting)
-        chosen[check] = value.pop('node_ids', None) or ()
-        if value:
+        chosen[check] = value.get('node_ids') or ()
+        if 'node_ids' in value:
+            del value['node_ids']
             write_setting(c, setting, value)
     for nid, raw in c.execute('SELECT id,tests_config_json FROM nodes').fetchall():
         old = stored_dict(raw)

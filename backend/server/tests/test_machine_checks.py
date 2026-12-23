@@ -233,6 +233,10 @@ class UpgradeFrom31Tests(unittest.TestCase):
             c.execute("UPDATE nodes SET tests_config_json=? WHERE id=3", (json.dumps(ticks('intl')),))
         self.assertEqual(self.result()[0][3], ticks('intl'))
 
+    def test_a_setting_with_nothing_but_machines(self) -> None:
+        self.fill({1: ticks()}, intl_latency_config={'node_ids': [1]})
+        self.assertEqual(self.result(), ({1: ticks('intl')}, {'intl_latency_config': {}}))
+
     def test_without_settings(self) -> None:
         self.fill({1: None})
         self.assertEqual(self.result(), ({1: ticks('block', 'ipquality', 'bgp', 'speedtest', 'benchmark')}, {}))
