@@ -21,7 +21,7 @@ Hop 基于 [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observat
 
 - **新的名字和图标。**
 - **前台和后台按同一套设计重做。** 浅灰底、白卡片；选中的东西是黑色（深色模式下是白色），绿色只表示在线，出问题才用橙色和红色。浅色、深色两种模式都有。
-- **监控页是首页。** 顶部四张卡片看总体情况，点「累计流量」「每月费用」能看到每台机器的明细。
+- **监控页是首页，原来的探针页并进了这里。** 顶部四张卡片看总体情况，点「累计流量」「每月费用」能看到每台机器的明细。
 - **前台和后台用同一个地址。** 后台在 `/admin`，前台右上角的箭头就是入口；退出后台回到前台。
 - **国际延迟可以按机器单独开关。**
 - **默认检测频率更低，省流量。** 机器默认每 3 秒上报一次（和 Komari 一样，后台可调）；自动测速和 IP 质量每周一次，BGP 每天一次，性能跑分只在机器接入时跑一次，之后手动触发。
@@ -32,9 +32,9 @@ Hop 基于 [kukumi1/pulse-observatory](https://github.com/kukumi1/pulse-observat
 
 截图里是本地演示数据。
 
-| 探针：机器分布和在线状态 | 单台机器：延迟、测速、路由等 |
+| 组网：几台机器串起来的延迟 | 单台机器：延迟、测速、路由等 |
 | :---: | :---: |
-| ![探针](.github/assets/probe.webp) | ![单台机器详情](.github/assets/node.webp) |
+| ![组网](.github/assets/network.webp) | ![单台机器详情](.github/assets/node.webp) |
 | **机器对比（深色模式）** | **管理后台（深色模式）** |
 | ![机器对比](.github/assets/compare.webp) | ![管理后台](.github/assets/admin.webp) |
 
@@ -115,9 +115,9 @@ docker compose up -d
 
 | 功能 | 说明 |
 | --- | --- |
-| **实时监控** | 默认每 3 秒刷新 CPU、内存、硬盘和上下行带宽（后台可调 1–60 秒）；监控页有详细、标准、迷你、列表四种排列 |
+| **实时监控** | 默认每 3 秒刷新 CPU、内存、硬盘和上下行带宽（后台可调 1–60 秒）；监控页有详细、标准、迷你、列表四种排列，并标出三网走的线路 |
 | **单台机器详情** | 概览、规格、延迟、测速、去回程路由、BGP、IP 质量、性能跑分 |
-| **延迟检测** | 全国三网分省延迟、国际延迟（可按机器开关），也能加自己的检测目标 |
+| **延迟检测** | 全国三网分省延迟、国际延迟（可按机器开关、可选间隔），也能加自己的检测目标 |
 | **测速与路由** | 按需选省份做三网测速；去回程逐跳追踪，识别 CN2 GIA、9929、CMIN2 等线路 |
 | **流量与费用** | 每天的上下行流量都记账，可设每月额度；汇总每台机器的月费，外币按汇率折成人民币 |
 | **机器对比与组网** | 最多 5 台机器并排比较配置、负载和延迟；组网页把几台机器串起来，算出整条线路的延迟 |
@@ -147,7 +147,7 @@ claude mcp add --transport http hop "https://hop.example.com/api/admin/mcp" \
 | 文档 | 内容 |
 | --- | --- |
 | [安装](docs/guide/install.md) | 安装面板、查看密码、[域名与反向代理](docs/guide/reverse-proxy.md)、[接入机器](docs/guide/add-machine.md) |
-| [监控与探针页](docs/guide/monitor.md) | 页面怎么看，以及[延迟](docs/guide/latency.md)、[测速与路由](docs/guide/speed-and-route.md)、[流量与费用](docs/guide/traffic-and-cost.md) |
+| [监控页](docs/guide/monitor.md) | 页面怎么看，以及[延迟](docs/guide/latency.md)、[测速与路由](docs/guide/speed-and-route.md)、[流量与费用](docs/guide/traffic-and-cost.md) |
 | [端口转发](docs/guide/port-forwarding.md) | 多跳转发、端口分配、流量审计、[网页终端](docs/guide/web-terminal.md) |
 | [代理节点与订阅](docs/guide/proxy-nodes.md) | 8 种协议、批量操作、订阅格式 |
 | [告警与 Telegram](docs/guide/alerts.md) | 告警类型、自己的接口、Telegram 机器人 |

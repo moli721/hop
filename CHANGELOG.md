@@ -2,6 +2,23 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [2.2.0] - 2026-12-23
+
+Upgrading needs no extra steps. Update the agent on your machines from the Machines page afterwards: the correction of the traffic count is in the agent.
+
+### Changed
+- The Probe page is gone and Monitor does its job. Next to each carrier's latency Monitor now names the line it takes, such as CN2 GIA or CMIN2, and a machine whose address is blocked says so under its name. Old links to the Probe page open Monitor.
+- The load charts of a machine open on the last hour with one point a minute, the average of that minute. The longer ranges draw averages too. Point at the processor and network charts to see the highest value of that moment. "Live" shows every reading of the last ten minutes.
+- You can choose how often international latency is measured: every 1, 5, 10 or 30 minutes. The default is now 5 minutes instead of 1, which uses about a fifth of the traffic.
+- The forwarding service on your machines reports every 30 seconds instead of every 3, and receives its settings only when they change.
+
+### Removed
+- With the Probe page: its map, its table with the evening-peak filter, arranging machines by hand, and the settings for the texts at its top.
+
+### Fixed
+- Traffic is counted at the machine's real network card only. On a machine running Docker or forwarding, the same data used to be counted two or three times. Totals recorded before the update stay as they are.
+- The page for the latency of the three carriers no longer says that provinces you have not picked are measured when they are switched off.
+
 ## [2.1.0] - 2026-12-22
 
 The program does the same with nearly a quarter less code. Nothing you use has been removed. Upgrading needs no extra steps, also from 1.4 to 1.7 once you have followed [the 2.0 upgrade guide](docs/guide/backup-and-upgrade.md). Update the agent on your machines from the Machines page afterwards.

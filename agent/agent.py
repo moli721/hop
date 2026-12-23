@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 import warnings
 
-VERSION = "2.15.0"
+VERSION = "2.16.0"
 INTERVAL = 1
 RETRY_MIN_DELAY = 2
 PROBE_INTERVAL = 300
