@@ -17,6 +17,7 @@ from hop.checks.route_settings import load_route_config
 from hop.checks.tasks import SCHEDULE_GRACE_SECONDS, bump_node_trigger, trigger_map_for_kind
 from hop.errors import Problem
 from hop.monitoring.latency_settings import load_cn_latency_display, load_intl_latency_config
+from hop.monitoring.load_history import summarize
 from hop.monitoring.observations import MAX_TARGETS
 from hop.monitoring.traffic_ledger import (
     accrue_traffic_delta, build_agent_observation_targets, calc_billed_bytes, compute_traffic_delta,
@@ -59,9 +60,14 @@ class Heartbeats:
             except sqlite3.Error:
                 logging.exception('Heartbeat flush failed, keeping pending counters for retry')
 
-    @staticmethod
-    def _write_history(c, nid, now, uptime, ipv6, metrics, probe, metrics_at, probe_at):
+    def _write_history(self, c, nid, now, uptime, ipv6, metrics, probe, metrics_at, probe_at):
         bucket = now // BUCKET_SECONDS * BUCKET_SECONDS
+        if metrics is not None:
+            readings = {p['seen_at']: p['metrics'] for p in self.live_telemetry.get(nid, ())
+                        if p['seen_at'] >= bucket and p['metrics'] is not None}
+            # The latest reading may not be among those kept yet.
+            readings[metrics_at] = json.loads(metrics)
+            metrics = json.dumps(summarize(list(readings.values())))
         c.execute(
             'INSERT INTO heartbeats(node_id,bucket,seen_at,uptime_seconds,ipv6_configured) VALUES(?,?,?,?,?) '
             'ON CONFLICT(node_id,bucket) DO UPDATE SET seen_at=excluded.seen_at,'

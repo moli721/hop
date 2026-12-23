@@ -94,7 +94,7 @@ const dateLabel=v=>stamp(v)===null?'未采集':new Date(v*1000).toLocaleString('
 const seen=n=>stamp(n.last_seen)===null?'未收到':dateLabel(n.last_seen);
 const nonnegative=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null;
 const metricKeys=['cpu_percent','cpu_iowait_percent','cpu_steal_percent','load_1','memory_used_bytes','memory_total_bytes','root_disk_used_bytes','root_disk_total_bytes','rx_bytes_per_second','tx_bytes_per_second'];
-function cleanMetrics(value){if(!value||typeof value!=='object')return null;const data=Object.fromEntries(metricKeys.map(k=>[k,nonnegative(value[k])]));for(const k of ['cpu_percent','cpu_iowait_percent','cpu_steal_percent'])if(data[k]!==null&&data[k]>100)data[k]=null;return Object.values(data).some(x=>x!==null)?data:null;}
+function cleanMetrics(value){if(!value||typeof value!=='object')return null;const data=Object.fromEntries(metricKeys.map(k=>[k,nonnegative(value[k])]));if(value.peak&&typeof value.peak==='object')data.peak=Object.fromEntries(metricKeys.map(k=>[k,nonnegative(value.peak[k])]));for(const k of ['cpu_percent','cpu_iowait_percent','cpu_steal_percent'])if(data[k]!==null&&data[k]>100)data[k]=null;return Object.values(data).some(x=>x!==null)?data:null;}
 function cleanHardware(value){if(!value||typeof value!=='object')return null;const h={};for(const k of ['cpu_model','arch'])if(typeof value[k]==='string'&&value[k].trim())h[k]=value[k].trim().slice(0,160);for(const k of ['vcpu','memory_bytes','root_disk_bytes']){const v=nonnegative(value[k]);if(v!==null)h[k]=v;}return Object.keys(h).length?h:null;}
 function cleanGeo(value){if(!value||typeof value!=='object')return null;const lat=value.lat,lon=value.lon;if(typeof lat!=='number'||!Number.isFinite(lat)||lat<-90||lat>90||typeof lon!=='number'||!Number.isFinite(lon)||lon<-180||lon>180)return null;const cc=typeof value.country_code==='string'?value.country_code.trim().toUpperCase().slice(0,2):'';return {country_code:cc,country:typeof value.country==='string'?value.country.trim().slice(0,60):'',region:typeof value.region==='string'?value.region.trim().slice(0,60):'',city:typeof value.city==='string'?value.city.trim().slice(0,60):'',lat,lon};}
 const BLOCK_VALID_KINDS=new Set(['ok','partial','tcp_blocked','ip_blocked','tcp_down','no_tool']);
@@ -1088,9 +1088,9 @@ const tabs=['概览','规格','延迟','测速','国际','路由','BGP','IP 质�
 const kv=(k,v)=>`<div class="live-kv"><small>${k}</small><b>${liveEsc(v)}</b></div>`;
 function metricsCard(n){const m=n.metrics||{};return card('资源监控',`<div class="live-kvs" data-live-metrics>${kv('CPU 使用率',percent(m.cpu_percent))}${kv('CPU steal',percent(m.cpu_steal_percent))}${kv('iowait',percent(m.cpu_iowait_percent))}${kv('内存',fraction(m.memory_used_bytes,m.memory_total_bytes))}${kv('根文件系统',fraction(m.root_disk_used_bytes,m.root_disk_total_bytes))}${kv('接收速率',bytes(m.rx_bytes_per_second,true))}${kv('发送速率',bytes(m.tx_bytes_per_second,true))}</div><p class="live-sample-note">${liveEsc(rowSample(n.metrics_at,n))}</p>`,'','live-metrics-card');}
 function inventoryCard(n){const h=n.hardware;return h?card('机器识别',`<div class="live-kvs">${kv('CPU 型号',liveText(h.cpu_model))}${kv('逻辑核心',h.vcpu??'未采集')}${kv('系统架构',liveText(h.arch))}${kv('内存总量',bytes(h.memory_bytes))}${kv('根文件系统容量',bytes(h.root_disk_bytes))}</div>`):card('机器识别',`<p class="muted">暂无 Agent 自动识别的机器规格。</p>`);}
-const rangeDelta={live:3600,'4h':14400,'24h':86400,'7d':604800,'30d':2592000};
+const rangeDelta={live:600,'1h':3600,'4h':14400,'24h':86400,'7d':604800,'30d':2592000};
 const historyStore=new Map();
-let currentRange='live';
+let currentRange='1h';
 const CHART_COLORS={blue:'#3b82f6',violet:'#8b5cf6',orange:'#f97316',emerald:'#10b981',cyan:'#06b6d4',amber:'#d97706'};
 /* What the pointer can read off each small chart on the page, by chart id. */
 const chartModels=new Map();
@@ -1132,7 +1132,7 @@ function buildLoadMiniCard(cfg,entry,range,node){
  const values=cfg.series.flatMap(ser=>samples.filter(p=>inRange(p.metrics_at)).map(p=>nonnegative(ser.value(p))).filter(v=>v!==null));
  const [lo,hi]=loadAxis(cfg,values);
  const fx=at=>l+(at-start)*(w-l-r)/(end-start), fy=v=>t+plotH-(Math.max(lo,Math.min(hi,v))-lo)*plotH/(hi-lo);
- const gap=Math.max((entry?.step||300)*2.5,range==='live'?600:range==='4h'?900:1800);
+ const gap=Math.max((entry?.step||300)*2.5,{live:180,'1h':600,'4h':900}[range]||1800);
  const drawn=cfg.series.map((ser,i)=>{
   const color=CHART_COLORS[ser.tone], fade=`lg-${cfg.id}-${i}`, points=[], runs=[];
   let run=null;
@@ -1140,7 +1140,7 @@ function buildLoadMiniCard(cfg,entry,range,node){
    const v=nonnegative(ser.value(p)), at=p.metrics_at;
    if(v===null||!inRange(at)){run=null;continue;}
    if(run&&(at-run.at(-1).at>gap||at<run.at(-1).at))run=null;
-   const point={at,v,x:fx(at),y:fy(v),raw:p};
+   const point={at,v,x:fx(at),y:fy(v),raw:p,top:nonnegative(ser.top?.(p))};
    if(run)run.push(point);else runs.push(run=[point]);
    points.push(point);
   }
@@ -1156,21 +1156,23 @@ function buildLoadMiniCard(cfg,entry,range,node){
   y:[0,0.5,1].map(f=>[fy(lo+(hi-lo)*f),tick(lo+(hi-lo)*f)]),
   x:[[0,'start'],[0.33],[0.67],[1,'end']].map(([f,anchor])=>[fx(start+(end-start)*f),axisText(start+(end-start)*f),anchor]),
   defs:drawn.map(d=>d.def).join(''),layers:drawn.map(d=>d.svg).join(''),
-  ...cfg.header(node,values),note,nodata:values.length?'':'所选时段暂无样本',span:'历史趋势',
+  ...cfg.header(node,values,drawn.flatMap(d=>d.series.points).map(p=>p.top??p.v)),note,nodata:values.length?'':'所选时段暂无样本',span:'历史趋势',
  });
 }
 function loadGridMarkup(n,entry,range){
  const liveSnap=range==='live'?entry?.samples?.at(-1)?.metrics:null;
  const curNode=liveSnap?{...n,metrics:liveSnap}:n;
- const statSummary=(vals)=>{
+ const statSummary=(vals,peaks)=>{
   if(!vals.length)return {main:'未采集',sub:'均值 / P95 / 峰值'};
-  const s=[...vals].sort((a,b)=>a-b), avg=s.reduce((a,b)=>a+b,0)/s.length, p95=s[Math.min(s.length-1,Math.ceil(s.length*0.95)-1)], pk=s[s.length-1];
+  const s=[...vals].sort((a,b)=>a-b), avg=s.reduce((a,b)=>a+b,0)/s.length, p95=s[Math.min(s.length-1,Math.ceil(s.length*0.95)-1)], pk=Math.max(...peaks);
   return {main:`${avg.toFixed(1)}%`,sub:`P95 ${p95.toFixed(1)}% · 峰 ${pk.toFixed(1)}%`};
  };
+ // A point that stands for several readings is their average; `top` is the highest of them.
+ const jumpy=(key,fmt)=>({value:s=>s.metrics?.[key],top:s=>s.metrics?.peak?.[key],fmt});
  const used=key=>(v,p)=>`${v.toFixed(1)}% (${bytes(p.metrics[key])})`;
  const cards=[
   {id:'cpu',title:'CPU',tone:'blue',unit:'%',defaultHi:100,
-   series:[{label:'CPU',tone:'blue',value:s=>s.metrics?.cpu_percent,fmt:v=>`${v.toFixed(2)}%`}],
+   series:[{label:'CPU',tone:'blue',...jumpy('cpu_percent',v=>`${v.toFixed(2)}%`)}],
    header:({metrics:m})=>({main:percent(m?.cpu_percent),sub:'使用率'})},
   {id:'mem',title:'内存',tone:'violet',unit:'%',defaultHi:100,
    series:[{label:'内存',tone:'violet',value:s=>ratio(s.metrics,'memory_used_bytes','memory_total_bytes'),fmt:used('memory_used_bytes')}],
@@ -1180,16 +1182,16 @@ function loadGridMarkup(n,entry,range){
    header:({metrics:m})=>({main:fraction(m?.root_disk_used_bytes,m?.root_disk_total_bytes),sub:'根文件系统'})},
   {id:'net',title:'网络',tone:'emerald',unit:'rate',
    series:[
-    {label:'下行',tone:'emerald',value:s=>s.metrics?.rx_bytes_per_second,fmt:v=>bytes(v,true)},
-    {label:'上行',tone:'blue',value:s=>s.metrics?.tx_bytes_per_second,fmt:v=>bytes(v,true)}
+    {label:'下行',tone:'emerald',...jumpy('rx_bytes_per_second',v=>bytes(v,true))},
+    {label:'上行',tone:'blue',...jumpy('tx_bytes_per_second',v=>bytes(v,true))}
    ],
    header:({metrics:m})=>({main:`↓ ${bytes(m?.rx_bytes_per_second,true)}`,sub:`↑ ${bytes(m?.tx_bytes_per_second,true)}`})},
   {id:'steal',domId:'live-perf-steal',title:'CPU steal',tone:'cyan',unit:'%',defaultHi:5,
-   series:[{label:'steal',tone:'cyan',value:s=>s.metrics?.cpu_steal_percent,fmt:v=>`${v.toFixed(2)}%`}],
-   header:(_node,values)=>statSummary(values)},
+   series:[{label:'steal',tone:'cyan',...jumpy('cpu_steal_percent',v=>`${v.toFixed(2)}%`)}],
+   header:(_node,values,peaks)=>statSummary(values,peaks)},
   {id:'iowait',domId:'live-perf-iowait',title:'iowait',tone:'amber',unit:'%',defaultHi:5,
-   series:[{label:'iowait',tone:'amber',value:s=>s.metrics?.cpu_iowait_percent,fmt:v=>`${v.toFixed(2)}%`}],
-   header:(_node,values)=>statSummary(values)},
+   series:[{label:'iowait',tone:'amber',...jumpy('cpu_iowait_percent',v=>`${v.toFixed(2)}%`)}],
+   header:(_node,values,peaks)=>statSummary(values,peaks)},
  ];
  return `<div class="load-grid">${cards.map(c=>buildLoadMiniCard(c,entry,range,curNode)).join('')}</div>`;
 }
@@ -1207,9 +1209,10 @@ function handleLoadHover(svg,clientX){
  line.setAttribute('x1',snap.x.toFixed(1));line.setAttribute('x2',snap.x.toFixed(1));
  line.classList.add('on');
  wrap.querySelector('.load-dots').innerHTML=read.map(({s,p})=>`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" class="load-cur-dot" stroke="${CHART_COLORS[s.tone]}" stroke-width="2.2"/>`).join('');
- tip.innerHTML=`<div class="load-tip-time">${liveEsc(m.timeText(snap.at))}</div>${read.map(({s,p})=>`<div class="load-tip-row"><span><i class="ld-dot ld-${s.tone}"></i>${liveEsc(s.label)}</span><b>${liveEsc(s.fmt(p.v,p.raw))}</b></div>`).join('')}`;
+ tip.innerHTML=`<div class="load-tip-time">${liveEsc(m.timeText(snap.at))}</div>${read.map(({s,p})=>`<div class="load-tip-row"><span><i class="ld-dot ld-${s.tone}"></i>${liveEsc(s.label)}</span><b>${liveEsc(s.fmt(p.v,p.raw))}${p.top>p.v?`<small>峰 ${liveEsc(s.fmt(p.top,p.raw))}</small>`:''}</b></div>`).join('')}`;
  const box=wrap.getBoundingClientRect(), left=clientX-box.left;
- positionLiveElement(tip,{left:Math.max(6,Math.min(box.width-168,left>box.width*0.58?left-166:left+14))+'px'});
+ const width=tip.offsetWidth;
+ positionLiveElement(tip,{left:Math.max(6,Math.min(box.width-width,left>box.width*0.58?left-width-14:left+14))+'px'});
  tip.classList.add('on');
 }
 function clearLoadHover(){
@@ -1221,7 +1224,7 @@ function perfLoadSection(n){
  const count=entry?.samples?.length||0;
  const end=entry?.end||Math.floor(Date.now()/1000), start=end-rangeDelta[currentRange];
  const meta=`<span class="load-meta-txt">覆盖 ${dayClockText(start)} - ${dayClockText(end)}</span><span class="load-meta-txt">采样 ${count} 个点</span>`;
- const switcher=`${segment('data-history-range-select',[['live','实时'],['4h','4h'],['24h','24h'],['7d','7d'],['30d','30d']],currentRange,'负载时段')}<button type="button" class="btn sm" id="live-history-refresh" aria-label="刷新负载">↻</button>`;
+ const switcher=`${segment('data-history-range-select',[['live','实时'],['1h','1h'],['4h','4h'],['24h','24h'],['7d','7d'],['30d','30d']],currentRange,'负载时段')}<button type="button" class="btn sm" id="live-history-refresh" aria-label="刷新负载">↻</button>`;
  return `<section class="card live-card load-panel"><div class="load-panel-head"><h3>负载图表</h3><div class="load-panel-right">${meta}${switcher}</div></div><div id="live-history-body" data-history-node="${n.id}" data-history-range="${currentRange}">${loadGridMarkup(n,entry,currentRange)}</div></section>`;
 }
 function updateHistoryViews(id,range,entry){
@@ -1890,7 +1893,7 @@ function appendLiveHistory(cur){
  const {metrics_at,metrics}=cur, sample={seen_at:metrics_at,metrics_at,metrics};
  const points=entry.samples;
  entry.end=Math.max(entry.end||0,metrics_at);
- const cutoff=entry.end-3600;
+ const cutoff=entry.end-rangeDelta.live;
  if(metrics_at<cutoff)return;
  // Normally append at the tail. A second heartbeat in the same second replaces it.
  let i=points.length;
@@ -2491,7 +2494,7 @@ function boot(){
  render();refresh(fromSnap);startPublicStream();
  setInterval(refreshLive,5000);
  setInterval(()=>{if(!document.hidden&&state.drag===null&&!globePose.drag&&!live$('relay-dialog')?.open)refresh(true);},30000);
- setInterval(()=>{if(!sseActive&&!document.hidden&&!document.querySelector('.load-tip.on')){const r=routeFromHash();if(r.view==='node'&&state.tab==='性能'&&currentRange==='live')requestHistory(r.id,'live',true,true);}},5000);
+ setInterval(()=>{if((currentRange==='1h'||currentRange==='live'&&!sseActive)&&!document.hidden&&!document.querySelector('.load-tip.on')){const r=routeFromHash();if(r.view==='node'&&state.tab==='性能')requestHistory(r.id,currentRange,false,true);}},5000);
  setInterval(pollObservations,5000);
 }
 if(window.LiveObs&&window.LiveMonitor&&window.LiveCompare)boot();

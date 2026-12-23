@@ -323,6 +323,25 @@ class RealtimeTests(unittest.TestCase):
                 buckets = c.execute(f'SELECT bucket FROM {table} WHERE node_id=? ORDER BY bucket', (nid,))
                 self.assertEqual([row[0] for row in buckets], [self.now - 300, self.now])
 
+    def test_load_history_keeps_averages_and_peaks(self):
+        self.start()
+        self.now = start = self.now // 300 * 300 + 300
+        nid, token = self.enroll()
+        # A calm minute with one spike, then a minute at another level.
+        for cpu in (10, 10, 90, 10) + (40,) * 4:
+            self.api(HEARTBEAT, {'metrics': {'cpu_percent': cpu, 'memory_used_bytes': 100, 'memory_total_bytes': 200}}, token)
+            self.now += 15
+        read = lambda period: [
+            (s['seen_at'], s['metrics']['cpu_percent'], s['metrics'].get('peak', {}).get('cpu_percent'))
+            for s in self.api(f'/api/nodes/{nid}/metrics?range={period}')['samples']]
+        self.assertEqual(read('1h'), [(start, 30, 90), (start + 60, 40, 40)])
+        self.assertEqual(len(read('live')), 8)
+        self.srv.flush_dirty_heartbeats(force=True)
+        self.assertEqual(read('4h'), [(self.now - 15, 35, 90)])
+        # A restarted server has nothing in memory; the hour falls back to what is stored.
+        self.srv.live_telemetry.clear()
+        self.assertEqual(read('1h'), [(self.now - 15, 35, 90)])
+
     def test_thirty_day_history_covers_both_ends(self):
         self.start()
         nid, token = self.enroll()

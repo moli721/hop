@@ -948,6 +948,9 @@ c.commit();c.close()`,path.join(dir,'test.sqlite3'),String(id),String(nowSec)]);
   await until(()=>ev("document.querySelector('#live-bench-box')?.textContent.includes('40,000')"));
   assert(await ev("document.querySelector('#live-perf-steal').textContent.includes('0.4%') && document.querySelector('#live-perf-iowait').textContent.includes('1.2%')"));
   await until(()=>ev(publicStreamOpen));
+  await until(()=>ev(`historyStore.get('${id}:1h')?.samples.length>0`));
+  await ev("document.querySelector('[data-history-range-select=live]').click()");
+  await until(()=>ev(`Array.isArray(historyStore.get('${id}:live')?.samples) && document.querySelectorAll('#live-history-body[data-history-range=live] svg.load-svg').length===6`));
   await checkLive('six live performance charts SSE',()=>api('/api/agent/heartbeat',{metrics:{
    cpu_percent:51.7,cpu_steal_percent:0.4,cpu_iowait_percent:1.2,memory_used_bytes:512,memory_total_bytes:1024
   }},token),`historyStore.get('${id}:live')?.samples.at(-1)?.metrics?.cpu_percent===51.7 &&
