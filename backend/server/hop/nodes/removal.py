@@ -13,8 +13,9 @@ NODE_TABLES = (
     'route_traces', 'route_changes', 'speed_samples', 'benchmark_samples',
     'scheduled_tasks', 'block_checks', 'target_nodes',
 )
-FORWARDER_TABLES = (
-    'forwarder_node_links', 'forwarder_manual_unlinks', 'forwarder_pending_tickets', 'forwarder_ssh_deployments',
+# In the order their references allow. The engine has cleaned the machine by now; these are what it left.
+FORWARDING_TABLES = (
+    'enroll_tokens', 'subscription_members', 'singbox_users', 'forwarding_metrics', 'forwarding_agents',
 )
 
 
@@ -22,8 +23,9 @@ def delete_node_records(c: sqlite3.Connection, node_id: int) -> None:
     """Delete a machine inside the caller's transaction; its latency samples are only queued for deletion."""
     for table in NODE_TABLES:
         c.execute(f'DELETE FROM {table} WHERE node_id=?', (node_id,))
-    for table in FORWARDER_TABLES:
-        c.execute(f'DELETE FROM {table} WHERE monitor_node_id=?', (node_id,))
+    for table in FORWARDING_TABLES:
+        c.execute(f'DELETE FROM {table} WHERE node_id=?', (node_id,))
+    c.execute('DELETE FROM forwarding_nodes WHERE id=?', (node_id,))
     enqueue_latency_purge(c, 'node', node_id)
     c.execute(
         'DELETE FROM alert_states WHERE state_key IN (?,?,?,?) OR state_key LIKE ?',

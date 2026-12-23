@@ -38,45 +38,11 @@ ROLLUP_COLUMNS = 'node_id,target_id,family,measured_at,sent,lost,rtt_ms,samples'
 # 20:00 through 01:00 the next day, UTC+8.
 PEAK_HOURS = '((measured_at+28800)%86400>=72000 OR (measured_at+28800)%86400<3600)'
 
-ROLLUP_SCHEMA = '''
-CREATE TABLE IF NOT EXISTS latency_rollup_5m(target_id INTEGER NOT NULL, node_id INTEGER NOT NULL,
- family TEXT NOT NULL, bucket INTEGER NOT NULL, measured_at INTEGER NOT NULL, status TEXT NOT NULL,
- rtt_ms REAL, sent INTEGER NOT NULL, lost INTEGER NOT NULL, samples INTEGER NOT NULL,
- PRIMARY KEY(target_id,node_id,family,bucket)) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS latency_rollup_5m_node ON latency_rollup_5m(node_id,bucket);
-CREATE INDEX IF NOT EXISTS latency_rollup_5m_bucket ON latency_rollup_5m(bucket);
-CREATE TABLE IF NOT EXISTS latency_rollup_1h(target_id INTEGER NOT NULL, node_id INTEGER NOT NULL,
- family TEXT NOT NULL, bucket INTEGER NOT NULL, measured_at INTEGER NOT NULL, status TEXT NOT NULL,
- rtt_ms REAL, sent INTEGER NOT NULL, lost INTEGER NOT NULL, samples INTEGER NOT NULL,
- PRIMARY KEY(target_id,node_id,family,bucket)) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS latency_rollup_1h_node ON latency_rollup_1h(node_id,bucket);
-CREATE INDEX IF NOT EXISTS latency_rollup_1h_bucket ON latency_rollup_1h(bucket);
-CREATE INDEX IF NOT EXISTS latency_target_idx ON latency_samples(target_id,measured_at);
-CREATE INDEX IF NOT EXISTS latency_node_bucket_idx ON latency_samples(node_id,bucket);
-DROP INDEX IF EXISTS latency_node_idx;
-CREATE TABLE IF NOT EXISTS latency_purge_queue(
- kind TEXT NOT NULL CHECK(kind IN ('node','target')),
- entity_id INTEGER NOT NULL,
- max_measured_at INTEGER,
- queued_at INTEGER NOT NULL,
- PRIMARY KEY(kind,entity_id)
-);
-CREATE TABLE IF NOT EXISTS target_id_counter(
- id INTEGER PRIMARY KEY CHECK(id=1),
- last_id INTEGER NOT NULL
-);
-'''
-
 TIERS = {
     'raw': (),
     '5m': (('latency_rollup_5m', WM_5M_KEY, STEP_5M),),
     '1h': (('latency_rollup_1h', WM_1H_KEY, STEP_1H), ('latency_rollup_5m', WM_5M_KEY, STEP_5M)),
 }
-
-
-def ensure_rollup_schema(conn: sqlite3.Connection) -> None:
-    """Create rollup tables and supporting indexes (idempotent)."""
-    conn.executescript(ROLLUP_SCHEMA)
 
 
 def get_watermark(conn: sqlite3.Connection, key: str) -> int | None:

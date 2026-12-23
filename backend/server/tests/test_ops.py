@@ -490,34 +490,6 @@ class OpsFeaturesTest(unittest.TestCase):
         ran2 = maybe_run_scheduled_backup(self.db_path, self.srv.connection, now=1800000100)
         self.assertIsNone(ran2)
 
-        # Built-in forwarder database alongside Hop DB is snapshotted and rotated independently
-        fwd_dir = self.db_path.parent / 'forwarder'
-        fwd_dir.mkdir(parents=True, exist_ok=True)
-        fwd_db = fwd_dir / 'forwarder.db'
-        with closing(sqlite3.connect(str(fwd_db))) as fc:
-            fc.execute('CREATE TABLE routes (id INTEGER PRIMARY KEY, name TEXT)')
-            fc.execute("INSERT INTO routes(name) VALUES ('HK-Relay')")
-            fc.commit()
-        for idx in range(3):
-            dual = create_local_backup(self.db_path, bdir, compress=True, retention_count=2, now=1850000000 + idx * 10)
-            self.assertIn('forwarder_backup', dual)
-            self.assertRegex(str(dual['forwarder_backup']), BACKUP_NAME_RE)
-        code, _, dual_list_raw = _req(self.base_url, '/api/admin/backups', cookie=self.cookie)
-        self.assertEqual(code, 200)
-        dual_list = json.loads(dual_list_raw)['backups']
-        primary_snaps = [b for b in dual_list if not b['name'].startswith('hop-forwarder-backup-')]
-        forwarder_snaps = [b for b in dual_list if b['name'].startswith('hop-forwarder-backup-')]
-        self.assertEqual(len(primary_snaps), 2)
-        self.assertEqual(len(forwarder_snaps), 2)
-        fwd_dl_name = forwarder_snaps[0]['name']
-        code, _, fwd_gz = _req(self.base_url, f'/api/admin/backups/download/{fwd_dl_name}', cookie=self.cookie)
-        self.assertEqual(code, 200)
-        fwd_restored = Path(self.tmp.name) / 'fwd_restored.sqlite3'
-        fwd_restored.write_bytes(gzip.decompress(fwd_gz))
-        with closing(sqlite3.connect(str(fwd_restored))) as frc:
-            self.assertEqual(frc.execute('PRAGMA quick_check').fetchone(), ('ok',))
-            self.assertEqual(frc.execute('SELECT name FROM routes').fetchone(), ('HK-Relay',))
-
         # Disk headroom guard refuses snapshot when free space falls below reserve
         with self.assertRaises(OSError) as disk_err:
             ensure_backup_disk_space(bdir, self.db_path, min_free_bytes=10**16)

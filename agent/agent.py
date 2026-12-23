@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 import warnings
 
-VERSION = "2.15.0"
+VERSION = "2.16.0"
 INTERVAL = 1
 RETRY_MIN_DELAY = 2
 PROBE_INTERVAL = 300
@@ -2465,57 +2465,6 @@ class SelfUpgradeRunner:
             partial.unlink(missing_ok=True)
 
 
-class ForwardEnrollRunner:
-    """Installs the forwarder with the panel's own script, once per one-time token."""
-
-    def __init__(self, url, allow_loopback=False):
-        self.allow_loopback = allow_loopback or url.startswith('http://127.0.0.1')
-        self.background = Background('hop-forward-enroll')
-        self.last_trigger = 0
-        self.done = set()
-
-    def maybe_run(self, url, agent_token, task):
-        panel_url, enroll_token, trigger_at = task['panel_url'].rstrip('/'), task['token'], task['trigger_at']
-        if (not re.fullmatch('[A-Za-z0-9_-]{12,128}', enroll_token) or re.search(r'[\s\x00-\x1f]', panel_url)
-                or not panel_url.startswith(('https://', 'http://127.0.0.1') if self.allow_loopback else 'https://')
-                or self.background.running() or trigger_at <= self.last_trigger or enroll_token in self.done):
-            return False
-        self.last_trigger = trigger_at
-        self.background.start(self._execute, url, agent_token, panel_url, enroll_token, trigger_at)
-        return True
-
-    def _execute(self, url, agent_token, panel_url, enroll_token, trigger_at):
-        try:
-            exit_code, output = self._install(panel_url, enroll_token)
-        except subprocess.TimeoutExpired:
-            exit_code, output = 124, '自动安装转发内核超时，请使用下方单行命令或 SSH 激活'
-        except Exception as err:
-            exit_code, output = 1, f'自动开启转发异常：{err}'
-        if exit_code == 0:
-            self.done.add(enroll_token)
-        lines = [line.strip() for line in re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', output).splitlines() if line.strip()]
-        deliver(url, agent_token, '/api/agent/forward-enroll', {
-            'token': enroll_token,
-            'trigger_at': trigger_at,
-            'ok': exit_code == 0,
-            'exit_code': exit_code,
-            'detail': ' | '.join(lines[-4:])[:360],
-        })
-
-    def _install(self, panel_url, enroll_token):
-        """(exit code, output) of the panel's script."""
-        if not self.allow_loopback and sys.platform != 'linux':
-            return 1, '目标系统非 Linux，无法自动安装转发内核'
-        if not self.allow_loopback and os.geteuid() != 0:
-            return 1, '当前探针非 root 运行，请使用单行命令或 SSH 激活'
-        with _open(f'{panel_url}/enroll.sh', timeout=25.0, redirects=False) as response:
-            script = response.read(262144 + 1)
-        if len(script) > 262144 or b'\x00' in script or not script.lstrip().startswith(b'#!/bin/sh'):
-            return 1, '转发安装脚本校验未通过'
-        result = subprocess.run(['/bin/sh', '-s', '--', panel_url, enroll_token], input=script, capture_output=True, timeout=180)
-        return result.returncode, (result.stdout + b'\n' + result.stderr).decode('utf-8', 'replace')
-
-
 def run(path, once):
     if sys.platform == 'linux':
         threading.stack_size(512 * 1024)
@@ -2541,7 +2490,6 @@ def run(path, once):
     routes, scoped_routes = (Check(name, functools.partial(run_routes, geo), send, delay=600, on_request=True)
                              for name in ('hop-route-trace', 'hop-route-scoped'))
     upgrade = SelfUpgradeRunner(url, path)
-    enroll = ForwardEnrollRunner(url)
 
     def follow(config, tasks):
         """Start whatever is due by the panel's settings, and the one-time tasks that came with this answer."""
@@ -2553,8 +2501,6 @@ def run(path, once):
             return
         if tasks.get('agent_upgrade'):
             upgrade.maybe_upgrade(tasks['agent_upgrade'])
-        if tasks.get('forward_enroll'):
-            enroll.maybe_run(url, token, tasks['forward_enroll'])
         for key, check in checks.items():
             if config.get(key):
                 check.poll(config[key])
@@ -2641,7 +2587,9 @@ def main():
                 raise AgentError('Create the state directory before enrollment.')
             result = post(url, '/api/agent/enroll', {'token': read_token(opts.token_stdin), 'hostname': socket.gethostname()})
             store_state(opts.state, {'url': url, 'id': check_id(result.get('id')), 'token': check_token(result.get('token'))})
-            print('Enrollment saved.')
+            print('Enrollment saved.', file=sys.stderr)
+            if result.get('forward_token'):
+                print(check_token(result['forward_token']))  # install.sh reads it to turn on forwarding
         else:
             run(opts.state, opts.once)
     except AgentError as err:

@@ -7,6 +7,7 @@ AGENT_DIR = APP_ROOT / 'agent'
 FRONTEND_DIR = APP_ROOT / 'frontend'
 ADMIN_DIR = FRONTEND_DIR / 'admin'
 SITE_DIR = FRONTEND_DIR / 'site'
+FORWARDING_DIST = FRONTEND_DIR / 'forwarding' / 'dist'
 DATA_DIR = SERVER_DIR / 'data'
 AGENT_SCRIPT = AGENT_DIR / 'agent.py'
 
@@ -23,10 +24,11 @@ STATIC_FILES = {
     '/favicon.ico': FRONTEND_DIR / 'favicon.ico',
     '/agent.py': AGENT_SCRIPT,
     '/enroll.sh': AGENT_DIR / 'install.sh',
-    '/install-agent.sh': AGENT_DIR / 'install.sh',
     '/uninstall-agent.sh': AGENT_DIR / 'uninstall.sh',
     '/update-agent.sh': AGENT_DIR / 'update.sh',
     '/hop-agent.service': AGENT_DIR / 'hop-agent.service',
+    '/forwarding.sh': AGENT_DIR / 'forwarding.sh',
+    '/uninstall-forwarding.sh': AGENT_DIR / 'uninstall-forwarding.sh',
 }
 
 # The admin page's script: js/<name>.js in this order, served as one /admin.js.

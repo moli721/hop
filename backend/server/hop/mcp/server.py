@@ -12,9 +12,7 @@ from urllib.parse import urlsplit
 from hop import __version__
 from hop.audit import audit
 from hop.errors import Problem
-from hop.forwarding.bridge import ForwarderBridgeError
-from hop.forwarding.nodes import redact_forwarder_text
-from hop.forwarding.orchestrator import ReservationTimeoutError
+from hop.forwarding.engine import EngineError
 from hop.mcp.access import MCP_TOKEN_RE, McpKeyLimit, McpSessionStore
 from hop.mcp.arguments import ToolError, validate_tool_arguments
 from hop.mcp.forwarding_tools import ForwardingTools
@@ -222,7 +220,7 @@ class McpRuntime(MonitoringTools, ForwardingTools, ManageTools):
             answer = getattr(self, tool['name'].replace('hop_', '_tool_', 1))
             payload = answer(given, token)
             is_error = bool(payload.pop('_mcp_is_error', False))
-        except (ToolError, Problem, ForwarderBridgeError, ValueError) as exc:
+        except (ToolError, Problem, EngineError, ValueError) as exc:
             payload, is_error = _failure(exc), True
         text = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
         return {'content': [{'type': 'text', 'text': text}], 'structuredContent': payload, 'isError': is_error}
@@ -304,11 +302,8 @@ def _refused_tier(tool: dict[str, Any], token: Any) -> str | None:
 def _failure(exc: Exception) -> dict[str, Any]:
     if isinstance(exc, ToolError):
         return {'ok': False, 'code': exc.code, 'error': exc.message, **exc.extra}
-    if isinstance(exc, ReservationTimeoutError):
-        return {'ok': False, 'code': 'reservation_timeout', 'error': exc.message}
     if isinstance(exc, Problem):
         return {'ok': False, 'code': f'http_{exc.code}', 'error': exc.message}
-    if isinstance(exc, ForwarderBridgeError):
-        code = exc.code or f'forwarder_{exc.status}'
-        return {'ok': False, 'code': code, 'error': redact_forwarder_text(str(exc))}
+    if isinstance(exc, EngineError):
+        return {'ok': False, 'code': exc.code or f'forwarding_http_{exc.status}', 'error': exc.message}
     return {'ok': False, 'code': 'validation_error', 'error': str(exc)}

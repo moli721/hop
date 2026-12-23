@@ -35,25 +35,13 @@ ALLOWED_VALUES = {
 }
 
 BACKUP_NAME_RE = re.compile(
-    r'^hop(?:-forwarder)?-backup-\d{8}-\d{6}(?:-[a-f0-9]{4})?\.sqlite3(?:\.gz)?$'
+    r'^hop-backup-\d{8}-\d{6}(?:-[a-f0-9]{4})?\.sqlite3(?:\.gz)?$'
 )
 
 
 def backups_dir_for(db_path: Path) -> Path:
     """Return the dedicated snapshot directory alongside the active SQLite database."""
     return db_path.parent / 'backups'
-
-
-def forwarder_db_for(db_path: Path) -> Path | None:
-    """Locate the built-in forwarding SQLite database beside the primary Hop DB."""
-    override = os.environ.get('HOP_FORWARDER_DB', '').strip()
-    cand = Path(override) if override else (db_path.parent / 'forwarder' / 'forwarder.db')
-    try:
-        if cand.is_file() and not cand.is_symlink():
-            return cand
-    except OSError:
-        return None
-    return None
 
 
 def _config_error(key: str, value: object) -> str:
@@ -86,7 +74,7 @@ def save_backup_config(c: sqlite3.Connection, cfg: dict[str, object]) -> None:
     write_setting(c, 'backup_config', cfg)
 
 
-def _online_sqlite_copy(db_path: Path, raw_dst: Path) -> None:
+def online_sqlite_copy(db_path: Path, raw_dst: Path) -> None:
     """Copy a live WAL SQLite database into raw_dst consistently without writer starvation."""
     src_uri = f'{db_path.resolve().as_uri()}?mode=ro'
     try:
@@ -111,12 +99,6 @@ def ensure_backup_disk_space(
 ) -> None:
     """Verify target_dir has enough free disk space for hot copy + safety reserve."""
     db_bytes = db_path.stat().st_size if db_path.exists() else 0
-    fwd_db = forwarder_db_for(db_path)
-    if fwd_db is not None:
-        try:
-            db_bytes += fwd_db.stat().st_size
-        except OSError:
-            pass
     multiplier = 1.45 if compress else 1.15
     required = int(db_bytes * multiplier) + min_free_bytes
     try:
@@ -129,16 +111,16 @@ def ensure_backup_disk_space(
         raise OSError(f'磁盘可用空间不足（剩余 {free_mb} MB，安全快照至少需要 {req_mb} MB 可用空间）')
 
 
-def _write_snapshot_file(src_db: Path, dest_dir: Path, prefix: str, now: int, compress: bool) -> Path:
+def _write_snapshot_file(src_db: Path, dest_dir: Path, now: int, compress: bool) -> Path:
     """Write one verified SQLite snapshot into dest_dir atomically."""
     stamp = dt.datetime.fromtimestamp(now, tz=BEIJING_TZ).strftime('%Y%m%d-%H%M%S')
     ext = '.sqlite3.gz' if compress else '.sqlite3'
-    final_path = dest_dir / f'{prefix}-{stamp}{ext}'
+    final_path = dest_dir / f'hop-backup-{stamp}{ext}'
     if final_path.exists():
-        final_path = dest_dir / f'{prefix}-{stamp}-{secrets.token_hex(2)}{ext}'
+        final_path = dest_dir / f'hop-backup-{stamp}-{secrets.token_hex(2)}{ext}'
     with tempfile.TemporaryDirectory(prefix='.tmp-', dir=dest_dir) as tmp_dir:
         snapshot = Path(tmp_dir) / 'raw.sqlite3'
-        _online_sqlite_copy(src_db, snapshot)
+        online_sqlite_copy(src_db, snapshot)
         if compress:
             raw, snapshot = snapshot, Path(tmp_dir) / final_path.name
             with raw.open('rb') as f_in, gzip.open(snapshot, 'wb', compresslevel=5) as f_out:
@@ -153,7 +135,7 @@ def create_temp_snapshot(db_path: Path, *, compress: bool = True) -> Path:
     tmp_dir = Path(tempfile.mkdtemp(prefix='hop-export-'))
     try:
         ensure_backup_disk_space(tmp_dir, db_path, compress=compress)
-        return _write_snapshot_file(db_path, tmp_dir, 'hop-backup', int(time.time()), compress)
+        return _write_snapshot_file(db_path, tmp_dir, int(time.time()), compress)
     except Exception:
         shutil.rmtree(tmp_dir, ignore_errors=True)
         raise
@@ -169,16 +151,12 @@ def _describe(path: Path) -> dict[str, object]:
     }
 
 
-def _is_forwarder(name: str) -> bool:
-    return name.startswith('hop-forwarder-backup-')
-
-
 def list_local_backups(dest_dir: Path) -> list[dict[str, object]]:
     """List verified local backup snapshot files newest-first."""
     if not dest_dir.is_dir() or dest_dir.is_symlink():
         return []
     found = [_describe(p) for p in dest_dir.iterdir() if resolve_backup_file(dest_dir, p.name)]
-    return sorted(found, key=lambda b: (b['created_at'], not _is_forwarder(b['name']), b['name']), reverse=True)
+    return sorted(found, key=lambda b: (b['created_at'], b['name']), reverse=True)
 
 
 def resolve_backup_file(dest_dir: Path, filename: object) -> Path | None:
@@ -191,11 +169,9 @@ def resolve_backup_file(dest_dir: Path, filename: object) -> Path | None:
 
 
 def prune_local_backups(dest_dir: Path, retention_count: int) -> None:
-    """Delete oldest verified snapshots beyond retention_count per database family."""
-    names = [backup['name'] for backup in list_local_backups(dest_dir)]
-    for forwarder in (False, True):
-        for name in [name for name in names if _is_forwarder(name) == forwarder][max(1, retention_count):]:
-            (dest_dir / name).unlink(missing_ok=True)
+    """Delete the oldest verified snapshots beyond retention_count."""
+    for backup in list_local_backups(dest_dir)[max(1, retention_count):]:
+        (dest_dir / backup['name']).unlink(missing_ok=True)
 
 
 def create_local_backup(
@@ -206,7 +182,7 @@ def create_local_backup(
     retention_count: int = 7,
     now: int | None = None,
 ) -> dict[str, object]:
-    """Create persistent hot snapshots inside dest_dir (including built-in forwarder DB) and prune expired backups."""
+    """Create persistent hot snapshots inside dest_dir and prune expired backups."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(dest_dir, 0o700)
@@ -218,10 +194,7 @@ def create_local_backup(
         prune_local_backups(dest_dir, retention_count - 1)
         ensure_backup_disk_space(dest_dir, db_path, compress=compress)
     now = int(time.time()) if now is None else now
-    result = _describe(_write_snapshot_file(db_path, dest_dir, 'hop-backup', now, compress))
-    fwd_db = forwarder_db_for(db_path)
-    if fwd_db is not None:
-        result['forwarder_backup'] = _write_snapshot_file(fwd_db, dest_dir, 'hop-forwarder-backup', now, compress).name
+    result = _describe(_write_snapshot_file(db_path, dest_dir, now, compress))
     prune_local_backups(dest_dir, retention_count)
     return result
 
@@ -301,9 +274,5 @@ def export_config_bundle(c: sqlite3.Connection, *, app_version: str = '') -> dic
         'exported_at_iso': dt.datetime.fromtimestamp(now, tz=BEIJING_TZ).isoformat(),
         'nodes': nodes,
         'observation_targets': targets,
-        'singbox_user_profiles': [dict(r) for r in c.execute(
-            'SELECT forwarder_user_id,address_family,public_host,public_port '
-            'FROM singbox_user_profiles ORDER BY forwarder_user_id'
-        )],
         'settings': settings,
     }

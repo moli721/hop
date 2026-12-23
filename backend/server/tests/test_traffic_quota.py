@@ -7,7 +7,6 @@ import datetime as dt
 import http.server
 import json
 import sqlite3
-import sys
 import tempfile
 import threading
 import time
@@ -18,8 +17,8 @@ from pathlib import Path
 
 from hop.monitoring import alerts
 from hop import server
-from hop.checks.route_settings import DEFAULT_ROUTE_CONFIG, load_route_config
-from hop.schema import ADMIN_SCHEMA, SCHEMA
+from hop.checks.route_settings import DEFAULT_ROUTE_CONFIG
+from hop.schema import SCHEMA
 from hop.catalogs import speed as speed_catalog
 from hop.monitoring import traffic_ledger
 
@@ -73,11 +72,8 @@ class TrafficDeltaTests(unittest.TestCase):
         c = sqlite3.connect(':memory:')
         self.addCleanup(c.close)
         c.row_factory = sqlite3.Row
-        c.executescript(traffic_ledger.TRAFFIC_LEDGER_SCHEMA + """
-            CREATE TABLE nodes(id INTEGER PRIMARY KEY, net_rx_cursor INTEGER,
-                               net_tx_cursor INTEGER, net_cursor_at INTEGER);
-            INSERT INTO nodes(id) VALUES(1);
-        """)
+        c.executescript(SCHEMA)
+        c.execute("INSERT INTO nodes(id,name,provider,location,specs,price) VALUES(1,'a','','','','')")
         midnight = int(dt.datetime(2026, 12, 1, tzinfo=traffic_ledger.BEIJING_TZ).timestamp())
         now = midnight + 2
         row = {
@@ -121,37 +117,15 @@ class TrafficDeltaTests(unittest.TestCase):
         self.assertEqual(c.execute('SELECT SUM(rx_bytes) FROM node_traffic_daily').fetchone()[0], 500)
         with c:
             traffic_ledger.flush_accrued_traffic(c, 1, cursor, daily)
-        self.assertEqual(tuple(c.execute('SELECT * FROM nodes').fetchone()), (1, 1080, 2080, now))
+        self.assertEqual(tuple(c.execute('SELECT net_rx_cursor,net_tx_cursor,net_cursor_at FROM nodes').fetchone()), (1080, 2080, now))
         self.assertEqual(before, traffic_ledger.build_ledger_traffic_summaries(c, [1], {}, now)[1])
         self.assertEqual(quota, traffic_ledger.evaluate_quotas_batch(c, [row], now)[1])
 
 
 class TrafficQuotaAndTestControlTests(unittest.TestCase):
-    def test_24h_defaults_and_legacy_21600_migration(self) -> None:
+    def test_default_intervals(self) -> None:
         self.assertEqual(speed_catalog.SPEED_INTERVAL, 604800)
         self.assertEqual(DEFAULT_ROUTE_CONFIG['interval'], 86400)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            db_path = Path(tmp) / 'mig.sqlite3'
-            c = sqlite3.connect(str(db_path))
-            c.executescript(SCHEMA + ADMIN_SCHEMA)
-            c.execute(
-                'INSERT INTO app_settings(key,value) VALUES(?,?)',
-                (speed_catalog.SPEED_CONFIG_SETTING_KEY, json.dumps({'enabled': True, 'interval': 21600, 'targets': ['四川电信']})),
-            )
-            c.execute(
-                "INSERT INTO app_settings(key,value) VALUES('route_config',?)",
-                (json.dumps({'enabled': True, 'interval': 21600, 'initial_delay': 600, 'protocols': ['tcp'], 'scope': 'all'}),),
-            )
-            c.commit()
-            c.close()
-
-            with server.HopServer(('127.0.0.1', 0), db_path, 'TestAdminPass123!', 'http://127.0.0.1:8080', auto_seed_cn=False) as srv:
-                with srv.connection() as conn:
-                    scfg = speed_catalog.load_speed_config(conn)
-                    rcfg = load_route_config(conn)
-                    self.assertEqual(scfg['interval'], 86400)
-                    self.assertEqual(rcfg['interval'], 86400)
 
     def test_billing_modes_and_cycle_window_auto_reset(self) -> None:
         # 10 GB RX, 4 GB TX
@@ -414,17 +388,9 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
 
                     req('/api/admin/session', {'username': 'admin', 'password': 'AdminPass123456!'})
 
-                    # Legacy latency/speed keys in tests_config must be silently ignored for backward compatibility
-                    cleaned_legacy = traffic_ledger.validate_tests_config({
-                        'route': True,
-                        'block': False,
-                        'latency_cn': False,
-                        'cn_scope': 'provinces',
-                        'cn_provinces': ['四川'],
-                        'cn_interval': 5,
-                    })
-                    self.assertEqual(set(cleaned_legacy.keys()), set(traffic_ledger.TEST_KEYS))
-                    self.assertFalse(cleaned_legacy['block'])
+                    chosen = traffic_ledger.validate_tests_config({'block': False})
+                    self.assertEqual(chosen, {key: key != 'block' for key in traffic_ledger.TEST_KEYS})
+                    self.assertRaises(ValueError, traffic_ledger.validate_tests_config, {'route': True})
 
                     # Enroll two nodes: by default BOTH must have ZERO latency targets (no CN, no Intl, no Custom)
                     enr = req('/api/admin/enrollments', {'name': 'Fast-SC-Node', 'auto_publish': True})

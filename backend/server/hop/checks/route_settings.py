@@ -12,7 +12,6 @@ ROUTE_CARRIERS: tuple[str, ...] = ('电信', '联通', '移动')
 ALL_ROUTE_TARGETS: tuple[str, ...] = tuple(
     f'{prov}:{car}' for prov in CN_PROVINCES for car in ROUTE_CARRIERS
 )
-_PRIORITY_TARGETS = [t for t in ALL_ROUTE_TARGETS if t.split(':')[0] in ('四川', '重庆', '北京', '上海', '广东')]
 DEFAULT_ROUTE_CONFIG: dict[str, object] = {
     'enabled': True,
     'interval': 86400,
@@ -44,7 +43,7 @@ def _in_order(targets) -> list[str]:
 
 
 def load_route_config(c: sqlite3.Connection) -> dict[str, object]:
-    """Load persisted route tracing settings with safe defaults and legacy migration."""
+    """Load persisted route tracing settings with safe defaults."""
     raw = read_setting(c, 'route_config')
     cfg = {**DEFAULT_ROUTE_CONFIG, 'targets': list(ALL_ROUTE_TARGETS), 'node_ids': stored_node_ids(c, raw.get('node_ids'))}
     for key, (kind, choices, _) in _SIMPLE_FIELDS.items():
@@ -54,8 +53,6 @@ def load_route_config(c: sqlite3.Connection) -> dict[str, object]:
         cfg['protocols'] = raw['protocols']
     if isinstance(raw.get('targets'), list):
         cfg['targets'] = _in_order({_route_target(item) for item in raw['targets']})
-    elif raw.get('scope') == 'priority':
-        cfg['targets'] = list(_PRIORITY_TARGETS)
     return cfg
 
 
@@ -86,10 +83,6 @@ def validate_route_config(body: dict[str, object], c: sqlite3.Connection, existi
             if None in wanted:
                 raise ValueError(f'不支持的路由追踪省份运营商：{item}')
         cfg['targets'] = _in_order(wanted)
-    elif 'scope' in body:
-        if body['scope'] not in ('all', 'priority'):
-            raise ValueError('追踪范围仅支持 all 或 priority')
-        cfg['targets'] = list(_PRIORITY_TARGETS if body['scope'] == 'priority' else ALL_ROUTE_TARGETS)
     else:
         cfg['targets'] = cfg['targets'] or list(ALL_ROUTE_TARGETS)
     if 'node_ids' in body:

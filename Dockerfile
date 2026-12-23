@@ -12,7 +12,7 @@ RUN npm ci
 COPY frontend/forwarding/ ./
 RUN npm run build
 
-# The forwarding service, with its pages and node agents inside the binary.
+# The forwarding engine, with the programs it installs on machines inside the binary.
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS forwarder
 ARG TARGETARCH
 ARG VERSION=dev
@@ -21,7 +21,6 @@ COPY backend/forwarder/go.mod backend/forwarder/go.sum ./
 RUN go mod download
 COPY backend/forwarder/cmd/ ./cmd/
 COPY backend/forwarder/internal/ ./internal/
-COPY --from=forwarding-pages /src/backend/forwarder/internal/webui/dist ./internal/webui/dist
 RUN set -eux; \
     for arch in amd64 arm64; do \
       GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath \
@@ -49,13 +48,13 @@ COPY frontend/favicon.svg frontend/favicon.ico /app/frontend/
 COPY frontend/admin /app/frontend/admin
 COPY frontend/site/fallback /app/frontend/site/fallback
 COPY --from=site /src/public /app/frontend/site/public
+COPY --from=forwarding-pages /src/frontend/forwarding/dist /app/frontend/forwarding/dist
 RUN chmod -R a+rX /app
 WORKDIR /app/backend/server
 ENV HOP_BIND=0.0.0.0 \
     HOP_PORT=8080 \
     HOP_DB=/data/hop.sqlite3 \
     HOP_SERVE_PUBLIC_DIR=/app/frontend/site/public \
-    HOP_ENABLE_FORWARDER=true \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 EXPOSE 8080

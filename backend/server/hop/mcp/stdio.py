@@ -13,7 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-BRIDGE_VERSION = '2.1.0'
+BRIDGE_VERSION = '3.0.0'
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):

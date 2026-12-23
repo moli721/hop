@@ -111,7 +111,7 @@ def resolve_ipv6_egress(row) -> bool | None:
     return None
 
 
-def node_json(row, admin=False, report_summary=None, network_summary=None, traffic_summary=None, block_summary=None, latest_agent_version='', traffic_quota=None, forwarder_info=None, *, cn_enabled=False, cn_probe_interval=60, intl_enabled=False):
+def node_json(row, admin=False, report_summary=None, network_summary=None, traffic_summary=None, block_summary=None, latest_agent_version='', traffic_quota=None, forwarding=None, *, show_addresses=False, cn_enabled=False, cn_probe_interval=60, intl_enabled=False):
     keys = ['id','name','provider','location','specs','price','last_seen','ipv6_configured']
     obj = {k:row[k] for k in keys}
     obj['group_name'] = row['group_name'] or ''
@@ -141,8 +141,8 @@ def node_json(row, admin=False, report_summary=None, network_summary=None, traff
     if traffic_summary: obj['traffic_summary']=traffic_summary
     if block_summary: obj['block_summary']=block_summary
     if admin:
-        if forwarder_info is not None:
-            obj['forwarder'] = forwarder_info
+        obj['forwarding'] = forwarding
+        if show_addresses:
             obj.update(public_ipv4=row['public_ipv4'], public_ipv6=row['public_ipv6'])
         av = row['agent_version'] or ''
         obj.update(

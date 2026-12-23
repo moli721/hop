@@ -1,25 +1,29 @@
-"""How monitored machines and forwarding machines belong together."""
+"""Forwarding on a machine: its connection settings, what the admin shows of it, and taking it off again."""
 from __future__ import annotations
 
 import re
 import sqlite3
-import time
+from typing import Any
 
-from hop.audit import audit
 from hop.errors import Problem
-from hop.monitoring.traffic_ledger import serialize_tests_config, serialize_traffic_config
+from hop.forwarding.engine import EngineError
 from hop.nodes.fields import text
-from hop.nodes.sorting import next_node_sort_order
-from hop.schema import next_node_id
+
+SSH_DEPLOY_SECONDS = 110.0  # the engine sets the machine up and installs the probe meanwhile
+DELETE_SECONDS = 70.0  # work queued on the machine is finished first
+_SHOWN = (
+    'host', 'ssh_port', 'ssh_user', 'auth_type', 'port_start', 'port_end', 'via_node_id', 'skip_udp_probe',
+    'ipv6_entry', 'ipv6_address', 'arch', 'os_id', 'status', 'last_seen', 'realm_version', 'udp_capable', 'ipv6_capable',
+)
 
 
-def validate_forwarder_enroll_config(config: object, *, allow_auto: bool = False) -> dict:
-    """Whitelist the Go enrollment fields. Only server configuration may set base_url."""
+def validate_connection(config: object, *, allow_auto: bool = False) -> dict:
+    """How to reach a machine and which ports it may use. With `allow_auto` the machine may tell host and port itself."""
     if config is None:
         config = {}
     if not isinstance(config, dict):
         raise Problem(400, '转发配置格式错误')
-    host = config.get('host', '')
+    host = config.get('host') or ''
     if (not isinstance(host, str) or (not host and not allow_auto)
             or any(ch.isspace() or not ch.isprintable() for ch in host)):
         raise Problem(400, '请填写不含空白字符的连接 IP 或域名')
@@ -37,69 +41,71 @@ def validate_forwarder_enroll_config(config: object, *, allow_auto: bool = False
     if via is not None and (type(via) is not int or not 0 < via < 2**63):
         raise Problem(400, '请选择有效的跳板机')
     result['via_node_id'] = via
-    for key, default in (('skip_udp_probe', False), ('install_agent', True)):
-        value = config.get(key, default)
-        if type(value) is not bool:
-            raise Problem(400, f'{key} 必须为布尔值')
-        result[key] = value
+    skip = config.get('skip_udp_probe', False)
+    if type(skip) is not bool:
+        raise Problem(400, 'skip_udp_probe 必须为布尔值')
+    result['skip_udp_probe'] = skip
     return result
 
 
-def validate_forwarder_node_update(config: object) -> dict:
-    """An empty secret preserves the existing credential on edit."""
-    if not isinstance(config, dict):
-        raise Problem(400, '转发配置格式错误')
-    result = validate_forwarder_enroll_config(config)
-    del result['install_agent']
-    auth = config.get('auth_type', 'key')
-    credential = config.get('secret', '')
+def validate_ssh_connection(config: object) -> dict:
+    """The same with a login. On edit, an empty secret keeps the stored one."""
+    result = validate_connection(config)
+    auth, credential = config.get('auth_type', 'key'), config.get('secret') or ''
     if auth not in ('key', 'password') or not isinstance(credential, str):
         raise Problem(400, 'SSH 认证方式或凭据格式错误')
-    return {**result, 'auth_type': auth, 'secret': credential,
-            'ipv6_entry': text(config, 'ipv6_entry', 128)}
+    return {**result, 'auth_type': auth, 'secret': credential, 'ipv6_entry': text(config, 'ipv6_entry', 128)}
 
 
-def redact_forwarder_text(value: str) -> str:
-    return re.sub(r'[0-9]{5,16}:[A-Za-z0-9_-]{20,80}', '[已隐藏]', value)
+def check_jump_host(c: sqlite3.Connection, config: dict) -> None:
+    via = config['via_node_id']
+    if via is not None and not c.execute('SELECT 1 FROM forwarding_nodes WHERE id=?', (via,)).fetchone():
+        raise Problem(400, '选择的跳板机不存在，或还没有开启转发')
 
 
-def forwarder_admin_data(data: dict) -> dict:
-    """Avoid echoing credentials from nested bridge responses or audit details."""
-    def clean(value):
-        if isinstance(value, dict):
-            return forwarder_admin_data(value)
-        if isinstance(value, list):
-            return [clean(item) for item in value]
-        if isinstance(value, str):
-            return redact_forwarder_text(value)
-        return value
-
-    return {key: clean(value) for key, value in data.items()
-            if key.lower() not in ('bot_token', 'token', 'secret', 'password', 'private_key', 'monitor_command')}
-
-
-def link_forwarder_node(c: sqlite3.Connection, nid: int, fid: int) -> None:
-    """A confirmed issuance supersedes address guesses and previous manual unlinks."""
-    c.execute('INSERT OR REPLACE INTO forwarder_node_links(monitor_node_id,forwarder_node_id,linked_at) '
-              'VALUES (?,?,?)', (nid, fid, int(time.time())))
-    c.execute('DELETE FROM forwarder_manual_unlinks WHERE monitor_node_id=?', (nid,))
-    c.execute('DELETE FROM forwarder_pending_tickets WHERE monitor_node_id=?', (nid,))
-    c.execute('DELETE FROM forwarder_ssh_deployments WHERE monitor_node_id=?', (nid,))
+def forwarding_details(c: sqlite3.Connection, node_id: int | None = None) -> dict[int, dict[str, Any]]:
+    """What the admin shows of one machine or of all with forwarding, by id. Never the credentials."""
+    rows = c.execute(
+        f'SELECT id,{",".join(_SHOWN)},'
+        '(SELECT count(DISTINCT route_id) FROM route_hops WHERE node_id=f.id) AS route_count,'
+        '(SELECT count(*) FROM singbox_users WHERE node_id=f.id) AS singbox_count '
+        'FROM forwarding_nodes f WHERE ? IS NULL OR id=?', (node_id, node_id))
+    details = {}
+    for row in rows:
+        shown = dict(row)
+        for key in ('skip_udp_probe', 'udp_capable', 'ipv6_capable'):
+            shown[key] = None if shown[key] is None else bool(shown[key])
+        # Go writes "2026-01-02 03:04:05.6 +0000 UTC".
+        seen = re.match(r'(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d)', shown['last_seen'] or '')
+        shown['last_seen'] = f'{seen[1]}T{seen[2]}Z' if seen else None
+        details[shown.pop('id')] = shown
+    return details
 
 
-def create_forwarder_asset(c: sqlite3.Connection, preset: dict) -> int:
-    """Create an unpublished asset without issuing a Hop credential."""
-    nid = next_node_id(c)
-    group = preset.get('group_name', '')
-    c.execute(
-        """INSERT INTO nodes(id,name,provider,location,specs,price,expires_at,auto_renew,
-               renew_cycle,group_name,group_manual,sort_order,traffic_config_json,tests_config_json,
-               published,auto_publish,agent_hash)
-           VALUES (?,?,?,?,'',?,?,?,?,?,?,?,?,?,0,0,NULL)""",
-        (nid, preset['name'], preset.get('provider', ''), preset.get('location', ''),
-         preset.get('price', ''), preset.get('expires_at', ''), int(preset.get('auto_renew', False)),
-         preset.get('renew_cycle', ''), group, int(bool(group)), next_node_sort_order(c),
-         serialize_traffic_config(preset.get('traffic_config')), serialize_tests_config(preset.get('tests_config'))),
-    )
-    audit(c, 'create', nid, detail='仅后台转发')
-    return nid
+def remove_forwarding(server: Any, node_id: int, *, actor: str, ip: str = '', records_only: bool = False) -> None:
+    """Have the engine clean a machine up before Hop forgets it. Hold no lock meanwhile: it may take a while.
+
+    A machine that cannot be reached only loses its records. One that routes or other machines
+    still need is refused.
+    """
+    with server.connection() as c:
+        if not c.execute('SELECT 1 FROM forwarding_nodes WHERE id=?', (node_id,)).fetchone():
+            return
+        needed = c.execute('SELECT 1 FROM route_hops WHERE node_id=? UNION ALL '
+                           'SELECT 1 FROM forwarding_nodes WHERE via_node_id=?', (node_id, node_id)).fetchone()
+    if not server.engine.enabled:
+        if needed:
+            raise EngineError(409, '还有链路经过这台机器，或有机器用它做跳板，请先处理好再删除', 'node_in_use')
+        return
+    for query in ('?force=1',) if records_only else ('', '?force=1'):
+        try:
+            server.engine.call('DELETE', f'/nodes/{node_id}{query}', actor=actor, ip=ip, timeout=DELETE_SECONDS)
+            return
+        except EngineError as exc:
+            if exc.status == 404:
+                return
+            if exc.code == 'node_unreachable' and not query:
+                continue
+            if exc.status == 409:
+                raise EngineError(409, exc.message, 'node_in_use') from exc
+            raise EngineError(502, f'转发没有清理成功，机器已保留：{exc.message}', exc.code) from exc

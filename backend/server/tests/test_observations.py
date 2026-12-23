@@ -23,7 +23,7 @@ sys.path.insert(0, str(AGENT_DIR))
 import agent
 from hop.monitoring import observations
 from hop.monitoring.latency_rollup import PEAK_HOURS, WM_1H_KEY, WM_5M_KEY, tiered_samples
-from hop.schema import ADMIN_SCHEMA, SCHEMA
+from hop.schema import SCHEMA
 from hop.server import HopServer
 
 
@@ -103,7 +103,6 @@ class ObservationUnitTests(unittest.TestCase):
             """Statistics of raw samples (status, rtt_ms, sent, lost) as the pages read them."""
             with sqlite3.connect(':memory:') as c:
                 c.executescript(SCHEMA)
-                c.executescript(ADMIN_SCHEMA)
                 c.executemany('INSERT INTO latency_samples VALUES(1,1,?,?,?,?,?,?,?)', [
                     ('ipv4', at, at, *sample) for at, sample in zip(range(60, 6000, 60), samples)
                 ])

@@ -10,8 +10,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from threading import BoundedSemaphore, Event, Lock, RLock, Thread
-from urllib.parse import urlsplit
 
 from hop.accounts import LoginLimit, digest, ensure_admin_account
 from hop.api.handler import Handler
@@ -19,9 +19,8 @@ from hop.audit import audit
 from hop.catalogs.intl import builtin_intl_targets, sync_intl_targets
 from hop.catalogs.zstatic import builtin_zstatic_targets, sync_zstatic_targets
 from hop.database import prepare_database
-from hop.forwarding.bridge import ForwarderBridgeClient
-from hop.forwarding.orchestrator import ForwarderRouteOrchestrator
-from hop.forwarding.proxy import ForwarderTunnelTracker
+from hop.forwarding.engine import Engine
+from hop.forwarding.gateway import Tunnels
 from hop.heartbeats import Heartbeats
 from hop.live import SseBroadcaster
 from hop.maintenance import Maintenance
@@ -68,16 +67,11 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
     def admin_url(self):
         return self._admin_url or self.public_url
 
-    def __init__(self, address, db, admin=None, public_url='http://127.0.0.1:8080', *, fast_lane: bool | None = None, auto_seed_cn=None, admin_url=None, admin_username='admin', admin_password=None, telegram_api_base=TELEGRAM_API_BASE, forwarder_bridge: ForwarderBridgeClient | None = None, geo_lookup_fn=None):
+    def __init__(self, address, db, admin=None, public_url='http://127.0.0.1:8080', *, fast_lane: bool | None = None, auto_seed_cn=None, admin_url=None, admin_username='admin', admin_password=None, telegram_api_base=TELEGRAM_API_BASE, engine: Engine | None = None, geo_lookup_fn=None):
         self.db = str(db)
-        self.forwarder_bridge = ForwarderBridgeClient() if forwarder_bridge is None else forwarder_bridge
-        self.forwarder_tunnels = ForwarderTunnelTracker()
-        self.forwarder_orchestrator = ForwarderRouteOrchestrator(
-            self.forwarder_bridge,
-            audit_callback=self._record_forwarder_async_audit,
-        )
-        self.forwarder_bridge.on_session_revoked = self.forwarder_orchestrator.invalidate_session
-        self.forwarder_link_lock = Lock()
+        self.engine = engine or Engine()
+        self.tunnels = Tunnels(self)
+        self.ssh_deployments: set[int] = set()  # machines the engine is installing forwarding on right now
         self.geo_lookup_fn = default_geo_country_lookup if geo_lookup_fn is None else geo_lookup_fn
         self.target_geo_cache: dict[str, tuple[str, float]] = {}
         high_memory = high_memory_host()
@@ -98,19 +92,6 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
         self.admin_digest = digest(admin) if (isinstance(admin, str) and admin) else None
         self.public_url = public_url.rstrip('/')
         self._admin_url = admin_url.rstrip('/') if admin_url else None
-        if self.forwarder_bridge.enabled:
-            fb_pub = (self.forwarder_bridge.public_url or '').strip().rstrip('/')
-            if not fb_pub:
-                self.forwarder_bridge.public_url = f'{self.admin_url}/fl'
-            else:
-                fb_sp = urlsplit(fb_pub)
-                fb_origin = f'{fb_sp.scheme.lower()}://{fb_sp.netloc.lower()}'
-                known_origins = {
-                    f'{urlsplit(u).scheme.lower()}://{urlsplit(u).netloc.lower()}'
-                    for u in (self.admin_url, self.public_url) if u
-                }
-                if fb_origin in known_origins and not fb_sp.path.rstrip('/'):
-                    self.forwarder_bridge.public_url = f'{self.admin_url}/fl'
         self.initial_credentials: tuple[str, str] | None = None
         self.login_limit = LoginLimit(self)
         self.live_telemetry = {}
@@ -122,7 +103,6 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
         self.route_trigger_opts = {}
         self.block_triggers = {}
         self.agent_upgrade_triggers = {}
-        self.forward_enroll_tasks: dict[int, dict[str, object]] = {}
         self.last_task_runs: dict[str, dict[int, int]] = {
             'speedtest': {},
             'ipquality': {},
@@ -176,8 +156,8 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
                 auto_seed_cn = public_url.startswith('https://')
         self.assets, self.asset_versions, self.public_bundle_assets = load_static_files(self.public_url, self.admin_url)
         self.latest_agent_sha256 = hashlib.sha256(self.assets['/agent.py']).hexdigest()
+        prepare_database(Path(self.db))
         with self.connection() as c:
-            prepare_database(c)
             init_pw = admin_password if admin_password is not None else (admin if (isinstance(admin, str) and admin) else None)
             init_must = False if init_pw else True
             uname, plain_pw = ensure_admin_account(c, admin_username or 'admin', init_pw, must_change=init_must)
@@ -191,12 +171,6 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
             if auto_seed_cn and c.execute("SELECT count(*) FROM observation_targets WHERE category='intl'").fetchone()[0] == 0:
                 sync_intl_targets(c, builtin_intl_targets())
                 audit(c, 'target_sync_intl')
-            if auto_seed_cn and not c.execute("SELECT 1 FROM app_settings WHERE key='migrated_auto_builtin_targets_v1'").fetchone():
-                c.execute("UPDATE observation_targets SET enabled=1 WHERE category IN ('cn','intl') AND enabled=0")
-                c.execute(
-                    "INSERT INTO app_settings(key,value) VALUES('migrated_auto_builtin_targets_v1','1') "
-                    'ON CONFLICT(key) DO UPDATE SET value=excluded.value'
-                )
             for kind_key, sql_q in (
                 ('speedtest', 'SELECT node_id, MAX(round_at) FROM speed_samples GROUP BY node_id'),
                 ('ipquality', "SELECT node_id, MAX(collected_at) FROM node_reports WHERE kind='ipquality' GROUP BY node_id"),
@@ -216,17 +190,6 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
             self._flush_thread.start()
         if has_pending_purge:
             self.wake_latency_purge()
-
-    def _record_forwarder_async_audit(self, action: str, target_name: str, detail: str) -> None:
-        """Persist non-blocking async route deletion or leftover warnings to audit_events."""
-        if self._closing:
-            return
-        try:
-            with self.connection() as c:
-                c.execute('BEGIN IMMEDIATE')
-                audit(c, action, target_name=target_name[:100], detail=detail[:240])
-        except sqlite3.Error:
-            pass
 
     @contextmanager
     def node_mutation(self):
@@ -276,9 +239,7 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
 
     def shutdown(self):
         self.sse.stop()
-        self.forwarder_tunnels.stop()
-        if hasattr(self, 'forwarder_orchestrator'):
-            self.forwarder_orchestrator.stop()
+        self.tunnels.stop()
         super().shutdown()
 
     def server_close(self):
@@ -287,10 +248,8 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
         self._purge_wake.set()
         if hasattr(self, 'sse'):
             self.sse.stop()
-        if hasattr(self, 'forwarder_tunnels'):
-            self.forwarder_tunnels.stop()
-        if hasattr(self, 'forwarder_orchestrator'):
-            self.forwarder_orchestrator.stop()
+        self.tunnels.stop()
+        self.engine.stop()
         self._http_pool.shutdown(wait=True)
         if self._flush_thread is not None:
             self._flush_thread.join()
@@ -322,7 +281,7 @@ class HopServer(Heartbeats, NetworkCache, Maintenance, ThreadingHTTPServer):
             for held in (
                 self.live_telemetry, self.live_latencies, self.speed_triggers, self.ipquality_triggers,
                 self.benchmark_triggers, self.bgp_triggers, self.route_triggers, self.route_trigger_opts,
-                self.block_triggers, self.agent_upgrade_triggers, self.forward_enroll_tasks,
+                self.block_triggers, self.agent_upgrade_triggers,
             ):
                 held.pop(node_id, None)
             self.traffic_cache = None

@@ -16,14 +16,12 @@ from urllib.parse import urlsplit
 
 from hop.accounts import ensure_admin_account, reset_admin_password_in_db, secret
 from hop.audit import audit
+from hop.database import prepare_database
 from hop.errors import Problem
-from hop.forwarding.bridge import (
-    ForwarderBridgeClient, ensure_forwarder_bridge_schema, reconcile_forwarder_links,
-)
+from hop.forwarding.engine import engine_from_environment
 from hop.nodes.agents import REGISTER_SECONDS, parse_semver, read_latest_agent_version
 from hop.nodes.enrollment import build_monitor_install_shell, enrollment_preset, store_enrollment
 from hop.paths import AGENT_SCRIPT, DATA_DIR, RESET_PASSWORD_COMMAND
-from hop.schema import ADMIN_SCHEMA, SCHEMA
 from hop.server import HopServer
 
 
@@ -75,13 +73,6 @@ def _validate_origin_url(url: str, env_name: str) -> str:
     return cleaned
 
 
-def _parse_forwarder_pair(value: str) -> tuple[int, int]:
-    if not re.fullmatch(r'[1-9][0-9]*:[1-9][0-9]*', value):
-        raise argparse.ArgumentTypeError('请使用 MONITOR_ID:FORWARDER_ID 格式的正整数')
-    monitor_id, forwarder_id = value.split(':')
-    return int(monitor_id), int(forwarder_id)
-
-
 @contextmanager
 def _cli_transaction(db: Path):
     # Never create an empty database if the operator supplied the wrong path.
@@ -106,23 +97,6 @@ def _issue_enrollment(ns: argparse.Namespace) -> dict:
             'command': build_monitor_install_shell(pub_url, token)}
 
 
-def _forwarder_reconcile(ns: argparse.Namespace) -> dict:
-    bridge = ForwarderBridgeClient()
-    if not bridge.enabled:
-        raise SystemExit('转发服务桥接未启用')
-    fb = bridge.list_nodes(force_refresh=True)
-    if not fb['online']:
-        raise SystemExit('转发服务离线，未变更绑定')
-    with _cli_transaction(_resolve_cli_db(ns.db)) as c:
-        ensure_forwarder_bridge_schema(c)
-        links = reconcile_forwarder_links(c, fb['nodes'], explicit_pairs=ns.pair, online=True)
-        audit(c, 'forwarder_reconcile', detail=f'CLI 对齐 {len(links)} 台机器')
-    linked = set(links.values())
-    return {'ok': True, 'forwarder_total': len(fb['nodes']), 'linked_count': len(links),
-            'unlinked_forwarder_ids': [n['id'] for n in fb['nodes'] if n['id'] not in linked],
-            'links': [{'hop_id': k, 'forwarder_id': v} for k, v in sorted(links.items())]}
-
-
 def main(argv: list[str] | None = None):
     os.umask(0o077)
     args_list = list(sys.argv[1:] if argv is None else argv)
@@ -138,20 +112,14 @@ def main(argv: list[str] | None = None):
         db = _resolve_cli_db(ns.db)
         if cmd == 'init-admin':
             db.parent.mkdir(parents=True, exist_ok=True)
-            c = sqlite3.connect(str(db), timeout=15)
-            c.row_factory = sqlite3.Row
             try:
-                c.execute('PRAGMA journal_mode=WAL')
-                c.executescript(SCHEMA + ADMIN_SCHEMA)
-                c.execute('BEGIN IMMEDIATE')
-                uname, plain = ensure_admin_account(c, ns.username or 'admin', ns.password)
-                if plain is not None:
-                    audit(c, 'admin_init')
-                c.commit()
+                prepare_database(db)
+                with _cli_transaction(db) as c:
+                    uname, plain = ensure_admin_account(c, ns.username or 'admin', ns.password)
+                    if plain is not None:
+                        audit(c, 'admin_init')
             except Problem as e:
                 raise SystemExit(e.message)
-            finally:
-                c.close()
             if ns.as_json:
                 print(json.dumps({'username': uname, 'password': plain, 'created': plain is not None}, ensure_ascii=False))
             elif plain is not None:
@@ -169,22 +137,18 @@ def main(argv: list[str] | None = None):
             title = 'Hop · 已创建管理员账号' if created else 'Hop · 管理员密码已重置（所有旧会话已注销）'
             _print_credentials_box(title, uname, plain)
         return
-    if cmd in ('issue-enrollment', 'forwarder-reconcile'):
+    if cmd == 'issue-enrollment':
         parser = argparse.ArgumentParser(prog=f'python3 -m hop {cmd}')
         parser.add_argument('--db', help='SQLite 数据库路径（默认读 HOP_DB）')
-        if cmd == 'issue-enrollment':
-            parser.add_argument('--public-url', default=os.environ.get('HOP_PUBLIC_URL', ''))
-            parser.add_argument('--name', default='')
-            parser.add_argument('--provider', default='')
-            parser.add_argument('--group', default='')
-            parser.add_argument('--no-auto-publish', action='store_true', help='接入后保持隐藏')
-            parser.add_argument('--disable-tests', default='', help='以逗号分隔的测试开关名称')
-        else:
-            parser.add_argument('--pair', action='append', default=[], type=_parse_forwarder_pair,
-                                metavar='MONITOR_ID:FORWARDER_ID', help='指定一对绑定，可重复传入')
+        parser.add_argument('--public-url', default=os.environ.get('HOP_PUBLIC_URL', ''))
+        parser.add_argument('--name', default='')
+        parser.add_argument('--provider', default='')
+        parser.add_argument('--group', default='')
+        parser.add_argument('--no-auto-publish', action='store_true', help='接入后保持隐藏')
+        parser.add_argument('--disable-tests', default='', help='以逗号分隔的测试开关名称')
         ns = parser.parse_args(rest)
         try:
-            result = _issue_enrollment(ns) if cmd == 'issue-enrollment' else _forwarder_reconcile(ns)
+            result = _issue_enrollment(ns)
         except Problem as exc:
             raise SystemExit(exc.message) from None
         except (ValueError, sqlite3.Error) as exc:
@@ -220,7 +184,7 @@ def main(argv: list[str] | None = None):
         print(json.dumps({'ok': True, 'latest_agent_version': latest_ver, 'queued_count': len(outdated), 'trigger_at': now_ts}, ensure_ascii=False))
         return
     if cmd != 'serve':
-        raise SystemExit(f'Unknown command: {cmd}. Supported commands: serve, init-admin, reset-password, upgrade-agents, issue-enrollment, forwarder-reconcile')
+        raise SystemExit(f'Unknown command: {cmd}. Supported commands: serve, init-admin, reset-password, upgrade-agents, issue-enrollment')
     url=_validate_origin_url(os.environ.get('HOP_PUBLIC_URL','http://127.0.0.1:8080'),'HOP_PUBLIC_URL')
     raw_admin_url=os.environ.get('HOP_ADMIN_URL','').strip()
     admin_url=_validate_origin_url(raw_admin_url,'HOP_ADMIN_URL') if raw_admin_url else None
@@ -232,10 +196,16 @@ def main(argv: list[str] | None = None):
         thread_stack_size(524288)
     except (ValueError, RuntimeError):
         pass
-    with HopServer((host,port), db, None, url, admin_url=admin_url, admin_username=init_user, admin_password=init_pass) as server:
+    try:
+        server = HopServer((host,port), db, None, url, admin_url=admin_url, admin_username=init_user,
+                           admin_password=init_pass, engine=engine_from_environment(db, url))
+    except Problem as e:
+        raise SystemExit(e.message) from None
+    with server:
         if server.initial_credentials:
             u, p = server.initial_credentials
             _print_credentials_box('Hop · 首次启动已自动生成管理员账号', u, p, server.admin_url + ('/' if server._admin_url else '/admin'))
+        server.engine.start()
         server.start_warmup()
         server.start_maintenance()
         print(f'Hop listening on {host}:{server.server_port}',flush=True)

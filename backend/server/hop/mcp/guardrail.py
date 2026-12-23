@@ -52,8 +52,12 @@ _WRAPPERS = {
     'nice': {'-n'},
     'ionice': {'-c', '-n', '-p', '-P', '-u'},
     'timeout': {'-k', '-s', '--kill-after', '--signal'},
+    'time': {'-f', '-o', '--format', '--output'},
+    'nohup': set(),
+    'setsid': set(),
+    'builtin': set(),
+    'busybox': set(),
 }
-_PLAIN_WRAPPERS = {'nohup', 'time', 'setsid', 'builtin', 'busybox'}
 
 _ASSIGNMENT_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*=.*$')
 _PAREN_PIECE_RE = re.compile(r"""'[^']*'?|"(?:\\.|[^"\\])*"?|\\.|.""", re.S)
@@ -168,8 +172,6 @@ def _unwrap(words: list[str]) -> tuple[str, list[str]]:
         if _ASSIGNMENT_RE.match(word):
             continue
         prog = word.rsplit('/', 1)[-1].lstrip('\\')
-        if prog in _PLAIN_WRAPPERS:
-            continue
         if prog not in _WRAPPERS:
             return prog, rest
         while rest and (rest[0].startswith('-') or prog == 'env' and _ASSIGNMENT_RE.match(rest[0])):

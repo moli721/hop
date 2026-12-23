@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import http.client
+import itertools
 import json
 import sys
 import tempfile
@@ -11,450 +11,110 @@ import threading
 import time
 import unittest
 from http.cookies import SimpleCookie
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, cast
-from unittest import mock
-from urllib.parse import parse_qs, urlsplit
+from typing import Any
 
+from fake_engine import Asked, FakeEngine, add_forwarding
 from hop.mcp import server as mcp_server
 from hop.mcp.access import MCP_RATE_IP_MAX, MCP_TOKEN_RE
-from hop.mcp import ssh as mcp_ssh
 from hop.mcp.tool_list import TOOLS
 from hop import server
 from hop.accounts import digest
-from hop.forwarding.nodes import link_forwarder_node
-from hop.forwarding.bridge import ForwarderBridgeClient
-
-BRIDGE_SECRET = 'mcp-test-bridge-secret-0123456789abcdef'
 
 
-class McpDummyForwarder(ThreadingHTTPServer):
-    """Stateful loopback forwarder double for end-to-end MCP orchestration tests."""
-
-    daemon_threads = True
+class StatefulEngine(FakeEngine):
+    """Keeps routes, proxy nodes and subscriptions, so that a tool finds again what another one made."""
 
     def __init__(self) -> None:
-        super().__init__(('127.0.0.1', 0), McpDummyForwarderHandler)
-        self.lock = threading.Lock()
-        self.issued_tokens: set[str] = set()
-        self.revoked_tokens: set[str] = set()
-        self.apply_calls: list[int] = []
-        self.deleted_routes: list[int] = []
-        self.nodes: list[dict[str, Any]] = [
-            {
-                'id': 101,
-                'name': 'HK-Entry',
-                'host': '198.51.100.11',
-                'ssh_port': 22,
-                'ssh_user': 'root',
-                'auth_type': 'key',
-                'port_start': 20000,
-                'port_end': 30000,
-                'status': 'online',
-                'online': True,
-                'ipv6_capable': True,
-                'route_count': 1,
-                'singbox_count': 1,
-            },
-            {
-                'id': 102,
-                'name': 'JP-Exit',
-                'host': '198.51.100.22',
-                'ssh_port': 22,
-                'ssh_user': 'root',
-                'auth_type': 'key',
-                'port_start': 20000,
-                'port_end': 30000,
-                'status': 'online',
-                'online': True,
-                'ipv6_capable': False,
-                'route_count': 0,
-                'singbox_count': 0,
-            },
-            {
-                'id': 199,
-                'name': 'Standalone-SG',
-                'host': '198.51.100.99',
-                'ssh_port': 22,
-                'ssh_user': 'root',
-                'auth_type': 'key',
-                'port_start': 20000,
-                'port_end': 30000,
-                'status': 'online',
-                'online': True,
-                'ipv6_capable': False,
-                'route_count': 0,
-                'singbox_count': 0,
-            },
-        ]
+        super().__init__()
         self.routes: dict[int, dict[str, Any]] = {}
-        self.next_route_id = 10
-        self.singbox_users: dict[int, dict[str, Any]] = {}
-        self.next_user_id = 20
+        self.users: dict[int, dict[str, Any]] = {}
         self.subscriptions: dict[int, dict[str, Any]] = {}
-        self.next_sub_id = 30
+        self.syncing: dict[int, int] = {}  # route -> how often its state still says "busy"
+        self.ids = itertools.count(10)
+        self.answers |= {
+            'X-Hop-Auto-Apply': 'queued',
+            'GET /api/routes': lambda _: list(self.routes.values()),
+            'GET /api/routes/state': self._state,
+            'GET /api/status': lambda _: [{'route_id': rid, 'hops': r['hops']} for rid, r in self.routes.items()],
+            'GET /api/quotas': lambda _: [{'route_id': rid, 'used_bytes': 1048576, 'measured': True} for rid in self.routes],
+            'GET /api/traffic': lambda _: {str(rid): {'bytes_in': 2048, 'bytes_out': 4096} for rid in self.routes},
+            'GET /api/online-ips': lambda _: {'routes': {str(rid): {'state': 'ok', 'peers': 2} for rid in self.routes}},
+            'GET /api/traffic-audit': {'items': [{'id': 1, 'name': 'HK-JP', 'count': 5}], 'page': 1, 'total': 1},
+            'GET /api/audit': [{'id': 1, 'actor': 'admin', 'action': 'route.apply', 'target': 'HK-JP',
+                                'detail': '123456:secret_bot_token_0123456789abcdefghij'}],
+            'GET /api/singbox/users': lambda _: list(self.users.values()),
+            'GET /api/subscriptions': lambda _: {'subscriptions': [_shown(s) for s in self.subscriptions.values()]},
+            'GET /api/subscriptions/candidates': lambda _: {
+                'nodes': [{key: u[key] for key in ('id', 'node_id', 'name', 'protocol', 'port')} for u in self.users.values()]},
+        }
+
+    def _state(self, _asked: Asked) -> dict[str, Any]:
+        busy = [rid for rid, left in self.syncing.items() if left > 0]
+        for rid in busy:
+            self.syncing[rid] -= 1
+            if not self.syncing[rid]:
+                for hop in self.routes[rid]['hops']:
+                    hop['running'] = True
+        return {'seq': 1, 'syncing_ids': busy, 'deleting_ids': [], 'route_errors': {}, 'events': []}
+
+    def otherwise(self, asked: Asked) -> Any:
+        kind, *rest = asked.path.removeprefix('/api/').removeprefix('singbox/').split('/')
+        rid = int(rest[0]) if rest else None
+        action = rest[1] if len(rest) > 1 else ''
+        kept = {'routes': self.routes, 'users': self.users, 'subscriptions': self.subscriptions}.get(kind)
+        if kept is None or rid is not None and rid not in kept:
+            return super().otherwise(asked)
+        if asked.method == 'DELETE':
+            del kept[rid]
+            return 204, b''
+        return getattr(self, f'_{kind}')(asked, asked.body, rid, action)
+
+    def _routes(self, asked: Asked, body: Any, rid: int | None, action: str) -> Any:
+        if asked.method == 'GET':
+            return self.routes[rid]
+        if action:
+            return (207 if action == 'apply' else 200), {'did': action}
+        new = rid is None
+        rid = next(self.ids) if new else rid
+        port = body.pop('entry_port') or 21000 + rid
+        self.routes[rid] = {**body, 'id': rid, 'entry_port': port, 'hops': [
+            {'hop_order': i, 'node_id': nid, 'relay_port': port + i, 'running': False} for i, nid in enumerate(body.pop('node_ids'))]}
+        self.syncing[rid] = 2
+        return (201 if new else 200), self.routes[rid]
+
+    def _users(self, asked: Asked, body: Any, uid: int | None, action: str) -> Any:
+        if action == 'export':
+            return {'link': f"vless://uuid@198.51.100.11:{self.users[uid]['port']}", 'qr_data_url': 'data:image/png;base64,' + 'A' * 4096}
+        if action:
+            return {'ok': True}
+        if body.get('expires_at') == '':
+            return 400, {'error': '请求格式错误'}  # what Go makes of an empty time
+        old = self.users.get(uid) or {'id': next(self.ids), 'node_id': body.get('node_id'), 'protocol': body.get('protocol'),
+                                      'port': body.get('port') or 24443, 'period_days': 30, 'enabled': True}
+        self.users[old['id']] = {
+            **old, 'name': body['name'], 'base_quota_bytes': body['quota_bytes'], 'expires_at': body['expires_at'],
+            **{f'{way}_limit_bps': body[f'{way}_limit_mbps'] * 1_000_000 for way in ('upload', 'download')},
+        }
+        return self.users[old['id']]
+
+    def _subscriptions(self, asked: Asked, body: Any, sid: int | None, action: str) -> Any:
+        if action == 'preview':
+            return {'content': f'proxies: # {asked.query}', 'included_count': 1}
+        if action == 'reset-token':
+            self.subscriptions[sid]['token'] = 'rotated999'
+        if action:
+            return {'token': self.subscriptions[sid]['token']}
+        if sid is None:
+            sid = next(self.ids)
+            self.subscriptions[sid] = {'id': sid, 'link_available': True, 'token': f'first{sid}', **body}
+            return 201, {'subscription': _shown(self.subscriptions[sid]), 'token': f'first{sid}'}
+        self.subscriptions[sid].update(body)
+        return _shown(self.subscriptions[sid])
 
 
-class McpDummyForwarderHandler(BaseHTTPRequestHandler):
-    """HTTP handler for McpDummyForwarder."""
-
-    protocol_version = 'HTTP/1.1'
-
-    def log_message(self, fmt: str, *args: object) -> None:
-        pass
-
-    def _json(self, code: int, payload: Any) -> None:
-        raw = json.dumps(payload, ensure_ascii=False).encode('utf-8')
-        self.send_response(code)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Content-Length', str(len(raw)))
-        self.end_headers()
-        if self.command != 'HEAD':
-            self.wfile.write(raw)
-
-    def _empty(self, code: int) -> None:
-        self.send_response(code)
-        self.send_header('Content-Length', '0')
-        self.end_headers()
-
-    def _verify_bridge_sig(self, body: bytes) -> bool:
-        ts = self.headers.get('X-Hop-Bridge-Ts', '')
-        canonical = f'{ts}\n{self.command.upper()}\n{self.path}\n{hashlib.sha256(body).hexdigest()}'
-        expected = hmac.new(BRIDGE_SECRET.encode(), canonical.encode(), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(expected, self.headers.get('X-Hop-Bridge-Sig', ''))
-
-    def _check_session(self, fwd: McpDummyForwarder) -> bool:
-        raw_cookie = self.headers.get('Cookie', '')
-        jar = SimpleCookie()
-        jar.load(raw_cookie)
-        morsel = jar.get('hop_forwarder_session')
-        if not morsel:
-            return False
-        with fwd.lock:
-            return morsel.value in fwd.issued_tokens and morsel.value not in fwd.revoked_tokens
-
-    def handle_all(self) -> None:
-        fwd = cast(McpDummyForwarder, self.server)
-        cl = int(self.headers.get('Content-Length') or '0')
-        raw_body = self.rfile.read(cl) if cl > 0 else b''
-        body = json.loads(raw_body.decode('utf-8')) if raw_body else {}
-        parsed = urlsplit(self.path)
-        path = parsed.path
-        qs = parse_qs(parsed.query)
-
-        # Internal HMAC endpoints
-        if path.startswith('/api/internal/'):
-            if not self._verify_bridge_sig(raw_body):
-                return self._json(401, {'error': 'bad bridge signature'})
-            if path == '/api/internal/sso/issue' and self.command == 'POST':
-                tok = f'fl_sso_{len(fwd.issued_tokens) + 1}_{"x" * 24}'
-                with fwd.lock:
-                    fwd.issued_tokens.add(tok)
-                return self._json(200, {'token': tok, 'username': 'admin', 'expires_at': int(time.time()) + 3600, 'max_age': 3600})
-            if path == '/api/internal/sso/revoke' and self.command == 'POST':
-                tok = str(body.get('token') or '')
-                with fwd.lock:
-                    fwd.revoked_tokens.add(tok)
-                return self._json(200, {'ok': True})
-            if path == '/api/internal/nodes' and self.command == 'GET':
-                with fwd.lock:
-                    return self._json(200, {'nodes': list(fwd.nodes), 'public_url': 'https://hop.example.test/fl'})
-            if path.startswith('/api/internal/nodes/') and path.endswith('/rename') and self.command == 'POST':
-                return self._json(200, {'ok': True})
-            if path.startswith('/api/internal/nodes/') and self.command == 'DELETE':
-                return self._json(200, {'ok': True})
-            if path == '/api/internal/audit' and self.command == 'GET':
-                return self._json(200, [{'id': 1, 'ts': int(time.time()), 'actor': 'admin', 'action': 'route.apply', 'target': 'HK-JP', 'detail': '123456:secret_bot_token_0123456789abcdefghij'}])
-            return self._json(404, {'error': 'not found'})
-
-        # Public loopback panel APIs require valid hop_forwarder_session
-        if not self._check_session(fwd):
-            return self._json(401, {'error': 'unauthorized'})
-
-        if path == '/api/me' and self.command == 'GET':
-            return self._json(200, {'username': 'admin'})
-
-        # Routes
-        if path == '/api/routes' and self.command == 'GET':
-            with fwd.lock:
-                return self._json(200, list(fwd.routes.values()))
-        if path == '/api/routes' and self.command == 'POST':
-            with fwd.lock:
-                rid = fwd.next_route_id
-                fwd.next_route_id += 1
-                nids = body.get('node_ids') or []
-                entry_port = body.get('entry_port') or (21000 + rid)
-                hops = [
-                    {
-                        'route_id': rid,
-                        'hop_order': idx + 1,
-                        'node_id': int(fnid),
-                        'relay_port': entry_port if idx == 0 else (22000 + idx),
-                        'running': False,
-                        'checked_at': '2026-12-20T00:00:00Z',
-                    }
-                    for idx, fnid in enumerate(nids)
-                ]
-                rt = {
-                    'id': rid,
-                    'name': body['name'],
-                    'target': body['target'],
-                    'protocol': body.get('protocol', 'tcp+udp'),
-                    'entry_port': entry_port,
-                    'enabled': bool(body.get('enabled', True)),
-                    'listen_ipv6': bool(body.get('listen_ipv6', False)),
-                    'quota_bytes': body.get('quota_bytes'),
-                    'quota_reset_day': body.get('quota_reset_day', 1),
-                    'hops': hops,
-                }
-                fwd.routes[rid] = rt
-                return self._json(201, rt)
-
-        if path.startswith('/api/routes/'):
-            parts = path.strip('/').split('/')
-            rid = int(parts[2])
-            if len(parts) == 3:
-                if self.command == 'GET':
-                    with fwd.lock:
-                        rt = fwd.routes.get(rid)
-                    return self._json(200, rt) if rt else self._json(404, {'error': 'not found'})
-                if self.command == 'PUT':
-                    with fwd.lock:
-                        old = fwd.routes.get(rid)
-                        if not old:
-                            return self._json(404, {'error': 'not found'})
-                        nids = body.get('node_ids') or []
-                        ep = body.get('entry_port') or old['entry_port']
-                        hops = [
-                            {
-                                'route_id': rid,
-                                'hop_order': idx + 1,
-                                'node_id': int(fnid),
-                                'relay_port': ep if idx == 0 else (22000 + idx),
-                                'running': True,
-                                'checked_at': '2026-12-20T00:00:00Z',
-                            }
-                            for idx, fnid in enumerate(nids)
-                        ]
-                        updated = {
-                            **old,
-                            'name': body['name'],
-                            'target': body['target'],
-                            'protocol': body.get('protocol', old['protocol']),
-                            'entry_port': ep,
-                            'enabled': bool(body.get('enabled', True)),
-                            'listen_ipv6': bool(body.get('listen_ipv6', False)),
-                            'quota_bytes': body.get('quota_bytes'),
-                            'quota_reset_day': body.get('quota_reset_day', 1),
-                            'hops': hops,
-                        }
-                        fwd.routes[rid] = updated
-                        return self._json(200, updated)
-                if self.command == 'DELETE':
-                    time.sleep(0.05)
-                    with fwd.lock:
-                        fwd.routes.pop(rid, None)
-                        fwd.deleted_routes.append(rid)
-                    return self._json(200, {'ok': True, 'leftovers': []})
-            elif len(parts) == 4 and self.command == 'POST':
-                act = parts[3]
-                with fwd.lock:
-                    rt = fwd.routes.get(rid)
-                    if not rt:
-                        return self._json(404, {'error': 'not found'})
-                    if act == 'apply':
-                        fwd.apply_calls.append(rid)
-                        for h in rt['hops']:
-                            h['running'] = True
-                        return self._json(200, {
-                            'route_name': rt['name'],
-                            'hops': [{'node_name': f"node-{h['node_id']}", 'hop_order': h['hop_order'], 'changed': True, 'action': 'applied'} for h in rt['hops']],
-                        })
-                    if act == 'stop':
-                        rt['enabled'] = False
-                        for h in rt['hops']:
-                            h['running'] = False
-                        return self._json(200, {'ok': True})
-                    if act == 'start':
-                        rt['enabled'] = True
-                        for h in rt['hops']:
-                            h['running'] = True
-                        return self._json(200, {'started': True, 'result': {'route_name': rt['name'], 'hops': []}})
-                    if act == 'verify':
-                        return self._json(200, {'route_name': rt['name'], 'proven': True, 'checks': [{'name': 'e2e', 'verdict': 'pass', 'latency_ms': 32.5}]})
-
-        if path == '/api/status' and self.command == 'GET':
-            with fwd.lock:
-                st = [{'route_id': r['id'], 'name': r['name'], 'hops': r['hops']} for r in fwd.routes.values()]
-            return self._json(200, st)
-        if path == '/api/quotas' and self.command == 'GET':
-            with fwd.lock:
-                qt = [{'route_id': r['id'], 'period_start': '2026-12-01', 'used_bytes': 1048576, 'measured': True} for r in fwd.routes.values()]
-            return self._json(200, qt)
-        if path == '/api/traffic' and self.command == 'GET':
-            with fwd.lock:
-                tr = {str(r['id']): {'bytes_in': 2048, 'bytes_out': 4096} for r in fwd.routes.values()}
-            return self._json(200, tr)
-        if path == '/api/online-ips' and self.command == 'GET':
-            with fwd.lock:
-                oi = {'window_sec': 120, 'routes': {str(r['id']): {'state': 'ok', 'peers': 2} for r in fwd.routes.values()}}
-            return self._json(200, oi)
-        if path == '/api/traffic-audit' and self.command == 'GET':
-            return self._json(200, {'items': [{'id': 1, 'at': int(time.time()), 'name': 'HK-JP', 'target': '198.51.100.22:443', 'count': 5}], 'page': 1, 'total': 1})
-
-        # Sing-box
-        if path == '/api/singbox/users' and self.command == 'GET':
-            with fwd.lock:
-                return self._json(200, list(fwd.singbox_users.values()))
-        if path == '/api/singbox/users' and self.command == 'POST':
-            with fwd.lock:
-                uid = fwd.next_user_id
-                fwd.next_user_id += 1
-                u = {
-                    'id': uid,
-                    'node_id': int(body['node_id']),
-                    'node_name': 'HK-Entry',
-                    'name': body['name'],
-                    'protocol': body['protocol'],
-                    'port': body.get('port') or 24443,
-                    'enabled': True,
-                    'source': 'managed',
-                    'status': 'running',
-                    'base_quota_bytes': int(body.get('quota_bytes') or 0),
-                    'top_up_bytes': 0,
-                    'used_in': 0,
-                    'used_out': 0,
-                    'period_days': 30,
-                    'expires_at': body.get('expires_at') or '',
-                    'upload_limit_bps': int(body.get('upload_limit_mbps') or 0) * 1_000_000,
-                    'download_limit_bps': int(body.get('download_limit_mbps') or 0) * 1_000_000,
-                }
-                fwd.singbox_users[uid] = u
-                return self._json(201, u)
-        if path.startswith('/api/nodes/') and path.endswith('/singbox/scan') and self.command == 'GET':
-            return self._json(200, [{'node_id': 101, 'path': '/etc/sing-box/config.json', 'tag': 'ext-vless', 'protocol': 'vless', 'port': 8443, 'running': True}])
-        if path.startswith('/api/singbox/users/'):
-            parts = path.strip('/').split('/')
-            uid = int(parts[3])
-            with fwd.lock:
-                u = fwd.singbox_users.get(uid)
-            if not u:
-                return self._json(404, {'error': 'user not found'})
-            if len(parts) == 4:
-                if self.command == 'PUT':
-                    with fwd.lock:
-                        u.update(
-                            name=body['name'],
-                            base_quota_bytes=body['quota_bytes'],
-                            period_days=body['period_days'],
-                            expires_at=body.get('expires_at') or '',
-                            enabled=body['enabled'],
-                            upload_limit_bps=body['upload_limit_mbps'] * 1_000_000,
-                            download_limit_bps=body['download_limit_mbps'] * 1_000_000,
-                        )
-                    return self._json(200, {'ok': True})
-                if self.command == 'DELETE':
-                    with fwd.lock:
-                        fwd.singbox_users.pop(uid, None)
-                    return self._json(200, {'ok': True})
-            elif len(parts) == 5:
-                sub_act = parts[4]
-                if sub_act == 'export' and self.command == 'GET':
-                    fam = (qs.get('address_family') or ['ipv4'])[0]
-                    return self._json(200, {
-                        'protocol': u['protocol'],
-                        'name': u['name'],
-                        'port': u['port'],
-                        'link': f"vless://uuid@198.51.100.11:{u['port']}#{u['name']}",
-                        'qr_data_url': 'data:image/png;base64,' + ('A' * 4096),
-                        'address_family': fam,
-                    })
-                if sub_act == 'port' and self.command == 'PUT':
-                    with fwd.lock:
-                        u['port'] = int(body['port'])
-                    return self._json(200, {'port': u['port'], 'landing_routes': None})
-                if sub_act in ('start', 'stop') and self.command == 'POST':
-                    with fwd.lock:
-                        u['enabled'] = sub_act == 'start'
-                    return self._json(200, {'enabled': u['enabled']})
-                if sub_act == 'top-up' and self.command == 'POST':
-                    with fwd.lock:
-                        u['top_up_bytes'] = int(u.get('top_up_bytes') or 0) + int(body['bytes'])
-                    return self._json(200, {'ok': True})
-                if sub_act == 'reset' and self.command == 'POST':
-                    with fwd.lock:
-                        u['used_in'] = 0
-                        u['used_out'] = 0
-                    return self._json(200, {'ok': True})
-                if sub_act == 'expiry' and self.command == 'POST':
-                    with fwd.lock:
-                        u['expires_at'] = str(body.get('expires_at') or '')
-                    return self._json(200, {'ok': True})
-
-        # Subscriptions
-        if path == '/api/subscriptions' and self.command == 'GET':
-            with fwd.lock:
-                return self._json(200, {'subscriptions': list(fwd.subscriptions.values())})
-        if path == '/api/subscriptions/candidates' and self.command == 'GET':
-            with fwd.lock:
-                cands = [{'user_id': u['id'], 'node_id': u['node_id'], 'name': u['name'], 'protocol': u['protocol'], 'port': u['port']} for u in fwd.singbox_users.values()]
-            return self._json(200, {'nodes': cands})
-        if path == '/api/subscriptions' and self.command == 'POST':
-            with fwd.lock:
-                sid = fwd.next_sub_id
-                fwd.next_sub_id += 1
-                stok = f'subtok_{sid}_abcdef123456'
-                sub = {
-                    'id': sid,
-                    'mode': 'collection',
-                    'info_nodes': True,
-                    'link_available': True,
-                    'name': body['name'],
-                    'enabled': True,
-                    'status': 'active',
-                    'members': [{'user_id': int(x)} for x in body['user_ids']],
-                    '_token': stok,
-                }
-                fwd.subscriptions[sid] = sub
-                return self._json(201, {'subscription': {k: v for k, v in sub.items() if k != '_token'}, 'token': stok})
-        if path.startswith('/api/subscriptions/'):
-            parts = path.strip('/').split('/')
-            sid = int(parts[2])
-            with fwd.lock:
-                sub = fwd.subscriptions.get(sid)
-            if not sub:
-                return self._json(404, {'error': 'sub not found'})
-            if len(parts) == 3:
-                if self.command == 'PATCH':
-                    with fwd.lock:
-                        if 'name' in body:
-                            sub['name'] = body['name']
-                        if 'user_ids' in body:
-                            sub['members'] = [{'user_id': int(x)} for x in body['user_ids']]
-                        if 'info_nodes' in body:
-                            sub['info_nodes'] = bool(body['info_nodes'])
-                        clean = {k: v for k, v in sub.items() if k != '_token'}
-                    return self._json(200, clean)
-                if self.command == 'DELETE':
-                    with fwd.lock:
-                        fwd.subscriptions.pop(sid, None)
-                    return self._empty(204)
-            elif len(parts) == 4:
-                sact = parts[3]
-                if sact == 'link' and self.command == 'GET':
-                    return self._json(200, {'token': sub['_token']})
-                if sact == 'reset-token' and self.command == 'POST':
-                    with fwd.lock:
-                        sub['_token'] = f'subtok_{sid}_rotated999'
-                    return self._json(200, {'token': sub['_token']})
-                if sact == 'preview' and self.command == 'GET':
-                    fmt = (qs.get('format') or ['clash'])[0]
-                    return self._json(200, {'content': f'proxies: # format={fmt}\n  - name: HK\n', 'content_type': 'text/yaml', 'included_count': 1})
-
-        return self._json(404, {'error': f'unhandled {self.command} {path}'})
-
-    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = handle_all
+def _shown(subscription: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in subscription.items() if key != 'token'}
 
 
 class McpServerTestCase(unittest.TestCase):
@@ -463,15 +123,7 @@ class McpServerTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.db_path = Path(self.tmp.name) / 'hop.sqlite3'
-        self.fwd = McpDummyForwarder()
-        self.fwd_thread = threading.Thread(target=self.fwd.serve_forever, args=(0.01,), daemon=True)
-        self.fwd_thread.start()
-
-        self.bridge = ForwarderBridgeClient(
-            base_url=f'http://127.0.0.1:{self.fwd.server_port}',
-            secret=BRIDGE_SECRET,
-            public_url='https://hop.example.test/fl',
-        )
+        self.fwd = StatefulEngine()
         self.admin_password = 'AdminTestPassword123!'
         self.srv = server.HopServer(
             ('127.0.0.1', 0),
@@ -482,20 +134,17 @@ class McpServerTestCase(unittest.TestCase):
             admin_username='admin',
             admin_password=self.admin_password,
             auto_seed_cn=False,
-            forwarder_bridge=self.bridge,
+            engine=self.fwd.engine,
         )
         self.srv_thread = threading.Thread(target=self.srv.serve_forever, args=(0.01,), daemon=True)
         self.srv_thread.start()
         self.port = self.srv.server_port
         self.admin_cookie = self._login_admin()
-        with self.fwd.lock:
-            self.admin_login_forwarder_tokens = set(self.fwd.issued_tokens)
 
     def tearDown(self) -> None:
         self.srv.shutdown()
         self.srv.server_close()
-        self.fwd.shutdown()
-        self.fwd.server_close()
+        self.fwd.close()
         self.tmp.cleanup()
 
     # ------------------------------------------------------------------
@@ -650,7 +299,7 @@ class McpServerTestCase(unittest.TestCase):
             )
             self.assertEqual(code, 200)
             self.assertEqual(rpc['result']['protocolVersion'], exp_ver)
-            self.assertEqual(rpc['result']['serverInfo'], {'name': 'hop', 'version': '2.1.0'})
+            self.assertEqual(rpc['result']['serverInfo'], {'name': 'hop', 'version': '3.0.0'})
             self.assertEqual(rpc['result']['capabilities'], {'tools': {'listChanged': False}})
             self.assertTrue(rpc['result']['instructions'])
             sid = hdrs.get('mcp-session-id', '')
@@ -917,10 +566,10 @@ class McpServerTestCase(unittest.TestCase):
         err_w = self._call_tool(tok_ro, 'hop_node_manage', {'action': 'create', 'name': 'X'}, expect_error=True)
         self.assertEqual(err_w['code'], 'permission_denied')
 
-        err_ssh1 = self._call_tool(tok_ro, 'hop_ssh_exec', {'forwarder_node_id': 101, 'command': 'id'}, expect_error=True)
+        err_ssh1 = self._call_tool(tok_ro, 'hop_ssh_exec', {'node_id': 101, 'command': 'id'}, expect_error=True)
         self.assertEqual(err_ssh1['code'], 'ssh_permission_denied')
 
-        err_ssh2 = self._call_tool(tok_rw_nossh, 'hop_ssh_exec', {'forwarder_node_id': 101, 'command': 'id'}, expect_error=True)
+        err_ssh2 = self._call_tool(tok_rw_nossh, 'hop_ssh_exec', {'node_id': 101, 'command': 'id'}, expect_error=True)
         self.assertEqual(err_ssh2['code'], 'ssh_permission_denied')
 
         # Usage counters increment accurately
@@ -942,10 +591,10 @@ class McpServerTestCase(unittest.TestCase):
                 self._call_tool(tok, tool, dict.fromkeys(names)).keys(), self._call_tool(tok, tool, {}).keys(), tool)
 
     # ------------------------------------------------------------------
-    # 5. End-to-End Verification of All 18 Golden Tools + Orchestrator & SSH
+    # 5. End-to-End Verification of All 18 Golden Tools
     # ------------------------------------------------------------------
 
-    def test_all_18_golden_tools_end_to_end_and_orchestrator_non_deadlock(self) -> None:
+    def test_all_18_golden_tools_end_to_end(self) -> None:
         _, tok, _ = self._create_mcp_token('FullOps', scope='write', allow_ssh=True)
         now = int(time.time())
 
@@ -975,8 +624,9 @@ class McpServerTestCase(unittest.TestCase):
 
         created_temp = self._call_tool(tok, 'hop_node_manage', {'action': 'create', 'name': 'Temp-Delete-Me'})
         nid_temp = int(created_temp['node_id'])
+        nid_plain = int(self._call_tool(tok, 'hop_node_manage', {'action': 'create', 'name': 'Only-Probe'})['node_id'])
 
-        # Seed realistic online agent telemetry, latency, routes, speed, ipquality, bgp, block, traffic & forwarder links
+        # Seed realistic online agent telemetry, latency, routes, speed, ipquality, bgp, block, traffic & forwarding
         with self.srv.connection() as c:
             c.execute('BEGIN IMMEDIATE')
             for nid, ip4, ver in ((nid_hk, '203.0.113.11', '2.10.0'), (nid_jp, '203.0.113.22', '2.11.0')):
@@ -1002,8 +652,8 @@ class McpServerTestCase(unittest.TestCase):
                         nid,
                     ),
                 )
-            link_forwarder_node(c, nid_hk, 101)
-            link_forwarder_node(c, nid_jp, 102)
+            add_forwarding(c, nid_hk, host='198.51.100.11')
+            add_forwarding(c, nid_jp, host='198.51.100.22', status='offline')
 
             # Seed CN target, latency sample, route trace, speed sample, ipquality, bgp, block_checks, daily traffic
             c.execute(
@@ -1096,7 +746,8 @@ class McpServerTestCase(unittest.TestCase):
         raw_ov_str = json.dumps(ov)
         self.assertNotIn('agent_hash', raw_ov_str)
         self.assertNotIn('enroll_hash', raw_ov_str)
-        self.assertEqual(ov['forwarder']['linked_count'], 2)
+        self.assertEqual(ov['forwarding'], {'enabled': True, 'online': True, 'node_count': 2})
+        self.assertEqual({n['id']: n['forwarding']['status'] for n in ov['nodes']}, {nid_hk: 'online', nid_jp: 'offline'})
 
         # Tool 2: hop_node_detail (resolve by partial name)
         nd = self._call_tool(tok, 'hop_node_detail', {'name': 'HK-Premium'})
@@ -1135,7 +786,7 @@ class McpServerTestCase(unittest.TestCase):
             'scenario': 'streaming_ai',
             'target_province': '广东',
             'require_unlock': ['Netflix', 'ChatGPT'],
-            'require_forwarder_ready': True,
+            'require_forwarding_ready': True,
         })
         self.assertEqual(len(rec['recommended']), 1)
         self.assertEqual(rec['recommended'][0]['node_id'], nid_hk)
@@ -1185,11 +836,10 @@ class McpServerTestCase(unittest.TestCase):
         self._call_tool(tok, 'hop_probe_trigger', {'action': 'delete_custom_target', 'target_id': ct_id})
 
         # Tool 15 & Tool 8: hop_forwarder_route_manage + hop_forwarder_routes_query
-        # Verify monitor_node_ids -> forwarder_node_ids translation AND wait_apply=True non-deadlock!
         rt_created = self._call_tool(tok, 'hop_forwarder_route_manage', {
             'action': 'create',
             'name': 'HK-to-JP-Cascade',
-            'monitor_node_ids': [nid_hk, nid_jp],
+            'node_ids': [nid_hk, nid_jp],
             'target': '198.51.100.250:443',
             'protocol': 'tcp+udp',
             'wait_apply': True,
@@ -1197,27 +847,28 @@ class McpServerTestCase(unittest.TestCase):
         rid = int(rt_created['route']['id'])
         self.assertEqual(rt_created['auto_apply'], 'queued')
         self.assertIs(rt_created['settled'], True)
-        self.assertIn(rid, self.fwd.apply_calls)
         self.assertTrue(all(h['running'] for h in rt_created['route']['hops']))
 
         rq = self._call_tool(tok, 'hop_forwarder_routes_query', {'include_online_ips': True})
         self.assertEqual(rq['count'], 1)
-        self.assertEqual(rq['routes'][0]['hops'][0]['monitor_node_id'], nid_hk)
+        self.assertEqual([(hop['node_id'], hop['node_name']) for hop in rq['routes'][0]['hops']],
+                         [(nid_hk, 'HK-Premium-01'), (nid_jp, 'JP-Tokyo-02')])
+        self.assertEqual(rq['routes'][0]['online_ips']['peers'], 2)
+        err = self._call_tool(tok, 'hop_forwarder_route_manage', {
+            'action': 'create', 'name': 'x', 'target': 'a:1', 'node_ids': [nid_plain]}, expect_error=True)
+        self.assertEqual(err['code'], 'forwarding_not_enabled')
 
         self._call_tool(tok, 'hop_forwarder_route_manage', {'action': 'update', 'route_id': rid, 'target': '198.51.100.251:8443', 'wait_apply': True})
+        sent = self.fwd.last(f'PUT /api/routes/{rid}').body
+        self.assertEqual((sent['name'], sent['node_ids'], sent['entry_port']), ('HK-to-JP-Cascade', [nid_hk, nid_jp], 21000 + rid))
         self._call_tool(tok, 'hop_forwarder_route_manage', {'action': 'verify', 'route_id': rid})
+        self.assertEqual(self._call_tool(tok, 'hop_forwarder_route_manage', {'action': 'apply', 'route_id': rid})['status'], 207)
         self._call_tool(tok, 'hop_forwarder_route_manage', {'action': 'stop', 'route_id': rid})
         self._call_tool(tok, 'hop_forwarder_route_manage', {'action': 'start', 'route_id': rid})
 
-        # Async tombstone delete immediately hides the route from hop_forwarder_routes_query
         self._call_tool(tok, 'hop_forwarder_route_manage', {'action': 'delete', 'route_id': rid, 'confirm': True})
         rq_after = self._call_tool(tok, 'hop_forwarder_routes_query', {})
         self.assertEqual(rq_after['count'], 0)
-        for _ in range(30):
-            if rid in self.fwd.deleted_routes and not self.srv.forwarder_orchestrator.deleting_ids():
-                break
-            time.sleep(0.05)
-        self.assertIn(rid, self.fwd.deleted_routes)
 
         # Tool 16 & Tool 9: hop_forwarder_singbox_manage + hop_forwarder_singbox_query
         sb_c = self._call_tool(tok, 'hop_forwarder_singbox_manage', {
@@ -1230,6 +881,7 @@ class McpServerTestCase(unittest.TestCase):
             'download_limit_mbps': 200,
         })
         uid = int(sb_c['user']['id'])
+        self.fwd.answers[f'GET /api/nodes/{nid_hk}/singbox/scan'] = [{'tag': 'ext-vless', 'port': 8443}]
         sb_q = self._call_tool(tok, 'hop_forwarder_singbox_query', {
             'node_id': nid_hk,
             'include_export': True,
@@ -1247,6 +899,9 @@ class McpServerTestCase(unittest.TestCase):
         self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'top_up', 'user_id': uid, 'quota_gb': 20})
         self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'reset_traffic', 'user_id': uid})
         self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'set_expiry', 'user_id': uid, 'expires_at': '2027-12-31T00:00:00Z'})
+        self.assertEqual(self.fwd.last(f'POST /api/singbox/users/{uid}/expiry').body, {'expires_at': '2027-12-31T00:00:00Z'})
+        self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'set_expiry', 'user_id': uid, 'expires_at': ''})
+        self.assertEqual(self.fwd.last(f'POST /api/singbox/users/{uid}/expiry').body, {'expires_at': None})
         self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'stop', 'user_id': uid})
         self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'start', 'user_id': uid})
 
@@ -1274,68 +929,39 @@ class McpServerTestCase(unittest.TestCase):
         self._call_tool(tok, 'hop_forwarder_subscription_manage', {'action': 'delete', 'subscription_id': sub_id, 'confirm': True})
         self._call_tool(tok, 'hop_forwarder_singbox_manage', {'action': 'delete', 'user_id': uid, 'confirm': True})
 
-        # Verify every temporary SSO token issued during MCP tool runs was properly revoked in finally!
-        with self.fwd.lock:
-            mcp_issued = self.fwd.issued_tokens - self.admin_login_forwarder_tokens
-            self.assertTrue(len(mcp_issued) >= 8)
-            self.assertEqual(mcp_issued, self.fwd.revoked_tokens)
+        # The engine's log names the key that did it.
+        self.assertEqual({a.headers['X-Hop-Actor'] for a in self.fwd.asked if a.path != '/healthz'}, {'mcp:FullOps'})
 
-        # Tool 18: hop_ssh_exec (test linked node, unlinked standalone forwarder node -> node_id=None, and guardrail block)
+        # Tool 18: hop_ssh_exec
+        execute = f'POST /api/nodes/{nid_hk}/exec'
+        self.fwd.answers[execute] = {'exit_code': 0, 'output': '\x1b[1muid=0(root)\x1b[0m\r\n', 'truncated': False, 'timed_out': False, 'error': ''}
+        ssh_ok = self._call_tool(tok, 'hop_ssh_exec', {'node_name': 'HK-Premium', 'command': 'id', 'timeout_sec': 5})
+        self.assertEqual((ssh_ok['node_id'], ssh_ok['exit_code'], ssh_ok['output']), (nid_hk, 0, 'uid=0(root)\n'))
+        self.assertEqual(self.fwd.last(execute).body, {'command': 'id', 'timeout_sec': 5, 'max_output_bytes': 65536})
+        self.assertEqual(self.fwd.last(execute).headers['X-Hop-Actor'], 'mcp:FullOps')
+        before = len(self.fwd.asked)
+        ssh_blk = self._call_tool(tok, 'hop_ssh_exec', {'node_id': nid_hk, 'command': 'rm -rf /'}, expect_error=True)
+        self.assertIs(ssh_blk['blocked'], True)
+        self.assertEqual(len(self.fwd.asked), before)
+        ssh_off = self._call_tool(tok, 'hop_ssh_exec', {'node_id': nid_plain, 'command': 'id'}, expect_error=True)
+        self.assertEqual(ssh_off['code'], 'forwarding_not_enabled')
 
-        def fake_execute_node_ssh(
-            _srv: Any,
-            *,
-            forwarder_node_id: int,
-            node_label: str = '',
-            command: str,
-            timeout_sec: int = 30,
-            max_output_bytes: int = 65536,
-        ) -> dict[str, Any]:
-            if 'rm -rf /' in command:
-                return {
-                    'ok': False,
-                    'blocked': True,
-                    'error': '高危命令已被安全护栏拦截：禁止破坏根目录',
-                    'exit_code': None,
-                    'output': '',
-                    'truncated': False,
-                    'duration_ms': 0,
-                }
-            return {
-                'ok': True,
-                'blocked': False,
-                'error': '',
-                'exit_code': 0,
-                'output': f'uid=0(root) node={forwarder_node_id} label={node_label}\n',
-                'truncated': False,
-                'duration_ms': 42,
-            }
+        # Deleting a machine that routes still need is refused; its records alone can go without a connection.
+        self.fwd.answers[f'DELETE /api/nodes/{nid_jp}'] = lambda asked: (
+            {'ok': True} if asked.query else (409, {'error': '有 1 条链路经过它', 'code': 'node_in_use'}))
+        refused = self._call_tool(tok, 'hop_node_manage', {'action': 'delete', 'node_id': nid_jp, 'confirm': True}, expect_error=True)
+        self.assertEqual(refused['code'], 'node_in_use')
+        self._call_tool(tok, 'hop_node_manage', {'action': 'delete', 'node_id': nid_jp, 'confirm': True, 'cleanup_forwarding': False})
+        with self.srv.connection() as c:
+            self.assertEqual([r[0] for r in c.execute('SELECT id FROM forwarding_nodes')], [nid_hk])
 
-        with mock.patch.object(mcp_ssh, 'execute_node_ssh', fake_execute_node_ssh):
-            # 1) Linked Hop node -> audit_events.node_id == nid_hk
-            ssh_ok = self._call_tool(tok, 'hop_ssh_exec', {'node_id': nid_hk, 'command': 'id'})
-            self.assertEqual(ssh_ok['exit_code'], 0)
-            self.assertEqual(ssh_ok['forwarder_node_id'], 101)
-            self.assertIn('uid=0(root)', ssh_ok['output'])
-
-            # 2) Unlinked standalone Forwarder node (forwarder_node_id=199) -> audit_events.node_id MUST BE None!
-            ssh_unlinked = self._call_tool(tok, 'hop_ssh_exec', {'node_name': 'Standalone-SG', 'command': 'uptime'})
-            self.assertEqual(ssh_unlinked['forwarder_node_id'], 199)
-            self.assertIsNone(ssh_unlinked['node_id'])
-
-            # 3) Blocked destructive command -> isError=True & mcp_ssh_blocked audit
-            ssh_blk = self._call_tool(
-                tok, 'hop_ssh_exec', {'node_id': nid_hk, 'command': 'rm -rf /'}, expect_error=True
-            )
-            self.assertIs(ssh_blk['blocked'], True)
-
-        # Tool 11: hop_audit_alerts_query (verify audit trail, redaction, and node_id=None invariant)
+        # Tool 11: hop_audit_alerts_query (verify audit trail, and redaction)
         aud = self._call_tool(tok, 'hop_audit_alerts_query', {
             'action_filter': 'mcp_',
-            'include_forwarder_audit': True,
+            'include_forwarding_audit': True,
             'include_traffic_audit': True,
         })
-        self.assertIn('[已隐藏]', json.dumps(aud['forwarder_audit'], ensure_ascii=False))
+        self.assertIn('[已隐藏]', json.dumps(aud['forwarding_audit'], ensure_ascii=False))
         events_by_action: dict[str, list[dict[str, Any]]] = {}
         for ev in aud['audit_events']:
             events_by_action.setdefault(ev['action'], []).append(ev)
@@ -1344,11 +970,6 @@ class McpServerTestCase(unittest.TestCase):
         self.assertIn('mcp_ssh_blocked', events_by_action)
         self.assertIn('mcp_tool_write', events_by_action)
 
-        # Standalone-SG ssh audit row must have node_id is None
-        sg_audits = [e for e in events_by_action['mcp_ssh_exec'] if e['target_name'] == 'Standalone-SG']
-        self.assertEqual(len(sg_audits), 1)
-        self.assertIsNone(sg_audits[0]['node_id'])
-        # Linked HK ssh audit row must have node_id == nid_hk
         hk_audits = [e for e in events_by_action['mcp_ssh_exec'] if e['target_name'] == 'HK-Premium-01']
         self.assertEqual(len(hk_audits), 1)
         self.assertEqual(hk_audits[0]['node_id'], nid_hk)
@@ -1364,7 +985,7 @@ class McpServerTestCase(unittest.TestCase):
         nid = int(created['node_id'])
         with self.srv.connection() as c:
             c.execute('BEGIN IMMEDIATE')
-            link_forwarder_node(c, nid, 101)
+            add_forwarding(c, nid)
 
         # Download stdio.py from /api/admin/mcp/stdio.py and verify byte identity with on-disk script
         dl_code, _dl_hdrs, dl_bytes = self._raw_request(

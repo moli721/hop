@@ -13,8 +13,7 @@ services:
     environment:
       HOP_PUBLIC_URL: "${HOP_PUBLIC_URL:-http://127.0.0.1:18080}"
       HOP_ADMIN_URL: "${HOP_ADMIN_URL:-}"
-      # Built-in Realm + sing-box + Web SSH forwarding engine is enabled by default.
-      # Set HOP_ENABLE_FORWARDER=false only if you want a pure probe-only instance.
+      # Set to false for monitoring only: no port forwarding, proxy nodes or web terminal.
       HOP_ENABLE_FORWARDER: "${HOP_ENABLE_FORWARDER:-true}"
     volumes:
       - ./hop-data:/data

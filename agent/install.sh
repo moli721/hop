@@ -1,8 +1,7 @@
 #!/bin/sh
-# Hop Agent installer — user-initiated, monitoring only.
+# Hop Agent installer — user-initiated. Also turns on forwarding when the panel asks for it.
 # Supports systemd (Debian/Ubuntu/RHEL/KVM/LXC) and OpenRC (Alpine Linux / LXC / NAT).
-# Short form:  curl -fsSL https://host/enroll.sh | sh -s -- https://host <TOKEN> [--reinstall]
-# Legacy form: sh install-agent.sh --url https://host [--reinstall] < token
+# Usage: curl -fsSL https://host/enroll.sh | sh -s -- https://host <TOKEN> [--reinstall]
 set -eu
 umask 077
 
@@ -12,11 +11,6 @@ reinstall=0
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --url)
-            [ "$#" -ge 2 ] || { echo 'Missing value for --url' >&2; exit 2; }
-            origin_arg="$2"
-            shift 2
-            ;;
         --reinstall|--force)
             reinstall=1
             shift
@@ -77,11 +71,9 @@ if [ "$(id -u)" -ne 0 ]; then
     tmp_self=$(mktemp) || exit 1
     trap 'rm -f -- "$tmp_self"' EXIT
     curl --proto '=https' -fsS --connect-timeout 8 --max-time 25 "$origin/enroll.sh" -o "$tmp_self"
-    if [ "$reinstall" -eq 1 ]; then
-        printf '%s\n' "$token" | sudo sh "$tmp_self" --url "$origin" --reinstall
-    else
-        printf '%s\n' "$token" | sudo sh "$tmp_self" --url "$origin"
-    fi
+    set -- "$origin"
+    [ "$reinstall" -eq 0 ] || set -- "$@" --reinstall
+    printf '%s\n' "$token" | sudo sh "$tmp_self" "$@"
     exit $?
 fi
 
@@ -340,7 +332,7 @@ esac
 
 work=$(mktemp -d)
 cleanup() {
-    if [ -f "$work/agent.py" ]; then rm -f -- "$work/agent.py"; fi
+    rm -f -- "$work/agent.py" "$work/forwarding.sh"
     if [ -f "$work/agent.json" ]; then
         if [ -f "$state/agent.json" ]; then
             rm -f -- "$work/agent.json"
@@ -357,7 +349,7 @@ trap 'exit 143' TERM
 
 curl --proto '=https' -fsS --connect-timeout 8 --max-time 35 --max-filesize 262144 "$origin/agent.py" -o "$work/agent.py"
 "$py_bin" -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_bytes(),str(p),"exec")' "$work/agent.py"
-printf '%s\n' "$token" | "$py_bin" "$work/agent.py" enroll --url "$origin" --state "$work/agent.json" --token-stdin
+forward_token=$(printf '%s\n' "$token" | "$py_bin" "$work/agent.py" enroll --url "$origin" --state "$work/agent.json" --token-stdin)
 unset token
 
 if [ "$reuse_user" -eq 0 ]; then
@@ -491,3 +483,10 @@ EOF
 fi
 
 printf '%s\n' 'Hop Agent is running and online. Check your dashboard.'
+
+if [ -n "$forward_token" ]; then
+    # The probe is up either way: forwarding can be turned on again from the panel.
+    curl --proto '=https' -fsS --connect-timeout 8 --max-time 35 --max-filesize 262144 "$origin/forwarding.sh" -o "$work/forwarding.sh" \
+        && (umask 022 && sh "$work/forwarding.sh" "$origin" "$forward_token" < /dev/null) \
+        || printf '%s\n' '监控已接入，但转发没有装成。请到 Hop 后台对这台机器点「开启转发」重试。' >&2
+fi

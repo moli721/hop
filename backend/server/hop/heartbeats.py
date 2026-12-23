@@ -345,12 +345,6 @@ class Heartbeats:
             if row['agent_version'] and self.latest_agent_version and version >= parse_semver(self.latest_agent_version):
                 self.agent_upgrade_triggers.pop(nid, None)
                 upgrade_at = 0
-            attach = self.forward_enroll_tasks.get(nid)
-            waiting = attach and attach.get('status') in ('queued', 'dispatched')
-            if waiting and attach.get('expires_at', 0) <= time.time():
-                del self.forward_enroll_tasks[nid]
-                waiting = False
-            attach = dict(attach) if waiting else None
         is_https = self.public_url.startswith('https://')
         stagger_sec = nid * 47 % 540 if is_https else 0
         allowed = {kind: tests.get(kind, True) and not paused for kind in last_runs}
@@ -414,14 +408,6 @@ class Heartbeats:
                 'sha256': self.latest_agent_sha256,
                 'trigger_at': upgrade_at,
             }
-        # Agents before 2.13 cannot attach the forwarder: let the upgrade go first.
-        upgrade_first = is_https and upgrade_at and self.latest_agent_version and version < (2, 13, 0)
-        if attach and not upgrade_first:
-            config['forward_enroll'] = {key: attach[key] for key in ('panel_url', 'token', 'trigger_at')}
-            with self.live_lock:
-                current = self.forward_enroll_tasks.get(nid)
-                if current and current.get('token') == attach['token'] and current.get('status') == 'queued':
-                    current['status'] = 'dispatched'
         canonical = json.dumps(config, sort_keys=True, separators=(',', ':')).encode('utf-8')
         return dict(config=config, rev=hashlib.sha256(canonical).hexdigest()[:16],
                     hb_interval=max(5, report_iv) if paused else report_iv, allow_peer=not paused)

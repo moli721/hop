@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import datetime
 import json
-import secrets
 import sqlite3
 import tempfile
 import threading
@@ -11,7 +10,6 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from contextlib import closing
 from http.cookiejar import CookieJar
 from pathlib import Path
 
@@ -20,7 +18,6 @@ from hop.nodes.renewal import (
     BEIJING_TZ, add_months_date, compute_auto_renew_date, infer_price_months, resolve_renew_months,
     validate_auto_renew, validate_renew_cycle,
 )
-from hop.schema import SCHEMA
 from hop.server import HopServer
 
 
@@ -103,10 +100,6 @@ class AutoRenewIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / 'renew.sqlite3'
             admin_pw = 'RenewTestPass123!'
-            # Verify migration from legacy schema without auto_renew columns
-            with closing(sqlite3.connect(db)) as old, old:
-                old.executescript(SCHEMA)
-
             with HopServer(('127.0.0.1', 0), db, None, 'http://127.0.0.1', admin_password=admin_pw) as srv:
                 base = f'http://127.0.0.1:{srv.server_port}'
                 srv.public_url = base

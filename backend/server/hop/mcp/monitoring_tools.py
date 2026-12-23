@@ -12,7 +12,8 @@ from hop.catalogs.speed import build_node_speedtests, load_speed_config
 from hop.checks.benchmark import query_node_benchmarks
 from hop.checks.block import query_block_summaries
 from hop.checks.tasks import serialize_scheduled_task
-from hop.forwarding.nodes import forwarder_admin_data
+from hop.forwarding.engine import hide_bot_tokens
+from hop.forwarding.nodes import forwarding_details
 from hop.mcp.arguments import ToolError
 from hop.monitoring.alerts import query_alert_logs
 from hop.monitoring.observations import (
@@ -33,27 +34,29 @@ PREMIUM_ROUTES = ('AS9929', 'CMIN2', 'CN2 GIA', 'CTGNet', 'CUG')
 SCORE_WEIGHTS = {
     'cn_relay': {'latency': 0.50, 'speed': 0.20, 'unlock': 0.15, 'cost': 0.15, 'route': 0.7},
     'streaming_ai': {'unlock': 0.50, 'latency': 0.25, 'speed': 0.15, 'cost': 0.10, 'route': 0.3},
-    'transit_entry': {'latency': 0.50, 'speed': 0.25, 'cost': 0.15, 'route': 0.6, 'forwarder': 1.0},
+    'transit_entry': {'latency': 0.50, 'speed': 0.25, 'cost': 0.15, 'route': 0.6, 'forwarding': 1.0},
     'cost_effective': {'cost': 0.45, 'latency': 0.30, 'speed': 0.15, 'unlock': 0.10, 'route': 0.3},
 }
 
 
 class MonitoringTools:
+    def _forwarding_details(self, c: sqlite3.Connection, nid: int | None = None) -> dict[int, dict[str, Any]]:
+        return forwarding_details(c, nid) if self.server.engine.enabled else {}
+
     def _tool_cluster_overview(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
         group = args.get('group', '').strip().lower()
         keyword = args.get('keyword', '').strip().lower()
         status = args.get('status', 'all')
-        include_forwarder = args.get('include_forwarder', True)
-        forwarder_enabled = self.server.forwarder_bridge.enabled
-        snapshot, forwarder_of, machines = {}, {}, {}
+        include_forwarding = args.get('include_forwarding', True)
+        forwarding = {}
         with self.server.connection() as c:
             rows, sort_cfg, traffic, quotas, _ = self.server._node_snapshot(c, admin=True, ordered=True)
             nids = [row['id'] for row in rows]
             blocks = query_block_summaries(c, nids, public=False)
             reports = summarize_reports(c.execute('SELECT node_id, kind, family, collected_at, payload FROM node_reports'))
             networks = self.server.get_network_summaries(c, nids)
-            if include_forwarder and forwarder_enabled:
-                snapshot, forwarder_of, _, machines = self._forwarder_inventory_maps(c)
+            if include_forwarding:
+                forwarding = self._forwarding_details(c)
 
         kpi = {
             'total_nodes': len(rows),
@@ -68,8 +71,7 @@ class MonitoringTools:
             item = node_json(
                 row, admin=True, traffic_summary=traffic.get(nid), block_summary=blocks.get(nid),
                 latest_agent_version=self.server.latest_agent_version, traffic_quota=quotas.get(nid),
-                forwarder_info=_forwarder_link(forwarder_of.get(nid), machines)
-                if include_forwarder and forwarder_enabled else None,
+                forwarding=forwarding.get(nid), show_addresses=include_forwarding and self.server.engine.enabled,
             )
             if nid in reports:
                 item['reports_summary'] = reports[nid]
@@ -105,14 +107,9 @@ class MonitoringTools:
             'matched_count': len(nodes),
             'nodes': nodes,
         }
-        if include_forwarder:
-            linked = set(forwarder_of.values())
-            out['forwarder'] = {
-                'enabled': forwarder_enabled,
-                'online': bool(snapshot.get('online')),
-                'linked_count': len(forwarder_of),
-                'unlinked_forwarder_nodes': [machine for fid, machine in machines.items() if fid not in linked],
-            }
+        if include_forwarding:
+            engine = self.server.engine
+            out['forwarding'] = {'enabled': engine.enabled, 'online': engine.online(), 'node_count': len(forwarding)}
         return out
 
     def _tool_node_detail(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
@@ -125,15 +122,13 @@ class MonitoringTools:
                 live = {nid: list(self.server.live_telemetry.get(nid, ()))}
                 unsaved = (self.server.node_runtime.get(nid) or {}).get('pending_daily') or {}
                 pending = {nid: {day: dict(totals) for day, totals in unsaved.items()}} if unsaved else {}
-            _, forwarder_of, _, machines = self._forwarder_inventory_maps(c)
             node = node_json(
                 row, admin=True,
                 traffic_summary=build_traffic_summaries(c, [nid], live, pending_traffic=pending, now_ts=now).get(nid),
                 block_summary=query_block_summaries(c, [nid], public=False).get(nid),
                 latest_agent_version=self.server.latest_agent_version,
                 traffic_quota=evaluate_quotas_batch(c, [row], now_ts=now, pending_traffic=pending).get(nid),
-                forwarder_info=_forwarder_link(forwarder_of.get(nid), machines)
-                if self.server.forwarder_bridge.enabled else None,
+                forwarding=self._forwarding_details(c, nid).get(nid), show_addresses=self.server.engine.enabled,
             )
             node['network_summary'] = self.server.get_network_summaries(c, [nid]).get(nid)
             reports: dict[str, dict[str, Any]] = {}
@@ -407,7 +402,7 @@ class MonitoringTools:
             rows = c.execute('SELECT * FROM nodes ORDER BY id').fetchall()
             quotas = evaluate_quotas_batch(c, rows, now_ts=now)
             blocks = query_block_summaries(c, [row['id'] for row in rows], public=False)
-            _, forwarder_of, _, machines = self._forwarder_inventory_maps(c)
+            forwarding = self._forwarding_details(c)
             ip_reports = {
                 report['node_id']: data for report, data in _reports(c)
                 if report['kind'] == 'ipquality' and report['family'] == family
@@ -432,13 +427,12 @@ class MonitoringTools:
         candidates, disqualified = [], []
         for row in rows:
             nid = row['id']
-            fid = forwarder_of.get(nid)
-            machine = machines.get(fid) or {}
-            forwarder_ready = machine.get('online') is True or machine.get('status') in ('online', 'ready', 'ok')
+            machine = forwarding.get(nid) or {}
+            forwarding_ready = machine.get('status') == 'online'
             quota = quotas.get(nid)
             ip_report = ip_reports.get(nid, {})
             unlocked = _unlocked_services(ip_report)
-            unfit = _why_unfit(args, row, now, family, machine, forwarder_ready, _by_family(blocks.get(nid)).get(family),
+            unfit = _why_unfit(args, row, now, family, machine, forwarding_ready, _by_family(blocks.get(nid)).get(family),
                                quota, unlocked)
             if unfit:
                 disqualified.append({'node_id': nid, 'name': row['name'], 'reason': unfit})
@@ -449,9 +443,9 @@ class MonitoringTools:
             speed = peak_speeds.get(nid) or 0.0
             cost = parse_price_monthly_cny(row['price'] or '')
             scores, reasons = _score_parts(median, peak, loss, premium, speed, unlocked, _risk_scores(ip_report), cost)
-            scores['forwarder'] = 12.0 if forwarder_ready else 0.0
-            if forwarder_ready:
-                reasons.append(f'转发服务已就绪（forwarder_node_id={fid}）')
+            scores['forwarding'] = 12.0 if forwarding_ready else 0.0
+            if forwarding_ready:
+                reasons.append('已开启转发且在线')
             total = 0.0
             for part, weight in SCORE_WEIGHTS[scenario].items():
                 total += scores[part] * weight
@@ -459,7 +453,6 @@ class MonitoringTools:
                 total -= 12.0
             candidates.append({
                 'node_id': nid,
-                'forwarder_node_id': fid,
                 'name': row['name'],
                 'location': row['location'] or '',
                 'group_name': row['group_name'] or '',
@@ -488,7 +481,7 @@ class MonitoringTools:
             'disqualified': disqualified[:20],
         }
 
-    def _tool_audit_alerts_query(self, args: dict[str, Any], _tok: dict[str, Any]) -> dict[str, Any]:
+    def _tool_audit_alerts_query(self, args: dict[str, Any], tok: dict[str, Any]) -> dict[str, Any]:
         action = args.get('action_filter', '').strip()
         nid = args.get('node_id')
         limit = args.get('limit', 50)
@@ -514,14 +507,14 @@ class MonitoringTools:
                 now = int(time.time())
                 out['scheduled_tasks'] = [serialize_scheduled_task(task, now) for task in tasks]
 
-        bridge = self.server.forwarder_bridge
-        if args.get('include_forwarder_audit') and bridge.enabled:
-            out['forwarder_audit'] = [forwarder_admin_data(entry) for entry in bridge.list_audit(limit=limit)[:limit]]
-        if args.get('include_traffic_audit') and bridge.enabled:
-            with self._forwarder_session() as engine:
-                connections = engine.read('/api/traffic-audit?page=1', dict)
-            if connections is not None:
-                out['traffic_audit'] = {**connections, 'items': (connections.get('items') or [])[:limit]}
+        if self.server.engine.enabled:
+            if args.get('include_forwarding_audit'):
+                entries = self._tool_engine(tok).call('查询转发操作日志', 'GET', f'/audit?limit={limit}') or ()
+                out['forwarding_audit'] = [{**entry, 'detail': hide_bot_tokens(entry['detail'])} for entry in entries]
+            if args.get('include_traffic_audit'):
+                connections = self._tool_engine(tok).read('/traffic-audit?page=1', dict)
+                if connections:
+                    out['traffic_audit'] = {**connections, 'items': (connections.get('items') or [])[:limit]}
         return out
 
 
@@ -535,12 +528,6 @@ def _only_key(entries: dict[str, Any], key: str) -> dict[str, Any]:
 
 def _matches(entry: Any, region: str, carrier: str | None) -> bool:
     return region in ('', entry['region']) and (not carrier or entry['carrier'] == carrier)
-
-
-def _forwarder_link(fid: int | None, machines: dict[int, dict[str, Any]]) -> dict[str, Any]:
-    if fid is None:
-        return {'linked': False}
-    return {**machines.get(fid, {}), 'linked': True, 'forwarder_node_id': fid}
 
 
 def _reports(c: sqlite3.Connection, nid: int | None = None) -> Iterator[tuple[sqlite3.Row, dict[str, Any]]]:
@@ -596,15 +583,15 @@ def _latency_to(provinces: dict[str, Any], province: str, carrier: str) -> tuple
 
 
 def _why_unfit(
-    args: dict[str, Any], row: sqlite3.Row, now: int, family: str, machine: dict[str, Any], forwarder_ready: bool,
+    args: dict[str, Any], row: sqlite3.Row, now: int, family: str, machine: dict[str, Any], forwarding_ready: bool,
     block: dict[str, Any] | None, quota: dict[str, Any] | None, unlocked: list[str],
 ) -> str | None:
     """Why a machine cannot be recommended at all."""
     online = row['agent_hash'] and row['last_seen'] and now - row['last_seen'] < ONLINE_SECONDS
-    if not online and not forwarder_ready:
+    if not online and not forwarding_ready:
         return '机器当前离线'
-    if args.get('require_forwarder_ready') and not forwarder_ready:
-        return '未绑定在线的转发服务节点'
+    if args.get('require_forwarding_ready') and not forwarding_ready:
+        return '没有开启转发，或转发不在线'
     if family == 'ipv6' and not row['public_ipv6'] and not machine.get('ipv6_capable'):
         return '无可用 IPv6 地址'
     if problem := _blocked(block):

@@ -12,8 +12,8 @@ from hop.checks.tasks import (
     expire_and_prune_scheduled_tasks, parse_route_options, parse_target_node_ids, parse_task_kind,
     resolve_connected_node_ids, trigger_map_for_kind,
 )
-from hop.forwarding.bridge import ForwarderBridgeError, delete_linked_forwarder_node
-from hop.forwarding.nodes import redact_forwarder_text
+from hop.forwarding.engine import hide_bot_tokens
+from hop.forwarding.nodes import remove_forwarding
 from hop.mcp import ssh as mcp_ssh
 from hop.mcp.arguments import ToolError
 from hop.monitoring.latency_rollup import enqueue_latency_purge
@@ -25,12 +25,12 @@ from hop.monitoring.traffic_ledger import (
     validate_tests_config, validate_traffic_config,
 )
 from hop.nodes.agents import parse_semver
+from hop.nodes.enrollment import insert_node
 from hop.nodes.fields import auto_group_from_geo, node_fields, text
 from hop.nodes.overview import apply_target_to_nodes_overview, prune_overview_latency_for_target
 from hop.nodes.removal import delete_node_records
 from hop.nodes.renewal import validate_auto_renew, validate_expires_at, validate_renew_cycle
-from hop.nodes.sorting import next_node_sort_order
-from hop.schema import next_node_id, next_target_id
+from hop.schema import next_target_id
 
 
 GIB = 1024**3
@@ -53,19 +53,15 @@ class ManageTools:
         if not (args.get('name') or '').strip():
             raise ToolError('创建机器需要填写 name', code='invalid_params')
         fields = node_fields({key: args.get(key, '') for key in _NODE_TEXTS})
-        name, provider, location, _specs, price, group = fields
+        name, provider, location, _specs, price, _group = fields
         renewal = _renewal(args, {'expires_at': '', 'auto_renew': 0, 'renew_cycle': ''})
         tests_config = validate_tests_config(args.get('tests_config'))
         with self.server.connection() as c:
             c.execute('BEGIN IMMEDIATE')
-            nid = next_node_id(c)
-            c.execute(
-                'INSERT INTO nodes(id,name,provider,location,specs,price,expires_at,auto_renew,renew_cycle,'
-                'group_name,group_manual,sort_order,traffic_config_json,tests_config_json) '
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                (nid, *fields[:5], *renewal, group, int(bool(group)), next_node_sort_order(c),
-                 serialize_traffic_config(None), serialize_tests_config(tests_config)),
-            )
+            nid = insert_node(c, {
+                **dict(zip(_NODE_TEXTS, fields)), **dict(zip(('expires_at', 'auto_renew', 'renew_cycle'), renewal)),
+                'tests_config': tests_config,
+            })
             audit(c, 'create', nid, target_name=name, detail=' · '.join(filter(None, (provider, location, price))))
             self._log_write(token, 'hop_node_manage', '创建机器档案', node_id=nid, target=name, c=c)
         self.server.admin_event('node_changed', nid)
@@ -75,17 +71,12 @@ class ManageTools:
         nid = args.get('node_id')
         if nid is None:
             raise ToolError('update 操作需提供整数 node_id', code='invalid_params')
-        bridge = self.server.forwarder_bridge
-        link = None
         with self.server.node_mutation() as (c, prepare):
             prepare(nid)
             row = _machine(c, nid)
             fields = node_fields({key: args.get(key, row[key]) for key in _NODE_TEXTS})
             name, provider, location, _specs, price, group = fields
             manual = int(bool(group)) if 'group_name' in args else row['group_manual']
-            if bridge.enabled:
-                link = c.execute('SELECT forwarder_node_id, sync_name FROM forwarder_node_links WHERE monitor_node_id=?',
-                                 (nid,)).fetchone()
             renewal = _renewal(args, row)
             if not group and not manual:
                 group = _group_by_region(row['geo_json'], location)
@@ -101,14 +92,8 @@ class ManageTools:
             audit(c, 'edit', nid, target_name=name, detail=summary)
             self._log_write(token, 'hop_node_manage', f'更新机器配置（{summary or "常规字段"}）', node_id=nid, target=name, c=c)
         self.server.invalidate_public_nodes()
-        result = {'node_id': nid, 'name': name}
-        if link and link['sync_name'] and name != row['name']:
-            try:
-                bridge.rename_node(link['forwarder_node_id'], name)
-            except ForwarderBridgeError as exc:
-                result['forwarder_warning'] = redact_forwarder_text(str(exc))
         self.server.node_changed(nid)
-        return result
+        return {'node_id': nid, 'name': name}
 
     def _publish_nodes(self, args: dict[str, Any], token: dict[str, Any]) -> dict[str, Any]:
         published = args.get('published')
@@ -188,16 +173,15 @@ class ManageTools:
         nid = args.get('node_id')
         if nid is None:
             raise ToolError('delete 操作需提供整数 node_id', code='invalid_params')
-        with self.server.forwarder_link_lock:
-            if self.server.forwarder_bridge.enabled and args.get('also_delete_forwarder', True):
-                delete_linked_forwarder_node(self.server, nid, force=bool(args.get('force_forwarder')))
-            with self.server.node_mutation() as (c, prepare):
-                prepare(nid)
-                name = _machine(c, nid)['name']
-                delete_node_records(c, nid)
-                self.server.forget_node(nid)
-                audit(c, 'delete', nid, target_name=name)
-                self._log_write(token, 'hop_node_manage', '永久删除机器档案', node_id=nid, target=name, c=c)
+        remove_forwarding(self.server, nid, actor=f"mcp:{token['name']}", records_only=(
+            args.get('force_forwarding') is True or args.get('cleanup_forwarding') is False))
+        with self.server.node_mutation() as (c, prepare):
+            prepare(nid)
+            name = _machine(c, nid)['name']
+            delete_node_records(c, nid)
+            self.server.forget_node(nid)
+            audit(c, 'delete', nid, target_name=name)
+            self._log_write(token, 'hop_node_manage', '永久删除机器档案', node_id=nid, target=name, c=c)
         self.server.wake_latency_purge()
         self.server.bump_obs_version(invalidate=True)
         self.server.node_changed(nid)
@@ -388,50 +372,18 @@ class ManageTools:
         self.server.targets_changed()
         return {'deleted_target_id': target_id}
 
-    def _find_ssh_target(self, args: dict[str, Any]) -> tuple[int, int | None, str]:
-        """The forwarding machine to log in to, the monitored machine behind it if known, and its name."""
-        if not self.server.forwarder_bridge.enabled:
-            raise ToolError('内置转发服务未启用，无法使用节点 SSH 远程执行功能', code='forwarder_disabled')
-        fid, nid = args.get('forwarder_node_id'), args.get('node_id')
-        wanted = (args.get('node_name') or '').strip()
-        with self.server.connection() as c:
-            _snapshot, forwarder_of, monitor_of, machines = self._forwarder_inventory_maps(c)
-            if fid is not None:
-                nid = monitor_of.get(fid)
-                name = machines.get(fid, {}).get('name')
-                if not name and nid is not None:
-                    row = self._find_node(c, nid)
-                    name = row and row['name']
-                return fid, nid, name or f'转发节点 #{fid}'
-            row = None
-            if nid is not None:
-                row = self._need_node(c, nid)
-            elif wanted:
-                row = self._find_node(c, name=wanted)
-            else:
-                raise ToolError('请提供 node_id、forwarder_node_id 或 node_name 以指定 SSH 目标机器', code='invalid_params')
-        if row is not None:
-            if row['id'] not in forwarder_of:
-                raise ToolError(f"节点「{row['name']}」(#{row['id']}) 尚未绑定转发服务 SSH 凭据，无法执行远程命令",
-                                code='forwarder_unlinked')
-            return forwarder_of[row['id']], row['id'], row['name']
-        names = {fid: str(machine.get('name') or '') for fid, machine in machines.items()}
-        exact = [fid for fid, name in names.items() if name.strip().lower() == wanted.lower()]
-        found = exact if len(exact) == 1 else [fid for fid, name in names.items() if wanted.lower() in name.lower()]
-        if not found:
-            raise ToolError(f'未找到名称匹配「{wanted}」的节点', code='node_not_found')
-        if len(found) > 1:
-            candidates = '、'.join(f'forwarder#{fid} {names[fid]}' for fid in found[:6])
-            raise ToolError(f'名称「{wanted}」匹配到多台转发节点（{candidates}），请指定精确 ID', code='ambiguous_node')
-        return found[0], monitor_of.get(found[0]), names[found[0]]
-
     def _tool_ssh_exec(self, args: dict[str, Any], token: dict[str, Any]) -> dict[str, Any]:
         command = args['command']
         if not command.strip():
             raise ToolError('command 不能为空', code='invalid_params')
-        fid, nid, name = self._find_ssh_target(args)
+        if not self.server.engine.enabled:
+            raise ToolError('没有开启转发功能，无法使用节点 SSH 远程执行', code='forwarding_disabled')
+        with self.server.connection() as c:
+            row = self._need_node(c, args.get('node_id'), args.get('node_name'))
+            nid, name = row['id'], row['name']
+            self._need_forwarding_node(c, nid)
         result = mcp_ssh.execute_node_ssh(
-            self.server, forwarder_node_id=fid, node_label=name, command=command,
+            self.server.engine, node_id=nid, node_name=name, actor=f"mcp:{token['name']}", command=command,
             timeout_sec=args.get('timeout_sec', 30), max_output_bytes=args.get('max_output_bytes', 65536),
         )
         if result['blocked']:
@@ -440,16 +392,14 @@ class ManageTools:
             outcome = f"exit={result['exit_code']} ({result['duration_ms']}ms)"
         else:
             outcome = f"失败: {result['error']}"
-        preview = redact_forwarder_text(' '.join(command.split())[:120])
+        preview = hide_bot_tokens(' '.join(command.split())[:120])
         try:
             with self.server.connection() as c:
                 audit(c, 'mcp_ssh_blocked' if result['blocked'] else 'mcp_ssh_exec', nid,
                       target_name=name, detail=f"[{token['name']}] {outcome} | {preview}")
         except sqlite3.Error:
             pass
-        return {
-            **result, 'node_id': nid, 'forwarder_node_id': fid, 'node_name': name, '_mcp_is_error': not result['ok'],
-        }
+        return {**result, 'node_id': nid, 'node_name': name, '_mcp_is_error': not result['ok']}
 
 
 def _asked_nodes(args: dict[str, Any]) -> list[int]:

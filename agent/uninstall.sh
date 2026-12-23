@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run explicitly on the VPS. No server-side execution or API credentials.
+# Run explicitly on the VPS. No server-side execution or API credentials. Takes forwarding off too.
 # Supports systemd (--system / --user) and OpenRC (--system).
 set -eu
 fail(){ printf '%s\n' "$*" >&2; exit 1; }
@@ -98,3 +98,8 @@ fi
 rm -rf -- "$app"
 [ "$state" = "$app" ] || rm -rf -- "$state"
 printf '%s\n' 'Hop Agent service, local files and credentials removed. System logs and accounts retained.'
+
+if [ "$mode" = --system ] && [ -d /etc/hop-forwarder ]; then
+    printf '%s\n' 'Removing forwarding from this machine as well.'
+    curl --proto '=https' -fsS --connect-timeout 8 --max-time 35 "$origin/uninstall-forwarding.sh" | sh
+fi

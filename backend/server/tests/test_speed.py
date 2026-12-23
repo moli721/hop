@@ -19,7 +19,7 @@ import agent
 from hop.monitoring import observations
 from hop import server
 from hop.cli import main
-from hop.schema import ADMIN_SCHEMA, SCHEMA
+from hop.schema import SCHEMA
 from hop.catalogs import speed as speed_catalog
 
 
@@ -104,7 +104,7 @@ class SpeedCatalogTests(unittest.TestCase):
 
         conn = sqlite3.connect(':memory:')
         conn.row_factory = sqlite3.Row
-        conn.executescript(SCHEMA + ADMIN_SCHEMA)
+        conn.executescript(SCHEMA)
         target = {'id': 1, 'region': '上海', 'carrier': '电信'}
         conn.execute(
             "INSERT INTO observation_targets(id,name,category,region,carrier,host,port,trace_enabled,enabled,created_at) "

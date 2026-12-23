@@ -41,7 +41,7 @@ jobs:
           for f in files:
               if f.endswith((".png", ".webp", ".ico", ".woff2", ".gz")):
                   continue
-              # The forwarding service's own tests use fake key headers as fixtures.
+              # The forwarding engine's own tests use fake key headers as fixtures.
               if f.startswith("backend/forwarder/") and f.endswith("_test.go"):
                   continue
               with open(f, "r", encoding="utf-8", errors="ignore") as fp:
@@ -89,10 +89,8 @@ jobs:
           go-version-file: backend/forwarder/go.mod
           cache-dependency-path: backend/forwarder/go.sum
 
-      - name: Test the forwarding service
+      - name: Test the forwarding engine
         run: |
-          # The binary embeds the built pages; the tests only need the folder to exist.
-          mkdir -p internal/webui/dist && echo '<!doctype html>' > internal/webui/dist/index.html
           go vet ./...
           go test ./...
 

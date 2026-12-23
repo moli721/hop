@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import re
 import secrets
-import sqlite3
 import threading
 import time
 from collections import OrderedDict
@@ -14,30 +13,6 @@ MCP_TOKEN_RE = re.compile(r'pmcp_[A-Za-z0-9_-]{43}\Z')
 MAX_MCP_SESSIONS = 512
 MCP_SESSION_TTL_SEC = 86400.0
 MCP_RATE_IP_MAX = 15
-MCP_TABLE_SQL = """
-CREATE TABLE IF NOT EXISTS mcp_tokens(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL,
-  token_prefix TEXT NOT NULL,
-  token_hash TEXT NOT NULL UNIQUE,
-  scope TEXT NOT NULL DEFAULT 'read' CHECK(scope IN ('read','write')),
-  allow_ssh INTEGER NOT NULL DEFAULT 0 CHECK(allow_ssh IN (0,1)),
-  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  last_used_at INTEGER,
-  last_used_ip TEXT NOT NULL DEFAULT '',
-  last_tool TEXT NOT NULL DEFAULT '',
-  call_count INTEGER NOT NULL DEFAULT 0
-)
-"""
-MCP_INDEX_SQL = 'CREATE INDEX IF NOT EXISTS mcp_tokens_enabled_idx ON mcp_tokens(enabled)'
-
-
-def ensure_mcp_schema(c: sqlite3.Connection) -> None:
-    """Create mcp_tokens table and supporting index inside caller's transaction."""
-    c.execute(MCP_TABLE_SQL)
-    c.execute(MCP_INDEX_SQL)
 
 
 class McpKeyLimit(FailureLimit):

@@ -3,17 +3,26 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from pathlib import Path
 
 
-SCHEMA = '''CREATE TABLE IF NOT EXISTS nodes (
+SCHEMA_VERSION = 3  # PRAGMA user_version; Hop 2 left it at 0
+SCHEMA = '''
+CREATE TABLE IF NOT EXISTS nodes(
  id INTEGER PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL, location TEXT NOT NULL,
  specs TEXT NOT NULL, price TEXT NOT NULL, published INTEGER NOT NULL DEFAULT 0,
  enroll_hash TEXT UNIQUE, enroll_expires INTEGER, agent_hash TEXT UNIQUE, last_seen INTEGER,
- hostname TEXT, os TEXT, agent_version TEXT, uptime_seconds INTEGER, ipv6_configured INTEGER
-);'''
-ADMIN_SCHEMA = '''
+ hostname TEXT, os TEXT, agent_version TEXT, uptime_seconds INTEGER, ipv6_configured INTEGER,
+ group_name TEXT NOT NULL DEFAULT '', group_manual INTEGER NOT NULL DEFAULT 0,
+ auto_publish INTEGER NOT NULL DEFAULT 0, expires_at TEXT NOT NULL DEFAULT '',
+ auto_renew INTEGER NOT NULL DEFAULT 0, renew_cycle TEXT NOT NULL DEFAULT '', last_auto_renew_at INTEGER,
+ sort_order INTEGER NOT NULL DEFAULT 0, hardware_json TEXT, geo_json TEXT, overview_latency_json TEXT,
+ metrics_json TEXT, metrics_at INTEGER, management_probe_json TEXT, management_probe_at INTEGER,
+ public_ipv4 TEXT, public_ipv6 TEXT, public_ip_at INTEGER, traffic_config_json TEXT, tests_config_json TEXT,
+ net_rx_cursor INTEGER, net_tx_cursor INTEGER, net_cursor_at INTEGER);
 CREATE TABLE IF NOT EXISTS node_id_counter(id INTEGER PRIMARY KEY CHECK(id=1), last_id INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS quick_enrollments(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS quick_enrollments(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL,
+ auto_publish INTEGER NOT NULL DEFAULT 1, preset_json TEXT);
 CREATE TABLE IF NOT EXISTS admin_accounts(
  id INTEGER PRIMARY KEY CHECK(id=1), username TEXT NOT NULL UNIQUE,
  display_name TEXT NOT NULL DEFAULT '管理员', password_hash TEXT NOT NULL,
@@ -21,7 +30,8 @@ CREATE TABLE IF NOT EXISTS admin_accounts(
  updated_at INTEGER NOT NULL, last_login_at INTEGER, last_login_ip TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS admin_sessions(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL,
- created_at INTEGER NOT NULL DEFAULT 0, ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '');
+ created_at INTEGER NOT NULL DEFAULT 0, ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '',
+ console_unlocked INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS audit_events(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, action TEXT NOT NULL, node_id INTEGER, target_name TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS heartbeats(node_id INTEGER NOT NULL, bucket INTEGER NOT NULL, seen_at INTEGER NOT NULL,
  uptime_seconds INTEGER, ipv6_configured INTEGER, PRIMARY KEY(node_id,bucket));
@@ -78,6 +88,66 @@ CREATE TABLE IF NOT EXISTS alert_logs(id INTEGER PRIMARY KEY AUTOINCREMENT, at I
  title TEXT NOT NULL, body TEXT NOT NULL, channel TEXT NOT NULL,
  ok INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS alert_logs_at_idx ON alert_logs(at DESC);
+CREATE TABLE IF NOT EXISTS node_traffic_daily(
+  node_id INTEGER NOT NULL,
+  day_date TEXT NOT NULL,
+  rx_bytes INTEGER NOT NULL DEFAULT 0,
+  tx_bytes INTEGER NOT NULL DEFAULT 0,
+  peak_rx_bps REAL,
+  peak_rx_at INTEGER,
+  peak_tx_bps REAL,
+  peak_tx_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(node_id, day_date)
+);
+CREATE INDEX IF NOT EXISTS node_traffic_daily_date_idx ON node_traffic_daily(day_date DESC);
+CREATE TABLE IF NOT EXISTS latency_rollup_5m(target_id INTEGER NOT NULL, node_id INTEGER NOT NULL,
+ family TEXT NOT NULL, bucket INTEGER NOT NULL, measured_at INTEGER NOT NULL, status TEXT NOT NULL,
+ rtt_ms REAL, sent INTEGER NOT NULL, lost INTEGER NOT NULL, samples INTEGER NOT NULL,
+ PRIMARY KEY(target_id,node_id,family,bucket)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS latency_rollup_5m_node ON latency_rollup_5m(node_id,bucket);
+CREATE INDEX IF NOT EXISTS latency_rollup_5m_bucket ON latency_rollup_5m(bucket);
+CREATE TABLE IF NOT EXISTS latency_rollup_1h(target_id INTEGER NOT NULL, node_id INTEGER NOT NULL,
+ family TEXT NOT NULL, bucket INTEGER NOT NULL, measured_at INTEGER NOT NULL, status TEXT NOT NULL,
+ rtt_ms REAL, sent INTEGER NOT NULL, lost INTEGER NOT NULL, samples INTEGER NOT NULL,
+ PRIMARY KEY(target_id,node_id,family,bucket)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS latency_rollup_1h_node ON latency_rollup_1h(node_id,bucket);
+CREATE INDEX IF NOT EXISTS latency_rollup_1h_bucket ON latency_rollup_1h(bucket);
+CREATE INDEX IF NOT EXISTS latency_target_idx ON latency_samples(target_id,measured_at);
+CREATE TABLE IF NOT EXISTS latency_purge_queue(
+ kind TEXT NOT NULL CHECK(kind IN ('node','target')),
+ entity_id INTEGER NOT NULL,
+ max_measured_at INTEGER,
+ queued_at INTEGER NOT NULL,
+ PRIMARY KEY(kind,entity_id)
+);
+CREATE TABLE IF NOT EXISTS target_id_counter(
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ last_id INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mcp_tokens(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  token_prefix TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  scope TEXT NOT NULL DEFAULT 'read' CHECK(scope IN ('read','write')),
+  allow_ssh INTEGER NOT NULL DEFAULT 0 CHECK(allow_ssh IN (0,1)),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  last_used_at INTEGER,
+  last_used_ip TEXT NOT NULL DEFAULT '',
+  last_tool TEXT NOT NULL DEFAULT '',
+  call_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS mcp_tokens_enabled_idx ON mcp_tokens(enabled);
+''' + (Path(__file__).parent / 'forwarding' / 'schema.sql').read_text(encoding='utf-8')
+# Ids are never handed out twice, not even after a machine or a target is gone.
+COUNTERS = '''
+INSERT OR IGNORE INTO node_id_counter SELECT 1,
+ max(COALESCE((SELECT max(id) FROM nodes),0),COALESCE((SELECT max(node_id) FROM audit_events),0));
+INSERT OR IGNORE INTO target_id_counter SELECT 1, max(COALESCE((SELECT max(id) FROM observation_targets),0),
+ COALESCE((SELECT max(entity_id) FROM latency_purge_queue WHERE kind='target'),0));
 '''
 
 
@@ -104,28 +174,6 @@ def write_setting(c: sqlite3.Connection, key: str, value: dict | str) -> None:
         'INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
         (key, value),
     )
-
-
-def add_columns(c: sqlite3.Connection, table: str, columns: dict[str, str]) -> set[str]:
-    """Give an older table the columns it lacks; return the ones that were added."""
-    present = {r[1] for r in c.execute(f'PRAGMA table_info({table})')}
-    missing = {name: kind for name, kind in columns.items() if name not in present}
-    for name, kind in missing.items():
-        c.execute(f'ALTER TABLE {table} ADD COLUMN {name} {kind}')
-    return set(missing)
-
-
-def ensure_audit_columns(c: sqlite3.Connection) -> None:
-    """Idempotently add target_name and detail columns to audit_events on existing DBs."""
-    add_columns(c, 'audit_events', {'target_name': "TEXT NOT NULL DEFAULT ''", 'detail': "TEXT NOT NULL DEFAULT ''"})
-
-
-def first_time(c: sqlite3.Connection, key: str) -> bool:
-    """Whether a one-time conversion still has to run; it counts as done from here on."""
-    if c.execute('SELECT 1 FROM app_settings WHERE key=?', (key,)).fetchone():
-        return False
-    write_setting(c, key, '1')
-    return True
 
 
 def stored_node_ids(c: sqlite3.Connection, value: object) -> list[int]:

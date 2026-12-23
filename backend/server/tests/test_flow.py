@@ -4,14 +4,14 @@ from pathlib import Path
 from contextlib import closing
 from hop.paths import AGENT_SCRIPT
 from hop.accounts import digest
+from hop.database import prepare_database
 from hop.nodes.agents import ONLINE_SECONDS
 from hop.server import HopServer
 
 with tempfile.TemporaryDirectory() as tmp:
     db=Path(tmp)/'test.sqlite3'; admin=secrets.token_urlsafe(32)
-    from hop.schema import SCHEMA
+    prepare_database(db)
     with closing(sqlite3.connect(db)) as old, old:
-        old.executescript(SCHEMA)
         old.execute("INSERT INTO nodes(name,provider,location,specs,price) VALUES ('旧节点','','旧机房','','')")
     with HopServer(('127.0.0.1',0),db,admin,'http://127.0.0.1') as server:
         url=f'http://127.0.0.1:{server.server_port}'; server.public_url=url

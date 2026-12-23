@@ -75,16 +75,12 @@ class TargetsApi(Request):
         """Every known address of our machines -> which machine it is and where."""
         with self.server.connection() as c:
             rows = c.execute('SELECT id, name, location, geo_json, public_ipv4, public_ipv6 FROM nodes').fetchall()
-            links = dict(c.execute('SELECT forwarder_node_id, monitor_node_id FROM forwarder_node_links').fetchall())
+            forwarding = c.execute('SELECT id, host, ipv6_entry, ipv6_address FROM forwarding_nodes').fetchall()
         machines = {
             r['id']: {'country_code': _node_country(r), 'node_id': r['id'], 'node_name': r['name']} for r in rows
         }
         addresses = [(r[key], machines[r['id']]) for r in rows for key in ('public_ipv4', 'public_ipv6')]
-        if links and self.app.forwarder_bridge.enabled:
-            for node in self.app.forwarder_bridge.list_nodes()['nodes']:
-                machine = machines.get(links.get(node['id']))
-                if machine:
-                    addresses.extend((node.get(key), machine) for key in ('host', 'ipv6_entry', 'ipv6_address'))
+        addresses += [(r[key], machines[r['id']]) for r in forwarding for key in ('host', 'ipv6_entry', 'ipv6_address')]
         own: dict[str, dict[str, object]] = {}
         for address, machine in addresses:
             own.setdefault(canonical_target_host(address), machine)

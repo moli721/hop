@@ -99,7 +99,7 @@ class McpApi(Request):
                 'last_used_at': max((token['last_used_at'] for token in tokens if token['last_used_at'] is not None),
                                     default=None),
             },
-            'ssh_available': self.app.forwarder_bridge.enabled,
+            'ssh_available': self.app.engine.enabled,
             'tokens': tokens,
         })
 

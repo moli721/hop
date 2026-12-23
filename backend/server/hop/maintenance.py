@@ -8,7 +8,6 @@ from pathlib import Path
 from threading import Thread
 
 from hop.backups import maybe_run_scheduled_backup
-from hop.forwarding.bridge import ForwarderBridgeError
 from hop.monitoring.alerts import evaluate_periodic_alerts
 from hop.monitoring.latency_rollup import drain_latency_purge_queue, run_latency_maintenance
 from hop.nodes.agents import ONLINE_SECONDS
@@ -16,25 +15,11 @@ from hop.nodes.agents import ONLINE_SECONDS
 
 class Maintenance:
     def start_warmup(self) -> None:
-        """Start one-shot background cache warmup and forwarder account bootstrap."""
+        """Fill the caches once in the background."""
         if self.public_url.startswith('https://') and self._warmup_thread is None:
             th = Thread(target=self._warmup_caches, name='hop-cache-warmup', daemon=True)
             self._warmup_thread = th
             th.start()
-        if self.forwarder_bridge.enabled and self.initial_credentials:
-            init_u, init_p = self.initial_credentials
-            def _bootstrap_forwarder() -> None:
-                for _ in range(25):
-                    if self._closing:
-                        return
-                    try:
-                        if self.forwarder_bridge.ensure_initialized(init_u, init_p):
-                            return
-                    except ForwarderBridgeError:
-                        pass
-                    if self._maint_stop.wait(0.4):
-                        return
-            Thread(target=_bootstrap_forwarder, name='hop-forwarder-bootstrap', daemon=True).start()
 
     def wake_latency_purge(self) -> None:
         """Signal the background micro-batch reaper to drain deleted node/target latency samples."""

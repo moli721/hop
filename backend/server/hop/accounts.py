@@ -11,9 +11,9 @@ import time
 from pathlib import Path
 
 from hop.audit import audit
+from hop.database import prepare_database
 from hop.errors import Problem
 from hop.failure_limit import FailureLimit
-from hop.schema import ADMIN_SCHEMA, SCHEMA, ensure_audit_columns
 
 
 TOKEN_RE = re.compile(r'[A-Za-z0-9_-]{43}\Z')
@@ -192,13 +192,11 @@ def reset_admin_password_in_db(
 ) -> tuple[str, str, bool]:
     """Reset (or initialize) the admin password directly in SQLite and revoke all sessions."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    prepare_database(db_path)
     c = sqlite3.connect(str(db_path), timeout=15)
     c.row_factory = sqlite3.Row
     try:
-        c.execute('PRAGMA journal_mode=WAL')
-        c.executescript(SCHEMA + ADMIN_SCHEMA)
         c.execute('BEGIN IMMEDIATE')
-        ensure_audit_columns(c)
         existing = c.execute('SELECT username FROM admin_accounts WHERE id=1').fetchone()
         plain = generate_admin_password(16) if (password is None or password == '') else validate_admin_password(password, label='密码')
         now = int(time.time())

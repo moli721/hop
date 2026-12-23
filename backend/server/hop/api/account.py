@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hmac
-import logging
 import sqlite3
 import time
 
@@ -14,7 +13,6 @@ from hop.api.request import Request
 from hop.api.routes import route
 from hop.audit import audit
 from hop.errors import Problem
-from hop.forwarding.bridge import ForwarderBridgeError
 from hop.nodes.fields import text
 from hop.paths import RESET_PASSWORD_COMMAND
 
@@ -23,6 +21,20 @@ class AccountApi(Request):
     def _login_failed(self, ip: str, username: str = '') -> None:
         name = username.strip()[:32]
         self.app.login_limit.record(ip, target_name=name or 'admin', who=(f'尝试账号：{name or "未填写"}',))
+
+    def check_password(self, password: object) -> None:
+        """Ask for the password again before something risky; guesses count towards the login limit."""
+        ip = self.client_ip()
+        refusal = self.app.login_limit.refusal(ip)
+        if refusal:
+            raise Problem(429, refusal[1])
+        with self.server.connection() as c:
+            row = c.execute('SELECT username,password_hash FROM admin_accounts WHERE id=1').fetchone()
+        if not row or not isinstance(password, str) or not verify_password(password, row['password_hash']):
+            self._login_failed(ip, row['username'] if row else '')
+            # 401 would send the page back to the login form.
+            raise Problem(403, '密码不正确')
+        self.app.login_limit.clear_ip(ip)
 
     def _account_summary(self, c: sqlite3.Connection) -> dict:
         row = c.execute(
@@ -95,7 +107,7 @@ class AccountApi(Request):
         with self.server.connection() as c:
             row = c.execute('SELECT username,password_hash FROM admin_accounts WHERE id=1').fetchone()
             matched = False
-            if row and hmac.compare_digest(uname, row['username']):
+            if row and hmac.compare_digest(uname.encode(), row['username'].encode()):
                 matched = verify_password(raw_pass, row['password_hash'])
             else:
                 verify_password(raw_pass, DUMMY_PASSWORD_HASH)
@@ -108,37 +120,21 @@ class AccountApi(Request):
             c.execute('UPDATE admin_accounts SET last_login_at=?, last_login_ip=? WHERE id=1', (now, ip))
             audit(c, 'login', target_name=row['username'], detail=f'来源 IP {ip}')
             summary = self._account_summary(c)
-        cookies = [self.session_cookie(token, SESSION_SECONDS)]
-        result = {'ok': True, 'account': summary}
-        if self.app.forwarder_bridge.enabled:
-            result['forwarder_enabled'] = True
-            try:
-                cookies.append(self._issue_forwarder_session(uname, raw_pass)[1])
-            except ForwarderBridgeError as exc:
-                logging.warning('forwarder login unavailable (HTTP %s)', exc.status)
-        return self.reply(200, result, cookies)
+        result = {'ok': True, 'account': summary, 'forwarding_enabled': self.app.engine.enabled}
+        return self.reply(200, result, self.session_cookie(token, SESSION_SECONDS))
 
     @route('GET', '/api/admin/session')
     def session(self):
         with self.server.connection() as c:
             summary = self._account_summary(c)
-        return self.reply(200, {'ok': True, 'account': summary, 'forwarder_enabled': self.app.forwarder_bridge.enabled})
+        return self.reply(200, {'ok': True, 'account': summary, 'forwarding_enabled': self.app.engine.enabled})
 
     @route('POST', '/api/admin/session/logout', own_auth=True)
     def logout(self):
         self.check_origin(); self.body(); token=self.session_hash()
         with self.server.connection() as c:
             if token and c.execute('DELETE FROM admin_sessions WHERE hash=?',(token,)).rowcount: audit(c,'logout')
-        cookies = [self.session_cookie()]
-        if self.app.forwarder_bridge.enabled:
-            cookies.append(self.forwarder_session_cookie())
-            forwarder_tok = self.forwarder_cookie_token()
-            if forwarder_tok:
-                try:
-                    self.app.forwarder_bridge.revoke_sso(forwarder_tok)
-                except ForwarderBridgeError as exc:
-                    logging.warning('forwarder logout unavailable (HTTP %s)', exc.status)
-        return self.reply(200, {'ok': True}, cookies)
+        return self.reply(200, {'ok': True}, self.session_cookie())
 
     @route('GET', '/api/admin/account')
     def account(self):
@@ -193,13 +189,6 @@ class AccountApi(Request):
                 c.execute('DELETE FROM admin_sessions')
             audit(c,'admin_password_change')
             summary=self._account_summary(c)
-        if self.app.forwarder_bridge.enabled:
-            self.app.forwarder_bridge.sync_password(
-                str(summary.get('username') or 'admin'),
-                cur_pw,
-                new_pw,
-                session_token=self.forwarder_cookie_token(),
-            )
         return self.reply(200,{'ok':True,'account':summary},cookie)
 
     @route('POST', '/api/admin/account/reset-password')

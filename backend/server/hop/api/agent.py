@@ -16,17 +16,15 @@ from hop.checks.bgp import normalize_bgp_report
 from hop.checks.block import replace_node_block_checks, validate_block_report
 from hop.checks.ipquality import normalize_ipquality
 from hop.errors import Problem
-from hop.forwarding.nodes import link_forwarder_node
+from hop.forwarding.nodes import validate_connection
 from hop.heartbeats import OBS_BUCKET_SECONDS
 from hop.monitoring.alerts import evaluate_block_alerts, evaluate_route_alerts
 from hop.monitoring.latency_rollup import delete_node_samples
 from hop.monitoring.latency_settings import load_cn_latency_display
 from hop.monitoring.observations import record_route_trace, validate_observation_batch
-from hop.monitoring.traffic_ledger import serialize_tests_config, serialize_traffic_config
+from hop.nodes.enrollment import insert_node
 from hop.nodes.fields import geo_value, hardware_value, public_ips_value, telemetry_value, text
-from hop.nodes.sorting import next_node_sort_order
 from hop.nodes.view import save_node_report
-from hop.schema import next_node_id
 
 
 def _live_path(target: dict, family: str) -> tuple[str, ...]:
@@ -75,38 +73,26 @@ class AgentApi(Request):
     def agent_enroll(self):
         body=self.body(); token=body.get('token')
         if not isinstance(token,str) or not TOKEN_RE.fullmatch(token): raise Problem(401,'注册令牌无效或已过期')
-        now=int(time.time()); new=secret()
+        now=int(time.time()); new=secret(); forwarding=None
         with self.server.node_mutation() as (c, prepare):
             old=c.execute('SELECT id FROM nodes WHERE enroll_hash=? AND enroll_expires>?',(digest(token),now)).fetchone()
             if old:
                 node_id=old['id']
                 prepare(node_id)
                 c.execute('UPDATE nodes SET agent_hash=?,enroll_hash=NULL,enroll_expires=NULL,last_seen=NULL,hostname=NULL,os=NULL,agent_version=NULL,uptime_seconds=NULL,ipv6_configured=NULL,hardware_json=NULL,geo_json=NULL,metrics_json=NULL,metrics_at=NULL,management_probe_json=NULL,management_probe_at=NULL,public_ipv4=NULL,public_ipv6=NULL,public_ip_at=NULL,net_rx_cursor=NULL,net_tx_cursor=NULL,net_cursor_at=NULL WHERE id=?',(digest(new),node_id))
+                if c.execute('SELECT 1 FROM forwarding_nodes WHERE id=?',(node_id,)).fetchone():
+                    forwarding=validate_connection(None,allow_auto=True)  # the engine has the real settings
             else:
                 qrow=c.execute('SELECT auto_publish,preset_json FROM quick_enrollments WHERE hash=? AND expires>?',(digest(token),now)).fetchone()
                 if not qrow: raise Problem(401,'注册令牌无效或已过期')
                 c.execute('DELETE FROM quick_enrollments WHERE hash=?',(digest(token),))
                 hostname=text(body,'hostname',253)
                 preset=json.loads(qrow['preset_json'] or '{}')
-                node_id=next_node_id(c)
-                c.execute(
-                    "INSERT INTO nodes(id,name,provider,location,specs,price,expires_at,auto_renew,renew_cycle,group_name,group_manual,auto_publish,agent_hash,hostname,sort_order,traffic_config_json,tests_config_json) VALUES (?,?,?,?,'',?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (
-                        node_id, preset.get('name') or hostname[:100] or '新接入节点',
-                        *(preset.get(key, '') for key in ('provider', 'location', 'price', 'expires_at')),
-                        preset.get('auto_renew', False), preset.get('renew_cycle', ''),
-                        preset.get('group_name', ''), bool(preset.get('group_name')),
-                        qrow['auto_publish'], digest(new), hostname or None, next_node_sort_order(c),
-                        serialize_traffic_config(preset.get('traffic_config')), serialize_tests_config(preset.get('tests_config')),
-                    ),
+                forwarding=preset.get('forwarding_config')
+                node_id=insert_node(
+                    c, {**preset, 'name': preset.get('name') or hostname[:100] or '新接入节点'}, qrow['auto_publish'],
+                    agent_hash=digest(new), hostname=hostname or None,
                 )
-                key = digest(token)
-                c.execute('UPDATE forwarder_pending_tickets SET monitor_node_id=? WHERE ticket_key=?', (node_id, key))
-                c.execute('UPDATE forwarder_ssh_deployments SET monitor_node_id=? WHERE ticket_key=?', (node_id, key))
-                deployment = c.execute('SELECT forwarder_node_id FROM forwarder_ssh_deployments WHERE ticket_key=?',
-                                       (key,)).fetchone()
-                if deployment and deployment[0]:
-                    link_forwarder_node(c, node_id, deployment[0])
             if old:
                 for table in (
                     'telemetry_history', 'node_reports', 'route_traces', 'route_changes',
@@ -117,11 +103,16 @@ class AgentApi(Request):
                 c.execute("DELETE FROM alert_states WHERE state_key IN (?,?,?) OR state_key LIKE ?",(f'node_online:{node_id}',f'expiry:{node_id}',f'route:{node_id}',f'block:{node_id}:%'))
                 self.server.forget_node(node_id)
                 self.server.invalidate_public_nodes(clear_reports=True, clear_routes=node_id)
-            audit(c,'agent_enrolled',node_id,detail='重装替换凭据' if old else '首次一键接入')
+            deploying=node_id in self.server.ssh_deployments
+            audit(c,'agent_enrolled',node_id,detail='重装替换凭据' if old and not deploying else '首次一键接入')
         self.server.admin_event('agent_enrolled', node_id)
         if old:
             self.server.invalidate_event('nodes', node_id)
-        return self.reply(200,{'id':node_id,'token':new})
+        answer={'id':node_id,'token':new}
+        if forwarding and not deploying and self.server.engine.enabled:
+            forward_token=self.forward_token(node_id, forwarding)
+            if forward_token: answer['forward_token']=forward_token
+        return self.reply(200,answer)
 
     @route('POST', '/api/agent/heartbeat')
     def agent_heartbeat(self):
@@ -149,33 +140,6 @@ class AgentApi(Request):
         self.server.record_task_run('block', nid, now)
         self.server.invalidate_public_nodes()
         return self.reply(200,{'ok':True,'families':[{'family':f['family'],'kind':f['kind'],'label':f['label']} for f in families]})
-
-    @route('POST', '/api/agent/forward-enroll')
-    def agent_forward_enroll(self):
-        agent=self.bearer(); body=self.body(32768)
-        with self.server.connection() as c:
-            nid=self._agent_node(c,agent)['id']
-        tok=str(body.get('token') or '').strip()[:160]
-        ok_flag=body.get('ok') is True
-        exit_code=body.get('exit_code') if type(body.get('exit_code')) is int else -1
-        detail=str(body.get('detail') or '').strip()[:400]
-        with self.server.live_lock:
-            task=self.server.forward_enroll_tasks.get(nid)
-            if task and (not tok or task.get('token') == tok):
-                task['status']='completed' if ok_flag else 'failed'
-                task['detail']=detail if ok_flag else detail or f'转发安装脚本返回退出码 {exit_code}'
-        self.server.settings_changed()
-        linked_now = False
-        if ok_flag and self.server.forwarder_bridge.enabled:
-            _, links_after, _ = self._forwarder_inventory()
-            linked_now = nid in links_after
-            if linked_now:
-                with self.server.live_lock:
-                    self.server.forward_enroll_tasks.pop(nid, None)
-            self.server.node_changed(nid)
-        else:
-            self.server.admin_event('forwarder_attach_failed', nid)
-        return self.reply(200,{'ok':True,'linked':linked_now})
 
     @route('POST', '/api/agent/peer-probe')
     def agent_peer_probe(self):

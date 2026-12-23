@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 
 from hop.monitoring.observations import build_node_latency_detail, validate_observation_batch
-from hop.schema import ADMIN_SCHEMA, SCHEMA
+from hop.schema import SCHEMA
 from hop.server import HopServer
 from hop.catalogs.zstatic import (
     BUILTIN_PROVINCE_CODES,
@@ -70,7 +70,7 @@ class ZstaticCatalogTests(unittest.TestCase):
     def test_sync_idempotency_and_mode_switch(self) -> None:
         conn = sqlite3.connect(':memory:')
         conn.row_factory = sqlite3.Row
-        conn.executescript(SCHEMA + ADMIN_SCHEMA)
+        conn.executescript(SCHEMA)
         first = sync_zstatic_targets(conn, builtin_zstatic_targets('dualstack'))
         self.assertEqual(first, {'total': 93, 'created': 93, 'updated': 0, 'unchanged': 0})
         second = sync_zstatic_targets(conn, builtin_zstatic_targets('dualstack'))
@@ -82,7 +82,7 @@ class ZstaticCatalogTests(unittest.TestCase):
     def test_large_batch_93_targets_x_dualstack_validation_and_peak_map(self) -> None:
         conn = sqlite3.connect(':memory:')
         conn.row_factory = sqlite3.Row
-        conn.executescript(SCHEMA + ADMIN_SCHEMA)
+        conn.executescript(SCHEMA)
         sync_zstatic_targets(conn, builtin_zstatic_targets('dualstack'))
         rows = [dict(r) for r in conn.execute("SELECT id,category,region,carrier,trace_enabled FROM observation_targets")]
         valid = {r['id']: r for r in rows}

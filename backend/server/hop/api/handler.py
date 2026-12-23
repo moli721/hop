@@ -11,39 +11,48 @@ from hop.api.forwarding import ForwardingApi
 from hop.api.mcp import McpApi
 from hop.api.nodes import NodesApi
 from hop.api.public import PublicApi
+from hop.api.request import PAGE_CSP
 from hop.api.routes import RouteTable
 from hop.api.settings import SettingsApi
 from hop.api.targets import TargetsApi
 from hop.errors import Problem
-from hop.forwarding.bridge import ForwarderBridgeError
-from hop.forwarding.nodes import redact_forwarder_text
-from hop.forwarding.proxy import ForwarderRequest, refuse_public_host, resolve_forwarder_path
+from hop.forwarding.engine import EngineError
+from hop.forwarding.gateway import GatewayApi
+
+FOREVER = 'public, max-age=31536000, immutable'
+KINDS = {
+    '/': 'text/html', '/admin': 'text/html', '/telegram': 'text/html',
+    '/ui.js': 'text/javascript', '/admin.js': 'text/javascript', '/forwarding/forwarding.js': 'text/javascript',
+    '/ui.css': 'text/css', '/admin.css': 'text/css', '/favicon.svg': 'image/svg+xml',
+}
+PAGE_CSPS = {
+    # The terminal needs inline styles.
+    '/admin': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; "
+              "img-src 'self' data: blob:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    '/telegram': "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
+                 "img-src 'self' data:; connect-src 'self'; "
+                 'frame-ancestors https://web.telegram.org https://*.telegram.org',
+}
 
 
-class Handler(PublicApi, AgentApi, AccountApi, McpApi, NodesApi, ChecksApi, TargetsApi, SettingsApi, ForwardingApi):
+class Handler(PublicApi, AgentApi, AccountApi, McpApi, NodesApi, ChecksApi, TargetsApi, SettingsApi, ForwardingApi,
+              GatewayApi):
     def dispatch(self):
         path=self.path.split('?',1)[0]
         method=self.command
-        if self.app.forwarder_bridge.enabled:
-            forwarded = resolve_forwarder_path(
-                path, has_public_asset=path in self.server.public_bundle_assets)
-            if forwarded is not None:
-                return ForwarderRequest(self, *forwarded).dispatch()
         if method in ('GET','HEAD') and path in self.server.public_bundle_assets:
-            blob, mime = self.server.public_bundle_assets[path]
-            return self.send_blob(200, blob, f'{mime}; charset=utf-8', cache='public, max-age=31536000, immutable')
+            return self.send_blob(200, *self.server.public_bundle_assets[path], cache=FOREVER)
         if method in ('GET','HEAD') and path in self.server.assets:
             if path=='/favicon.ico':
                 return self.send_blob(200,self.server.assets[path],'image/x-icon')
-            kind={'/ui.js':'text/javascript','/ui.css':'text/css','/admin.js':'text/javascript','/admin.css':'text/css','/favicon.svg':'image/svg+xml','/agent.py':'text/plain','/install-agent.sh':'text/plain','/enroll.sh':'text/plain','/uninstall-agent.sh':'text/plain','/update-agent.sh':'text/plain','/hop-agent.service':'text/plain'}.get(path,'text/html')
             cache='no-store'
             ver=self.server.asset_versions.get(path)
             if ver and parse_qs(urlsplit(self.path).query).get('v',[''])[0]==ver:
-                cache='public, max-age=31536000, immutable'
-            return self.send_blob(200,self.server.assets[path],kind+'; charset=utf-8',cache=cache,
-                                  allow_same_origin_frame=path == '/admin')
+                cache=FOREVER
+            return self.send_blob(200,self.server.assets[path],KINDS.get(path,'text/plain')+'; charset=utf-8',cache=cache,
+                                  csp=PAGE_CSPS.get(path,PAGE_CSP))
         if path.startswith(('/api/admin/mcp', '/api/mcp')):
-            refuse_public_host(self)
+            self.refuse_public_host()
         found = ROUTES.find(method, path)
         if path.startswith('/api/admin/') and not (found and found.own_auth):
             self.admin_auth()
@@ -56,9 +65,9 @@ class Handler(PublicApi, AgentApi, AccountApi, McpApi, NodesApi, ChecksApi, Targ
             self.dispatch()
         except Problem as e:
             self.reply(e.code,{'error':e.message})
-        except ForwarderBridgeError as exc:
+        except EngineError as exc:
             status = exc.status if exc.status in (400, 404, 409, 429) else 502
-            self.reply(status, {'error': redact_forwarder_text(str(exc))})
+            self.reply(status, {'error': exc.message, **({'code': exc.code} if exc.code else {})})
         except (TimeoutError,ConnectionError):
             return
         except Exception:

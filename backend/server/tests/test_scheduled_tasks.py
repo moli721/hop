@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -246,5 +247,6 @@ def run_tests() -> None:
             server.server_close()
 
 
-if __name__ == '__main__':
-    run_tests()
+class ScheduledTasksTest(unittest.TestCase):
+    def test_everything(self) -> None:
+        run_tests()

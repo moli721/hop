@@ -17,4 +17,4 @@ backend/server/tests
 backend/server/data
 frontend/tests
 frontend/site/public
-backend/forwarder/internal/webui/dist
+frontend/forwarding/dist

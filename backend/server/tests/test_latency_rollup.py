@@ -12,14 +12,13 @@ from hop.monitoring.latency_rollup import (
     WM_5M_KEY,
     drain_latency_purge_queue,
     enqueue_latency_purge,
-    ensure_rollup_schema,
     get_watermark,
     recent_sample_counts,
     run_latency_maintenance,
     tiered_samples,
 )
 from hop.monitoring.observations import build_network_summaries, build_node_latency_detail
-from hop.schema import ADMIN_SCHEMA, SCHEMA
+from hop.schema import SCHEMA
 
 NOW = 1_800_000_000 // 3600 * 3600 + 1800  # fixed, half past an hour
 
@@ -32,16 +31,6 @@ class RollupTests(unittest.TestCase):
         self.db = str(Path(self.tmp.name) / 'r.sqlite3')
         with self.connect() as c:
             c.executescript(SCHEMA)
-            c.executescript(ADMIN_SCHEMA)
-            for col, kind in (('sent', 'INTEGER NOT NULL DEFAULT 1'), ('lost', 'INTEGER NOT NULL DEFAULT 0')):
-                cols = {r[1] for r in c.execute('PRAGMA table_info(latency_samples)')}
-                if col not in cols:
-                    c.execute(f'ALTER TABLE latency_samples ADD COLUMN {col} {kind}')
-            ot_cols = {r[1] for r in c.execute('PRAGMA table_info(observation_targets)')}
-            for col, ddl in (('protocol', "TEXT NOT NULL DEFAULT 'tcp'"), ('interval_sec', 'INTEGER NOT NULL DEFAULT 60'), ('sort_order', 'INTEGER NOT NULL DEFAULT 0')):
-                if col not in ot_cols:
-                    c.execute(f'ALTER TABLE observation_targets ADD COLUMN {col} {ddl}')
-            ensure_rollup_schema(c)
             c.execute("INSERT INTO nodes(id,name,provider,location,specs,price,published) VALUES (1,'n','','','','',1)")
             c.execute("INSERT INTO observation_targets(id,name,category,region,carrier,host,port,created_at) VALUES (1,'上海电信','cn','上海','电信','sh.example.com',80,0)")
             c.execute("INSERT INTO observation_targets(id,name,category,region,carrier,host,port,created_at) VALUES (2,'北京联通','cn','北京','联通','bj.example.com',80,0)")

@@ -1,65 +1,54 @@
+(app) {
+    reverse_proxy app:8080 {
+        flush_interval -1
+        header_up X-Real-IP {remote_host}
+    }
+}
+
+(static) {
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "same-origin"
+        Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+    root * /srv/hop
+    file_server
+}
+
 {$HOP_DOMAIN} {
     header Strict-Transport-Security "max-age=31536000"
     encode zstd gzip
     @oldLive path /live /live/
     redir @oldLive / 308
-    @blockedAdmin path /admin /admin/* /admin.js /admin.css /api/admin /api/admin/* /fl /fl/* /api/internal /api/internal/*
+    @blockedAdmin path /admin /admin/* /admin.js /admin.css /api/admin /api/admin/*
     handle @blockedAdmin {
         respond 404
     }
     @frontendAssets path /assets/*
     handle @frontendAssets {
-        header {
-            Cache-Control "public, max-age=31536000, immutable"
-            X-Content-Type-Options "nosniff"
-            Referrer-Policy "same-origin"
-            Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-        }
-        root * /srv/hop
-        file_server
+        header Cache-Control "public, max-age=31536000, immutable"
+        import static
     }
     @frontend path /
     handle @frontend {
-        header {
-            Cache-Control "no-cache"
-            X-Content-Type-Options "nosniff"
-            Referrer-Policy "same-origin"
-            Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-        }
-        root * /srv/hop
-        file_server
+        header Cache-Control "no-cache"
+        import static
     }
-    @sse path /api/nodes/stream
-    handle @sse {
-        reverse_proxy app:8080 {
-            flush_interval -1
-        }
-    }
+    # Machines, subscriptions and the Telegram mini app (/telegram with its files under /forwarding) use this address.
     handle {
-        reverse_proxy app:8080
+        import app
     }
 }
 
 {$HOP_ADMIN_SITE} {
     header Strict-Transport-Security "max-age=31536000"
     encode zstd gzip
-    @forwarderInternal path /api/internal /api/internal/* /fl/api/internal /fl/api/internal/*
-    handle @forwarderInternal {
-        respond 404
-    }
-    @forwarderBare path /fl
-    redir @forwarderBare /fl/ 308
     @adminRoot path /
     rewrite @adminRoot /admin
-    @adminSse path /api/admin/stream /fl/api/events
-    handle @adminSse {
-        reverse_proxy app:8080 {
-            flush_interval -1
-        }
-    }
-    @adminAllowed path /admin /admin.js /admin.css /favicon.svg /favicon.ico /api/admin/* /fl/* /sub/* /uninstall.sh /enroll.sh /api/enroll/* /api/agent/* /telegram /telegram/* /api/telegram/*
+    # /sub: subscription links copied from this address before 3.0.
+    @adminAllowed path /admin /admin.js /admin.css /favicon.svg /favicon.ico /api/admin/* /forwarding/* /sub/*
     handle @adminAllowed {
-        reverse_proxy app:8080
+        import app
     }
     handle {
         respond 404

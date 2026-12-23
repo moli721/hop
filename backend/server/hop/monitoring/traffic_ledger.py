@@ -26,16 +26,6 @@ TEST_KEYS: tuple[str, ...] = (
     'block',
     'benchmark',
 )
-LEGACY_IGNORED_TEST_KEYS: frozenset[str] = frozenset({
-    'route',
-    'latency_cn',
-    'latency_intl',
-    'latency_custom',
-    'speedtest',
-    'cn_scope',
-    'cn_provinces',
-    'cn_interval',
-})
 CN_PROVINCES: tuple[str, ...] = (
     '北京', '天津', '河北', '山西', '内蒙古',
     '辽宁', '吉林', '黑龙江',
@@ -76,25 +66,8 @@ _FIELD_ERRORS = {
 # against virtual NIC counter wraparound / bogus UINT64 spikes in containers.
 _MAX_COUNTER_RATE_BYTES_PER_SEC = 10 * (2**30)
 _MAX_TOTAL_COUNTER = 2**62
-_BUCKET_SECONDS = 300
 _PEAKS = (('peak_rx_bps', 'peak_rx_at'), ('peak_tx_bps', 'peak_tx_at'))
 _RATES = ('rx_bytes_per_second', 'tx_bytes_per_second')
-
-TRAFFIC_LEDGER_SCHEMA = """
-CREATE TABLE IF NOT EXISTS node_traffic_daily(
-  node_id INTEGER NOT NULL,
-  day_date TEXT NOT NULL,
-  rx_bytes INTEGER NOT NULL DEFAULT 0,
-  tx_bytes INTEGER NOT NULL DEFAULT 0,
-  peak_rx_bps REAL,
-  peak_rx_at INTEGER,
-  peak_tx_bps REAL,
-  peak_tx_at INTEGER,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY(node_id, day_date)
-);
-CREATE INDEX IF NOT EXISTS node_traffic_daily_date_idx ON node_traffic_daily(day_date DESC);
-"""
 
 
 def format_bytes_human(num_bytes: int | float) -> str:
@@ -109,30 +82,6 @@ def format_bytes_human(num_bytes: int | float) -> str:
     if val >= 1024:
         return f'{val / 1024:.1f} KB'
     return f'{int(val)} B'
-
-
-def backfill_from_telemetry_history(c: sqlite3.Connection) -> None:
-    """Seed an empty ledger from existing 5-minute telemetry_history buckets without data loss."""
-    if c.execute('SELECT 1 FROM node_traffic_daily LIMIT 1').fetchone():
-        return
-    now = int(time.time())
-    by_node: dict[int, dict[str, dict]] = {}
-    for r in c.execute(
-        'SELECT node_id, bucket, metrics_json, metrics_at FROM telemetry_history '
-        'WHERE metrics_json IS NOT NULL AND node_id IN (SELECT id FROM nodes) ORDER BY node_id, bucket'
-    ):
-        metrics = stored_dict(r['metrics_json'])
-        rx, tx = (_valid_rate(metrics.get(key)) for key in _RATES)
-        span = max(5, min(_BUCKET_SECONDS, now - r['bucket']))
-        _add_to_day(
-            by_node.setdefault(r['node_id'], {}), _beijing_day(r['bucket']),
-            _traffic_sample(rx, tx, span), r['metrics_at'] or r['bucket'],
-        )
-    for nid, daily in by_node.items():
-        flush_accrued_traffic(
-            c, nid, None,
-            {date: {**day, 'updated_at': now} for date, day in daily.items() if day['rx_bytes'] or day['tx_bytes']},
-        )
 
 
 def _field_fits(key: str, value: object) -> bool:
@@ -218,15 +167,13 @@ def parse_tests_config(raw: str | dict | None) -> dict[str, bool]:
 
 
 def validate_tests_config(raw: object, existing: dict[str, object] | None = None) -> dict[str, bool]:
-    """Validate incoming admin tests_config dictionary while ignoring legacy latency/speed keys."""
+    """Validate incoming admin tests_config dictionary."""
     cfg = parse_tests_config(existing)
     if raw is None:
         return cfg
     if not isinstance(raw, dict):
         raise ValueError('tests_config 格式错误')
     for key, value in raw.items():
-        if key in LEGACY_IGNORED_TEST_KEYS:
-            continue
         if key not in TEST_KEYS:
             raise ValueError(f'不支持的测试模块项：{key}')
         if type(value) is not bool:

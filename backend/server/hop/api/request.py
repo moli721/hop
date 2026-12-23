@@ -13,7 +13,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, cast
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 from hop.accounts import TOKEN_RE, digest
 from hop.client_address import client_ip
@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from hop.server import HopServer
 
 JSON_TYPE = 'application/json; charset=utf-8'
+PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
+            "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 
 
 class EncodedJson(NamedTuple):
@@ -70,7 +72,7 @@ def _etag_matches(etag: str | None, header_val: str | None) -> bool:
 
 
 class Request(BaseHTTPRequestHandler):
-    server_version = 'Hop/2'
+    server_version = 'Hop/3'
 
     @property
     def app(self) -> HopServer:
@@ -81,15 +83,12 @@ class Request(BaseHTTPRequestHandler):
         # No URLs, request headers, bodies or credentials in application logs.
         pass
 
-    def send_blob(self, code, body, kind, cookie=None, cache='no-store', *, precompressed_gzip=None, etag=None, allow_same_origin_frame=False):
-        sec_csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-        if allow_same_origin_frame:
-            sec_csp += "; frame-src 'self';"
+    def send_blob(self, code, body, kind, cookie=None, cache='no-store', *, precompressed_gzip=None, etag=None, csp=PAGE_CSP):
         headers = {
             'Cache-Control': cache,
             'X-Content-Type-Options': 'nosniff',
             'Referrer-Policy': 'no-referrer',
-            'Content-Security-Policy': sec_csp,
+            'Content-Security-Policy': csp,
         }
         if etag:
             headers.update({'ETag': etag, 'Vary': 'Accept-Encoding'})
@@ -145,8 +144,9 @@ class Request(BaseHTTPRequestHandler):
         }.items():
             self.send_header(k, v)
         self.end_headers()
-        with file_path.open('rb') as f:
-            shutil.copyfileobj(f, self.wfile)
+        if self.command != 'HEAD':
+            with file_path.open('rb') as f:
+                shutil.copyfileobj(f, self.wfile)
 
     def body(self, max_size=8192):
         lengths=self.headers.get_all('Content-Length',[])
@@ -185,6 +185,16 @@ class Request(BaseHTTPRequestHandler):
 
     def check_origin(self):
         if self.headers.get_all('Origin') != [self.server.admin_url]: raise Problem(403,'请通过管理台地址操作后台')
+
+    def refuse_public_host(self) -> None:
+        """Hide the admin from the public address when it has an address of its own."""
+        asked = (self.headers.get('X-Forwarded-Host') or self.headers.get('Host') or '').split(',', 1)[0].strip().lower()
+        public, admin = (urlsplit(url).netloc.lower() for url in (self.server.public_url, self.server.admin_url))
+        if public == admin:
+            return
+        names = [host.split(':', 1)[0] for host in (asked, public, admin)]
+        if asked == public or names[1] != names[2] and names[0] == names[1]:
+            raise Problem(404, '页面或接口不存在')
 
     def session_hash(self):
         c=SimpleCookie()

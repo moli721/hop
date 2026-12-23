@@ -9,10 +9,13 @@ from hop.accounts import digest
 from hop.audit import audit
 from hop.errors import Problem
 from hop.monitoring.traffic_ledger import (
-    apply_cycle_used_target, validate_tests_config, validate_traffic_config,
+    apply_cycle_used_target, serialize_tests_config, serialize_traffic_config, validate_tests_config,
+    validate_traffic_config,
 )
 from hop.nodes.fields import text
 from hop.nodes.renewal import expiry_fields
+from hop.nodes.sorting import next_node_sort_order
+from hop.schema import next_node_id
 
 
 def new_node_settings(body: dict) -> dict:
@@ -46,6 +49,23 @@ def enrollment_preset(ebody: dict) -> dict:
     }
 
 
+def insert_node(c: sqlite3.Connection, preset: dict, auto_publish: bool = False, **columns: object) -> int:
+    """Add a machine with these settings; `columns` are written as they are."""
+    group = preset.get('group_name', '')
+    columns = {
+        'id': next_node_id(c), 'name': preset['name'],
+        **{key: preset.get(key, '') for key in ('provider', 'location', 'specs', 'price', 'expires_at', 'renew_cycle')},
+        'auto_renew': int(preset.get('auto_renew', False)),
+        'group_name': group, 'group_manual': int(bool(group)),
+        'auto_publish': int(auto_publish), 'sort_order': next_node_sort_order(c),
+        'traffic_config_json': serialize_traffic_config(preset.get('traffic_config')),
+        'tests_config_json': serialize_tests_config(preset.get('tests_config')),
+        **columns,
+    }
+    c.execute(f'INSERT INTO nodes({",".join(columns)}) VALUES({",".join("?" * len(columns))})', tuple(columns.values()))
+    return columns['id']
+
+
 def pack_preset(preset: dict) -> str | None:
     return json.dumps(preset, ensure_ascii=False) if any(preset.values()) else None
 
@@ -62,5 +82,5 @@ def store_enrollment(c: sqlite3.Connection, token: str, now: int, deadline: int,
 
 
 def build_monitor_install_shell(origin: str, token: str) -> str:
-    """Mirror admin.js installCommand for a fresh POSIX probe installation."""
+    """What the administrator runs on the machine; it installs everything the ticket is for."""
     return f"curl -fsSL {quote(origin + '/enroll.sh')} | sh -s -- {quote(origin)} {quote(token)}"
