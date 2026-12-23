@@ -1054,6 +1054,7 @@ class CustomTargetOrderTests(unittest.TestCase):
         self.api(endpoint, {'items': ['江苏电信']}, 403, admin=False)
         self.api(intl_ep, None, 401, admin=False)
         self.api(intl_ep, {'node_ids': [1]}, 403, admin=False)
+        self.api(intl_ep, {'node_ids': [], 'interval_sec': 7}, 400)
 
         init_cfg = self.api(endpoint)
         self.assertEqual(init_cfg['items'], [])
@@ -1065,7 +1066,7 @@ class CustomTargetOrderTests(unittest.TestCase):
         self.assertEqual(init_cfg['carriers'], ['电信', '联通', '移动'])
 
         intl_init = self.api(intl_ep)
-        self.assertEqual(intl_init['node_ids'], [])
+        self.assertEqual((intl_init['node_ids'], intl_init['interval_sec']), ([], 300))
 
         pub0 = self.api('/api/nodes', admin=False)
         self.assertEqual(pub0['cn_display'], [])

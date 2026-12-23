@@ -7,7 +7,7 @@ const sessionState = () => ({
   origin: '', loaded: false, nodes: [], targets: [], targetsLoaded: false, latestAgentVersion: '',
   editing: null, revoke: null, scheduledTasks: [],
   nodeStatus: 'all', nodeSort: { mode: 'auto', by: 'group_region', dir: 'asc' }, selectedNodes: new Set(), onlyOutdatedFilter: false, upgradeNodeIds: [],
-  cnDisplaySelected: new Set(), cnDisplayNodes: new Set(), cnDisplayInterval: 60, intlNodes: new Set(),
+  cnDisplaySelected: new Set(), cnDisplayNodes: new Set(), cnDisplayInterval: 60, intlNodes: new Set(), intlInterval: 300,
   ipqKeys: {}, ipqClearKeys: new Set(), speedTargets: new Set(), routeTargets: allRouteTargets(), routeNodes: new Set(), routeLoaded: false,
   blockOverview: null, blockFilter: 'all', blockDraftTargets: [], blockDetailNodeId: null,
   overviewData: null, ovGroup: 'all', ovBwModel: null,

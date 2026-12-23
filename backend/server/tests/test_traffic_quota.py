@@ -550,7 +550,10 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
 
                     # Choose nid2 for international latency -> it receives the 61 intl targets; clearing the choice -> 0
                     intl_on = req('/api/admin/latency/intl-config', {'node_ids': [nid2]})
-                    self.assertEqual(intl_on['node_ids'], [nid2])
+                    self.assertEqual((intl_on['node_ids'], intl_on['interval_sec']), ([nid2], 300))
+                    intl_on = req('/api/admin/latency/intl-config', {'node_ids': [nid2], 'interval_sec': 1800})
+                    # A save that says nothing about the interval leaves it as it is.
+                    self.assertEqual(req('/api/admin/latency/intl-config', {'node_ids': [nid2]})['interval_sec'], 1800)
                     hb_intl = req('/api/agent/heartbeat', {
                         'hostname': 'idle-node',
                         'os': 'Debian 13',
@@ -558,7 +561,7 @@ class TrafficQuotaAndTestControlTests(unittest.TestCase):
                         'uptime_seconds': 62,
                         'ipv6_configured': False,
                     }, bearer=agent_tok2)
-                    self.assertEqual(len([x for x in hb_intl['targets'] if x['category'] == 'intl']), 61)
+                    self.assertEqual([x['interval_sec'] for x in hb_intl['targets'] if x['category'] == 'intl'], [1800] * 61)
                     pub_intl = req('/api/nodes')
                     self.assertTrue(pub_intl['intl_enabled'])
                     self.assertEqual({n['id']: n['intl_enabled'] for n in pub_intl['nodes']}, {nid: False, nid2: True})

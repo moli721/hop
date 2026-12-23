@@ -36,8 +36,11 @@ const cnSettings = autoSaved({
 });
 const intlSettings = autoSaved({
   path: '/api/admin/latency/intl-config', label: '国际节点延迟',
-  read: () => ({ node_ids: [...ui.intlNodes] }),
-  apply({ node_ids }) { ui.intlNodes = new Set(node_ids); },
+  read: () => ({ node_ids: [...ui.intlNodes], interval_sec: ui.intlInterval }),
+  apply({ node_ids, interval_sec }) {
+    ui.intlNodes = new Set(node_ids);
+    ui.intlInterval = interval_sec;
+  },
   render() { showIntlLatency(); updateSidebarStats(); },
 });
 // Clearing takes effect at once; the notice offers to take it back.
@@ -76,16 +79,17 @@ const cnProvinceCount = () => CN_PROVINCES.filter(isProvincePicked).length;
 function cnDisplaySummary() {
   const items = ui.cnDisplaySelected.size, machines = ui.cnDisplayNodes.size, provinces = cnProvinceCount(), every = ui.cnDisplayInterval;
   if (!ui.targetsLoaded) return '正在读取全国三网延迟配置…';
-  if (!items && !machines) return '默认不检测、前台不展示。同时勾选下方「检测机器」与「展示省份」后开始采集：已勾选省份支持最快 5 秒高频采集并在前台默认展示，其余全国省份由后台每 60 秒静默采集（前台临时切换任意省份均有数据，不会显示未采集）。';
+  if (!items && !machines) return '默认不检测、前台不展示。在下方勾选检测机器和省份后开始采集。';
   if (!machines) return `已勾选 ${provinces} 个省份（共 ${items} 项），但尚未勾选「检测机器」——请在下方勾选参与检测的机器（或点击「全选机器」）后开始采集与展示。`;
   if (!items) return `已勾选 ${machines} 台检测机器，但尚未勾选任何省份——请在下方勾选至少 1 项三网省份后开始采集与展示。`;
-  if (every < 60) return `运行中：${machines} 台机器正在采集 · 已勾选 ${provinces} 省（${items} 项）按每 ${every} 秒高频检测并在前台默认展示，其余 ${CN_PROVINCES.length - provinces} 省后台每 60 秒自动静默检测（前台临时切省秒出曲线，无未采集）。`;
-  return `运行中：${machines} 台机器正在采集（每 60 秒）· 前台默认展示已勾选 ${provinces} 省（${items} 项，概览卡最多展示前 ${Math.min(6, items)} 组），其余全国省份后台同步静默检测。`;
+  // The provinces not picked are measured as well, once a minute, unless their targets are switched off.
+  const others = new Set(ui.targets.filter(t => t.category === 'cn' && t.enabled && !isProvincePicked(t.region)).map(t => t.region)).size;
+  return `运行中：${machines} 台机器每 ${every} 秒检测已勾选的 ${provinces} 省（${items} 项），并在前台展示${others ? `；其余 ${others} 省每 60 秒检测一次` : ''}。`;
 }
 function pickCnItems(prov, keys, on, name) {
   const every = ui.cnDisplayInterval;
   if (on && every < 60 && !isProvincePicked(prov) && cnProvinceCount() >= MAX_FAST_PROVINCES) {
-    return tell(`每 ${every} 秒高频模式最多同时勾选 ${MAX_FAST_PROVINCES} 个重点省份（其余全国省份后台已自动每 60 秒静默采集）；如需默认展示更多省份，请先将右上角频率切换为「每 60 秒」。`, true);
+    return tell(`每 ${every} 秒高频模式最多同时勾选 ${MAX_FAST_PROVINCES} 个重点省份；如需默认展示更多省份，请先将右上角频率切换为「每 60 秒」。`, true);
   }
   setAll(ui.cnDisplaySelected, keys, on);
   cnSettings.save(`已${on ? '勾选' : '取消'}${name}。`);
@@ -161,11 +165,16 @@ function showIntlTargets() {
 }
 function showIntlLatency() {
   showIntlMachines();
+  $('intl-interval').value = ui.intlInterval;
   const machines = ui.intlNodes.size;
   $('intl-latency-badge').classList.toggle('is-idle', !machines);
   $('intl-latency-badge').textContent = machines ? `运行中 · ${machines} 台机器` : '已关闭';
   showIntlTargets();
 }
+$('intl-interval').addEventListener('change', e => {
+  ui.intlInterval = Number(e.target.value);
+  intlSettings.save(`国际节点已改为每 ${ui.intlInterval / 60} 分钟检测一次。`);
+});
 function renderTargets() {
   showCnDisplay();
   showIntlLatency();

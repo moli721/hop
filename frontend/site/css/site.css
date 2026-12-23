@@ -527,7 +527,6 @@
 .intl-round-nav:hover:not(:disabled){background:#f4f4f2;color:#0e674d}
 .intl-round-nav:disabled{opacity:.35;cursor:default}
 .intl-round-time{font:700 12.5px var(--mono);color:#2a2a28}
-.intl-round-count{color:#969694;margin-left:4px}
 .intl-group{margin-top:14px}
 .intl-group-title{margin:0 0 9px;font-size:12.5px;font-weight:700;color:#5e5e5c}
 .intl-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}

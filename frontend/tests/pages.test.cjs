@@ -386,12 +386,16 @@ async function main(){
   await until(()=>ev("!!document.querySelector('.psel-pop .psel-opt')"));
   await ev("Array.from(document.querySelectorAll('.psel-pop .psel-opt')).find(b=>b.textContent.includes('每 5 秒')).click()");
   await ev("document.querySelector('[data-cn-prov=\"江苏\"]').click()");
-  await until(()=>ev("document.querySelector('#cn-display-count')?.textContent.includes('运行中') && document.querySelector('#cn-display-count')?.textContent.includes('每 5 秒高频检测') && document.querySelector('#nav-latency-badge')?.textContent==='4'"));
+  await until(()=>ev("document.querySelector('#cn-display-count')?.textContent.includes('运行中') && document.querySelector('#cn-display-count')?.textContent.includes('每 5 秒检测') && document.querySelector('#nav-latency-badge')?.textContent==='4'"));
   await until(async()=>{const r=await api('/api/admin/latency/cn-display'); return r.items.join(',')==='江苏电信,江苏联通,江苏移动' && r.node_ids.join(',')===String(id) && r.interval_sec===5;});
   // International latency runs on the machines picked here; clearing them stops it (with undo).
   await ev(`document.querySelector('#intl-node-chips [data-intl-node-id="${id}"]').click()`);
   await until(()=>ev("document.querySelector('#intl-latency-badge')?.textContent==='运行中 · 1 台机器' && document.querySelector('#nav-latency-badge')?.textContent==='5'"));
   await until(async()=>(await api('/api/admin/latency/intl-config')).node_ids.join(',')===String(id));
+  await ev("document.querySelector('[data-psel-btn=\"intl-interval\"]').click()");
+  await until(()=>ev("!!document.querySelector('.psel-pop .psel-opt')"));
+  await ev("Array.from(document.querySelectorAll('.psel-pop .psel-opt')).find(b=>b.textContent.includes('每 10 分钟')).click()");
+  await until(async()=>(await api('/api/admin/latency/intl-config')).interval_sec===600);
   await ev("document.querySelector('[data-intl-node-pick=none]').click()");
   await until(()=>ev("document.querySelector('#intl-latency-badge')?.textContent==='已关闭' && document.querySelector('#nav-latency-badge')?.textContent==='4'"));
   await until(async()=>(await api('/api/admin/latency/intl-config')).node_ids.length===0);

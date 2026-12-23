@@ -394,7 +394,7 @@ class Heartbeats:
             route_cfg['trace_targets'] = trace_pool
         config = {
             'targets': [] if paused else build_agent_observation_targets(
-                targets, node_id=nid, cn_cfg=cn_cfg, intl_enabled=nid in intl_cfg['node_ids'],
+                targets, node_id=nid, cn_cfg=cn_cfg, intl_cfg=intl_cfg,
             ),
             'probe_interval': OBS_BUCKET_SECONDS,
             'speed_config': check(

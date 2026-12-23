@@ -317,7 +317,7 @@
           <div class="panel-head">
             <div class="panel-head-title">
               <h2>全国三网延迟</h2>
-              <p class="muted" id="cn-display-count" aria-live="polite">默认不检测、前台不展示。同时勾选下方「检测机器」与「展示省份」后开始采集：已勾选省份支持最快 5 秒高频采集并在前台默认展示，其余全国省份由后台每 60 秒静默采集（前台临时切换任意省份均有数据，不会显示未采集）。</p>
+              <p class="muted" id="cn-display-count" aria-live="polite">默认不检测、前台不展示。在下方勾选检测机器和省份后开始采集。</p>
             </div>
             <div class="head-actions">
               <select id="cn-display-interval" class="btn" aria-label="已勾选省份探测频率">
@@ -334,7 +334,7 @@
           <div class="panel-body">
             <div class="cn-nodes-box" data-fields="cn:machine-picker:全国三网检测"></div>
             <div class="cn-provs-head">
-              <span class="cn-sub-title">默认展示与高频监测省份 <small id="cn-provs-sub" class="muted">（5–30 秒高频模式最多勾选 8 个省，60 秒标准模式可勾选全部 31 省；其余未勾选省份后台自动 60 秒静默采集）</small></span>
+              <span class="cn-sub-title">默认展示与高频监测省份 <small id="cn-provs-sub" class="muted">（5–30 秒高频模式最多勾选 8 个省，60 秒标准模式可勾选全部 31 省）</small></span>
             </div>
             <div id="cn-display-grid" class="speed-cfg-grid tgt-cn-grid" role="group" aria-label="全国 31 省三网检测与默认展示勾选"></div>
           </div>
@@ -347,6 +347,14 @@
                 <span id="intl-latency-badge" class="tests-count-pill is-idle">已关闭</span>
               </div>
               <p class="muted" id="intl-target-count" aria-live="polite"></p>
+            </div>
+            <div class="head-actions">
+              <select id="intl-interval" class="btn" aria-label="国际节点检测间隔">
+                <option value="60">每 1 分钟</option>
+                <option value="300" selected>每 5 分钟</option>
+                <option value="600">每 10 分钟</option>
+                <option value="1800">每 30 分钟</option>
+              </select>
             </div>
           </div>
           <div class="panel-body">

@@ -640,9 +640,9 @@ function dropdown(menu,cls,label,popover,icon='⌖'){
   const open=obs.menu===menu;
   return `<div class="mon-dd-box"><button type="button" class="${cls}${open?' is-open':''}" data-obs-menu="${menu}" aria-expanded="${open}">${icon?`<span class="mon-pin-ico" aria-hidden="true">${icon}</span>`:''}<span>${esc(label)}</span><span class="mon-caret" aria-hidden="true">▾</span></button>${open?popover():''}</div>`;
 }
-/* Steps through past measurement rounds; `offset` counts back from the newest. */
-function roundBar(attr,latest,offset,total,at){
-  return `<div class="intl-round-bar"><button type="button" class="intl-round-latest${offset===0?' on':''}" ${attr}="latest"${offset===0?' disabled':''}>${latest}</button><button type="button" class="intl-round-nav" ${attr}="prev"${offset>=total-1?' disabled':''} aria-label="上一轮">‹</button><span class="intl-round-time">${dayClockText(at)}</span><button type="button" class="intl-round-nav" ${attr}="next"${offset<=0?' disabled':''} aria-label="下一轮">›</button><span class="intl-round-count">第 ${total-offset} / ${total} 轮</span></div>`;
+/* Steps back through earlier results; `offset` counts from the newest. */
+function roundBar(attr,offset,total,at){
+  return `<div class="intl-round-bar"><button type="button" class="intl-round-latest${offset===0?' on':''}" ${attr}="latest"${offset===0?' disabled':''}>最新</button><button type="button" class="intl-round-nav" ${attr}="prev"${offset>=total-1?' disabled':''} aria-label="更早">‹</button><span class="intl-round-time">${dayClockText(at)}</span><button type="button" class="intl-round-nav" ${attr}="next"${offset<=0?' disabled':''} aria-label="更晚">›</button></div>`;
 }
 
 /* ---------- Latency tab ---------- */
@@ -855,7 +855,7 @@ function renderIntlBox(node){
   if(isAws)subs.sort((a,b)=>awsRank(a)-awsRank(b));
   const titled=isAws||subs.filter(Boolean).length>1;
   const sections=subs.map(sub=>`<div class="intl-group">${titled&&sub?`<h4 class="intl-group-title">${esc(sub)}</h4>`:''}<div class="intl-grid">${items.filter(it=>subOf(it)===sub).map(itemHtml).join('')}</div></div>`).join('');
-  return shell(latestAt?`更新于 ${dayClockText(latestAt)}`:NO_DATA_YET,tabList('data-obs-intl-group',names.map(g=>[g,g]),obs.intlGroup,'intl-tabs'),roundBar('data-obs-intl-round','本轮',offset,total,roundTs||latestAt),sections);
+  return shell(latestAt?`更新于 ${dayClockText(latestAt)}`:NO_DATA_YET,tabList('data-obs-intl-group',names.map(g=>[g,g]),obs.intlGroup,'intl-tabs'),roundBar('data-obs-intl-round',offset,total,roundTs||latestAt),sections);
 }
 
 /* ---------- 测速 ---------- */
@@ -910,7 +910,7 @@ function renderSpeedBox(node){
   const all=obs.speedRegion==='全部';
   const provPicker=dropdown('speedProv','ov-prov-btn rt-prov-btn',all?'全部地区':obs.speedRegion,()=>provincePopover('spd-prov-pop','筛选测速地区','data-obs-speed-region',obs.speedRegion,{available:regions,top:`<div class="spd-pop-top"><button type="button" class="ov-pg-btn spd-all-btn${all?' on':''}" data-obs-speed-region="全部">全部地区（已测 ${regions.size} 省）</button></div>`}));
   const ctl=`<div class="spd-head-ctl">${provPicker}${segment('data-obs-speed-carrier',['全部',...CARRIERS].map(c=>[c,c]),obs.speedCarrier)}</div>`;
-  return shell(updated_at?`更新于 ${dayClockText(updated_at)}`:'',ctl,roundBar('data-obs-speed-round','本轮测速',offset,total,round.round_at||round.measured_at),
+  return shell(updated_at?`更新于 ${dayClockText(updated_at)}`:'',ctl,roundBar('data-obs-speed-round',offset,total,round.round_at||round.measured_at),
     `<div class="live-scroll"><table class="spd-tbl"><thead><tr><th>目标</th><th>每秒速度</th><th class="spd-num">平均 Mbps</th><th class="spd-num">最大 Mbps</th><th class="spd-num">延迟 ms</th>${isReturn?'<th class="spd-num">重传包数</th>':''}</tr></thead><tbody>${rows}</tbody></table></div>`);
 }
 
