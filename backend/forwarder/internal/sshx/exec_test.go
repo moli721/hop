@@ -42,12 +42,16 @@ func TestExecReportsOutputAndExitCode(t *testing.T) {
 		{"printf 'it'\"'\"'s $HOME' | tr a-z A-Z", "IT'S $HOME", 0, false},
 		{"printf '%0100d' 0", strings.Repeat("0", 64), 0, true},
 		{"i=0; while [ $i -lt 3000 ]; do echo 0123456789; i=$((i+1)); done; exit 7", strings.Repeat("0123456789\n", 6)[:64], 7, true},
-		{"kill -9 $$", "", 137, false},
 	} {
 		out, err := Exec(t.Context(), client, c.command, 64)
 		if err != nil || out.ExitCode == nil || *out.ExitCode != c.code || out.Text != c.want || out.Truncated != c.truncated {
 			t.Errorf("%q: %+v, %v", c.command, out, err)
 		}
+	}
+	// Some shells also say "Killed".
+	out, err := Exec(t.Context(), client, "kill -9 $$", 64)
+	if err != nil || out.ExitCode == nil || *out.ExitCode != 137 {
+		t.Errorf("a killed command: %+v, %v", out, err)
 	}
 }
 

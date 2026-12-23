@@ -9,7 +9,7 @@ import http from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-const ORIGIN = 'https://hop.test', DATA = '/var/tmp/hop-machine-test', PASSWORD = 'machine-test-password';
+const ORIGIN = 'https://hop.test', DATA = '/var/lib/hop-machine-test', PASSWORD = 'machine-test-password';
 const sh = command => execFileSync('sh', ['-c', command], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 1 << 26 });
 const image = process.argv[2] || 'hop:test';
 
@@ -43,7 +43,7 @@ function prepare() {
       proxy_set_header Connection $http_connection;
     }
   }\n`);
-  sh('systemctl start ssh; nginx -t 2>/dev/null; systemctl restart nginx');
+  sh('systemctl start ssh; systemctl restart nginx || { journalctl -u nginx -n 20 --no-pager >&2; exit 1; }');
 }
 
 let cookie = '';
