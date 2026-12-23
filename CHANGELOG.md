@@ -2,6 +2,14 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [3.2.2] - 2026-12-23
+
+### Fixed
+- A NAT machine that joined without its mapped SSH port was shown as ready for forwarding although the panel could not log in to it. The machine list now says 「转发连不上」 and leads to the settings, and the error says which port to fill in.
+
+### Changed
+- Saving a new address, SSH port, user or login for a machine connects to it at once and tells the result. It used to take up to five minutes.
+
 ## [3.2.1] - 2026-12-23
 
 Agent 2.17.1. Machines update by themselves.

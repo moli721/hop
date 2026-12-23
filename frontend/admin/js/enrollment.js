@@ -32,11 +32,15 @@ onSubmit('node-form', 'node-form-error', async () => {
   };
   if (!editForwardingFields.disabled) body.forwarding_config = readForwardingFields(editForwardingFields);
   if (!body.name) throw new ApiError('名称为必填项。');
-  const { forwarding_warning: warning } = await api(`/api/admin/nodes/${ui.editing}/edit`, { body });
+  const id = ui.editing, config = body.forwarding_config, before = nodeById(id).forwarding;
+  const reconnects = config && (config.secret || ['host', 'ssh_port', 'ssh_user', 'via_node_id'].some(key => config[key] !== before[key]));
+  const { forwarding_warning: warning } = await api(`/api/admin/nodes/${id}/edit`, { body });
   close('node-dialog');
   setView('nodes');
   await loadNodes();
   tell(warning ? '节点资料已保存，转发配置未同步：' + warning : '节点资料已保存。', !!warning);
+  // Not awaited: it can take most of a minute, and the form must stay usable.
+  if (reconnects && !warning) runForwardingAction('probe', nodeById(id)).catch(report);
 });
 
 // ── 删除机器、撤销凭据，以及删除后的卸载命令 ──

@@ -1263,7 +1263,7 @@
   </dialog>
   <template id="forwarding-fields">
     <label class="field field-span"><span data-host-label>映射公网 IP 或域名</span><input name="host" pattern="\S+" placeholder="留空自动使用机器公网 IP；NAT 机器必填映射入口" autocomplete="off" spellcheck="false"></label>
-    <label class="field"><span data-port-label>SSH 端口</span><input name="ssh_port" type="number" min="1" max="65535" placeholder="留空自动识别 sshd 端口（默认 22）"></label>
+    <label class="field"><span data-port-label>SSH 端口</span><input name="ssh_port" type="number" min="1" max="65535" placeholder="留空自动识别；NAT 机器填商家映射的端口"></label>
     <label class="field"><span>SSH 用户</span><input name="ssh_user" required value="root" autocomplete="off"></label>
     <div class="forwarding-pair">
       <label class="field"><span>端口池起始 *</span><input name="port_start" type="number" min="1" max="65535" required value="10000"></label>

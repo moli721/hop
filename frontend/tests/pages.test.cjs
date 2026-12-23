@@ -665,7 +665,13 @@ async function main(){
   assert(await ev("$('edit-forwarding-fields').elements.password.disabled && $('edit-forwarding-fields').elements.private_key.disabled"));
   await ev("$('edit-forwarding-fields').elements.port_end.value=30000;$('node-form').requestSubmit()");
   await until(()=>ev("__mock.posts.edit?.forwarding_config.secret==='' && __mock.posts.edit.forwarding_config.auth_type==='password' && __mock.posts.edit.forwarding_config.port_end===30000 && !$('node-dialog').open && !$('save-node').disabled"));
-  await ev("runNodeAction('forwarding-probe', ui.nodes[0], document.createElement('button'))");
+  assert(await ev("!('probe' in __mock.posts)"));
+  // A machine the panel cannot log in to says so, and a new SSH port is tried at once.
+  await ev("__mock.forwarding.status='offline';loadNodes()");
+  await until(()=>ev("$('node-rows').querySelector('.node-blk-flag[data-node-action=edit]')?.textContent==='转发连不上'"));
+  await ev("$('node-rows').querySelector('.node-blk-flag[data-node-action=edit]').click();$('edit-forwarding-fields').elements.ssh_port.value=20022;__mock.forwarding.status='online';$('node-form').requestSubmit()");
+  await until(()=>ev("__mock.posts.edit.forwarding_config.ssh_port===20022 && __mock.posts.probe && $('notice').textContent.endsWith('UDP 通') && !!$('node-rows').querySelector('.forwarding-badge')"));
+  await ev("$('notice').textContent='';runNodeAction('forwarding-probe', ui.nodes[0], document.createElement('button'))");
   await until(()=>ev("$('notice').textContent.endsWith('debian/amd64 · Realm 2.9.4 · UDP 通')"));
   assert.equal(await ev("forwardingActionSummary('probe', {udp:{Supported:false}})"), 'UDP 不通');
   assert.equal(await ev("forwardingActionSummary('probe', {udp:{Supported:null}})"), 'UDP 未知/跳过');

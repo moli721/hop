@@ -66,6 +66,8 @@ function forwardingTag({ id, forwarding: f }) {
   // The saved list, shown while the fresh one loads, has no connection details.
   if (!ui.forwardingEnabled || f === undefined) return null;
   if (!f) return nodeButton('btn.small.forwarding-open-attach-btn', '＋ 开启转发', 'forwarding-attach', { id });
+  if (f.status === 'offline' && ui.forwardingOnline) return nodeButton('node-blk-flag.is-warn', '转发连不上', 'edit', { id },
+    { title: '面板登录不了这台机器，没法下发转发和节点。点击检查连接地址和 SSH 端口' });
   return h('span.badge.forwarding-badge',
     { title: ui.forwardingOnline ? `SSH ${f.ssh_port} · 端口池 ${f.port_start}–${f.port_end} · Realm ${f.realm_version || '未知'}` : '转发服务暂时离线' },
     f.route_count || f.singbox_count ? `转发 · ${f.route_count}链路/${f.singbox_count}节点` : '转发已接入');

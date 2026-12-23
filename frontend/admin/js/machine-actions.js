@@ -16,8 +16,7 @@ function forwardingActionSummary(action, result) {
 async function runForwardingAction(action, n) {
   const label = action === 'probe' ? '转发连通性探测' : '转发组件修复';
   tell(`「${n.name}」正在进行${label}…`);
-  const result = await api(`/api/admin/nodes/${n.id}/forwarding/${action}`, { body: {} });
-  await loadNodes();
+  const result = await api(`/api/admin/nodes/${n.id}/forwarding/${action}`, { body: {} }).finally(loadNodes);
   tell(`「${n.name}」${label}完成。${forwardingActionSummary(action, result)}`);
 }
 const triggerNode = (test, done, body = {}) => async n => {

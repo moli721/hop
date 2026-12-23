@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -81,6 +83,25 @@ func dialTestClient(t *testing.T, ln net.Listener) *Client {
 	}
 	t.Cleanup(func() { _ = c.Close() })
 	return &Client{Client: c}
+}
+
+func TestDialErrorPointsNATMachinesToTheMappedPort(t *testing.T) {
+	refused := errors.New("ssh: handshake failed: ssh: unable to authenticate")
+	for _, tc := range []struct {
+		addr  string
+		cause error
+		nat   bool
+	}{
+		{"203.0.113.9:22", refused, true},
+		{"203.0.113.9:22", errors.New("connection refused"), true},
+		{"203.0.113.9:20022", refused, false},
+		{"203.0.113.9:20022", errors.New("connection refused"), false},
+	} {
+		text := (&DialError{Name: "edge", Addr: tc.addr, cause: tc.cause}).Error()
+		if got := strings.Contains(text, "NAT"); got != tc.nat || !strings.Contains(text, tc.addr) {
+			t.Errorf("%s with %v: %s", tc.addr, tc.cause, text)
+		}
+	}
 }
 
 func TestAliveReportsAnsweringConnection(t *testing.T) {

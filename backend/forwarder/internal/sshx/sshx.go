@@ -83,8 +83,17 @@ type DialError struct {
 }
 
 func (e *DialError) Error() string {
-	if strings.Contains(e.cause.Error(), "unable to authenticate") {
-		return fmt.Sprintf("%s（%s）拒绝了面板的登录，请检查这个地址是不是这台机器，以及它是否允许用密钥登录", e.Name, e.Addr)
+	refused := strings.Contains(e.cause.Error(), "unable to authenticate")
+	// Behind NAT, port 22 of the public address belongs to the provider's host.
+	hostPort := strings.HasSuffix(e.Addr, ":22")
+	const natHint = "如果是 NAT 机器，请到「机器」→「编辑」，把 SSH 端口改成商家映射给你的那个"
+	switch {
+	case refused && hostPort:
+		return fmt.Sprintf("%s（%s）拒绝了面板的登录。%s；不是的话，请检查地址对不对、机器是否允许用密钥登录", e.Name, e.Addr, natHint)
+	case refused:
+		return fmt.Sprintf("%s（%s）拒绝了面板的登录，请到「机器」→「编辑」检查连接地址和 SSH 端口，并确认机器允许用密钥登录", e.Name, e.Addr)
+	case hostPort:
+		return fmt.Sprintf("连不上 %s（%s）：%v。%s", e.Name, e.Addr, e.cause, natHint)
 	}
 	return fmt.Sprintf("连不上 %s（%s）：%v", e.Name, e.Addr, e.cause)
 }
