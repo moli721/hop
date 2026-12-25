@@ -37,6 +37,10 @@ const (
 	SingBoxExternal SingBoxSource = "external"
 )
 
+// SingBoxLimitPending is why a speed limit is not in force while it was saved
+// but has yet to reach the machine.
+const SingBoxLimitPending = "还没有设置到机器上，稍后会自动重试"
+
 type SingBoxStatus string
 
 const (
@@ -49,13 +53,14 @@ const (
 )
 
 var (
-	ErrSingBoxName     = errors.New("请填写代理节点名称")
-	ErrSingBoxProtocol = errors.New("不支持这种代理协议")
-	ErrSingBoxPort     = errors.New("端口必须在 1–65535 之间")
-	ErrSingBoxQuota    = errors.New("流量额度不能是负数；0 表示不限量")
-	ErrSingBoxRate     = errors.New("限速必须在 1–100000 Mbps 之间；0 表示不限速")
-	ErrSingBoxPeriod   = errors.New("结束时间必须晚于开始时间")
-	ErrSingBoxNode     = errors.New("请选择代理节点所在的机器")
+	ErrSingBoxName           = errors.New("请填写代理节点名称")
+	ErrSingBoxProtocol       = errors.New("不支持这种代理协议")
+	ErrSingBoxPort           = errors.New("端口必须在 1–65535 之间")
+	ErrSingBoxQuota          = errors.New("流量额度不能是负数；0 表示不限量")
+	ErrSingBoxQuotaBelowUsed = errors.New("额度不能低于本周期已经用掉的流量")
+	ErrSingBoxRate           = errors.New("限速必须在 1–100000 Mbps 之间；0 表示不限速")
+	ErrSingBoxPeriod         = errors.New("结束时间必须晚于开始时间")
+	ErrSingBoxNode           = errors.New("请选择代理节点所在的机器")
 )
 
 // SingBoxAddress is where clients reach a proxy node. A blank family follows

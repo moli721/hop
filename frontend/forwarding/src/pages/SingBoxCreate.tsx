@@ -175,7 +175,7 @@ export function CreateNodeDialog({ nodes, input, onChange, onCreate, onClose }: 
         </div>
 
         <div className="field">
-          <span className="field-label">流量额度 <small>每个周期</small></span>
+          <span className="field-label">流量额度 <small>每个周期，上行 + 下行合计</small></span>
           <div className="preset-row">
             {QUOTA_PRESETS.map(([gb, label]) => (
               <button key={gb} type="button" className={quotaGB === gb ? "active" : ""} onClick={() => set("quota_bytes", gb * GB)}>

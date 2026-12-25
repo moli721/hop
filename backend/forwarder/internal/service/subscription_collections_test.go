@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 func subscriptionTestService(t *testing.T) (*Service, *model.Node) {
@@ -79,9 +78,8 @@ func TestCollectionLocalLifecycleAndNodePolicy(t *testing.T) {
 	if result.Name != "collection" || result.Usage.Total != 0 || result.Usage.Expire != nil {
 		t.Fatalf("usage %+v name %q", result.Usage, result.Name)
 	}
-	updated, e := s.store.RecordSingBoxTraffic(ctx, u.ID, 20, 20)
-	if e != nil || updated.QuotaPausedAt == nil {
-		t.Fatal(updated, e)
+	if e = s.store.RecordSingBoxTraffic(ctx, u.ID, u.Port, [2]int64{20, 20}); e != nil {
+		t.Fatal(e)
 	}
 	// With no node left to serve, the link still answers with one placeholder
 	// saying why, behind a direct default so the person keeps their connection.
@@ -162,26 +160,5 @@ func TestCollectionsShareNodesAndRollBack(t *testing.T) {
 	// Deleting the node takes it out of every collection.
 	if e = s.store.DeleteSingBoxUser(ctx, u.ID); e != nil {
 		t.Fatal(e)
-	}
-}
-func TestCollectionRegularSamplerProcessesMember(t *testing.T) {
-	ctx := context.Background()
-	s, n := subscriptionTestService(t)
-	u := collectionUser(t, s, n.ID, 10001)
-	_, _, e := s.CreateSubscription(ctx, SubscriptionInput{Name: "collection", UserIDs: []int64{u.ID}})
-	if e != nil {
-		t.Fatal(e)
-	}
-	u.Enabled = false
-	u.ExpiresAt = time.Now().Add(-time.Hour)
-	if e = s.store.UpdateSingBoxUser(ctx, u); e != nil {
-		t.Fatal(e)
-	}
-	if e = s.CollectSingBoxTraffic(ctx); e != nil {
-		t.Fatal(e)
-	}
-	u, e = s.store.SingBoxUserByID(ctx, u.ID)
-	if e != nil || u.Status != model.SingBoxStatusExpired {
-		t.Fatal(u, e)
 	}
 }

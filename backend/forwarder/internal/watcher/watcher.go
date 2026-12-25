@@ -25,6 +25,9 @@ type Watcher struct {
 	sample   time.Duration
 	traffic  time.Duration
 	notify   Notifier
+
+	// collecting holds the machines whose proxy nodes are being read.
+	collecting sync.Map
 }
 
 // Notifier delivers an alert to the operator.
@@ -101,7 +104,7 @@ func (w *Watcher) Run(ctx context.Context) {
 	}()
 	go func() {
 		defer wg.Done()
-		w.loop(ctx, w.sample, w.sampleSingBoxStatus, true)
+		w.collectSingBoxLoop(ctx)
 	}()
 	go func() {
 		defer wg.Done()
@@ -164,26 +167,41 @@ func (w *Watcher) checkNodes(ctx context.Context) {
 		})
 }
 
-// sampleSingBoxStatus keeps the presence indicator independent from the
-// service switch. A running service with no client session is offline.
-func (w *Watcher) sampleSingBoxStatus(ctx context.Context) {
-	users, err := w.store.ListSingBoxUsers(ctx)
-	if err != nil {
-		w.log.Error("list sing-box users for status sampling", "error", err)
-		return
-	}
-	managed := users[:0:0]
-	for _, user := range users {
-		if user.Source == model.SingBoxManaged {
-			managed = append(managed, user)
+// singBoxInterval is how often proxy nodes are read. What one carries between
+// two reads is how far it can run past its quota.
+const singBoxInterval = 5 * time.Second
+
+// singBoxBudget bounds one read of a machine, with the nodes it has to stop or
+// start.
+const singBoxBudget = 30 * time.Second
+
+// collectSingBoxLoop reads each machine on its own: one that hangs is left out
+// of the rounds until it is done, and holds up no other.
+func (w *Watcher) collectSingBoxLoop(ctx context.Context) {
+	var running sync.WaitGroup
+	defer running.Wait()
+	w.loop(ctx, singBoxInterval, func(ctx context.Context) {
+		nodes, err := w.store.ListNodes(ctx)
+		if err != nil {
+			w.log.Error("list nodes to read proxy nodes on", "error", err)
+			return
 		}
-	}
-	forEachConcurrently(ctx, managed, sampleConcurrency, w.sample,
-		func(ctx context.Context, user *model.SingBoxUser) {
-			if err := w.svc.SampleSingBoxUserStatus(ctx, user.ID); err != nil {
-				w.log.Debug("sing-box status sample failed", "user", user.Name, "error", err)
+		for _, node := range nodes {
+			if _, busy := w.collecting.LoadOrStore(node.ID, true); busy {
+				continue
 			}
-		})
+			running.Add(1)
+			go func() {
+				defer running.Done()
+				defer w.collecting.Delete(node.ID)
+				ctx, cancel := context.WithTimeout(ctx, singBoxBudget)
+				defer cancel()
+				if err := w.svc.CollectSingBox(ctx, node); err != nil {
+					w.log.Debug("proxy node collection incomplete", "node", node.Name, "error", err)
+				}
+			}()
+		}
+	}, true)
 }
 
 // connAuditInterval is how often node and landing logs are read for the
@@ -324,7 +342,7 @@ func forEachConcurrently[T any](
 
 // nearQuotaInterval is how often counters are read while some route is close
 // to its quota.
-const nearQuotaInterval = 10 * time.Second
+const nearQuotaInterval = 5 * time.Second
 
 // trafficPhaseBudget bounds each phase of a collection round. It is not the
 // polling interval: nodes are read one after another, and a machine that died
@@ -358,7 +376,8 @@ func (w *Watcher) trafficLoop(ctx context.Context) {
 // collectTraffic folds every node's byte counters into the stored totals and
 // applies quotas. It reports whether any capped route is near its limit.
 func (w *Watcher) collectTraffic(ctx context.Context) bool {
-	// Each phase owns its deadline. An offline Realm node cannot starve sing-box.
+	// Each phase owns its deadline: a machine that hangs cannot keep quotas from
+	// being enforced.
 	realmCtx, realmCancel := context.WithTimeout(ctx, trafficPhaseBudget)
 	if err := w.svc.CollectTraffic(realmCtx); err != nil {
 		w.log.Debug("traffic collection incomplete", "error", err)
@@ -370,13 +389,9 @@ func (w *Watcher) collectTraffic(ctx context.Context) bool {
 	if err != nil {
 		w.log.Error("quota enforcement incomplete", "error", err)
 	}
-	standaloneCtx, standaloneCancel := context.WithTimeout(ctx, trafficPhaseBudget)
-	if err := w.svc.CollectSingBoxTraffic(standaloneCtx); err != nil {
-		w.log.Debug("sing-box traffic collection incomplete", "error", err)
-	}
-	standaloneCancel()
 	return near
 }
+
 func (w *Watcher) reconcile(ctx context.Context) {
 	if err := w.store.PurgeExpiredEnrollTokens(ctx); err != nil {
 		w.log.Error("purge expired enroll tokens", "error", err)

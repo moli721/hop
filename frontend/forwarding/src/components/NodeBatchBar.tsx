@@ -197,16 +197,16 @@ function BatchDialog({ kind, selected, onClose, onDone }: DialogProps) {
           {mode === "permanent" && <p className="field-hint">将所选节点统一设为永久有效（之前因过期自动停机的节点将自动恢复启动）。</p>}
         </>}
         {kind === "top_up" && <>
-          {amountField("每个节点增加额度", "GB", [["10", "10 GB"], ...GB_PRESETS], gb, setGB)}
+          {amountField("每个节点增加额度（上行 + 下行合计）", "GB", [["10", "10 GB"], ...GB_PRESETS], gb, setGB)}
           <p className="field-hint">因流量耗尽暂停的节点在加量后将自动恢复启动；不限流量节点将自动跳过。</p>
         </>}
         {kind === "reduce" && <>
           {modes(REDUCE_MODES)}
           {mode === "set_quota"
-            ? amountField("每周期额度（填 0 为不限流量）", "GB", [["0", "不限流量"], ...GB_PRESETS], gb, setGB)
-            : amountField("每个节点减少额度", "GB", [["10", "10 GB"], ...GB_PRESETS], gb, setGB)}
+            ? amountField("每周期额度（上行 + 下行合计，填 0 为不限流量）", "GB", [["0", "不限流量"], ...GB_PRESETS], gb, setGB)
+            : amountField("每个节点减少额度（上行 + 下行合计）", "GB", [["10", "10 GB"], ...GB_PRESETS], gb, setGB)}
           <p className="field-hint">{mode === "set_quota"
-            ? "改写所选节点的每周期额度，本周期的临时加量不受影响；改后不能低于本周期已用流量。"
+            ? "改写所选节点的每周期额度，本周期的临时加量保留（改成不限流量时清零）；改后不能低于本周期已用流量。"
             : "扣减本周期可用额度（若扣减后低于已用流量或原为不限额度，将安全跳过并提示）。"}</p>
         </>}
         <div className="modal-actions">

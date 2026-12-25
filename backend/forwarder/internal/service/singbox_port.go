@@ -7,6 +7,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -37,12 +38,18 @@ func (s *Service) ChangeSingBoxPort(ctx context.Context, id int64, port int) (*S
 	}
 	defer release()
 
+	unlock, err := s.lockSingBox(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
 	u, err := s.store.SingBoxUserByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if u.Source != model.SingBoxManaged {
-		return nil, ErrSingBoxNotManaged
+	if err := singBoxChangeable(u); err != nil {
+		return nil, err
 	}
 	if port == u.Port {
 		return &SingBoxPortMove{Port: port}, nil
@@ -83,24 +90,44 @@ func (s *Service) ChangeSingBoxPort(ctx context.Context, id int64, port int) (*S
 	if err != nil {
 		return nil, fmt.Errorf("连接「%s」失败：%w", node.Name, err)
 	}
+	// From here on the machine and the record have to move together, even if
+	// whoever asked has gone.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
 	if err := s.swapSingBoxConfig(ctx, client.Client, node, u, bundle.Config, port); err != nil {
 		return nil, err
 	}
 
+	// The old port is silent now. What it carried since the last collection is
+	// read before its counting rules go.
+	var counted *[2]int64
+	reading, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
+	if sample, err := s.sampleSingBox(reading, client.Client, []*model.SingBoxUser{u}); err == nil {
+		if total, ok := sample.counted[u.ID]; ok {
+			counted = &total
+		}
+	}
 	oldPort := u.Port
-	if err := s.store.MoveSingBoxPort(ctx, u.ID, oldPort, port, u.ConfigBlob, sealed); err != nil {
+	if err := s.store.MoveSingBoxPort(ctx, u.ID, oldPort, port, u.ConfigBlob, sealed, counted); err != nil {
 		return nil, err
 	}
 	u.Port = port
 
-	// Counting and rate limiting are keyed on the port. Neither is allowed to
-	// fail the move: the node already serves on the new port, and both are
-	// re-asserted by the traffic collector and the next edit.
-	if err := s.moveSingBoxAccounting(ctx, client.Client, u); err != nil {
+	// Counting and speed limits go by port. Neither is allowed to fail the
+	// move: the node already serves on the new port, and the collector puts
+	// back what is missing.
+	if _, err := ensureSingBoxAccounting(ctx, client.Client, u.ID, port, true); err != nil {
 		s.log.Warn("sing-box accounting not moved to the new port", "user", u.Name, "error", err)
 	}
-	if err := applySingBoxRateLimit(ctx, client.Client, u); err != nil {
-		s.log.Warn("sing-box rate limit not moved to the new port", "user", u.Name, "error", err)
+	if singBoxLimited(u) {
+		reason := ""
+		if err := applySingBoxRateLimit(ctx, client.Client, u); err != nil {
+			reason = err.Error()
+		}
+		if err := s.store.SetSingBoxRateError(ctx, u.ID, reason); err != nil {
+			return nil, err
+		}
 	}
 
 	landing, err := s.routesLandingOn(ctx, node, oldPort)
@@ -165,22 +192,6 @@ func singBoxServiceProbes(init model.InitSystem, u *model.SingBoxUser) (active, 
 	default:
 		return "", "", fmt.Errorf("unsupported init system %q", init)
 	}
-}
-
-// moveSingBoxAccounting drops a user's counting rules and installs them for
-// its current port. The rebuilt counters start from zero, which the traffic
-// collector already treats as a reset rather than as negative usage.
-func (s *Service) moveSingBoxAccounting(ctx context.Context, client *ssh.Client, u *model.SingBoxUser) error {
-	// The trailing colon keeps user 27 from matching user 270.
-	tag := fmt.Sprintf("hop-forwarder-sb:%d:", u.ID)
-	drop := `for bin in iptables ip6tables; do
-    command -v "$bin" >/dev/null 2>&1 || continue
-    "$bin" -S HOP_FWD_SB_ACCT 2>/dev/null | grep -F -- ` + shellQuote(tag) + ` | sed 's/^-A /-D /' | while read -r rule; do eval "\"$bin\" $rule"; done
-done`
-	if _, err := sshx.RunCheck(ctx, client, drop); err != nil {
-		return fmt.Errorf("drop old counting rules: %w", err)
-	}
-	return s.ensureSingBoxAccounting(ctx, client, u.ID, u.Port)
 }
 
 // routesLandingOn lists routes whose landing address is the node at port.

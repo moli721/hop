@@ -78,7 +78,8 @@ func telegramFailure(err error) string {
 	switch {
 	case errors.Is(err, service.ErrRouteQuota) && deployed:
 		return service.ErrRouteQuota.Error() + "。本次部署可能存在远端残留服务，请核实并停止。"
-	case errors.Is(err, service.ErrRouteQuota), errors.Is(err, service.ErrMachineBusy), errors.Is(err, service.ErrNodeInUse), errors.Is(err, service.ErrNodeUnreachable):
+	case errors.Is(err, service.ErrRouteQuota), errors.Is(err, service.ErrMachineBusy), errors.Is(err, service.ErrNodeInUse), errors.Is(err, service.ErrNodeUnreachable),
+		errors.Is(err, service.ErrSingBoxQuotaExhausted), errors.Is(err, service.ErrSingBoxExpired):
 		return err.Error() + "。"
 	case deployed:
 		return "链路部署未完成，可能存在远端残留服务。请在面板检查各跳点状态后再试。"
@@ -499,7 +500,7 @@ func tgQuota(value string) (int64, error) {
 func (s *Server) telegramPrompt(ctx context.Context, w *telegramWizard) (string, telegramButtons, error) {
 	b := tgCancel()
 	button := func(label, value string) map[string]any { return tgButton(label, "wiz:"+w.Nonce+":"+w.Stage+":"+value) }
-	prompts := map[string]string{"name": "请输入名称：", "target": "请输入目标 host:port（IPv6 使用 [地址]:端口）：", "port": "请输入端口 1–65535，或 auto 自动分配：", "quota": "请输入流量额度 GB，0 表示不限量：", "days": "请输入有效天数（0 永久，最多 36500）："}
+	prompts := map[string]string{"name": "请输入名称：", "target": "请输入目标 host:port（IPv6 使用 [地址]:端口）：", "port": "请输入端口 1–65535，或 auto 自动分配：", "quota": "请输入流量额度 GB（上行 + 下行合计，0 表示不限量）：", "days": "请输入有效天数（0 永久，最多 36500）："}
 	text := prompts[w.Stage]
 	switch w.Stage {
 	case "machine", "hops":
@@ -664,7 +665,7 @@ func (s *Server) telegramAdvance(ctx context.Context, w *telegramWizard, value s
 		}
 		w.Proxy.AccessDays = n
 		s.telegram.wizard = nil
-		return s.telegramConfirm(ctx, telegramConfirmation{Scope: w.Scope, Action: "singbox:create", Wizard: *w}, fmt.Sprintf("创建并部署代理节点 %s\n机器 #%d · %s · 端口 %d（0 自动）\n额度 %.2f GB（0 不限）· 有效 %d 天（0 永久）", telegramDisplayName(w.Proxy.Name), w.Proxy.NodeID, w.Proxy.Protocol, w.Proxy.Port, float64(w.Proxy.QuotaBytes)/(1<<30), n))
+		return s.telegramConfirm(ctx, telegramConfirmation{Scope: w.Scope, Action: "singbox:create", Wizard: *w}, fmt.Sprintf("创建并部署代理节点 %s\n机器 #%d · %s · 端口 %d（0 自动）\n额度 %.2f GB（上行 + 下行合计，0 不限）· 有效 %d 天（0 永久）", telegramDisplayName(w.Proxy.Name), w.Proxy.NodeID, w.Proxy.Protocol, w.Proxy.Port, float64(w.Proxy.QuotaBytes)/(1<<30), n))
 	default:
 		return "", nil, errTelegramDraft
 	}

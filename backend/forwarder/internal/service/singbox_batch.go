@@ -196,15 +196,17 @@ func (s *Service) batchOne(ctx context.Context, b SingBoxBatch, u *model.SingBox
 		}
 		return s.ReduceSingBoxQuota(ctx, u.ID, *b.Bytes)
 	case "set_quota":
-		return s.UpdateSingBoxUser(ctx, u.ID, SingBoxUserUpdate{
-			Name: u.Name, QuotaBytes: *b.Bytes, PeriodDays: u.PeriodDays, ExpiresAt: u.ExpiresAt, Enabled: u.Enabled,
-			UploadLimitMbps: u.UploadLimitBps / 1_000_000, DownloadLimitMbps: u.DownloadLimitBps / 1_000_000,
-		})
+		return s.SetSingBoxQuota(ctx, u.ID, *b.Bytes)
 	case "set_expiry":
 		if b.Permanent {
 			return s.SetSingBoxExpiry(ctx, u.ID, time.Time{})
 		}
 		return s.SetSingBoxExpiry(ctx, u.ID, *b.ExpiresAt)
+	}
+	// The batch may have been at other machines for a while.
+	u, err := s.store.SingBoxUserByID(ctx, u.ID)
+	if err != nil {
+		return err
 	}
 	until, err := b.extended(u.ExpiresAt, time.Now())
 	if err != nil {

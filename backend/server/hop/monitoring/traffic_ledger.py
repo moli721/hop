@@ -14,9 +14,9 @@ from hop.schema import stored_dict
 
 TRAFFIC_MODES: tuple[str, ...] = ('sum', 'max', 'out')
 TRAFFIC_MODE_LABELS: dict[str, str] = {
-    'sum': '总和（上行 + 下行）',
-    'max': '双向（取较大值）',
-    'out': '单向（仅上行出站）',
+    'sum': '上传 + 下载（双向计费）',
+    'max': '上传、下载取较大值',
+    'out': '只算上传（单向计费）',
 }
 TRAFFIC_RESET_MODES: tuple[str, ...] = ('auto', 'day', 'never')
 
@@ -59,7 +59,7 @@ _NUMBER_RANGES = {
     'cycle_reset_at': (0, 10**12),
 }
 _FIELD_ERRORS = {
-    'mode': '流量计费方式仅支持 sum（总和）、max（双向）或 out（单向）',
+    'mode': '流量计费方式仅支持 sum（上传 + 下载）、max（取较大值）或 out（只算上传）',
     'reset_mode': '流量重置周期仅支持 auto、day 或 never',
     'reset_day': '每月重置日需为 1–31 的整数',
     'warn_pct': '流量预警百分比需为 50–99 的整数',

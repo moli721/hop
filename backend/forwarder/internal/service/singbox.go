@@ -6,13 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/singbox"
@@ -50,14 +47,8 @@ func (s *Service) UpdateSingBoxUser(ctx context.Context, id int64, in SingBoxUse
 	if err != nil {
 		return err
 	}
-	if u.Source != model.SingBoxManaged {
-		return ErrSingBoxNotManaged
-	}
-	if strings.TrimSpace(in.Name) == "" {
-		return model.ErrSingBoxName
-	}
-	if in.QuotaBytes < 0 {
-		return model.ErrSingBoxQuota
+	if err := singBoxChangeable(u); err != nil {
+		return err
 	}
 	if in.UploadLimitMbps < 0 || in.DownloadLimitMbps < 0 || in.UploadLimitMbps > 100000 || in.DownloadLimitMbps > 100000 {
 		return model.ErrSingBoxRate
@@ -67,6 +58,9 @@ func (s *Service) UpdateSingBoxUser(ctx context.Context, id int64, in SingBoxUse
 	if !in.ExpiresAt.IsZero() && !in.ExpiresAt.Equal(u.ExpiresAt) && !in.ExpiresAt.After(time.Now().UTC()) {
 		return errSingBoxExpiryPast
 	}
+	if in.PeriodDays < 1 || in.PeriodDays > 3650 {
+		return model.ErrSingBoxPeriod
+	}
 	node, err := s.store.NodeByID(ctx, u.NodeID)
 	if err != nil {
 		return err
@@ -75,45 +69,23 @@ func (s *Service) UpdateSingBoxUser(ctx context.Context, id int64, in SingBoxUse
 	if err != nil {
 		return err
 	}
-	// QuotaBytes is the per-period base. A top-up belongs to the current period
-	// and survives the edit; without a limit there is nothing to top up.
-	if u.BaseQuotaBytes == 0 || in.QuotaBytes == 0 {
-		u.TopUpBytes = 0
+	edit := store.SingBoxEdit{
+		Name: strings.TrimSpace(in.Name), QuotaBytes: in.QuotaBytes, PeriodDays: in.PeriodDays, ExpiresAt: in.ExpiresAt,
+		UploadLimitBps: rateBps(in.UploadLimitMbps), DownloadLimitBps: rateBps(in.DownloadLimitMbps), Address: at,
 	}
-	u.Name, u.BaseQuotaBytes, u.ExpiresAt = strings.TrimSpace(in.Name), in.QuotaBytes, in.ExpiresAt
-	if u.QuotaBytes() > 0 && u.QuotaBytes() < u.UsedBytes() {
-		return model.ErrSingBoxQuota
-	}
-	u.UploadLimitBps, u.DownloadLimitBps = rateBps(in.UploadLimitMbps), rateBps(in.DownloadLimitMbps)
-	if in.PeriodDays < 1 || in.PeriodDays > 3650 {
-		return model.ErrSingBoxPeriod
-	}
-	u.PeriodDays = in.PeriodDays
-	u.PeriodEndsAt = u.PeriodStartedAt.Add(time.Duration(u.PeriodDays) * 24 * time.Hour)
-	if err := s.store.UpdateSingBoxUser(ctx, u); err != nil {
+	before, err := s.store.EditSingBoxUser(ctx, id, edit)
+	if err != nil {
 		return err
 	}
-	if in.given() {
-		if err := s.store.SetSingBoxAddress(ctx, id, at); err != nil {
+	if before.UploadLimitBps != edit.UploadLimitBps || before.DownloadLimitBps != edit.DownloadLimitBps || before.RateLimitError != "" {
+		if err := s.limitSingBox(ctx, node, id); err != nil {
 			return err
 		}
 	}
-	if client, clientErr := s.pool.Get(ctx, node); clientErr == nil {
-		u.RateLimitError = ""
-		if rateErr := ensureSingBoxLinuxUser(ctx, client.Client, u.ID); rateErr != nil {
-			u.RateLimitError = rateErr.Error()
-		} else if rateErr := ensureSingBoxServiceIdentity(ctx, client.Client, node, u); rateErr != nil {
-			u.RateLimitError = rateErr.Error()
-		} else if rateErr := applySingBoxRateLimit(ctx, client.Client, u); rateErr != nil {
-			u.RateLimitError = rateErr.Error()
-		}
-		if rateErr := s.store.UpdateSingBoxUser(ctx, u); rateErr != nil {
-			return rateErr
-		}
-	}
-	if u.Enabled != in.Enabled {
+	if before.Enabled != in.Enabled {
 		return s.SetSingBoxEnabled(ctx, id, in.Enabled)
 	}
+	s.settleSingBoxNow(ctx, before)
 	return nil
 }
 
@@ -153,6 +125,18 @@ var (
 	errSingBoxIncomplete = errors.New("这个节点没有创建完整，请删除后重新创建")
 )
 
+// singBoxChangeable refuses a node the panel only found, and one that is still
+// being created or never got finished: creating it writes the whole record.
+func singBoxChangeable(u *model.SingBoxUser) error {
+	if u.Source != model.SingBoxManaged {
+		return ErrSingBoxNotManaged
+	}
+	if u.Status == model.SingBoxStatusError {
+		return errSingBoxIncomplete
+	}
+	return nil
+}
+
 func (s *Service) SetSingBoxExpiry(ctx context.Context, id int64, expiresAt time.Time) error {
 	expiresAt = expiresAt.UTC()
 	if !expiresAt.IsZero() && !expiresAt.After(time.Now().UTC()) {
@@ -162,24 +146,14 @@ func (s *Service) SetSingBoxExpiry(ctx context.Context, id int64, expiresAt time
 	if err != nil {
 		return err
 	}
-	if u.Source != model.SingBoxManaged {
-		return ErrSingBoxNotManaged
+	if err := singBoxChangeable(u); err != nil {
+		return err
 	}
-	if u.Status == model.SingBoxStatusError {
-		return errSingBoxIncomplete
+	if err := s.store.SetSingBoxExpiry(ctx, id, expiresAt); err != nil {
+		return err
 	}
-	u.ExpiresAt = expiresAt
-	if !u.Enabled {
-		node, err := s.store.NodeByID(ctx, u.NodeID)
-		if err != nil {
-			return err
-		}
-		if err := s.remoteUnit(ctx, node, u, "start"); err != nil {
-			return err
-		}
-		u.Enabled, u.Status = true, model.SingBoxStatusStopped
-	}
-	return s.store.UpdateSingBoxUser(ctx, u)
+	s.settleSingBoxNow(ctx, u)
+	return nil
 }
 
 func (s *Service) ListSingBoxUsers(ctx context.Context) ([]*SingBoxUserView, error) {
@@ -385,12 +359,8 @@ func (s *Service) createSingBoxUser(ctx context.Context, in SingBoxUserInput, op
 	if err != nil {
 		return rollback(err)
 	}
-	previousConfig := u.ConfigBlob
 	u.ConfigBlob, err = s.sealer.Seal(mustJSON(bundle))
 	if err != nil {
-		return rollback(err)
-	}
-	if err := s.store.CompareAndSwapSingBoxConfig(ctx, u.ID, previousConfig, u.ConfigBlob); err != nil {
 		return rollback(err)
 	}
 	if err := s.store.UpdateSingBoxUser(ctx, u); err != nil {
@@ -468,51 +438,46 @@ func (s *Service) AdoptSingBoxUser(ctx context.Context, id int64, quota int64) e
 		func(ctx context.Context) error { return s.rollbackAdoptedSingBoxUser(ctx, node, u) },
 		func(ctx context.Context) error {
 			u.Status = model.SingBoxStatusStopped
-			return s.store.UpdateSingBoxUserWithConfig(ctx, u)
+			return s.store.UpdateSingBoxUser(ctx, u)
 		})
 }
 
 func (s *Service) SetSingBoxEnabled(ctx context.Context, id int64, enabled bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	release, err := s.lockSingBox(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
 	u, err := s.store.SingBoxUserByID(ctx, id)
 	if err != nil {
 		return err
 	}
-	if enabled && u.Status == model.SingBoxStatusError {
-		return errSingBoxIncomplete
+	if err := singBoxChangeable(u); err != nil {
+		return err
 	}
-	if u.Source != model.SingBoxManaged {
-		return ErrSingBoxNotManaged
-	}
-	if enabled && !u.ExpiresAt.IsZero() && !time.Now().UTC().Before(u.ExpiresAt) {
-		return ErrSingBoxExpired
+	if enabled {
+		switch {
+		case singBoxExpired(u, time.Now()):
+			return ErrSingBoxExpired
+		case singBoxOverQuota(u):
+			return ErrSingBoxQuotaExhausted
+		}
 	}
 	node, err := s.store.NodeByID(ctx, u.NodeID)
 	if err != nil {
 		return err
 	}
-	if enabled {
-		if u.QuotaPausedAt != nil && u.QuotaBytes() > 0 && u.RemainingBytes() == 0 {
-			return ErrSingBoxQuotaExhausted
-		}
-		if err := s.remoteUnit(ctx, node, u, "start"); err != nil {
-			return err
-		}
-		u.Enabled = true
-		u.QuotaPausedAt = nil
-		u.Status = model.SingBoxStatusStopped
-	} else {
-		if err := s.remoteUnit(ctx, node, u, "stop"); err != nil {
-			return err
-		}
-		u.Enabled = false
-		u.Status = model.SingBoxStatusStopped
-	}
-	return s.store.UpdateSingBoxUser(ctx, u)
+	return s.switchSingBox(ctx, node, u, enabled, model.SingBoxStatusStopped)
 }
 
 func (s *Service) DeleteSingBoxUser(ctx context.Context, id int64) error {
+	release, err := s.lockSingBox(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
 	u, err := s.store.SingBoxUserByID(ctx, id)
 	if err != nil {
 		return err
@@ -526,75 +491,46 @@ func (s *Service) DeleteSingBoxUser(ctx context.Context, id int64) error {
 			return err
 		}
 	}
-	return s.store.DeleteSingBoxUser(ctx, id)
+	if err := s.store.DeleteSingBoxUser(ctx, id); err != nil {
+		return err
+	}
+	for _, known := range []*sync.Map{&s.singBoxUnsure, &s.singBoxActive, &s.singBoxLimitTried} {
+		known.Delete(id)
+	}
+	return nil
 }
 
 func (s *Service) AddSingBoxTopUp(ctx context.Context, id, bytes int64) error {
-	u, err := s.store.SingBoxUserByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if u.Source != model.SingBoxManaged {
-		return ErrSingBoxNotManaged
-	}
-	if err := s.store.AddSingBoxTopUp(ctx, id, bytes); err != nil {
-		return err
-	}
-	updated, err := s.store.SingBoxUserByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if updated.QuotaPausedAt != nil && (updated.QuotaBytes() == 0 || updated.RemainingBytes() > 0) {
-		return s.SetSingBoxEnabled(ctx, id, true)
-	}
-	return nil
+	return s.changeSingBoxQuota(ctx, id, func() error { return s.store.AddSingBoxTopUp(ctx, id, bytes) })
+}
+
+func (s *Service) SetSingBoxQuota(ctx context.Context, id, bytes int64) error {
+	return s.changeSingBoxQuota(ctx, id, func() error { return s.store.SetSingBoxQuota(ctx, id, bytes) })
 }
 
 func (s *Service) ReduceSingBoxQuota(ctx context.Context, id, bytes int64) error {
-	u, err := s.store.SingBoxUserByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if u.Source != model.SingBoxManaged {
-		return ErrSingBoxNotManaged
-	}
-	if err := s.store.ReduceSingBoxQuota(ctx, id, bytes); err != nil {
-		return err
-	}
-	updated, err := s.store.SingBoxUserByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if updated.QuotaPausedAt != nil && updated.Enabled {
-		node, err := s.store.NodeByID(ctx, updated.NodeID)
-		if err != nil {
-			return err
-		}
-		if err := s.remoteUnit(ctx, node, updated, "stop"); err != nil {
-			return err
-		}
-		updated.Enabled, updated.Status = false, model.SingBoxStatusExhausted
-		return s.store.UpdateSingBoxUser(ctx, updated)
-	}
-	return nil
+	return s.changeSingBoxQuota(ctx, id, func() error { return s.store.ReduceSingBoxQuota(ctx, id, bytes) })
 }
 
 func (s *Service) ResetSingBoxUsage(ctx context.Context, id int64) error {
+	return s.changeSingBoxQuota(ctx, id, func() error { return s.store.ResetSingBoxUsage(ctx, id) })
+}
+
+// changeSingBoxQuota saves a change to a node's quota or usage, and stops or
+// starts the node when that is what it comes to.
+func (s *Service) changeSingBoxQuota(ctx context.Context, id int64, save func() error) error {
 	u, err := s.store.SingBoxUserByID(ctx, id)
 	if err != nil {
 		return err
 	}
-	if u.Source != model.SingBoxManaged {
-		return ErrSingBoxNotManaged
-	}
-	if err := s.store.ResetSingBoxUsage(ctx, id); err != nil {
+	if err := singBoxChangeable(u); err != nil {
 		return err
 	}
-	// Only a node the quota stopped comes back; one closed by hand or expired stays closed.
-	if u.QuotaPausedAt == nil || (!u.ExpiresAt.IsZero() && !time.Now().UTC().Before(u.ExpiresAt)) {
-		return nil
+	if err := save(); err != nil {
+		return err
 	}
-	return s.SetSingBoxEnabled(ctx, id, true)
+	s.settleSingBoxNow(ctx, u)
+	return nil
 }
 
 // ExportSingBoxUser returns what a client needs to connect to a proxy node over
@@ -698,250 +634,6 @@ func (s *Service) exportSingBox(u *model.SingBoxUser, host string, port int) (ma
 	return result, nil
 }
 
-type singBoxTrafficOps struct {
-	unit     func(context.Context, *model.Node, *model.SingBoxUser, string) error
-	counters func(context.Context, *model.Node, int64) ([2]int64, error)
-	online   func(context.Context, *model.Node, *model.SingBoxUser) (bool, error)
-}
-
-func (s *Service) CollectSingBoxTraffic(ctx context.Context) error {
-	return s.collectSingBoxTraffic(ctx, singBoxTrafficOps{unit: s.remoteUnit, counters: s.readSingBoxCounters, online: s.singBoxUserOnline})
-}
-
-// runPerUser gives every queued user a share of the deadline. One unreachable
-// SSH peer cannot consume the entire enforcement interval.
-func runPerUser(ctx context.Context, ids []int64, run func(context.Context, int64) error) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	workers := min(8, len(ids))
-	budget := 5 * time.Second
-	if end, ok := ctx.Deadline(); ok {
-		share := time.Until(end) * 4 / 5 / time.Duration((len(ids)+workers-1)/workers)
-		if share < budget {
-			budget = share
-		}
-	}
-	if budget <= 0 {
-		return context.DeadlineExceeded
-	}
-	jobs := make(chan int64)
-	errs := make(chan error, len(ids))
-	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for id := range jobs {
-				child, cancel := context.WithTimeout(ctx, budget)
-				err := run(child, id)
-				cancel()
-				if err != nil {
-					errs <- err
-				}
-			}
-		}()
-	}
-	for _, id := range ids {
-		jobs <- id
-	}
-	close(jobs)
-	wg.Wait()
-	close(errs)
-	var failed bool
-	for range errs {
-		failed = true
-	}
-	if failed {
-		return errors.New("有代理节点没有处理成功")
-	}
-	return nil
-}
-
-// Each user gets an independent bounded deadline. An unreachable machine or
-// failed stop must not starve another node's quota and expiry enforcement.
-func (s *Service) collectSingBoxTraffic(ctx context.Context, ops singBoxTrafficOps) error {
-	users, err := s.store.ListSingBoxUsers(ctx)
-	if err != nil {
-		return err
-	}
-	ids := make([]int64, 0, len(users))
-	for _, u := range users {
-		ids = append(ids, u.ID)
-	}
-	return runPerUser(ctx, ids, func(child context.Context, id int64) error {
-		u, err := s.store.SingBoxUserByID(child, id)
-		if err != nil {
-			return err
-		}
-		return s.collectSingBoxUserTraffic(child, u, time.Now().UTC(), ops)
-	})
-}
-
-func (s *Service) collectSingBoxUserTraffic(ctx context.Context, u *model.SingBoxUser, now time.Time, ops singBoxTrafficOps) error {
-	if u.Status == model.SingBoxStatusError {
-		return nil
-	}
-
-	if !u.ExpiresAt.IsZero() && !now.Before(u.ExpiresAt) {
-		if u.Source == model.SingBoxManaged && u.Enabled {
-			node, err := s.store.NodeByID(ctx, u.NodeID)
-			if err != nil {
-				return err
-			}
-			if err := ops.unit(ctx, node, u, "stop"); err != nil {
-				return err
-			}
-		}
-		if u.Enabled || u.Status != model.SingBoxStatusExpired {
-			u.Enabled, u.Status = false, model.SingBoxStatusExpired
-			if err := s.store.UpdateSingBoxUser(ctx, u); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if !now.Before(u.PeriodEndsAt) {
-		wasQuotaPaused := u.QuotaPausedAt != nil
-		if err := s.store.RollSingBoxPeriod(ctx, u, now); err != nil {
-			return err
-		}
-		if wasQuotaPaused && u.Source == model.SingBoxManaged {
-			node, err := s.store.NodeByID(ctx, u.NodeID)
-			if err != nil {
-				return err
-			}
-			if err := ops.unit(ctx, node, u, "start"); err != nil {
-				return err
-			}
-			u.Enabled, u.Status = true, model.SingBoxStatusStopped
-			if err := s.store.UpdateSingBoxUser(ctx, u); err != nil {
-				return err
-			}
-		}
-	}
-	if u.Source != model.SingBoxManaged {
-		return nil
-	}
-	node, err := s.store.NodeByID(ctx, u.NodeID)
-	if err != nil {
-		return err
-	}
-	counters, err := ops.counters(ctx, node, u.ID)
-	if err != nil {
-		return fmt.Errorf("sample sing-box user %d: %w", u.ID, err)
-	}
-	if u.Enabled && u.QuotaPausedAt == nil {
-		online, statusErr := ops.online(ctx, node, u)
-		if statusErr == nil {
-			// A packet seen since the previous counter sample also counts as
-			// activity. This covers UDP clients on hosts without conntrack.
-			recentActivity := counters[0] > u.RawIn || counters[1] > u.RawOut
-			desired := model.SingBoxStatusStopped
-			if online || recentActivity {
-				desired = model.SingBoxStatusRunning
-			}
-			if u.Status != desired {
-				u.Status = desired
-				if err := s.store.UpdateSingBoxUser(ctx, u); err != nil {
-					return err
-				}
-			}
-		} else {
-			s.log.Debug("sing-box online probe failed", "user", u.Name, "error", statusErr)
-		}
-	}
-	updated, err := s.store.RecordSingBoxTraffic(ctx, u.ID, counters[0], counters[1])
-	if err != nil {
-		return err
-	}
-	if updated.QuotaPausedAt != nil && updated.Enabled {
-		if err := ops.unit(ctx, node, updated, "stop"); err != nil {
-			return err
-		}
-		updated.Enabled = false
-		updated.Status = model.SingBoxStatusExhausted
-		if err := s.store.UpdateSingBoxUser(ctx, updated); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// SampleSingBoxUserStatus updates only the presence indicator. Enabled is the
-// administrator's availability switch; Status is derived from live sessions
-// and therefore becomes offline when the client disconnects without stopping
-// the user's service.
-func (s *Service) SampleSingBoxUserStatus(ctx context.Context, id int64) error {
-	u, err := s.store.SingBoxUserByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if u.Source != model.SingBoxManaged || !u.Enabled || u.QuotaPausedAt != nil ||
-		(!u.ExpiresAt.IsZero() && !time.Now().UTC().Before(u.ExpiresAt)) {
-		return nil
-	}
-	node, err := s.store.NodeByID(ctx, u.NodeID)
-	if err != nil {
-		return err
-	}
-	online, err := s.singBoxUserOnline(ctx, node, u)
-	if err != nil {
-		return err
-	}
-	if counters, counterErr := s.readSingBoxCounters(ctx, node, u.ID); counterErr == nil {
-		online = online || counters[0] > u.RawIn || counters[1] > u.RawOut
-	}
-	if online == (u.Status == model.SingBoxStatusRunning) {
-		return nil
-	}
-	if online {
-		u.Status = model.SingBoxStatusRunning
-	} else {
-		u.Status = model.SingBoxStatusStopped
-	}
-	return s.store.UpdateSingBoxUser(ctx, u)
-}
-
-// singBoxUserOnline reports whether a managed sing-box inbound currently has
-// a client session. TCP is read from the kernel socket tables; UDP uses
-// conntrack when available. The traffic-counter fallback in
-// CollectSingBoxTraffic covers UDP-only hosts without conntrack.
-func (s *Service) singBoxUserOnline(ctx context.Context, node *model.Node, u *model.SingBoxUser) (bool, error) {
-	client, err := s.pool.Get(ctx, node)
-	if err != nil {
-		return false, err
-	}
-	port := strconv.Itoa(u.Port)
-	cmd := "port=" + shellQuote(port) + "\n" +
-		"hexport=$(printf '%04X' \"$port\")\n" +
-		"tcp=0\n" +
-		"for table in /proc/net/tcp /proc/net/tcp6; do\n" +
-		"  if [ -r \"$table\" ]; then\n" +
-		"    n=$(awk -v p=\"$hexport\" 'NR > 1 { split($2, a, \":\"); if (tolower(a[length(a)]) == tolower(p) && $4 == \"01\") n++ } END { print n + 0 }' \"$table\")\n" +
-		"    tcp=$((tcp + n))\n" +
-		"  fi\n" +
-		"done\n" +
-		"udp=0\n" +
-		"if command -v conntrack >/dev/null 2>&1; then\n" +
-		"  udp=$(conntrack -L -p udp 2>/dev/null | awk -v p=\"$port\" '($0 ~ (\"dport=\" p) || $0 ~ (\"sport=\" p)) && ($0 ~ /ESTABLISHED|UNREPLIED/) { n++ } END { print n + 0 }')\n" +
-		"fi\n" +
-		"if [ \"$udp\" -eq 0 ]; then\n" +
-		"  for table in /proc/net/nf_conntrack /proc/net/ip_conntrack; do\n" +
-		"    if [ -r \"$table\" ]; then\n" +
-		"      n=$(awk -v p=\"$port\" '$0 ~ /udp/ && ($0 ~ (\"dport=\" p) || $0 ~ (\"sport=\" p)) && ($0 ~ /ESTABLISHED|UNREPLIED/) { n++ } END { print n + 0 }' \"$table\")\n" +
-		"      udp=$((udp + n))\n" +
-		"    fi\n" +
-		"  done\n" +
-		"fi\n" +
-		"if [ \"$tcp\" -gt 0 ] || [ \"$udp\" -gt 0 ]; then echo ONLINE; else echo OFFLINE; fi"
-	res, err := sshx.Run(ctx, client.Client, cmd)
-	if err != nil {
-		return false, err
-	}
-	return strings.TrimSpace(res.Stdout) == "ONLINE", nil
-}
-
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 
 func rateBps(mbps int64) int64 {
@@ -1002,7 +694,7 @@ func (s *Service) deploySingBoxUser(ctx context.Context, node *model.Node, u *mo
 	} else {
 		return fmt.Errorf("unsupported init system %q on %s", node.InitSystem, node.Name)
 	}
-	if err := s.ensureSingBoxAccounting(ctx, client.Client, u.ID, u.Port); err != nil {
+	if _, err := ensureSingBoxAccounting(ctx, client.Client, u.ID, u.Port, true); err != nil {
 		return err
 	}
 	if err := applySingBoxRateLimit(ctx, client.Client, u); err != nil {
@@ -1039,136 +731,12 @@ func (s *Service) removeSingBoxUser(ctx context.Context, node *model.Node, u *mo
 	}
 	_, err = sshx.RunCheck(ctx, client.Client, cmd)
 	if err == nil {
-		_ = removeSingBoxRateLimit(ctx, client.Client, u.ID)
+		if err := removeSingBoxRateLimit(ctx, client.Client, u.ID); err != nil {
+			s.log.Warn("sing-box rate limit not removed", "user", u.Name, "error", err)
+		}
 		_, _ = sshx.Run(ctx, client.Client, "userdel "+shellQuote(singBoxLinuxUser(u.ID))+" 2>/dev/null || true")
 	}
 	return err
 }
 
-func (s *Service) ensureSingBoxAccounting(ctx context.Context, client *ssh.Client, id int64, port int) error {
-	for _, bin := range []string{"iptables", "ip6tables"} {
-		cmd := fmt.Sprintf("command -v %s >/dev/null 2>&1 || exit 1; %s -N HOP_FWD_SB_ACCT 2>/dev/null || true; %s -C INPUT -j HOP_FWD_SB_ACCT 2>/dev/null || %s -I INPUT 1 -j HOP_FWD_SB_ACCT; %s -C OUTPUT -j HOP_FWD_SB_ACCT 2>/dev/null || %s -I OUTPUT 1 -j HOP_FWD_SB_ACCT; for p in tcp udp; do %s -C HOP_FWD_SB_ACCT -p $p --dport %d -m comment --comment 'hop-forwarder-sb:%d:in' 2>/dev/null || %s -A HOP_FWD_SB_ACCT -p $p --dport %d -m comment --comment 'hop-forwarder-sb:%d:in'; %s -C HOP_FWD_SB_ACCT -p $p --sport %d -m comment --comment 'hop-forwarder-sb:%d:out' 2>/dev/null || %s -A HOP_FWD_SB_ACCT -p $p --sport %d -m comment --comment 'hop-forwarder-sb:%d:out'; done", bin, bin, bin, bin, bin, bin, bin, port, id, bin, port, id, bin, port, id, bin, port, id)
-		if _, err := sshx.RunCheck(ctx, client, "set -e\n"+cmd); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-var singBoxCounterLine = regexp.MustCompile(`\s+\d+\s+(\d+).*hop-forwarder-sb:(\d+):(in|out)`)
-
-// errSingBoxAccountingMissing means a node's counting rules are gone from the
-// kernel, as opposed to unreadable.
-var errSingBoxAccountingMissing = errors.New("accounting rules missing")
-
-func (s *Service) readSingBoxCounters(ctx context.Context, node *model.Node, id int64) ([2]int64, error) {
-	client, err := s.pool.Get(ctx, node)
-	if err != nil {
-		return [2]int64{}, errors.New("accounting connection unavailable")
-	}
-	sample := func() ([2]int64, error) { return sampleSingBoxCounters(ctx, client.Client, id) }
-	repair := func() error {
-		u, err := s.store.SingBoxUserByID(ctx, id)
-		if err != nil {
-			return err
-		}
-		if err := s.ensureSingBoxAccounting(ctx, client.Client, id, u.Port); err != nil {
-			return err
-		}
-		s.log.Warn("sing-box accounting rules were missing and have been restored", "user", u.Name, "node", node.Name)
-		return nil
-	}
-	return sampleWithRepair(sample, repair)
-}
-
-// sampleWithRepair reinstalls missing counting rules and samples again. The
-// rules live only in the kernel: a reboot or a firewall reload drops them and
-// nothing else puts them back, so without this a node would go on serving
-// traffic that is never counted against its quota. Bytes carried while the
-// rules were gone are lost; the counters restart from zero, which recording
-// already treats as a reset.
-func sampleWithRepair(sample func() ([2]int64, error), repair func() error) ([2]int64, error) {
-	out, err := sample()
-	if !errors.Is(err, errSingBoxAccountingMissing) {
-		return out, err
-	}
-	if rerr := repair(); rerr != nil {
-		return out, fmt.Errorf("%w; restoring them failed: %v", err, rerr)
-	}
-	return sample()
-}
-
-func sampleSingBoxCounters(ctx context.Context, client *ssh.Client, id int64) ([2]int64, error) {
-	var out [2]int64
-	for _, bin := range []string{"iptables", "ip6tables"} {
-		res, err := sshx.Run(ctx, client, bin+" -C INPUT -j HOP_FWD_SB_ACCT && "+bin+" -C OUTPUT -j HOP_FWD_SB_ACCT")
-		// 127 is the shell saying the binary is not installed: nothing to
-		// restore there.
-		if err != nil || res.ExitCode == 127 {
-			return out, errors.New("accounting chain unavailable")
-		}
-		if res.ExitCode != 0 {
-			return out, errSingBoxAccountingMissing
-		}
-		res, err = sshx.Run(ctx, client, bin+" -nvxL HOP_FWD_SB_ACCT")
-		if err != nil || res.ExitCode != 0 {
-			return out, errors.New("accounting chain unavailable")
-		}
-		v, err := parseSingBoxCounters(res.Stdout, id)
-		if err != nil {
-			return out, err
-		}
-		for i := range out {
-			if v[i] > (1<<63-1)-out[i] {
-				return out, errors.New("accounting counter overflow")
-			}
-			out[i] += v[i]
-		}
-	}
-	return out, nil
-}
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
-
-func parseSingBoxCounters(text string, id int64) ([2]int64, error) {
-	var out [2]int64
-	seen := map[string]bool{}
-	for _, line := range strings.Split(text, "\n") {
-		m := singBoxCounterLine.FindStringSubmatch(line)
-		if len(m) != 4 || m[2] != strconv.FormatInt(id, 10) {
-			continue
-		}
-		protocol := ""
-		for _, p := range []string{"tcp", "udp"} {
-			for _, field := range strings.Fields(line) {
-				if field == p {
-					protocol = p
-					break
-				}
-			}
-		}
-		if protocol == "" {
-			return out, errors.New("accounting rule protocol missing")
-		}
-		key := m[3] + ":" + protocol
-		if seen[key] {
-			return out, errors.New("duplicate accounting rule")
-		}
-		seen[key] = true
-		b, e := strconv.ParseInt(m[1], 10, 64)
-		if e != nil || b < 0 {
-			return out, errors.New("invalid accounting counter")
-		}
-		i := 0
-		if m[3] == "out" {
-			i = 1
-		}
-		if b > (1<<63-1)-out[i] {
-			return out, errors.New("accounting counter overflow")
-		}
-		out[i] += b
-	}
-	if len(seen) != 4 {
-		return out, errSingBoxAccountingMissing
-	}
-	return out, nil
-}

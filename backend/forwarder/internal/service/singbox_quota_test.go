@@ -4,8 +4,6 @@ import (
 	"context"
 	"testing"
 	"time"
-
-	"github.com/moli721/hop/backend/forwarder/internal/sshx"
 )
 
 // A top-up is for the current period only: editing a node must neither fold it
@@ -18,8 +16,6 @@ func TestEditingNodeKeepsTopUpForThisPeriod(t *testing.T) {
 	if err := s.store.UpdateSingBoxUser(ctx, u); err != nil {
 		t.Fatal(err)
 	}
-	// The machine is unreachable here, so only what is stored matters.
-	s.pool = sshx.NewPool(sshx.NewDialer(s.store, s.sealer, nil, time.Second))
 	edit := SingBoxUserUpdate{Name: "renamed", QuotaBytes: 100, PeriodDays: 30, Enabled: u.Enabled}
 	if err := s.UpdateSingBoxUser(ctx, u.ID, edit); err != nil {
 		t.Fatal(err)
@@ -28,7 +24,10 @@ func TestEditingNodeKeepsTopUpForThisPeriod(t *testing.T) {
 	if err != nil || got.Name != "renamed" || got.BaseQuotaBytes != 100 || got.TopUpBytes != 20 {
 		t.Fatal(got, err)
 	}
-	if err := s.store.RollSingBoxPeriod(ctx, got, got.PeriodEndsAt); err != nil || got.QuotaBytes() != 100 {
+	if err := s.store.RollSingBoxPeriod(ctx, u.ID, got.PeriodEndsAt); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.store.SingBoxUserByID(ctx, u.ID); err != nil || got.QuotaBytes() != 100 {
 		t.Fatalf("next period starts with %d bytes, %v", got.QuotaBytes(), err)
 	}
 }
@@ -52,7 +51,10 @@ func TestResetKeepsNodeClosedAndUsageCleared(t *testing.T) {
 		if err := s.ResetSingBoxUsage(ctx, u.ID); err != nil {
 			t.Fatal(err)
 		}
-		got, err := s.store.RecordSingBoxTraffic(ctx, u.ID, 5010, 4005)
+		if err := s.store.RecordSingBoxTraffic(ctx, u.ID, port, [2]int64{5010, 4005}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.store.SingBoxUserByID(ctx, u.ID)
 		if err != nil || got.Enabled || got.UsedBytes() != 15 {
 			t.Fatalf("expired=%v: enabled=%v used=%d, %v", expired, got.Enabled, got.UsedBytes(), err)
 		}

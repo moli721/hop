@@ -150,10 +150,14 @@ func (s *Service) dailyTotalsAt(ctx context.Context, days int, now time.Time) ([
 	return out, nil
 }
 
-// quotaNearRatio is how full a route has to be before the panel starts looking
-// more often. Enforcement can only act on what the last poll saw, so a route
-// about to cross its limit is worth checking sooner than one sitting idle.
-const quotaNearRatio = 0.9
+// A route this full, or with this little left, is looked at more often.
+// Enforcement can only act on what the last poll saw, so a route about to cross
+// its limit is worth checking sooner than one sitting idle. The bytes matter for
+// a small quota, whose last tenth a fast machine carries between two polls.
+const (
+	quotaNearRatio = 0.9
+	quotaNearBytes = 5 << 30
+)
 
 // QuotaPeriodStart returns the first day of the billing period that contains
 // now, as a YYYY-MM-DD string in the accounting timezone.
@@ -242,7 +246,7 @@ func (s *Service) EnforceQuotas(ctx context.Context) (nearLimit bool, err error)
 			}
 		}
 
-		if float64(used) >= float64(quota)*quotaNearRatio {
+		if route.Enabled && (float64(used) >= float64(quota)*quotaNearRatio || quota-used <= quotaNearBytes) {
 			nearLimit = true
 		}
 	}

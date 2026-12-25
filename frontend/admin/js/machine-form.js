@@ -146,7 +146,7 @@ onPick('expiry-bump', bump => {
 });
 
 // ── 流量限额 ──
-const TRAFFIC_MODE_SHORT = { sum: '总和', max: '双向', out: '单向出站' };
+const TRAFFIC_MODE_SHORT = { sum: '双向', max: '取较大值', out: '单向' };
 const trafficUnits = { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
 // An empty field reads as null, and anything but a number from 0 up as NaN.
 function readTrafficBytes(amount, unit) {

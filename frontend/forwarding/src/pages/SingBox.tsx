@@ -300,7 +300,8 @@ export function SingBox() {
   async function saveEditDialog() {
     if (!editUser) return;
     const expiry = new Date(expiryAt);
-    if (expiryAt && (!Number.isFinite(expiry.getTime()) || expiry.getTime() <= Date.now())) { setError("请选择未来的过期时间"); return; }
+    const sameExpiry = hasExpiry(editUser.expires_at) && expiryAt === toDateTimeLocal(new Date(editUser.expires_at));
+    if (expiryAt && !sameExpiry && (!Number.isFinite(expiry.getTime()) || expiry.getTime() <= Date.now())) { setError("请选择未来的过期时间"); return; }
     if (!editName.trim()) { setError("请输入节点名称"); return; }
     const quota = editQuotaGB === "" ? 0 : Number(editQuotaGB) * 1024 ** 3;
     if (!Number.isFinite(quota) || quota < 0) { setError("请输入有效额度"); return; }
@@ -310,7 +311,7 @@ export function SingBox() {
     if (![upload, download].every((value) => Number.isInteger(value) && value >= 0 && value <= 100000)) { setError("限速必须是 0-100000 的整数 Mbps"); return; }
     const port = Number(editPort);
     if (!Number.isInteger(port) || port < 1 || port > 65535) { setError("端口必须是 1-65535 的整数"); return; }
-    const update = { name: editName.trim(), quota_bytes: Math.round(quota), period_days: periodDays, expires_at: expiryAt ? (hasExpiry(editUser.expires_at) && expiryAt === toDateTimeLocal(new Date(editUser.expires_at)) ? editUser.expires_at : expiry.toISOString()) : null, enabled: editEnabled, upload_limit_mbps: upload, download_limit_mbps: download, ...editAddress, public_host: editAddress.public_host.trim() };
+    const update = { name: editName.trim(), quota_bytes: Math.round(quota), period_days: periodDays, expires_at: expiryAt ? (sameExpiry ? editUser.expires_at : expiry.toISOString()) : null, enabled: editEnabled, upload_limit_mbps: upload, download_limit_mbps: download, ...editAddress, public_host: editAddress.public_host.trim() };
     if (port === editUser.port) {
       if (await action(() => api.updateSingBoxUser(editUser.id, update), "客户端已更新")) setEditUser(null);
       return;
@@ -702,7 +703,7 @@ export function SingBox() {
             {error && <Banner kind="err">{error}</Banner>}
             <p className="field-hint flush">{quotaDialog.adopt ? "面板会读取当前服务端配置，备份原片段并迁移到独立服务。" : quotaDialog.reduce ? "不能减少到低于已使用流量；无限额度不能直接减量。" : "周期结束时间和已用流量保持不变。"}</p>
             <div className="field">
-              <span className="field-label">额度</span>
+              <span className="field-label">额度（上行 + 下行合计）</span>
               <div className="preset-row">
                 {["10", "50", "100", "200", "500"].map((gb) => (
                   <button key={gb} type="button" className={quotaGB === gb ? "active" : ""} onClick={() => setQuotaGB(gb)}>{gb} GB</button>
@@ -731,7 +732,7 @@ export function SingBox() {
             </div>
             {editPort !== String(editUser.port) && <p className="field-hint flush">改端口会重启这个节点的服务，正在连接的客户端会断开一次；客户端和以它为落地的链路都要改成新端口。</p>}
             <div className="advanced-grid two">
-              <label>每周期额度（GB）<input type="number" min={0} placeholder="不限" value={editQuotaGB} onChange={(e) => setEditQuotaGB(e.target.value)} /></label>
+              <label>每周期额度（GB，上行 + 下行）<input type="number" min={0} placeholder="不限" value={editQuotaGB} onChange={(e) => setEditQuotaGB(e.target.value)} /></label>
               <label>流量周期（天）<input type="number" min={1} max={3650} value={editPeriodDays} onChange={(e) => setEditPeriodDays(e.target.value)} /></label>
               {editUser.base_quota_bytes > 0 && editUser.top_up_bytes > 0 && <p className="field-hint flush in-edit-grid">本周期另有 {formatBytes(editUser.top_up_bytes)} 临时加量，下个周期自动取消。</p>}
               <label>上行限速（Mbps）<input type="number" min={0} max={100000} placeholder="不限" value={editUploadMbps === "0" ? "" : editUploadMbps} onChange={(e) => setEditUploadMbps(e.target.value || "0")} /></label>

@@ -2,6 +2,30 @@
 
 All notable changes to **Hop** and, before 1.4.0, to **Pulse Observatory (心率跳动)**, which Hop is based on, are documented in this file.
 
+## [3.4.0] - 2026-12-25
+
+Usage, quotas and speed limits of proxy nodes, reworked after a comparison with 3x-ui.
+
+### Fixed
+- **Speed limits never worked.** The rule they relied on was refused by the kernel. They now use the kernel's own limiter and hold for upload and download, over IPv4 and IPv6, and are put back after a reboot. If a machine cannot limit, the node says why.
+- Adding to a quota, clearing usage or editing a node while its traffic was being read could be undone by that reading. Usage is now added up in the database, and every change writes only what it changes.
+- Traffic that a forwarding route hands to a node on the same machine was counted twice. So was, for a node, what the machine itself sent to the same port number elsewhere.
+- Changing a node's port lost the traffic carried since the last reading.
+- A node over its quota could not be renamed.
+- Counting rules that were removed, doubled or placed behind an ACCEPT rule are noticed and repaired, without counting anything twice.
+- A node that could not be stopped or started because its machine was away, or whose answer got lost, is tried again until it is.
+- A node past its expiry could not be edited without extending it.
+- Telegram said that a node had been stopped before it was, and did not say why a node could not be opened.
+
+### Changed
+- Proxy nodes are read every 5 seconds instead of 20, with one command per machine. A machine that hangs no longer holds up the others.
+- A node you close by hand stays closed. Extending it, adding to its quota or a new period starts only nodes that the panel stopped.
+- Editing a node no longer restarts it.
+- The three ways to count a machine's quota are named after what they count: 「上传 + 下载（双向计费）」, 「上传、下载取较大值」 and 「只算上传（单向计费）」. The numbers are the same as before.
+- Forms, Telegram and MCP say that a node's quota is upload and download together.
+
+The counting rules on each machine are replaced once, right after the upgrade. What a node carries during that restart, usually under a minute, is not counted.
+
 ## [3.3.1] - 2026-12-23
 
 ### Changed

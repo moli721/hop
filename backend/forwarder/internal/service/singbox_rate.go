@@ -2,14 +2,20 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strconv"
+	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/sshx"
 )
+
+// A node's speed is limited by the kernel, by port: what arrives for the port
+// is the client's upload and what leaves from it the client's download. Each
+// has one limiter, shared by IPv4 and IPv6 and by every way out of the machine.
 
 func singBoxLinuxUser(id int64) string { return fmt.Sprintf("hop-forwarder-sb-%d", id) }
 
@@ -20,61 +26,141 @@ func ensureSingBoxLinuxUser(ctx context.Context, client *ssh.Client, id int64) e
 	return err
 }
 
-func ensureSingBoxServiceIdentity(ctx context.Context, client *ssh.Client, node *model.Node, u *model.SingBoxUser) error {
-	user := shellQuote(singBoxLinuxUser(u.ID))
-	dir := fmt.Sprintf("/etc/hop-forwarder/singbox/%d", u.ID)
-	data := "/var/lib/hop-forwarder-singbox/" + strconv.FormatInt(u.ID, 10)
-	if _, err := sshx.RunCheck(ctx, client, "chown -R "+user+":"+user+" "+shellQuote(dir)+" "+shellQuote(data)); err != nil {
-		return err
+func singBoxLimited(u *model.SingBoxUser) bool { return u.UploadLimitBps > 0 || u.DownloadLimitBps > 0 }
+
+// singBoxLimitPref is the first of a node's two filter priorities, IPv4 and
+// IPv6, which have to differ. The kernel hands out its own from 49152 on.
+func singBoxLimitPref(id int64) int64 { return 20000 + id%10000*2 }
+
+// singBoxLimiter is the number of a node's upload limiter, followed by the one
+// for downloads.
+func singBoxLimiter(id int64) int64 { return 1_200_000_000 + id*2 }
+
+// singBoxLimitFilters names the filters a limited node has on each device, as
+// singBoxLimitsScript prints them.
+func singBoxLimitFilters(u *model.SingBoxUser) []string {
+	var filters []string
+	pref := singBoxLimitPref(u.ID)
+	if u.UploadLimitBps > 0 {
+		filters = append(filters, fmt.Sprintf("ingress %d", pref), fmt.Sprintf("ingress %d", pref+1))
 	}
-	if node.InitSystem == model.InitSystemd {
-		dropin := "/etc/systemd/system/" + u.ServiceName + ".service.d/10-hop-forwarder-user.conf"
-		if err := sshx.WriteFile(ctx, client, dropin, []byte("[Service]\nUser="+singBoxLinuxUser(u.ID)+"\nGroup="+singBoxLinuxUser(u.ID)+"\n"), "0644"); err != nil {
-			return err
-		}
-		cmd := "systemctl daemon-reload"
-		if u.Enabled {
-			cmd += " && systemctl restart " + shellQuote(u.ServiceName) + ".service"
-		}
-		_, err := sshx.RunCheck(ctx, client, cmd)
-		return err
+	if u.DownloadLimitBps > 0 {
+		filters = append(filters, fmt.Sprintf("egress %d", pref), fmt.Sprintf("egress %d", pref+1))
 	}
-	if node.InitSystem == model.InitOpenRC {
-		path := "/etc/init.d/" + u.ServiceName
-		cmd := "if grep -q '^command_user=' " + shellQuote(path) + "; then sed -i 's/^command_user=.*/command_user=\"" + singBoxLinuxUser(u.ID) + "\"/' " + shellQuote(path) + "; else sed -i '/^description=/a command_user=\"" + singBoxLinuxUser(u.ID) + "\"' " + shellQuote(path) + "; fi"
-		if u.Enabled {
-			cmd += " && rc-service " + shellQuote(u.ServiceName) + " restart"
-		}
-		_, err := sshx.RunCheck(ctx, client, cmd)
-		return err
-	}
-	return fmt.Errorf("unsupported init system %q", node.InitSystem)
+	return filters
+}
+
+// Every device with a default route, and the machine itself for a route that
+// lands on a node next to it.
+const singBoxDevices = `devices=$({ ip -4 route show default; ip -6 route show default; } 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") print $(i+1) }' | sort -u)
+`
+
+const singBoxLimitsScript = singBoxDevices + `for dev in $devices lo; do
+    echo "device $dev"
+    for side in ingress egress; do
+        tc filter show dev "$dev" $side 2>/dev/null | awk -v dev="$dev" -v side=$side '
+            $1 == "filter" { for (i = 2; i < NF; i++) if ($i == "pref") pref = $(i+1) }
+            /police/ { print "limit", dev, side, pref }' | sort -u
+    done
+done
+`
+
+// singBoxRateScript puts a node's limits in force, or takes them away when it
+// has none. The limiter is set before the filters refer to it: a filter that
+// names an existing one takes it as it is, old speed included.
+func singBoxRateScript(u *model.SingBoxUser) string {
+	// A burst smaller than one packet as the kernel hands them over, up to 64
+	// KB, would drop every one of them.
+	burst := func(rate int64) int64 { return max(rate/8/10, 256<<10) }
+	pref, limiter := singBoxLimitPref(u.ID), singBoxLimiter(u.ID)
+	return singBoxToolPath + fmt.Sprintf(`set -e
+command -v tc >/dev/null 2>&1 || exit 20
+%s[ -n "$devices" ] || exit 21
+limit() { # side, port field, limiter, bit/s, burst
+    for dev in $devices lo; do
+        tc filter del dev "$dev" $1 pref %d 2>/dev/null || true
+        tc filter del dev "$dev" $1 pref %d 2>/dev/null || true
+    done
+    if [ "$4" = 0 ]; then
+        # The filters let go of it a moment after they are gone.
+        for try in 1 2 3; do
+            tc actions get action police index $3 >/dev/null 2>&1 || return 0
+            tc actions del action police index $3 2>/dev/null && return 0
+            sleep 1
+        done
+        return 0
+    fi
+    tc actions replace action police rate "$4"bit burst $5 mtu 70000 conform-exceed drop index $3
+    for dev in $devices lo; do
+        tc qdisc show dev "$dev" | grep -q clsact || tc qdisc add dev "$dev" clsact
+        tc filter add dev "$dev" $1 pref %d protocol ip u32 match ip $2 %d 0xffff action police index $3
+        tc filter add dev "$dev" $1 pref %d protocol ipv6 u32 match ip6 $2 %d 0xffff action police index $3
+    done
+}
+limit ingress dport %d %d %d
+limit egress sport %d %d %d
+`, singBoxDevices, pref, pref+1, pref, u.Port, pref+1, u.Port,
+		limiter, u.UploadLimitBps, burst(u.UploadLimitBps),
+		limiter+1, u.DownloadLimitBps, burst(u.DownloadLimitBps))
 }
 
 func applySingBoxRateLimit(ctx context.Context, client *ssh.Client, u *model.SingBoxUser) error {
-	chain := fmt.Sprintf("HOP_FWD_SB_RATE_%d", u.ID)
-	mark := 50000 + u.ID%10000
-	pref := 42000 + u.ID%1000
-	if u.UploadLimitBps == 0 && u.DownloadLimitBps == 0 {
-		return removeSingBoxRateLimit(ctx, client, u.ID)
+	res, err := sshx.Run(ctx, client, singBoxRateScript(u))
+	if err != nil {
+		return err
 	}
-	user := shellQuote(singBoxLinuxUser(u.ID))
-	cmd := fmt.Sprintf("set -e\ncommand -v tc >/dev/null 2>&1 || { echo 'tc 未安装' >&2; exit 20; }\niface=$(ip route show default 2>/dev/null | awk 'NR==1{print $5}')\n[ -n \"$iface\" ] || { echo '无法识别默认出口网卡' >&2; exit 21; }\nfor bin in iptables ip6tables; do command -v \"$bin\" >/dev/null 2>&1 || { echo \"$bin 未安装\" >&2; exit 22; }; \"$bin\" -t mangle -N %s 2>/dev/null || true; \"$bin\" -t mangle -F %s; \"$bin\" -t mangle -C OUTPUT -j %s 2>/dev/null || \"$bin\" -t mangle -I OUTPUT 1 -j %s; \"$bin\" -t mangle -C PREROUTING -j %s 2>/dev/null || \"$bin\" -t mangle -I PREROUTING 1 -j %s; \"$bin\" -t mangle -A %s -m owner --uid-owner %s -j MARK --set-mark %d; for p in tcp udp; do \"$bin\" -t mangle -A %s -p $p --dport %d -j MARK --set-mark %d; done; done\ntc qdisc add dev \"$iface\" clsact 2>/dev/null || true\n%s\n%s", chain, chain, chain, chain, chain, chain, chain, user, mark, chain, u.Port, mark, policeCommand("egress", pref, mark, u.UploadLimitBps), policeCommand("ingress", pref+1, mark, u.DownloadLimitBps))
-	_, err := sshx.RunCheck(ctx, client, cmd)
-	return err
+	switch res.ExitCode {
+	case 0:
+		return nil
+	case 20, 21:
+		if !singBoxLimited(u) { // then there is no limit to take away either
+			return nil
+		}
+		if res.ExitCode == 21 {
+			return errors.New("找不到机器的出口网卡")
+		}
+		return errors.New("机器上没有限速用的 tc 命令，请安装 iproute2")
+	default:
+		return fmt.Errorf("机器的系统不支持限速：%s", strings.TrimSpace(res.Stderr))
+	}
 }
 
-func policeCommand(direction string, pref, mark, rate int64) string {
-	if rate <= 0 {
-		return fmt.Sprintf("tc filter del dev \"$iface\" %s pref %d 2>/dev/null || true", direction, pref)
+// limitSingBox puts a node's speed limit in force and records whether it is.
+func (s *Service) limitSingBox(ctx context.Context, node *model.Node, id int64) error {
+	release, err := s.lockSingBox(ctx, id)
+	if err != nil {
+		return err
 	}
-	return fmt.Sprintf("tc filter replace dev \"$iface\" %s protocol all pref %d handle %d fw action police rate %dbit burst 128kb drop", direction, pref, mark, rate)
+	defer release()
+	u, err := s.store.SingBoxUserByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	reason := "机器连不上，恢复后会自动设置"
+	if node.Status != model.StatusOffline {
+		s.singBoxLimitTried.Store(id, time.Now())
+		if client, err := s.pool.Get(ctx, node); err == nil {
+			reason = ""
+			if err := applySingBoxRateLimit(ctx, client.Client, u); err != nil {
+				reason = err.Error()
+			}
+		}
+	}
+	if reason == u.RateLimitError {
+		return nil
+	}
+	return s.store.SetSingBoxRateError(ctx, id, reason)
+}
+
+// singBoxLimitRetry spaces out attempts at a limit the machine will not take.
+const singBoxLimitRetry = time.Minute
+
+func (s *Service) singBoxLimitDue(id int64, now time.Time) bool {
+	tried, ok := s.singBoxLimitTried.Load(id)
+	return !ok || now.Sub(tried.(time.Time)) >= singBoxLimitRetry
 }
 
 func removeSingBoxRateLimit(ctx context.Context, client *ssh.Client, id int64) error {
-	chain := fmt.Sprintf("HOP_FWD_SB_RATE_%d", id)
-	pref := 42000 + id%1000
-	cmd := fmt.Sprintf("iface=$(ip route show default 2>/dev/null | awk 'NR==1{print $5}')\nif [ -n \"$iface\" ] && command -v tc >/dev/null 2>&1; then tc filter del dev \"$iface\" egress pref %d 2>/dev/null || true; tc filter del dev \"$iface\" ingress pref %d 2>/dev/null || true; fi\nfor bin in iptables ip6tables; do command -v \"$bin\" >/dev/null 2>&1 || continue; \"$bin\" -t mangle -D OUTPUT -j %s 2>/dev/null || true; \"$bin\" -t mangle -D PREROUTING -j %s 2>/dev/null || true; \"$bin\" -t mangle -F %s 2>/dev/null || true; \"$bin\" -t mangle -X %s 2>/dev/null || true; done", pref, pref+1, chain, chain, chain, chain)
-	_, err := sshx.RunCheck(ctx, client, cmd)
+	_, err := sshx.Run(ctx, client, singBoxRateScript(&model.SingBoxUser{ID: id}))
 	return err
 }

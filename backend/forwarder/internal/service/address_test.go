@@ -10,6 +10,7 @@ import (
 
 	"github.com/moli721/hop/backend/forwarder/internal/model"
 	"github.com/moli721/hop/backend/forwarder/internal/singbox"
+	"github.com/moli721/hop/backend/forwarder/internal/store"
 )
 
 func TestPublicHostRules(t *testing.T) {
@@ -152,7 +153,7 @@ func TestAddressesReachEveryExportAndSubscription(t *testing.T) {
 			t.Fatal(err)
 		}
 		u := seedExportBundle(t, s, node.ID, b, name)
-		if err := s.store.SetSingBoxAddress(ctx, u.ID, at); err != nil {
+		if _, err := s.store.EditSingBoxUser(ctx, u.ID, store.SingBoxEdit{Name: name, PeriodDays: 30, Address: at}); err != nil {
 			t.Fatal(err)
 		}
 		return u.ID

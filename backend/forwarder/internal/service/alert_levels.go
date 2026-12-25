@@ -127,6 +127,10 @@ func singBoxLevels(u *model.SingBoxUser, machine string, now time.Time) []levelS
 		label = fmt.Sprintf("%s（%s）", u.Name, machine)
 	}
 
+	stopped := "面板已自动停用"
+	if u.Enabled {
+		stopped = "面板正在停用它"
+	}
 	var subjects []levelSubject
 	if quota := u.QuotaBytes(); quota > 0 {
 		usedBytes := u.UsedBytes()
@@ -141,7 +145,7 @@ func singBoxLevels(u *model.SingBoxUser, machine string, now time.Time) []levelS
 			key: fmt.Sprintf("sbq:%d", u.ID), kind: levelQuota, level: level,
 			texts: map[int]string{
 				1: fmt.Sprintf("🟠 节点流量已用 %d%%：%s\n%s / %s", percentOf(usedBytes, quota), label, formatBytes(usedBytes), formatBytes(quota)),
-				2: fmt.Sprintf("🔴 节点流量已用完：%s\n共 %s，面板已自动停用", label, formatBytes(quota)),
+				2: fmt.Sprintf("🔴 节点流量已用完：%s\n共 %s，%s", label, formatBytes(quota), stopped),
 			},
 		})
 	}
@@ -158,7 +162,7 @@ func singBoxLevels(u *model.SingBoxUser, machine string, now time.Time) []levelS
 			key: fmt.Sprintf("sbe:%d", u.ID), kind: levelExpiry, level: level,
 			texts: map[int]string{
 				1: fmt.Sprintf("⏰ 节点即将到期：%s\n到期时间 %s", label, u.ExpiresAt.In(trafficZone).Format("01-02 15:04")),
-				2: fmt.Sprintf("⛔ 节点已到期：%s\n面板已自动停用", label),
+				2: fmt.Sprintf("⛔ 节点已到期：%s\n%s", label, stopped),
 			},
 		})
 	}

@@ -138,8 +138,9 @@ func singBoxRemovalCommand(init model.InitSystem, u *model.SingBoxUser) (string,
 	cmd += fmt.Sprintf(`for bin in iptables ip6tables; do
  if command -v "$bin" >/dev/null 2>&1; then
   chains=$("$bin" -S) || exit 1
-  if printf '%%s\n' "$chains" | grep -q '^-N HOP_FWD_SB_ACCT$'; then
-   rules=$("$bin" -S HOP_FWD_SB_ACCT) || exit 1
+  for chain in %s %s; do
+   printf '%%s\n' "$chains" | grep -q "^-N $chain\$" || continue
+   rules=$("$bin" -S "$chain") || exit 1
    deletes=$(printf '%%s\n' "$rules" | grep 'hop-forwarder-sb:%d:' | sed 's/^-A /-D /')
    while IFS= read -r rule; do
     [ -z "$rule" ] && continue
@@ -147,10 +148,10 @@ func singBoxRemovalCommand(init model.InitSystem, u *model.SingBoxUser) (string,
    done <<EOF
 $deletes
 EOF
-   remaining=$("$bin" -S HOP_FWD_SB_ACCT) || exit 1
+   remaining=$("$bin" -S "$chain") || exit 1
    if printf '%%s\n' "$remaining" | grep -q 'hop-forwarder-sb:%d:'; then exit 1; fi
-  fi
+  done
  fi
-done`, u.ID, u.ID)
+done`, singBoxChainIn, singBoxChainOut, u.ID, u.ID)
 	return cmd, nil
 }

@@ -64,6 +64,11 @@ type Service struct {
 	singBoxAdoptionOnce sync.Once
 	singBoxAdoptionGate chan struct{}
 
+	// By proxy node: who may switch it, whether the machine may be doing
+	// something else than its record says, when it last carried anything, and
+	// when its speed limit was last tried.
+	singBoxLocks, singBoxUnsure, singBoxActive, singBoxLimitTried sync.Map
+
 	jobs   *routeJobs
 	reach  reachability
 	alerts alertTracker
